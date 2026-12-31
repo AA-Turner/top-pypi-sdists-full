@@ -12,7 +12,9 @@ under each question are the Connections page's own (the owner, 2026-10-15: "Don'
 connections but just show them/tell what to do next") - this file says which step, and the one line on top.
 """
 import json, re, threading, time, weakref
-from . import buttons, sandboxsetup
+from datetime import datetime
+from functools import wraps
+from . import buttons, redact, sandboxsetup
 from loguru import logger
 from .timewords import plural
 from . import shipped
@@ -20,8 +22,8 @@ from . import shipped
 # the CLIs most people already pay for, always offered; any OTHER installed CLI joins them
 OFFERED = ('claude', 'codex', 'gemini')
 # ChatGPT itself is the browser sign-in on its own card (choose_connector); Codex is ChatGPT's coding CLI, named as itself
-PLAIN = {'claude': ('Claude', 'Claude Code - if you pay for Claude'), 'codex': ('Codex', "ChatGPT's coding tool - if you pay for ChatGPT"),
-         'gemini': ('Gemini CLI', "Google's coding tool - free with a Google account"), 'copilot': ('Copilot', "GitHub's coding tool - if you pay for Copilot")}
+PLAIN = {'claude': ('Claude', 'with a paid Claude plan'), 'codex': ('Codex', "ChatGPT's coding tool, with a paid plan"),
+         'gemini': ('Gemini CLI', "Google's AI, free with a Google account"), 'copilot': ('Copilot', "GitHub's coding tool - if you pay for Copilot")}
 KEYS = (('anthropic', 'Claude API key', 'console.anthropic.com → API Keys'),
         ('openai', 'OpenAI API key', 'platform.openai.com → API keys'))
 MAIL = (('outlook', 'Microsoft 365 / Outlook', 'Work email or Outlook.com - a one-time Microsoft set-up, then one sign-in; no password here'),
@@ -132,6 +134,12 @@ def _ai_error(store) -> str:
     return plain_ai_error(err or store.get_setting('triage_last_unusable') or '')
 
 
+def _first_time(store) -> bool: return not dismissed(store) and store.setting_writer(DISMISSED) == 'system'
+def _confirmed(store, brain) -> bool:
+    "The AI that would sort his mail now is the one that passed its test on the setup page."
+    return bool(brain['ready'] and (p := str(brain.get('pick') or '')) and p == store.get_setting('first_run_verified_ai'))
+
+
 def state(store) -> dict:
     """{step, brain, ais, keys, mail, connected, sorting, sorted, next}. `step` is ai -> email (the main source: any email, chat or task system) -> reading -> done."""
     from . import clis, setup as setup_mod, capabilities
@@ -162,9 +170,18 @@ def state(store) -> dict:
     # STEP 1 IS A CHOICE, not a CLI that happens to be on the PATH: Claude Code installed and never signed in read "ready" while
     # every mail failed. Done when the owner picked a brain that works - or when mail is already being sorted (an install that
     # set up before this card existed never sees it again)
-    chosen = bool(str(store.get_setting('triage_ai') or '').strip()) or bool(items)
-    step = ('done' if brain['ready'] and inbound and items else 'ai' if not (brain['ready'] and chosen)
-            else 'email' if not inbound else 'reading')
+    with _check_lock:
+        checking = store in _checking
+    if checking:
+        brain = {**brain, 'ready': False}
+    chosen = bool(items) or (bool(str(store.get_setting('triage_ai') or '').strip())
+                             and store.setting_writer('triage_ai') not in ('system', 'migration', 'auto'))
+    # NOBODY GETS PAST THE FIRST STEP ON AN AI THIS SETUP HAS NOT TESTED (the owner, 2026-12-30: "never skip the first step of ai choice regardless" -
+    # "You can't get past ai screen if ai is not tested"): a set-up left half way weeks before still had its pick, and the next install opened past it
+    unproven = _first_time(store) and not _saved(store).get('done') and not _confirmed(store, brain)
+    held = _mail_why(store) if inbound and _first_time(store) and not _saved(store).get('done') else ''
+    step = ('ai' if unproven else 'done' if brain['ready'] and inbound and items and not held else 'ai' if not (brain['ready'] and chosen)
+            else 'email' if not inbound or held else 'reading')
     sorting = _sorting(store)
     # the AI by its own name - a CLI pick names the tool (agents.brain_key reads an old profile pick as the tool it ran)
     from . import agents
@@ -178,15 +195,15 @@ def state(store) -> dict:
     fix = _fix(store)
     # ...the sandbox set up since, on its own step: the card asks for the check, not for the sandbox again
     if fix and fix.get('fix') == 'wall' and ((w := wall()).get('walled') or w.get('building')):
-        fix = {**fix, 'fix': 'check', 'detail': '', 'why': f"The agent sandbox is {'set up' if w.get('walled') else 'being set up'}. "
+        fix = {**fix, 'fix': 'check', 'detail': '', 'why': f"{'Your passwords are out of reach of your AI now' if w.get('walled') else w.get('line') or 'Still being set up'}. "
                                                            f"Press {buttons.label('try_again')} to check {fix['title']}."}
     ask = "What AI do you have? Pick it - Taskuary checks it works and uses it to sort what comes in."
     # a brain that fails on the mail itself: said, with the way out, instead of "Sorting 18 emails" for good (2026-10-15)
     ai_error = _ai_error(store) if step in ('reading', 'done') else ''
-    mail_err = str(store.get_setting(MAIL_ERR) or '').strip()
+    mail_err = held or str(store.get_setting(MAIL_ERR) or '').strip()
     empty = step == 'reading' and not sorting and _read_once(store)
     nxt = {'ai': fix['why'] if fix else ask,
-           'email': f"{mail_err} Fix it in the card and press Connect again - or pick a different source." if mail_err
+           'email': held or f"{mail_err} Fix it in the card and press Connect again - or pick a different source." if mail_err
                     # the card by the title it wears on the shelf: "Microsoft 365" named a card that read "Outlook mail" (2026-10-19)
                     # ...and any source of incoming work, email the usual one (the owner, 2026-10-21)
                     else f"{name or 'Your AI'} is ready. Where does your work come in? Connect your email, chat or task system - "
@@ -202,16 +219,16 @@ def state(store) -> dict:
     done_about, wall_ = bool(_saved(store).get('done')), wall()
     todo = ('is this you?' if step in ('reading', 'done') and not done_about
             # ..."set up" only where there is a Set up to press: a wall still going on his folders says that (the owner's live app, 2026-12-08)
-            else ('set up the agent sandbox' if wall_.get('press') else wall_.get('line') or '') if step in ('reading', 'done') and wall_
+            else ('keep your passwords safe' if wall_.get('press') else wall_.get('line') or '') if step in ('reading', 'done') and wall_
                  and not wall_.get('walled')
             else {'ai': 'pick your AI', 'email': 'connect your main source', 'reading': 'reading what came in', 'done': ''}[step])
-    out = {'step': step, 'todo': todo, 'brain': {'ready': brain['ready'], 'name': name, 'pick': pick, 'why': brain.get('why') or '',
+    out = {'step': step, 'checking': checking, 'todo': todo, 'brain': {'ready': brain['ready'], 'name': name, 'pick': pick, 'why': brain.get('why') or '',
                                                  'type': brain.get('Type') or ''}, 'fix': fix,
            'ais': ais, 'keys': keys, 'mail': mail, 'connected': inbound, 'sorting': sorting, 'sorted': len(items), 'first_items': items,
            'empty': empty, 'next': nxt, 'ai_error': ai_error, 'mail_error': mail_err if step == 'email' else '', 'about_done': done_about,
            'more_connected': more_connected(store), 'dismissed': dismissed(store),
            # ...never finished nor put away by him yet: its last page shows the first task an agent worked on (firsttask.py)
-           'first_time': not dismissed(store) and store.setting_writer(DISMISSED) == 'system',
+           'ai_confirmed': _confirmed(store, brain), 'first_time': _first_time(store),
            'sources': sources(store), 'source_types': source_types(), 'wall': wall_, **developer(store)}
     return {**out, **rail(out)}
 
@@ -221,7 +238,18 @@ def wall() -> dict:
     the wall's one line and its press (sandboxsetup.card) where a wall can be built - {} where none can (Linux: every agent start is refused,
     sandbox.NoWall), and the step is not drawn. Done once the wall is up, by the installer's Set up or his press on the step."""
     from . import sandbox
-    return sandboxsetup.card() if sandbox.on() else {}
+    if not sandbox.on(): return {}
+    w = sandboxsetup.card()
+    # ...in setup's own words: card() talks to somebody who knows what the wall is (the AI CLI agents card), and here nobody does yet (2026-12-31)
+    return {**w, 'line': 'set up' if w['walled'] else _going() or ('not set up yet' if w['press'] and w['line'] == sandbox.NOT_YET else w['line'] if w['press'] else 'checking this computer')}
+
+
+def _going() -> str:
+    "How far the wall is over his folders, in plain words; '' when it is not going."
+    from . import sandbox
+    if not sandbox.building(): return ''
+    b = sandbox.BUILD
+    return 'Taskuary is still locking your folders away from your AI' + (f" ({b['of'] - b['left']} of {b['of']} done)" if b['of'] and b['left'] else '') + ' - it can take a few minutes, and goes on if you leave this page'
 
 
 def developer(store) -> dict:
@@ -235,7 +263,7 @@ def developer(store) -> dict:
 # re-derived all of it from `step` on the page (2026-10-18); it now only marks the row on the canvas.
 ABOUT_STEP = 'Is this you?'          # ...the one page of what the mail says about him (FirstRunAbout)
 RAIL = (('ai', 'Your AI', 'pick an AI that works first'), ('mail', 'Your main source', 'connect your main source first'),
-        ('about', ABOUT_STEP, 'say it is you first'), ('wall', sandboxsetup.STEP, 'set up the agent sandbox first'),
+        ('about', ABOUT_STEP, 'say it is you first'), ('wall', sandboxsetup.STEP, 'keep your passwords safe first'),
         ('dev', 'Developer mode', ''), ('github', 'Connect GitHub', ''), ('other', 'More connections', ''), ('finish', 'Finish', ''))
 # OPTIONAL, like More connections: Developer mode is asked of everyone, and Connect GitHub only once it is on - a coding CLI runs with no
 # repository too, in a scratch folder (the owner, 2026-11-02: "if they have no repos connected you should still be able to run the coding CLI")
@@ -270,7 +298,7 @@ def rail(st: dict) -> dict:
                                                                        else 'after AI, your main source and your answers')}
     need = {k: n for k, _l, n in RAIL}
     rows = [{'key': k, 'label': l, 'done': done[k], 'open': opens[k], 'optional': k in OPTIONAL, 'need': n,
-             'sub': sub[k] if opens[k] or done[k] or k == 'finish' else f'waits - {need[PREV[k]]}'} for k, l, n in RAIL
+             'sub': sub[k] if opens[k] or done[k] or k == 'finish' else ''} for k, l, n in RAIL
             if (k != 'github' or dev) and (k != 'wall' or wall)]
     # where setup opens: the first step not done, More connections once the three are
     frontier = 'ai' if not ai else 'mail' if not mail else 'about' if not about_done else 'wall' if wall and not walled else 'other'
@@ -293,14 +321,15 @@ PROOF = {'from_email': 'erin.blake@northwind.example', 'from_name': 'Erin Blake'
 PROVE_SECONDS = 90
 
 
-def _prove(store) -> str:
+def _prove(store, pick=None) -> str:
     """'' when the brain sorted the invented email; else why not, in a sentence."""
     from . import llm as llm_mod, triage
+    pick = pick or store.get_setting('triage_ai')
     said = {}
     def go():
         try:
             from . import aiusage
-            with aiusage.asking('triage.proof'): v = triage.classify_intent(dict(PROOF), llm=llm_mod.build_llm(store, job='triage'), system=store.doc('triage'))
+            with aiusage.asking('triage.proof'): v = triage.classify_intent(dict(PROOF), llm=llm_mod.build_llm(store, job='triage', pick=pick, verify_pick=True), system=store.doc('triage'))
             if v.get('degraded') or v.get('intent') not in triage.INTENTS:
                 said['e'] = f"it couldn't sort a test email - {v.get('parse_error') or v.get('error') or 'its answer was not a verdict'}"
         except Exception as e: said['e'] = f"it couldn't sort a test email - {str(e)[:300]}"
@@ -542,7 +571,7 @@ def no_cli_here() -> str:
 
 
 WALL_WAIT = 45             # a wall still going on his folders is given this long before the card says to try again
-WALL_PRESS = 'Set up the agent sandbox'        # ...the words on its button (FirstRun.jsx)
+WALL_PRESS = 'Set up'        # ...the words on its button (FirstRun.jsx)
 def _held(label: str) -> dict | None:
     """What the card says where the wall cannot take a CLI's test now, None where it can. EVERY CLI RUNS BEHIND THE WALL, its test and its
     sign-in too, and setup asks for the AI first: with no wall (the installer's admin prompt declined, Taskuary.exe or pip with no installer)
@@ -557,17 +586,40 @@ def _held(label: str) -> dict | None:
 def _walled_off(label: str, e) -> dict:
     "...and the same of a start the wall refused (sandbox.WallError): what is in the way, and the one press past it."
     from . import sandbox
-    if (going := sandbox.building()):
+    if (going := _going()):
         return {'ok': False, 'fix': 'check', 'detail': '', 'why': f"{label} is on this computer, but {going}. Press {buttons.label('try_again')} in a minute."}
-    ask = " - Windows asks once for an administrator's yes" if sandbox.platform() == 'win' else ''
+    ask = " - Windows asks for your permission once" if sandbox.platform() == 'win' else ''
     return {'ok': False, 'fix': 'wall', 'detail': '' if str(e) == sandbox.NOT_YET else str(e),
-            'why': f"{label} is on this computer. Taskuary runs it in a sandbox, away from your passwords, and that sandbox isn't ready. "
-                   f"Press {WALL_PRESS}{ask}. If you can't, pick ChatGPT or an API key."}
+            'why': f"{label} is on this computer. One thing first: it gets its own locked-down account, so it can't reach your passwords. "
+                   f"Press {WALL_PRESS}{ask}."}          # ...never "or pick an API key": every AI's agents run in it
 
 
+_checking = weakref.WeakSet()
+_check_lock = threading.Lock()
+
+
+def _single_check(fn):
+    @wraps(fn)
+    def run(store, *args, **kwargs):
+        with _check_lock:
+            if store in _checking:
+                return {'ok': False, 'why': 'An AI check is already running. Wait for it to finish and try again.'}
+            _checking.add(store)
+        try:
+            result = fn(store, *args, **kwargs)
+            if result.get('ok'):
+                store.set_setting('first_run_verified_ai', store.get_setting('triage_ai') or '', 'owner')
+            return result
+        finally:
+            with _check_lock:
+                _checking.discard(store)
+    return run
+
+
+@_single_check
 def choose_cli(store, cfg: dict, name: str) -> dict:
     """The owner clicked a CLI card: connect it, test it, make it the brain. {ok, why, fix} - `fix` is the ONE thing to press
-    when it did not work: 'install', 'wall', 'check' (never tested yet), 'signin', 'update' or 'retry'."""
+    when it did not work: 'install', 'wall', 'check' (never tested yet), 'signin', 'update', 'retry' or 'limit' (its plan's allowance is used up)."""
     from . import agents, cli_connections, clis, config
     k = next((k for k in clis.detect(store) if k['name'] == name), None)
     if not k: return {'ok': False, 'why': f"Taskuary doesn't know an AI called {name} - pick another one.", 'fix': ''}
@@ -607,8 +659,15 @@ def choose_cli(store, cfg: dict, name: str) -> dict:
             test()
     except sandbox.WallError as e: return failed(_walled_off(label, e))
     except Exception as e:
-        logger.info(f'first run: {name} did not answer the CLI test')
+        logger.info(f'first run: {name} did not answer the CLI test ({type(e).__name__}): {redact.scrub(str(e))[:600]}')
         agents.record_cli_test(store, key, False)          # connected, but never a brain nobody chose (agents.ready_brains)
+        # ITS PLAN'S ALLOWANCE IS NOT A FAULT (agents.failure_of reads it, on every road): when it is back, and never a bug to report
+        if isinstance(e, agents.RateLimited):
+            at = f" It is back at {agents.clock(e.until)}{'' if e.until.date() == datetime.now().date() else e.until.strftime(' on %A')}." if e.until else ''
+            return failed({'ok': False, 'fix': 'limit', 'why': f"{label} works, but your plan's allowance is used up for now.{at} Try again later, or pick another AI."})
+        if isinstance(e, TimeoutError) or re.search(r'timed out|took too long|timeout', str(e), re.I):
+            return failed({'ok': False, 'fix': 'retry',
+                           'why': f'{label} took too long to answer. Try again or choose another AI.'})
         from . import cliinstall, say
         # ...ONE THAT DOES NOT EVEN START IS NOT ONE THAT NEEDS A SIGN-IN (a fresh install, 2026-12-21: Windows refused to start Claude, and the
         # card said "installed but needs you to sign in once" - its Sign in then failed the same way): asked to start, it says why not
@@ -616,6 +675,10 @@ def choose_cli(store, cfg: dict, name: str) -> dict:
             return failed({'ok': False, 'fix': 'install' if k.get('installable') else 'retry', 'detail': why[:400],
                 'why': f"{label} is on this computer but doesn't start - {say.plain(why, 'any').rstrip('.')}."
                        + (f' Press Install {label} to put it in again, or pick another AI.' if k.get('installable') else ' Pick another AI.')})
+        # ...and one that starts for him and is refused in the agents' own account said the same untrue thing (a new machine, 2026-12-30)
+        if isinstance(e, agents.NotStarted):
+            return failed({'ok': False, 'fix': 'retry', 'detail': e.line[:400],
+                'why': f"{label} is on this computer, but Windows stopped it as it started. Press {buttons.label('try_again')}, or pick another AI."})
         if clisetup.signed_in(name):
             # signed in and still failing: the sign-in is not what is wrong, so it is never the move (clisetup.STATUS)
             return failed({'ok': False, 'fix': 'update' if k.get('installable') else 'retry',
@@ -631,12 +694,10 @@ def choose_cli(store, cfg: dict, name: str) -> dict:
                           ' Sign in to it on this computer, then pick it again.')})
     agents.record_cli_test(store, key, True)
     worker = next((o['value'] for o in agents.cli_agent_options(store) if o['cli'] == name), '') or key
-    was = _brains(store)
-    _everywhere(store, f'cli:{worker}', cli=key)                       # the owner's own click: theirs, not an auto-pick
-    if (why := _prove(store)):
-        _restore(store, was)
+    if (why := _prove(store, f'cli:{worker}')):
         return failed({'ok': False, 'fix': 'retry', 'why': f"{label} answered, but {why.split(' - ')[0]}. Press {buttons.label('try_again')}, or pick another AI.",
                        'detail': why})
+    _everywhere(store, f'cli:{worker}', cli=key)
     # every role's row runs on it now: synced before a brain was chosen, the researcher's row named no CLI at all
     cli_connections.sync(cfg, store)
     store.audit('setting', 0, 'first_run_brain', 'owner', detail={'cli': name, 'pick': f'cli:{worker}'})
@@ -644,6 +705,7 @@ def choose_cli(store, cfg: dict, name: str) -> dict:
     return {'ok': True, 'why': f'{label} works - it will sort what comes in.'}
 
 
+@_single_check
 def choose_key(store, typ: str, secret: str, cid: int = None, config: dict = None) -> dict:
     """The owner pasted an API key on an AI card: save it (and the card's own fields - Azure's endpoint), switch the card on,
     test it, make it the brain."""
@@ -714,7 +776,9 @@ def _choose_key(store, c, typ: str, secret: str, config: dict = None) -> dict:
         return {'ok': False, 'why': f"The key works, but {why.split(' - ')[0]}. Pick another AI, or another model for it under Settings.", 'detail': why,
                 **({'proof_pending': True} if why.startswith('it took too long -') else {})}
     # the jobs said, not the model names behind them - Settings has those for whoever wants them
-    if typ == 'hipaa_ai': return {'ok': True, 'why': "Your access code works - it sorts what comes in, answers you in the chat and works your tasks."}
+    if typ == 'hipaa_ai':
+        then = f' It answers you and works your tasks once the next steps are done.' if sandboxsetup.waits() else ''
+        return {'ok': True, 'why': 'Your access code works - it sorts what comes in' + (f'.{then}' if then else ', answers you in the chat and works your tasks.')}
     name = c.get('Name') or typ.capitalize()
     return {'ok': True, 'why': f"Your {name} key works - it will sort what comes in." if secret else f"{name} works - it will sort what comes in."}
 
@@ -737,6 +801,7 @@ def _models(store, cid: int, put: dict = None) -> dict:
     return put
 
 
+@_single_check
 def choose_connector(store, cid: int) -> dict:
     """An AI card that signs in rather than taking a key - ChatGPT (chatgptauth): signed in on its card, then tested on one email
     and made the brain here, in one call. One that does not answer keeps its words for the card, and survives a reload (FIX)."""
@@ -770,6 +835,41 @@ def choose_connector(store, cid: int) -> dict:
 MAIL_ERR = 'first_run_mail_error'
 
 
+# A MAILBOX THAT CANNOT BE READ IS NOT CONNECTED (the owner, 2026-12-30, on a new machine: "if it can not login into email then why did it get past the 2nd
+# stage?"): a Microsoft sign-in that went through ticked the step, whatever the account behind it held - and "Is this you?" then had nothing to read
+MAILBOX = 'first_run_mailbox'
+
+
+def mailbox_seen(store, cid: int, account: str, counts: dict):
+    "What the mailbox just signed in holds (msauth.mail_counts), kept for the mail step. The same empty one signed in again is his answer: it is the right one."
+    was = _mailbox(store)
+    empty = not counts.get('error') and not counts.get('inbox') and not counts.get('sent')
+    again = empty and was.get('empty') and (was.get('account') or '').lower() == (account or '').lower()
+    logger.info(f"mailbox {account[:1]}***@{account.rpartition('@')[2]}: " + (f"not read - {counts['error']}" if counts.get('error') else f"{counts['inbox']} in its inbox, {counts['sent']} sent"))
+    store.set_setting(MAILBOX, json.dumps({'cid': cid, 'account': account, 'empty': empty, 'kept': again, 'error': counts.get('error') or ''}), 'system')
+
+
+def _mailbox(store) -> dict:
+    try: return json.loads(store.get_setting(MAILBOX) or '{}') or {}
+    except ValueError: return {}
+
+
+def _mail_why(store) -> str:
+    "Why nothing comes in from the main source he connected - '' where one of them reads."
+    from .channels import CH2SRC
+    on, m = {s.get('ConnectorId') for s in store.list_sources()}, _mailbox(store)
+    whys = []
+    for c in (c for c in store.list_connectors() if c.get('Active') and c['Type'] in CH2SRC and c['ConnectorId'] in on and c['Type'] in source_types()):
+        mine = m if m.get('cid') == c['ConnectorId'] else {}
+        why = str(mine.get('error') or c.get('LastError') or '').strip().rstrip('.')
+        if why: whys.append(f"Signed in{' as ' + mine['account'] if mine.get('account') else ''}, but {c.get('Name') or c['Type']} could not be read: {why[:220]}.")
+        elif mine.get('empty') and not mine.get('kept'):
+            whys.append(f"Signed in as {mine['account']}, but Microsoft shows no email in it. Sign in with the account you send from - "
+                        'or sign in with this one again if it is the right one. Still empty? Ask your IT person whether that account has a mailbox, or press Set up later.')
+        else: return ''
+    return whys[0] if whys else ''
+
+
 def connect_mail(store, typ: str, address: str, secret: str, host: str = '', cid: int = None) -> dict:
     """Gmail or any IMAP mailbox: address + password, switched on, tested, read. Microsoft 365 signs in instead (ms/signin).
     `cid` is the card that was pressed: a second Gmail card's Connect wrote its password over the first card's."""
@@ -788,6 +888,9 @@ def _connect_mail(store, typ: str, address: str, secret: str, host: str = '', ci
     address, secret, host = str(address or '').strip(), str(secret or '').strip(), str(host or '').strip()
     if not c: return {'ok': False, 'why': f'There is no {typ} card here.'}
     if '@' not in address: return {'ok': False, 'why': 'Type your full email address, like you@example.com.'}
+    if typ == 'imap' and '@' in host:             # ...his address in the server's box was tried as a server, and came back as a wrong password
+        return {'ok': False, 'why': f"The mail server box has an email address in it. A mail server looks like imap.{address.split('@', 1)[1]} - leave the box empty and Taskuary tries that one, "
+                                    'or ask your provider or IT person for its name.'}
     if not secret: return {'ok': False, 'why': 'Paste the password' + (' - for Gmail, the 16-letter App Password.' if typ == 'gmail' else '.')}
     try: conf = json.loads(store.get_connector(c['ConnectorId']).get('ConfigJson') or '{}')
     except ValueError: conf = {}
@@ -804,7 +907,8 @@ def _connect_mail(store, typ: str, address: str, secret: str, host: str = '', ci
         # a reason that already says what to check is said once - "online.. Check the address" read twice (2026-10-15)
         hint = (' For Gmail you need an App Password, not your normal password: myaccount.google.com/apppasswords'
                 if typ == 'gmail' else '' if 'check' in said.lower()
-                else ' Check the address and the password, and the server name - your IT team can tell you the mail server and port.')
+                else ' Type the password again. If it is right, ask your IT person for the name of the mail server.')
+        if typ == 'imap' and not host: hint += f" Taskuary tried {conf['imap_host']} as the mail server; if yours has another name, type it in the mail server box."
         return {'ok': False, 'why': f"Couldn't sign in to {address}: {said}.{hint}"}
     for s in store.list_sources(active_only=False):                 # the test claimed the mailbox; make sure it is ON
         if s['Channel'] == 'email' and (s['Address'] or '').lower() == address.lower() and not s.get('Active'):
@@ -1066,7 +1170,10 @@ def learn(store, ans: dict, wait: bool = False, docs=DRAFTS, *, replace_edits=Tr
         n = max(0, 1 - ds['_on'] if wait else min(LANES - ds['_on'], len(ds['_q']))); ds['_on'] += n
     def go():
         from . import histgen
-        _await_first_read(store)
+        try:
+            _await_first_read(store)
+        except Exception:
+            logger.warning('Setup could not check sync status. Using available history.')
         while True:
             with _LOCK:
                 # ...but who you are reads the job, so it is taken once that is written: by the lane that wrote it, which looks again as it ends
@@ -1080,10 +1187,16 @@ def learn(store, ans: dict, wait: bool = False, docs=DRAFTS, *, replace_edits=Tr
                     if not st.get('edited'):
                         histgen.put_learned(st_store, name, body, actor)
 
-            why = ''
+            why, empty = '', False
             try:
                 if d == 'workstreams': _propose(store)
                 else: histgen.generate(store, d, write=write)
+            except _NoWorkstreams as e:
+                empty, why = True, str(e)
+            except histgen.NoSentExamples as e:
+                logger.info(f'setup: {d} found nothing to learn from')
+                empty = bool(_mailboxes(store))
+                why = f'{e} Or write this yourself, or leave it blank.' if empty else str(e)
             except Exception as e:
                 logger.info(f'setup: {d} not learned from the mail - {e}'); why = _unread(store, e)
             with _LOCK:
@@ -1091,7 +1204,7 @@ def learn(store, ans: dict, wait: bool = False, docs=DRAFTS, *, replace_edits=Tr
                 if st['again']:
                     st.update(state='running', again=False); ds['_q'].append(d)
                 else:
-                    st.update(state='failed' if why else 'ready', why=why)
+                    st.update(state=('empty' if empty else 'failed') if why else 'ready', why=why)
     if wait and n: go()
     elif not wait:
         for _ in range(n): threading.Thread(target=go, daemon=True, name='setup-learn').start()
@@ -1125,8 +1238,15 @@ FIRST_READ = "Your mail has not been read yet - its card on Connections says why
 def _unread(store, e) -> str:
     why = str(e)[:240]
     if 'connect a mailbox' not in why: return why
-    try: return FIRST_READ if sources(store) else why
+    try:
+        if not (boxes := sources(store)): return why
+        if not first_read_done(store) or _mail_why(store): return FIRST_READ
+        return f"no mail to learn it from came back from {' and '.join(b['address'] for b in boxes[:3])}"
     except Exception: return why
+
+
+class _NoWorkstreams(RuntimeError):
+    pass
 
 
 def _propose(store):
@@ -1137,7 +1257,7 @@ def _propose(store):
         from . import words
         raise RuntimeError(f"no active AI connector - set one up under {words.name('ai')}")
     if not wsboot.propose(store, llm) and not wsboot.proposals(store):
-        raise RuntimeError('your mail did not show separate workstreams yet')
+        raise _NoWorkstreams('Your mail did not show separate workstreams yet.')
 
 
 def workstreams_page(store) -> dict:
@@ -1145,7 +1265,7 @@ def workstreams_page(store) -> dict:
     unticked, as the setup screen's rows. Running or failed while setup's grouping is."""
     from . import workstreams as W, wsboot
     st = (_JOB.get(store) or {}).get('workstreams') or {}
-    if st.get('state') in ('running', 'failed'): return {'state': st['state'], 'why': st.get('why') or '', 'text': ''}
+    if st.get('state') in ('running', 'failed', 'empty'): return {'state': st['state'], 'why': st.get('why') or '', 'text': ''}
     # ...each profile with what is its own, once there are two (the owner, 2026-11-26): its accounts and what was learned under it
     own = lambda w: {'accounts': W.accounts(store, w['slug']), 'memories': W.memories(store, w['slug'])} if W.shown(store) else {}
     rows = [{'slug': w['slug'], 'name': w['name'], 'about': w['about'], 'personal': w['personal'], 'section': _sec(W.section(store, w['slug'])), 'kept': True,
@@ -1182,7 +1302,7 @@ def _ws_text(store) -> str:
 def job_state(store, name: str = 'job') -> dict:
     """{state: none|running|ready|failed, why, text} - one draft as its setup screen shows it."""
     st = (_JOB.get(store) or {}).get(name) or {}
-    if st.get('state') in ('running', 'failed'): return {'state': st['state'], 'why': st.get('why') or '', 'text': ''}
+    if st.get('state') in ('running', 'failed', 'empty'): return {'state': st['state'], 'why': st.get('why') or '', 'text': ''}
     text = _ws_text(store) if name == 'workstreams' else learned_job(store, name)
     answered = name != 'workstreams' and HIS in (store.get_doc(name) or '')
     return {'state': 'ready' if text or answered else 'none', 'why': '', 'text': text}
@@ -1247,7 +1367,7 @@ def unfinished(store) -> str:
     st = state(store)
     return {'ai': 'Pick an AI that works first - setup finishes once it is sorting what comes in.',
             'email': 'Connect your main source first - your email, chat or task system; setup finishes once your work is coming in.'}.get(st['step'], '') or (
-        '' if not st['wall'] or st['wall'].get('walled') else 'Set up the agent sandbox first - no agent starts until it is up.')
+        '' if not st['wall'] or st['wall'].get('walled') else 'Keep your passwords safe first - press Set up on that step. Your AI starts working for you once it is done.')
 
 
 def finish(store):

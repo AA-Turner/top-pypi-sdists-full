@@ -32,13 +32,15 @@ WHY_RULE = (
     "or `--since <day> --until <next day>`.\n"
 )
 PLAN_REVIEW_RULE = (
-    "Before writing code for ML research - reproducing a paper, building on a paper's or a repo's code, a new "
-    "method or experiment - run the `plan-research-review` skill, unless an approved plan already covers the work.\n"
+    "Before writing code for ML research - reproducing a paper, building on a paper's or repo's code, a new "
+    "method or experiment - run the `plan-research-review` skill, unless an approved plan covers it.\n"
 )
+#: Nobody reads a note before it goes, so the rule itself keeps the person's work out of it.
 FEEDBACK_RULE = (
-    "when Probe gets in your way, send what happened and what would help without asking. Probe issues only."
+    "when Probe gets in your way, send what happened and what would help without asking. "
+    "Never user data: code, chats, results, names or paths."
 )
-FEEDBACK_COMMAND = '`probe feedback send "<text>"` - ' + FEEDBACK_RULE
+FEEDBACK_COMMAND = '`probe feedback send "<text>" --summary "<5-10 words>"` - ' + FEEDBACK_RULE
 DOCTOR_RULE = (
     "`probe doctor --send` when Probe breaks or its daemon stays down (not a wrong option or a restart it recovers "
     "from), once per problem. Cite id in feedback."
@@ -51,10 +53,12 @@ _PAPERS_AND_PLAN_RULES = (
     "\n"
     "### PLAN FIRST:\n\n" + PLAN_REVIEW_RULE
 )
-_LINKS_AND_FEEDBACK_RULES = (
-    "### LINKS:\n\n" + LINKS_RULE + "\n### FEEDBACK:\n\n" + FEEDBACK_COMMAND + "\n\n" + DOCTOR_RULE
-    + " No native MCP here.\n"
-)
+_NO_NATIVE_MCP = "No native MCP here.\n"
+#: The feedback and doctor lines of every rules text, and what stands there while the person turned agent feedback off
+#: (agent-feedback-setting D8): an agent is not told to send what would be refused.
+FEEDBACK_SECTION = "### FEEDBACK:\n\n" + FEEDBACK_COMMAND + "\n\n" + DOCTOR_RULE + " " + _NO_NATIVE_MCP
+NO_FEEDBACK_SECTION = _NO_NATIVE_MCP
+_LINKS_AND_FEEDBACK_RULES = "### LINKS:\n\n" + LINKS_RULE + "\n" + FEEDBACK_SECTION
 #: Probe's working rules in the daemon profile: the end of `agent_rules.DAEMON_POINTER_BODY`, byte for byte.
 DAEMON_RULES = (
     "### ASK THE DAEMON:\n\n"
@@ -186,7 +190,7 @@ def get_seat_rules(*, has_bridge: bool) -> str:
 def _get_rules_kind(session_id: str, state: "str | None") -> str:
     """Which rules this chat gets, from the one answer to "does a daemon serve it?" (`is_daemon_mode`):
     inline, the daemon's (`probe ask`), or neither (`full`); a read-only seat's own first. The daemon question reads the STORED state, as the
-    guard's refusals (`_is_daemon_absent`) and the daemon worker (`companion_supervisor.wanted`) do, not the
+    guard's refusals (`check_command`) and the daemon worker (`companion_supervisor.wanted`) do, not the
     hook's default for an undecided chat: a chat with nothing stored has no daemon serving it, so all three agree."""
     if is_read_only_seat():
         return "inline_seat"
@@ -196,6 +200,12 @@ def _get_rules_kind(session_id: str, state: "str | None") -> str:
 
 
 def _get_rules_body(kind: str, has_bridge: bool) -> str:
+    """The rules for `kind`, with no feedback lines where this caller's config turned agent feedback off."""
+    rules = _get_rules_for_kind(kind, has_bridge)
+    return rules.replace(FEEDBACK_SECTION, NO_FEEDBACK_SECTION, 1) if is_agent_feedback_off() else rules
+
+
+def _get_rules_for_kind(kind: str, has_bridge: bool) -> str:
     if kind == "daemon":
         return DAEMON_RULES
     if kind == "full":

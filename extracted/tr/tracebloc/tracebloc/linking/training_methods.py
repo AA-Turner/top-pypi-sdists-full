@@ -9,6 +9,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from tracebloc.console.logger import say
+from tracebloc.utils.staging import staging_dir
 
 if TYPE_CHECKING:
     from tracebloc.training.callbacks import CallbackConfig
@@ -37,14 +38,17 @@ class TrainingPlanMethods:
     _loss_cfg: LossFunctionConfig
     _plan: TrainingPlan
     _summary_cfg: TrainingSummary
+    tmp_path: str
 
     if TYPE_CHECKING:  # defined on LinkModelDataset
 
         def _print_error(self, method: str, error: object) -> None: ...
 
+        def _remove_error_method(self, method: str) -> None: ...
+
     def seed(self, seed: int) -> None:
         """
-        Non-negative integer RNG seed for reproducible runs.
+        Non-negative integer RNG seed for reproducible runs, at most 2147483647.
         ``bool`` is rejected (it is not a meaningful seed).
         default: 0 (no fixed seed)
         example: trainingObject.seed(42)
@@ -99,9 +103,10 @@ class TrainingPlanMethods:
 
     def validation_split(self, validation_split: float) -> None:
         """
-        Float. Fraction of images reserved for validation (strictly between 0 and 1).
+        Float. Fraction of the data reserved for validation: at most 0.5, and at
+        least the dataset's own minimum, which a refused value's message names.
         example: trainingObject.validation_split(0.2)
-        default: 0.1
+        default: 0.1, or the dataset's minimum where that is higher
         """
         self._plan.validation_split(validation_split)
 
@@ -148,8 +153,8 @@ class TrainingPlanMethods:
         example: trainingObject.learning_rate({'type': 'constant', 'value': 0.0001})
 
         Note: 'adaptive' and 'custom' learning-rate types are not supported for
-        PyTorch — a warning is emitted and training proceeds with the default
-        constant learning rate.
+        PyTorch — a warning is emitted and training keeps the current constant
+        learning rate: the last one set, or the default.
         """
         self._plan.learning_rate(learning_rate)
 
@@ -260,7 +265,8 @@ class TrainingPlanMethods:
         trainingObject.loss_function({'type': 'custom', 'value': custom_mse})
 
         """
-        self._loss_config().loss_function(loss_function, keep_custom)
+        with staging_dir() as self.tmp_path:
+            self._loss_config().loss_function(loss_function, keep_custom)
 
     def layers_freeze(self, layers_freeze: list[Any]) -> None:
         """
@@ -296,7 +302,8 @@ class TrainingPlanMethods:
         """
         Stop training when a monitored metric has stopped improving.
         parameters: monitor: Quantity to be monitored,
-                                patience: Number of epochs with no improvement after which training will be stopped.
+                                patience: Number of epochs with no improvement after which training will be stopped,
+                                0 or more.
         example: trainingObject.early_stop_callback('loss', 10)
 
 
@@ -312,9 +319,9 @@ class TrainingPlanMethods:
     ) -> None:
         """
         Reduce learning rate when a metric has stopped improving. parameters: monitor: Quantity to be monitored,
-        factor: factor by which the learning rate will be reduced. new_lr = lr * factor. patience: number of epochs
-        with no improvement after which learning rate will be reduced. min_delta: threshold for measuring the new
-        optimum, to only focus on significant changes.
+        factor: factor by which the learning rate will be reduced, between 0 and 1. new_lr = lr * factor. patience:
+        number of epochs with no improvement after which learning rate will be reduced, 0 or more. min_delta: threshold
+        for measuring the new optimum, to only focus on significant changes, 0 or more.
         example: trainingObject.reduce_lr_callback('loss', 0.1, 10, 0.0001)
         """
         self._callbacks_cfg.reduce_lr_callback(monitor, factor, patience, min_delta)
@@ -333,7 +340,11 @@ class TrainingPlanMethods:
         self._features.feature_interaction(spec)
 
     def enable_lora(self, lora_enable: bool = False) -> None:
-        """Turn LoRA on or off; a converted model over 300M parameters starts on."""
+        """
+        Turn LoRA on or off; a converted model over 300M parameters starts on.
+        parameters: True or False. Without an argument it turns LoRA off.
+        example: trainingObject.enable_lora(True)
+        """
         from tracebloc.training.lora import LORA_CATEGORIES
 
         if self._category not in LORA_CATEGORIES:
@@ -346,8 +357,16 @@ class TrainingPlanMethods:
                 level=logging.ERROR,
             )
             return
+        if not isinstance(lora_enable, bool):  # pyright: ignore[reportUnnecessaryIsInstance] - a user's value
+            self._print_error(
+                "enable_lora",
+                "enable_lora: must be True or False, "
+                f"got {type(lora_enable).__name__}\n",
+            )
+            return
         self._lora.enable_lora(lora_enable)
         self._lora_explicit = True
+        self._remove_error_method("enable_lora")
 
     def set_lora_parameters(
         self, lora_r: int, lora_alpha: int, lora_dropout: float, q_lora: bool
@@ -367,6 +386,7 @@ class TrainingPlanMethods:
         Defaults:
             lora_r: 8, lora_alpha: 16, lora_dropout: 0.05, q_lora: False
         """
-        self._lora_validator().set_lora_parameters(
-            lora_r, lora_alpha, lora_dropout, q_lora
-        )
+        with staging_dir() as self.tmp_path:
+            self._lora_validator().set_lora_parameters(
+                lora_r, lora_alpha, lora_dropout, q_lora
+            )

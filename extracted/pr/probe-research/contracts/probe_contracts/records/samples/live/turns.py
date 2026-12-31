@@ -9,11 +9,12 @@ from uuid import UUID
 from pydantic import AfterValidator, BaseModel, Field
 
 from ....text import keep_text_end
+from ....units import BYTES_PER_KIB
 from ...records import Record
 from ..samples import MAX_KEY_CHARS
 
 #: One turn's text, after the credential scrubber (the same cap as a row's inline turn text).
-MAX_LIVE_TURN_BYTES = 64 * 1024
+MAX_LIVE_TURN_BYTES = 64 * BYTES_PER_KIB
 
 
 def check_live_turn_text(value: str) -> str:

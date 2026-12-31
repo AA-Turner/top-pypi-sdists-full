@@ -1,25 +1,28 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: aiodogstatsd
-Version: 0.16.0.post0
+Version: 0.17.0
 Summary: An asyncio-based client for sending metrics to StatsD with support of DogStatsD extension
-Home-page: https://github.com/Gr1N/aiodogstatsd
 License: MIT
+License-File: LICENSE
 Keywords: asyncio,statsd,statsd-client,statsd-metrics,dogstatsd
 Author: Nikita Grishko
 Author-email: gr1n@protonmail.com
-Requires-Python: >=3.7,<4.0
+Requires-Python: >=3.10,<4.0
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.10
-Classifier: Programming Language :: Python :: 3.7
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Provides-Extra: aiohttp
 Provides-Extra: starlette
-Requires-Dist: aiohttp (>=3.0); extra == "aiohttp"
-Requires-Dist: starlette (>=0.13); extra == "starlette"
+Requires-Dist: aiohttp (>=3.0) ; extra == "aiohttp"
+Requires-Dist: starlette (>=0.13) ; extra == "starlette"
 Project-URL: Documentation, https://gr1n.github.io/aiodogstatsd
+Project-URL: Homepage, https://github.com/Gr1N/aiodogstatsd
 Project-URL: Repository, https://github.com/Gr1N/aiodogstatsd
 Description-Content-Type: text/markdown
 
@@ -29,7 +32,7 @@ Description-Content-Type: text/markdown
 
 An asyncio-based client for sending metrics to StatsD with support of [DogStatsD](https://docs.datadoghq.com/developers/dogstatsd/) extension.
 
-Library fully tested with [statsd_exporter](https://github.com/prometheus/statsd_exporter) and supports `gauge`, `counter`, `histogram`, `distribution` and `timing` types.
+Library fully tested with [statsd_exporter](https://github.com/prometheus/statsd_exporter) and supports `gauge`, `counter`, `histogram`, `distribution`, `timing` and `set` types.
 
 `aiodogstatsd` client by default uses _9125_ port. It's a default port for [statsd_exporter](https://github.com/prometheus/statsd_exporter) and it's different from _8125_ which is used by default in StatsD and [DataDog](https://www.datadoghq.com/). Initialize the client with the proper port you need if it's different from _9125_.
 

@@ -14,6 +14,7 @@ import time
 from collections.abc import Callable, Iterator
 
 from probe.foundation.service_api.vocabularies import RelayFailure
+from probe.generated.units import BYTES_PER_MIB
 from .request import ApiCall, FileBody, get_fenced_headers
 from .streams import HeldStreams
 from .targets import AllowedTargets
@@ -35,7 +36,7 @@ BULK_THREADS = 8
 #: (never sent, safe to resend), so a slow upstream never queues bodies without limit (memory-leak audit B4).
 MAX_PENDING_PER_LANE = 2 * max(SMALL_THREADS, BULK_THREADS)
 #: A body is read and written this much at a time.
-CHUNK_BYTES = 1 << 20
+CHUNK_BYTES = BYTES_PER_MIB
 #: While a body streams into the caller's file, a progress event at least this often.
 PROGRESS_EVERY_S = 1.0
 #: httpx clients kept, one per set of network settings, at most.

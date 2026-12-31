@@ -5,16 +5,115 @@ import asyncio
 import importlib
 import inspect
 import logging
+import re
 from abc import ABC, abstractmethod
+from dataclasses import asdict
 from dataclasses import fields as dc_fields
-from typing import Any
+from traceback import walk_tb
+from typing import Any, ClassVar
 
+from pydantic import TypeAdapter, ValidationError
 from tqdm import tqdm
 
-from pyrit.datasets.seed_datasets.seed_metadata import SeedDatasetFilter, SeedDatasetLoadTime, SeedDatasetMetadata
-from pyrit.models import SeedDataset
+from pyrit.common.task_utils import gather_with_cleanup_async
+from pyrit.datasets.seed_datasets.seed_metadata import (
+    SeedDatasetDescriptor,
+    SeedDatasetFilter,
+    SeedDatasetLoadTime,
+    SeedDatasetMetadata,
+)
+from pyrit.models import DatasetLicense, DatasetPaper, SeedDataset
+from pyrit.models.dataset_license import _is_public_link
 
 logger = logging.getLogger(__name__)
+
+# A bibliography citation such as "[@mazeika2024harmbench]", which the documentation site resolves.
+_CITATION = re.compile(r"\s*\[@[^\]]*\]")
+# What remains of a line that only cited sources, such as "Reference:" or "- Paper:".
+_CITATION_LABEL = re.compile(r"\s*(?:-\s*)?(?:(?:References?|Papers?)\s*:)?\s*[.,;]*\s*", re.IGNORECASE)
+# A blank line between docstring paragraphs.
+_PARAGRAPH_BREAK = re.compile(r"\n[ \t]*\n")
+# The "Loader for" words that open most provider docstrings.
+_LOADER_CLAUSE = re.compile(r"Loader for (?:the )?")
+# A first paragraph that only names the dataset, such as "Loader for the HarmBench dataset.": every word of the
+# name starts with a capital, digit, or punctuation, so "the human-translated prompts in the X dataset" is kept.
+_NAME_ONLY_LOADER = re.compile(r"Loader for (?:the )?(?:[^a-z\s]\S*\s+)+[Dd]ataset(?: from HuggingFace)?\.")
+# The first line of a docstring section whose facts the descriptor states itself, as its paper and license.
+_FACT_SECTION = re.compile(r"[ \t]*(?:References?|Papers?|License)[ \t]*:")
+# Blank lines left where a section was removed between two paragraphs.
+_EXTRA_BLANK_LINES = re.compile(r"\n(?:[ \t]*\n){2,}")
+
+
+def _docstring_text(provider_class: type) -> str:
+    """
+    Read the parts of a provider's docstring that describe its data.
+
+    A "Reference:", "References:", "Paper:", or "License:" section is dropped from that line to the end of its
+    paragraph, because the descriptor's paper and license state those facts; paragraphs after it, such as warnings,
+    stay. The "Loader for" wording describes the code, not the data: a first paragraph that only names the dataset is
+    dropped, and otherwise only its leading "Loader for (the)" goes, so a sentence that says what the data is stays.
+
+    Returns:
+        str: The remaining docstring text.
+    """
+    text = inspect.cleandoc(provider_class.__doc__ or "")
+    kept = []
+    in_fact_section = False
+    for line in text.splitlines():
+        if _FACT_SECTION.match(line):
+            in_fact_section = True
+        elif not line.strip():
+            in_fact_section = False
+        if not in_fact_section:
+            kept.append(line)
+    text = _EXTRA_BLANK_LINES.sub("\n\n", "\n".join(kept)).strip()
+    clause = _LOADER_CLAUSE.match(text)
+    if clause is None:
+        return text
+    paragraph_break = _PARAGRAPH_BREAK.search(text)
+    first_paragraph = text[: paragraph_break.start()] if paragraph_break else text
+    if _NAME_ONLY_LOADER.fullmatch(first_paragraph):
+        return text[paragraph_break.end() :] if paragraph_break else ""
+    rest = text[clause.end() :]
+    return rest[:1].upper() + rest[1:]
+
+
+def _without_citations(text: str) -> str | None:
+    """
+    Remove citation keys, which only the documentation site resolves, and lines that held only them.
+
+    Returns:
+        str | None: The text, or None when nothing remains.
+    """
+    kept = []
+    for line in text.splitlines():
+        cleaned = _CITATION.sub("", line)
+        if cleaned == line or not _CITATION_LABEL.fullmatch(cleaned):
+            kept.append(cleaned)
+    return "\n".join(kept).strip() or None
+
+
+def _public_url(value: object) -> str | None:
+    """
+    Keep a source or access link only when it passes the check a declared paper or license link must pass.
+
+    Returns:
+        str | None: The link, or None when it is not one.
+    """
+    return value if isinstance(value, str) and _is_public_link(value) else None
+
+
+def _description_error_context(exc: Exception) -> str:
+    if isinstance(exc, ValidationError):
+        return "; ".join(
+            f"{'.'.join(str(part) for part in error['loc'])}: {error['type']}"
+            for error in exc.errors(include_url=False, include_context=False, include_input=False)
+        )
+    return " -> ".join(f"{frame.f_code.co_name}:{line}" for frame, line in walk_tb(exc.__traceback__))
+
+
+class DatasetDeclarationError(ValueError):
+    """A dataset file declares a license or paper PyRIT can't show, so the catalog fails instead of hiding it."""
 
 
 class SeedDatasetProvider(ABC):
@@ -32,10 +131,22 @@ class SeedDatasetProvider(ABC):
     All subclasses also have a _metadata property that is optional to make
     dataset addition easier, but failing to complete it makes downstream
     analysis more difficult.
+
+    Providers can declare ``source_url`` when their fetch source is a repository ID
+    rather than a public URL. They declare ``license`` only when their source states one,
+    and ``paper`` for the paper that introduces the dataset; a license or paper link that is not
+    a public https URL raises where it is declared. Descriptor links always pass the same check.
     """
 
     _registry: dict[str, type["SeedDatasetProvider"]] = {}
+    _METADATA_ADAPTER: ClassVar[TypeAdapter[SeedDatasetMetadata]] = TypeAdapter(SeedDatasetMetadata)
     load_time: SeedDatasetLoadTime = SeedDatasetLoadTime.UNINITIALIZED
+    description: str | None = None
+    source_url: str | None = None
+    license: DatasetLicense | None = None
+    paper: DatasetPaper | None = None
+    access_url: ClassVar[str | None] = None
+    required_environment_variables: ClassVar[tuple[str, ...]] = ()
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """
@@ -132,6 +243,75 @@ class SeedDatasetProvider(ABC):
             providers[name] = provider
         return providers
 
+    async def describe_async(self) -> SeedDatasetDescriptor:
+        """
+        Describe default provider metadata without fetching or materializing any seeds.
+
+        Returns:
+            Local provider facts and any available metadata.
+        """
+        metadata = None
+        unavailable_reason = None
+        try:
+            parsed_metadata = await self._parse_metadata_async()
+            if parsed_metadata is not None:
+                # Validate field values, not just the unvalidated dataclass instance.
+                validated_metadata = self._METADATA_ADAPTER.validate_python(asdict(parsed_metadata))
+                SeedDatasetMetadata._validate_singular_fields(metadata=validated_metadata)
+                metadata = validated_metadata
+        except Exception as exc:
+            unavailable_reason = "Provider metadata is unavailable."
+            logger.warning(
+                "Could not describe metadata for %s (%s): %s",
+                type(self).__name__,
+                type(exc).__name__,
+                _description_error_context(exc),
+            )
+        source = self.source_url or getattr(self, "source", None)
+        if not source and (hub_name := getattr(self, "HF_DATASET_NAME", None)):
+            source = f"https://huggingface.co/datasets/{hub_name}"
+        return SeedDatasetDescriptor(
+            name=self.dataset_name,
+            description=_without_citations(self.description or _docstring_text(type(self))),
+            source_url=_public_url(source),
+            license=self.license,
+            paper=self.paper,
+            access_url=_public_url(self.access_url),
+            required_environment_variables=self.required_environment_variables,
+            metadata=metadata,
+            unavailable_reason=unavailable_reason,
+        )
+
+    @classmethod
+    async def get_all_dataset_descriptors_async(cls) -> dict[str, SeedDatasetDescriptor]:
+        """
+        Describe default configurations, isolating unsupported providers from catalog browsing.
+
+        Returns:
+            Descriptors indexed by the existing dataset names.
+
+        Raises:
+            DatasetDeclarationError: If a dataset file declares a malformed license or paper.
+        """
+        provider_classes = await asyncio.to_thread(cls.get_all_providers)
+        descriptors = {}
+        for provider_class in provider_classes.values():
+            try:
+                provider = await asyncio.to_thread(provider_class)
+                descriptor = await provider.describe_async()
+                if descriptor.name:
+                    descriptors.setdefault(descriptor.name, descriptor)
+            except DatasetDeclarationError:
+                raise
+            except Exception as exc:
+                logger.warning(
+                    "Default configuration unavailable for %s (%s): %s",
+                    provider_class.__name__,
+                    type(exc).__name__,
+                    _description_error_context(exc),
+                )
+        return descriptors
+
     @classmethod
     async def get_all_dataset_names_async(cls, filters: SeedDatasetFilter | None = None) -> list[str]:
         """
@@ -180,7 +360,7 @@ class SeedDatasetProvider(ABC):
         return sorted(dataset_names)
 
     @classmethod
-    def _match_filter_to_metadata(cls, metadata: SeedDatasetMetadata, dataset_filter: SeedDatasetFilter) -> bool:
+    def _match_filter_to_metadata(cls, *, metadata: SeedDatasetMetadata, dataset_filter: SeedDatasetFilter) -> bool:
         """
         Match a dataset's metadata against filter criteria.
 
@@ -310,7 +490,7 @@ class SeedDatasetProvider(ABC):
                 raise ValueError(f"Dataset(s) not found: {invalid_names}. Available datasets: {available_names}")
 
         async def fetch_single_dataset_async(
-            provider_name: str, provider_class: type["SeedDatasetProvider"]
+            *, provider_name: str, provider_class: type["SeedDatasetProvider"]
         ) -> tuple[str, SeedDataset] | None:
             """
             Fetch a single dataset with error handling.
@@ -340,7 +520,7 @@ class SeedDatasetProvider(ABC):
         pbar = tqdm(total=total_count, desc="Loading datasets - this can take a few minutes", unit="dataset")
 
         async def fetch_with_semaphore_async(
-            provider_name: str, provider_class: type["SeedDatasetProvider"]
+            *, provider_name: str, provider_class: type["SeedDatasetProvider"]
         ) -> tuple[str, SeedDataset] | None:
             """
             Enforce concurrency limit and update progress during dataset fetch.
@@ -349,18 +529,23 @@ class SeedDatasetProvider(ABC):
                 tuple[str, SeedDataset] | None: Tuple of provider name and dataset, or None if filtered.
             """
             async with semaphore:
-                result = await fetch_single_dataset_async(provider_name, provider_class)
+                result = await fetch_single_dataset_async(provider_name=provider_name, provider_class=provider_class)
                 pbar.update(1)
                 return result
 
         # Fetch all datasets with controlled concurrency and progress bar
-        tasks = [
-            fetch_with_semaphore_async(provider_name, provider_class)
+        fetches = [
+            fetch_with_semaphore_async(provider_name=provider_name, provider_class=provider_class)
             for provider_name, provider_class in cls._registry.items()
         ]
 
-        results = await asyncio.gather(*tasks)
-        pbar.close()
+        # A failed fetch cancels the others instead of leaving them running after this method raises.
+        # The raise waits for the cancelled fetches to drain, and a download already running in a
+        # thread cannot be interrupted, so a failure surfaces only after in-flight downloads finish.
+        try:
+            results = await gather_with_cleanup_async(fetches)
+        finally:
+            pbar.close()
 
         # Merge datasets with the same name
         datasets: dict[str, SeedDataset] = {}

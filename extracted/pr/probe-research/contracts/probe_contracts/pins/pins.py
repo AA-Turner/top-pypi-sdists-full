@@ -7,6 +7,8 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..compat import make_word_enum
+
 PINS_PATH = Path(__file__).with_name("pins.json")
 REF_KEY_VECTORS_PATH = Path(__file__).with_name("ref_key_vectors.json")
 
@@ -63,3 +65,10 @@ class Pins:
             error_codes=read_terms("error_codes"),
             caps=tuple(PinCap(c["name"], int(c["value"]), c["doc"]) for c in raw["caps"]),
         )
+
+
+#: What the View record's `kind` holds: a class here, so the record and the server share one.
+PinKind = make_word_enum(
+    __name__, "PinKind", "What a pin shows: one view kind, the `kind` of its ref.",
+    {kind.name.upper(): kind.name for kind in Pins.load().kinds},
+)  # fmt: skip

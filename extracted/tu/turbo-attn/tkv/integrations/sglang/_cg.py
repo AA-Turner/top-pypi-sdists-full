@@ -287,6 +287,8 @@ class TkvSglangCGState:
         )
         # Verify is never a full-prefill, so the bypass gate stays off.
         meta._tq_bypass_safe = False
+        # The graph recorded here replays for every request the pool can hold.
+        meta._tq_replay_max_keys = self.cg.max_context_len
         # The persistent trees (None for a chain verify).
         meta._tq_ancestor_mask = self._tree_mask[:bs] if self._tree_mask is not None else None
 

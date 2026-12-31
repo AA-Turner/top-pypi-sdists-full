@@ -29,10 +29,19 @@ from __future__ import annotations
 import inspect
 import logging
 import threading
+import traceback
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, Generic, Protocol, TypeVar, runtime_checkable
 
-from pyrit.registry.instance_registry import DefaultInstanceRegistry, InstanceRegistry
+from pyrit.models.catalog import RegistryEntryOrigin
+from pyrit.registry.instance_registry import (
+    DefaultInstanceRegistry,
+    InstanceRegistry,
+    SupportsIdentifier,
+    creator_metadata,
+    current_registration_origin,
+    record_private_references,
+)
 from pyrit.registry.registry_metadata import RegistryMetadata
 from pyrit.registry.resolution import (
     derive_parameters,
@@ -44,7 +53,7 @@ if TYPE_CHECKING:
     from types import ModuleType
     from typing import Self
 
-    from pyrit.models import ComponentIdentifier, ComponentType, Identifiable, Parameter
+    from pyrit.models import ComponentIdentifier, ComponentType, Parameter
 
 logger = logging.getLogger(__name__)
 
@@ -68,12 +77,12 @@ class ReconstructionContext(Protocol):
 
 
 T = TypeVar("T")
-InstanceT = TypeVar("InstanceT", bound="Identifiable")
+InstanceT = TypeVar("InstanceT", bound=SupportsIdentifier)
 MetadataT = TypeVar("MetadataT", bound=RegistryMetadata)
 ConfigurableT = TypeVar("ConfigurableT", bound="SupportsParamBag")
 
 
-def _get_metadata_value(metadata: Any, key: str) -> tuple[bool, Any]:
+def _get_metadata_value(metadata: Any, *, key: str) -> tuple[bool, Any]:
     """
     Get a value from a metadata object by key.
 
@@ -95,6 +104,94 @@ def _get_metadata_value(metadata: Any, key: str) -> tuple[bool, Any]:
         return True, params[key]
 
     return False, None
+
+
+# Modules whose frames can sit between a constructor call and an argument-binding failure: PyRIT's
+# constructor capture binds the arguments with inspect.Signature.bind before running __init__.
+_ARGUMENT_BINDING_MODULES = frozenset({"inspect", "pyrit.common.constructor_capture"})
+
+
+def _init_python_calls(cls: type) -> Any:
+    """
+    Return the ``__init__`` that calling ``cls`` runs, as Python and registration find it.
+
+    That's the first one in a class namespace along the MRO. ``cls.__init__`` can differ when a metaclass
+    changes attribute lookup, and ``inspect.getattr_static`` skips classes whose metaclass defines ``__dict__``.
+
+    Args:
+        cls (type): The class being constructed.
+
+    Returns:
+        Any: The ``__init__`` as stored in its class namespace.
+    """
+    return next(vars(base)["__init__"] for base in cls.__mro__ if "__init__" in vars(base))
+
+
+def _binds_straight_to_init(cls: type) -> bool:
+    """
+    Tell whether calling ``cls`` binds its arguments straight to a plain ``__init__`` function.
+
+    Anything that runs first could have rejected the arguments instead: a metaclass ``__call__`` or a ``__new__``
+    of its own, or the abstract-class check. So could an ``__init__`` whose signature isn't its own code, such as
+    a decorator's wrapper or a function with ``__signature__`` set.
+
+    Args:
+        cls (type): The class being constructed.
+
+    Returns:
+        bool: True if a missing-argument error from the call can only have come from ``__init__``.
+    """
+    init = _init_python_calls(cls)
+    return (
+        inspect.isfunction(init)
+        and not hasattr(init, "__wrapped__")
+        and not hasattr(init, "__signature__")
+        and not inspect.isabstract(cls)
+        and not any("__new__" in vars(base) for base in cls.__mro__ if base is not object)
+        and not any("__call__" in vars(meta) for meta in type(cls).__mro__ if meta is not type)
+    )
+
+
+def _missing_constructor_arguments(cls: type, *, error: TypeError, supplied: dict[str, Any]) -> list[str]:
+    """
+    Name the ``__init__`` parameters a constructor TypeError says are missing, when that can be told reliably.
+
+    That's when Python itself rejected the call's arguments, before any frame started, for a class that binds
+    them straight to ``__init__``, or when ``inspect.Signature.bind`` rejected them in PyRIT's constructor
+    capture, which binds against the signature read here; and supplying the names would let that signature bind.
+    Any other error, such as one from constructor or decorator code, gets no names. A ``REQUIRED_VALUE`` default
+    isn't named either: ``apply_defaults`` fills it or raises a ValueError itself.
+
+    Args:
+        cls (type): The class being constructed.
+        error (TypeError): The error the constructor call raised.
+        supplied (dict[str, Any]): The keyword arguments it was called with.
+
+    Returns:
+        list[str]: The missing parameter names, or an empty list if they can't be told reliably.
+    """
+    # The first traceback entry is the frame that made the call.
+    frames = [frame for frame, _ in traceback.walk_tb(error.__traceback__)][1:]
+    if frames:
+        if any(frame.f_globals.get("__name__") not in _ARGUMENT_BINDING_MODULES for frame in frames):
+            return []
+    elif not _binds_straight_to_init(cls):
+        return []
+    # The __init__ Python calls, which registration already read. Skip the receiver, whatever it's called.
+    signature = inspect.signature(_init_python_calls(cls))
+    missing = [
+        parameter.name
+        for parameter in list(signature.parameters.values())[1:]
+        if parameter.default is inspect.Parameter.empty
+        and parameter.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+        and parameter.name not in supplied
+    ]
+    # Binding can also fail for another reason, such as no slot for the instance, so check these are all it lacks.
+    try:
+        signature.bind(cls, **supplied, **dict.fromkeys(missing))
+    except TypeError:
+        return []
+    return missing
 
 
 def _matches_filters(
@@ -125,7 +222,7 @@ def _matches_filters(
     """
     if include_filters:
         for key, filter_value in include_filters.items():
-            found, actual_value = _get_metadata_value(metadata, key)
+            found, actual_value = _get_metadata_value(metadata, key=key)
             if not found:
                 return False
             if isinstance(actual_value, (list, tuple)):
@@ -136,7 +233,7 @@ def _matches_filters(
 
     if exclude_filters:
         for key, filter_value in exclude_filters.items():
-            found, actual_value = _get_metadata_value(metadata, key)
+            found, actual_value = _get_metadata_value(metadata, key=key)
             if not found:
                 continue
             if isinstance(actual_value, (list, tuple)):
@@ -212,16 +309,17 @@ class Registry(ABC, Generic[T, MetadataT]):
         # so catalog reads (__contains__, get_class, ...) are never parked behind a build.
         self._metadata_build_lock = threading.RLock()
         self._classes: dict[str, type[T]] = {}
+        self._temporary_class_names: set[str] = set()
         self._metadata_cache: dict[str, MetadataT] | None = None
         # Bumped on every catalog mutation so an in-flight metadata build can detect a
         # registration that landed mid-build and retry instead of caching a stale snapshot.
         self._catalog_version = 0
         self._discovered = False
+        self._discovering = False
         self._lazy_discovery = lazy_discovery
 
         if not lazy_discovery:
-            self._discover()
-            self._discovered = True
+            self._ensure_discovered()
 
     @classmethod
     def get_registry_singleton(cls) -> Self:
@@ -240,18 +338,18 @@ class Registry(ABC, Generic[T, MetadataT]):
         with cls._singletons_lock:
             instance = cls._singletons.get(cls)
             if instance is not None:
-                return instance  # type: ignore[ty:invalid-return-type]
+                return instance  # type: ignore[ty:invalid-explicit-return]
             construction_lock = cls._singleton_construction_locks.setdefault(cls, threading.Lock())
 
         with construction_lock:
             with cls._singletons_lock:
                 instance = cls._singletons.get(cls)
                 if instance is not None:
-                    return instance  # type: ignore[ty:invalid-return-type]
+                    return instance  # type: ignore[ty:invalid-explicit-return]
             instance = cls()
             with cls._singletons_lock:
                 cls._singletons[cls] = instance
-            return instance  # type: ignore[ty:invalid-return-type]
+            return instance  # type: ignore[ty:invalid-explicit-return]
 
     @classmethod
     def reset_registry_singleton(cls) -> None:
@@ -281,7 +379,11 @@ class Registry(ABC, Generic[T, MetadataT]):
         """Ensure discovery has been performed. Runs discovery on first access."""
         with self._catalog_lock:
             if not self._discovered:
-                self._discover()
+                self._discovering = True
+                try:
+                    self._discover()
+                finally:
+                    self._discovering = False
                 self._discovered = True
 
     def _base_type(self) -> type[T]:
@@ -598,9 +700,28 @@ class Registry(ABC, Generic[T, MetadataT]):
             if name is None:
                 name = self._get_registry_name(cls)
             self._validate_class(cls)
+            if current_registration_origin() is RegistryEntryOrigin.TEMPORARY and not self._discovering:
+                # A class a scan's launch scripts add, or put in place of another, is gone after a restart.
+                # The classes discovery finds come back, so they are found first.
+                self._ensure_discovered()
+                if self._classes.get(name) is not cls:
+                    self._temporary_class_names.add(name)
             self._classes[name] = cls
             self._metadata_cache = None
             self._catalog_version += 1
+
+    def is_temporary_class(self, name: str) -> bool:
+        """
+        Return whether a scan's launch scripts added the class under this name, so it's gone after a restart.
+
+        Args:
+            name (str): The catalog name.
+
+        Returns:
+            bool: True for a class a scan's launch scripts added, or put in place of another one.
+        """
+        with self._catalog_lock:
+            return name in self._temporary_class_names
 
     def get_class(self, name: str) -> type[T]:
         """
@@ -787,7 +908,9 @@ class Registry(ABC, Generic[T, MetadataT]):
             KeyError: If the name is not registered.
             ValueError: If an argument is not a valid constructor parameter or not an
                 external input, names a server file or folder without being allowed, a
-                registry reference cannot be resolved, or a value cannot be coerced.
+                registry reference cannot be resolved, a value cannot be coerced, or a
+                constructor parameter without a default is missing.
+            TypeError: If the constructor call fails with a TypeError for another reason.
         """
         cls = self.get_class(name)
         resolved = resolve_constructor_args(
@@ -798,7 +921,14 @@ class Registry(ABC, Generic[T, MetadataT]):
             seam_base_type=self._seam_base_type(),
             allowed_path_params=allowed_path_params,
         )
-        return cls(**resolved)
+        try:
+            return cls(**resolved)
+        except TypeError as error:
+            # A missing parameter fails here with a TypeError, which callers report as an internal error.
+            missing = _missing_constructor_arguments(cls, error=error, supplied=resolved)
+            if not missing:
+                raise
+            raise ValueError(f"'{cls.__name__}' is missing required parameter(s): {', '.join(missing)}") from error
 
     def __contains__(self, name: str) -> bool:
         """
@@ -862,9 +992,12 @@ class InstanceHoldingRegistry(Registry[InstanceT, MetadataT]):
                 cannot be used for stored instances.
         """
         super().__init__(lazy_discovery=lazy_discovery)
+        identifier_type = self._identifier_type()
+        component_type = identifier_type.component_type if identifier_type is not None else None
         self.instances: InstanceRegistry[InstanceT] = DefaultInstanceRegistry(
             instance_type=self._base_type,
             reserved_names=reserved_instance_names,
+            entry_kind=component_type.value if component_type is not None else "entry",
         )
 
     def create_named_instance(
@@ -876,9 +1009,13 @@ class InstanceHoldingRegistry(Registry[InstanceT, MetadataT]):
         registry_metadata: dict[str, Any] | None = None,
         external_input: bool = False,
         allowed_path_params: frozenset[str] = frozenset(),
+        private: bool | None = None,
     ) -> InstanceT:
         """
-        Build and store a configured instance under an explicit name.
+        Build and store a configured instance under an explicit name, recording the caller in scope as its creator.
+
+        An instance built from the caller's private entries is private too, so a shared component never
+        uses a private one.
 
         Args:
             name (str): The unique instance name.
@@ -891,23 +1028,39 @@ class InstanceHoldingRegistry(Registry[InstanceT, MetadataT]):
                 Defaults to False.
             allowed_path_params (frozenset[str]): External parameters that can name a
                 server file or folder but that the caller has made safe. Defaults to none.
+            private (bool | None): Whether only the caller can see and use the instance, or None to make it
+                private only when it is built on the caller's private entries. Defaults to None.
 
         Returns:
             InstanceT: The constructed and registered instance.
+
+        Raises:
+            ValueError: If ``private`` is False but the instance is built on the caller's private entries.
+            PermissionError: If ``private`` is True and no caller is in scope.
         """
         self.instances.validate_name_available(name)
         args = dict(params) if params is not None else {}
-        instance = (
-            self.create_instance_from_external_input(type_name, params=args, allowed_path_params=allowed_path_params)
-            if external_input
-            else self.create_instance(type_name, **args)
-        )
-        self.instances.register(instance, name=name, metadata=registry_metadata)
+        with record_private_references() as references:
+            instance = (
+                self.create_instance_from_external_input(
+                    type_name, params=args, allowed_path_params=allowed_path_params
+                )
+                if external_input
+                else self.create_instance(type_name, **args)
+            )
+        metadata = {
+            **(registry_metadata or {}),
+            **creator_metadata(name=name, requested_private=private, private_references=references),
+        }
+        self.instances.register(instance, name=name, metadata=metadata)
         return instance
 
     def resolve_source(self, *, name: str, identifier_hash: str) -> InstanceT:
         """
         Resolve an unchanged source, allowing only an unambiguous rename.
+
+        Only sources the caller in scope may see are found, and each is looked up by name, so a
+        build that uses a private source records it.
 
         Returns:
             InstanceT: The matching registered source.
@@ -921,13 +1074,14 @@ class InstanceHoldingRegistry(Registry[InstanceT, MetadataT]):
                 raise ValueError(f"Source instance '{name}' has changed")
             return source
         matches = [
-            entry.instance
+            entry.name
             for entry in self.instances.get_all_instances()
             if entry.instance.get_identifier().hash == identifier_hash
         ]
-        if len(matches) != 1:
+        renamed = self.instances.get(matches[0]) if len(matches) == 1 else None
+        if renamed is None or renamed.get_identifier().hash != identifier_hash:
             raise ValueError(f"Source instance '{name}' is missing or ambiguous")
-        return matches[0]
+        return renamed
 
     def get_reconstruction_parameters(self, source: InstanceT) -> dict[str, object]:
         """
@@ -982,7 +1136,8 @@ class InstanceHoldingRegistry(Registry[InstanceT, MetadataT]):
             InstanceT: The new component, owned by the caller.
 
         Raises:
-            ValueError: If overrides are unknown or the source class is unavailable.
+            ValueError: If overrides are unknown, external overrides set a connection setting the
+                source's class keeps for copies, or the source class is unavailable.
         """
         inputs = self.get_reconstruction_parameters(source)
         raw_params = dict(params)
@@ -1011,6 +1166,14 @@ class InstanceHoldingRegistry(Registry[InstanceT, MetadataT]):
                 seam_base_type=self._seam_base_type(),
                 allowed_path_params=allowed_path_params,
             )
+            # A copy keeps where its source sends requests and how it signs in, so a credential
+            # can't be pointed at a different endpoint. Any value is refused, even the source's own.
+            locked = sorted(name for name in params if by_name[name].copy_locked)
+            if locked:
+                raise ValueError(
+                    f"A copy keeps its source's connection settings, so it can't set {', '.join(locked)}. "
+                    "Create a new one to use different settings."
+                )
             from pyrit.models import SeedPrompt
 
             for name, value in raw_params.items():
@@ -1059,7 +1222,7 @@ class ParamBagRegistry(Registry[ConfigurableT, MetadataT]):
         Build an instance and, when params are supplied, populate its parameter bag.
 
         Shared ``create → set-parameters`` prefix behind the domain registries'
-        public lifecycle methods (``ScenarioRegistry.create_and_initialize_async``
+        public lifecycle methods (``ScenarioRegistry.create_and_prepare_runner_async``
         and ``InitializerRegistry.create_and_configure``): both construct the
         instance, then route parameters through the same
         ``set_params_from_args(args=...)`` entry point. They differ only in what

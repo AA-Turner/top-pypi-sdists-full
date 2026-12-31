@@ -21,7 +21,8 @@ when ``--vaccine-type`` doesn't include peptide, the parameter is
 
 from __future__ import annotations
 
-from typing import Optional
+import math
+from typing import Any, Optional, Union
 
 import msgspec
 
@@ -31,7 +32,12 @@ from .config.defaults import (
     DEFAULT_MANUFACTURABILITY_MAX_KMER_HYDROPATHY_LOW_PRIORITY,
     DEFAULT_MANUFACTURABILITY_MIN_KMER_HYDROPATHY,
 )
-from .manufacturability import MANUFACTURABILITY_RULE_REGISTRY
+from .manufacturability import resolve_manufacturability_rules
+from .spps_manufacturability import (
+    SppsProcessProfile,
+    normalize_process_profile_spec,
+    resolve_spps_process_profile,
+)
 
 
 class ManufacturabilityConfig(
@@ -43,24 +49,24 @@ class ManufacturabilityConfig(
     ----------
     max_c_terminal_hydropathy : float
         Maximum acceptable mean GRAVY score for the 7 C-terminal
-        residues. Peptides exceeding this are penalised during
-        manufacturability ranking.
+        residues (used by the ``cterm_hydropathy`` rule).
     min_kmer_hydropathy : float
-        Minimum acceptable max-7mer GRAVY score. Peptides with all
-        windows below this floor are penalised (too hydrophilic).
+        Minimum acceptable max-7mer GRAVY score (used by ``min_hydropathy``).
     max_kmer_hydropathy_low_priority : float
-        Low-priority upper bound on any 7-mer GRAVY window; applied
-        as a tie-breaker after higher-priority constraints.
+        Low-priority upper bound on any 7-mer GRAVY window.
     max_kmer_hydropathy_high_priority : float
-        High-priority upper bound on any 7-mer GRAVY window;
-        exceeding this indicates a severely hydrophobic region
-        that's difficult to synthesise.
-    rules : Optional[tuple[str, ...]]
-        Ordered list of synthesis-difficulty rules applied when the
-        ``manufacturability`` sentinel appears in
-        ``vaccine_peptides.ranking_rules``. ``None`` means use the
-        registry's default rule set
-        (:data:`vaxrank.manufacturability.DEFAULT_MANUFACTURABILITY_RULES`).
+        High-priority upper bound on any 7-mer GRAVY window.
+    rules : Optional[Union[str, tuple[str, ...]]]
+        Ordered list of synthesis-difficulty rules or preset name
+        (``'default'`` or ``'openvax-v1'``). ``None`` resolves to
+        :data:`vaxrank.manufacturability.DEFAULT_MANUFACTURABILITY_RULES`.
+    process_profile : Optional[Union[str, dict[str, Any], SppsProcessProfile]]
+        SPPS synthesis and formulation profile preset name, custom mapping
+        overriding any :class:`SppsProcessProfile` field, or an explicit
+        :class:`SppsProcessProfile`. ``None`` defaults to ``'gmp_batch_wang'``.
+    max_failure_probability : Optional[float]
+        Optional high-risk cutoff in ``(0, 1]`` for calibrated failure
+        probabilities (defaults to ``0.50`` on the active process profile).
     """
 
     max_c_terminal_hydropathy: float = (
@@ -70,16 +76,35 @@ class ManufacturabilityConfig(
         DEFAULT_MANUFACTURABILITY_MAX_KMER_HYDROPATHY_LOW_PRIORITY)
     max_kmer_hydropathy_high_priority: float = (
         DEFAULT_MANUFACTURABILITY_MAX_KMER_HYDROPATHY_HIGH_PRIORITY)
-    rules: Optional[tuple[str, ...]] = None
+    rules: Optional[Union[str, tuple[str, ...]]] = None
+    process_profile: Optional[Any] = None
+    max_failure_probability: Optional[float] = None
 
     def __post_init__(self):
         if self.rules is not None:
-            for rule_name in self.rules:
-                if rule_name not in MANUFACTURABILITY_RULE_REGISTRY:
-                    raise ValueError(
-                        f"Unknown manufacturability rule "
-                        f"'{rule_name}'. Available: "
-                        f"{sorted(MANUFACTURABILITY_RULE_REGISTRY)}")
+            resolved_rules = resolve_manufacturability_rules(self.rules)
+            msgspec.structs.force_setattr(self, "rules", resolved_rules)
+        if self.process_profile is not None:
+            normalized = normalize_process_profile_spec(self.process_profile)
+            msgspec.structs.force_setattr(self, "process_profile", normalized)
+        if self.max_failure_probability is not None:
+            p = self.max_failure_probability
+            if isinstance(p, bool) or not math.isfinite(p) or not (0.0 < p <= 1.0):
+                raise ValueError(
+                    f"max_failure_probability must be in (0, 1]; got {p!r}"
+                )
+
+    def resolved_process_profile(
+        self,
+        *,
+        purity_spec_percent: Optional[float] = None,
+    ) -> SppsProcessProfile:
+        """Return the fully resolved :class:`SppsProcessProfile`."""
+        return resolve_spps_process_profile(
+            self.process_profile,
+            purity_spec_percent=purity_spec_percent,
+            max_failure_probability=self.max_failure_probability,
+        )
 
     def thresholds_dict(self) -> dict[str, float]:
         """Convenience: the four threshold knobs as a dict, in the

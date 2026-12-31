@@ -3,7 +3,9 @@ directions (the digest's tree and one direction's card). Twin: app/generation/di
 
 from __future__ import annotations
 
-from .....generated.models import DirectionCard, DirectionTree
+from probe.generated.api_paths import DIRECTION, DIRECTIONS
+
+from .....generated.sdk_models import DirectionCard, DirectionTree
 from ...resource import Resource
 
 
@@ -12,11 +14,11 @@ class DigestMixin:
 
     def get_direction_tree(self) -> dict:
         """``GET /v1/directions``: the team's research directions, as the digest groups its work."""
-        return self.transport.get("/v1/directions")
+        return self.transport.get(DIRECTIONS)
 
     def get_direction(self, direction_id: str) -> dict:
         """``GET /v1/directions/{id}``: one direction's card (its work, findings and next steps)."""
-        return self.transport.get(f"/v1/directions/{direction_id}")
+        return self.transport.get(DIRECTION.format(direction_id=direction_id))
 
 
 class DigestResource(Resource):

@@ -9,7 +9,8 @@ import asyncio
 import hashlib
 import json
 from collections import Counter, deque
-from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 from itertools import chain
@@ -688,6 +689,8 @@ class SessionTransaction:
                 if isinstance(pending, PendingNotificationInput)
             )
             draft.pending_inputs = []
+        if consume_capability_context_messages and public_user_message is None:
+            raise ValueError("consuming capability context requires a public input message")
         if consume_capability_context_messages and public_user_message is not None:
             # Public history shows what the model was told, after the input it came with.
             public_user_message = public_user_message.model_copy(
@@ -839,6 +842,7 @@ class SessionTransaction:
                     draft,
                     previous_actions=previous_actions,
                     consumed_action_id=(consumed_action_id if index == len(inputs) - 1 else None),
+                    report_processes=self._report_processes,
                 )
                 _record_background_process_notification(draft, command)
                 _record_delivered_background_processes(
@@ -1099,6 +1103,7 @@ class SessionTransaction:
         non_quiescent_action_ids: frozenset[str] = frozenset(),
         keeps_failed_source_probe_backoff: bool = False,
         compaction_shares_image_route: bool = False,
+        image_limit_route: tuple[str, str] | None = None,
     ) -> None:
         """Restore the same Core checkpoint under a newly prepared capability catalog.
 
@@ -1149,6 +1154,7 @@ class SessionTransaction:
             if completion_catalogue is not None or replaces_completion_catalogue
             else self._state.completion_catalogue,
             self._state.completion_catalogue,
+            route=image_limit_route,
         )
         if refused is not None:
             next_base_config = held_to_image_limit(
@@ -1290,6 +1296,7 @@ class SessionTransaction:
         emitted_at: int,
         non_quiescent_action_ids: frozenset[str] = frozenset(),
         compaction: bool = False,
+        route: tuple[str, str] | None = None,
     ) -> bool:
         """Lower the agent model's image limit to `limit`, which the provider's refusal named.
 
@@ -1300,9 +1307,10 @@ class SessionTransaction:
         snapshot or a worker's cached one: every request with more images fails until the
         limit is lowered. Core runs again under the lower limit, as a refresh restores it,
         so the next requests send only the newest `limit` images. The saved catalogue
-        snapshot keeps the limit, so a reopened Session, such as a Workflow's next run,
-        compiles the same one. Returns False, and changes nothing, when the limit is not
-        lower than the one the Session has.
+        snapshot keeps the limit (or is created with `route` for providers without a
+        catalogue), so a reopened Session, such as a Workflow's next run, compiles the
+        same one. Returns False, and changes nothing, when the limit is not lower than
+        the one the Session has.
         """
 
         self._ensure_open()
@@ -1319,6 +1327,11 @@ class SessionTransaction:
                 draft.completion_catalogue = draft.completion_catalogue.model_copy(
                     update={"refused_max_images": limit}
                 )
+            elif route is not None:
+                endpoint, model = route
+                draft.completion_catalogue = CompletionCatalogueSnapshot.refusal(
+                    endpoint, model, limit
+                )
 
         await self._restore_and_commit(
             config,
@@ -1333,6 +1346,39 @@ class SessionTransaction:
             previous_image_limit=current,
         )
         return True
+
+    async def apply_idle_host_settings(
+        self,
+        *,
+        catalogs: core_protocol.CatalogPlacement | None,
+        bash: core_protocol.BashSettings,
+        emitted_at: int,
+        non_quiescent_action_ids: frozenset[str] = frozenset(),
+    ) -> None:
+        self._ensure_open()
+        normalized_catalogs = (
+            None if catalogs is None or catalogs.mode == "system_prompt" else catalogs
+        )
+        if (
+            self._state.base_config.settings.context.catalogs == normalized_catalogs
+            and self._state.config.settings.context.catalogs == normalized_catalogs
+            and self._state.base_config.settings.tools.bash == bash
+            and self._state.config.settings.tools.bash == bash
+        ):
+            return
+        base_config = with_bash(with_catalogs(self._state.base_config, normalized_catalogs), bash)
+        config = with_bash(with_catalogs(self._state.config, normalized_catalogs), bash)
+
+        def edit(draft: RuntimeSessionState, _candidate_core: HarnessSession) -> None:
+            draft.base_config = base_config
+            draft.config = config
+
+        await self._restore_and_commit(
+            config,
+            emitted_at=emitted_at,
+            non_quiescent_action_ids=non_quiescent_action_ids,
+            edit=edit,
+        )
 
     async def rewind_context(
         self,
@@ -2763,6 +2809,24 @@ def _record_terminal_outcomes(
         prune_terminal_outcomes(state)
 
 
+def with_catalogs(
+    config: core_protocol.HarnessConfig, catalogs: core_protocol.CatalogPlacement | None
+) -> core_protocol.HarnessConfig:
+    """Return a copy of `config` with normalized `settings.context.catalogs`."""
+    normalized = None if catalogs is None or catalogs.mode == "system_prompt" else catalogs
+    context = config.settings.context.model_copy(update={"catalogs": normalized})
+    settings = config.settings.model_copy(update={"context": context})
+    return config.model_copy(update={"settings": settings})
+
+
+def with_bash(
+    config: core_protocol.HarnessConfig, bash: core_protocol.BashSettings
+) -> core_protocol.HarnessConfig:
+    tools = config.settings.tools.model_copy(update={"bash": bash})
+    settings = config.settings.model_copy(update={"tools": tools})
+    return config.model_copy(update={"settings": settings})
+
+
 def moved_checkpoint(
     config: core_protocol.HarnessConfig,
     checkpoint: str,
@@ -2800,6 +2864,96 @@ def export_checkpoint_conversation(
         )
     finally:
         core.close()
+
+
+@contextmanager
+def runtime_state_image_omission(
+    runtime: RuntimeSessionState,
+) -> Iterator[Callable[[int], tuple[RuntimeSessionState, int, int]]]:
+    """Restore ``runtime`` once and yield its older-image omission ladder.
+
+    Each call returns the latest Runtime State, the number of images that call replaced, and
+    the number of canonical images still holding bytes. A zero-delta or failed call returns the
+    identical latest Runtime State and retained count, without taking another checkpoint. The
+    cumulative replacement count is kept only for the first failure log.
+
+    The running Turn's input and the context waiting for the next Turn keep their images. The
+    restored Session's next model input replaces the whole conversation, as after any restore.
+    A pending model call carries its whole request, older images included, with or without a
+    completion history plan: the plan only says what the activity sends. Both are left out, as
+    ``_clear_pending_history_plans`` does: the restore renders the request again from the
+    smaller checkpoint (``_rebuild_model_call_requests``), without a plan, and the history head
+    reconciles on the next call. Its Action's model input can hold them too (a run's first call
+    replaces the whole conversation), and the restore replaces that Action with the one Core
+    refreshes, so its messages are left out as an empty replacement at the same revision. The
+    call whose result waits for Core (``pending_command``) keeps all three, as Core no longer
+    renders that call.
+
+    When Core cannot omit images (a pending compaction whose request it cannot refit), it
+    changes nothing: the call returns the latest state with a zero delta, and the first such
+    error is logged as ``older_image_omission_failed``.
+    """
+    staged_action_id = runtime.pending_command.action_id if runtime.pending_command else None
+    pending_actions = [
+        _left_to_core(pending)
+        if isinstance(pending, PendingLLMAction) and pending.action.action_id != staged_action_id
+        else pending
+        for pending in runtime.pending_actions
+    ]
+    core = HarnessSession.restore(runtime.config.core_json(), runtime.core_checkpoint)
+    current = runtime
+    omitted = 0
+    images_kept = core.held_image_count()
+    failed = False
+
+    def keeping(keep_latest: int) -> tuple[RuntimeSessionState, int, int]:
+        nonlocal current, omitted, images_kept, failed
+        try:
+            replaced = core.omit_older_images(keep_latest)
+        except ValueError as error:
+            if not failed:
+                failed = True
+                logger.warning(
+                    "older_image_omission_failed",
+                    keep_latest=keep_latest,
+                    images_omitted=omitted,
+                    images_kept=images_kept,
+                    error=str(error),
+                )
+            return current, 0, images_kept
+        if not replaced:
+            return current, 0, images_kept
+        omitted += replaced
+        checkpoint = core.checkpoint()
+        images_kept = core.held_image_count()
+        current = current.model_copy(
+            update={"core_checkpoint": checkpoint, "pending_actions": pending_actions}
+        )
+        return current, replaced, images_kept
+
+    try:
+        yield keeping
+    finally:
+        core.close()
+
+
+def _left_to_core(call: PendingLLMAction) -> PendingLLMAction:
+    """``call`` with its request, its plan and its Action's messages left out, for Core to render
+    again on restore."""
+
+    model_input = call.action.model_input
+    messages = core_protocol.ModelMessageReplace(
+        revision=model_input.messages.revision, messages=[]
+    )
+    return call.model_copy(
+        update={
+            "completion_request": None,
+            "completion_history": None,
+            "action": call.action.model_copy(
+                update={"model_input": model_input.model_copy(update={"messages": messages})}
+            ),
+        }
+    )
 
 
 def _clear_pending_history_plans(
@@ -2908,11 +3062,29 @@ def _plugin_versions(materialization: SessionMaterialization) -> list[tuple[str,
 
 
 def _with_saved_refusal(
-    catalogue: CompletionCatalogueSnapshot | None, saved: CompletionCatalogueSnapshot | None
+    catalogue: CompletionCatalogueSnapshot | None,
+    saved: CompletionCatalogueSnapshot | None,
+    *,
+    route: tuple[str, str] | None = None,
 ) -> tuple[CompletionCatalogueSnapshot | None, int | None]:
     """`catalogue` with the lower of its refused image limit and `saved`'s, when both
     answer for the same route, and that limit."""
     if catalogue is None:
+        if (
+            saved is not None
+            and saved.refused_max_images is not None
+            and route is not None
+            and (saved.endpoint, saved.model) == route
+        ):
+            endpoint, model = route
+            return (
+                CompletionCatalogueSnapshot.refusal(
+                    endpoint,
+                    model,
+                    saved.refused_max_images,
+                ),
+                saved.refused_max_images,
+            )
         return None, None
     refused = catalogue.refused_max_images
     if (
@@ -2991,6 +3163,7 @@ def _record_action_abandonments(
     *,
     previous_actions: list[PendingAction],
     consumed_action_id: str | None,
+    report_processes: bool,
 ) -> None:
     retained_ids = {pending.action.action_id for pending in state.pending_actions}
     queued_ids = {entry.action_id for entry in state.abandonment_outbox}
@@ -3008,6 +3181,7 @@ def _record_action_abandonments(
                 session_id=state.session_id,
                 command_environment=state.config.settings.tools.command_environment,
                 limit=state.process_limit,
+                with_description=report_processes,
             )
             if marker is not None:
                 state.abandoned_process_starts.setdefault(action_id, marker)

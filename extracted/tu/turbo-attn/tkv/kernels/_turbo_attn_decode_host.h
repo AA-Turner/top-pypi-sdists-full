@@ -30,6 +30,7 @@
 #include <unordered_map>
 
 #include "_tkv_launch.h"
+#include "_tkv_smem.h"
 #include "_turbo_attn_decode_meta.h"
 
 namespace tq_host {
@@ -250,6 +251,8 @@ inline RingPtrs ring_ptrs(const TqDecodeMeta& m, const c10::optional<torch::Tens
                 " (plus kept bitmap and optional mass tail when ring_w == -1)");
     TORCH_CHECK((ring_w >= 1 || ring_w == -1) && ring_entries > 0,
                 "s8 ring: w >= 1 (or -1 for arbitrary-position), entries > 0");
+    TORCH_CHECK(m.ring != 2 || ring_w > 0,
+                "s8 ring: this build (TQ_RING=2) reads only a window ring (ring_w > 0)");
     r.q = rq.data_ptr<int8_t>();
     r.s = rs.data_ptr<float>();
     r.tag = rt.data_ptr<int32_t>();
@@ -799,7 +802,7 @@ inline torch::Tensor decode_codec(
     }
     // The tensor-core body's static SMEM can carry dynamic + static past
     // 48 KB below that dynamic size, so it opts in.
-    if (smem_bytes > 48 * 1024 || m.c_mma)
+    if (m.c_mma || tkv_smem::needs_opt_in(attend, (size_t)smem_bytes))
         set_attr(attend, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_bytes);
     if (m.c_mma) {
         // The tensor-core body copies code rows in c_chunk-byte chunks and
@@ -1036,7 +1039,7 @@ inline torch::Tensor decode_bypass(
     const int smem_bytes = m.b_smem;
     // The tensor-core body's static SMEM can carry dynamic + static past
     // 48 KB below that dynamic size, so it opts in.
-    if (smem_bytes > 48 * 1024 || m.b_mma)
+    if (m.b_mma || tkv_smem::needs_opt_in(attend, (size_t)smem_bytes))
         set_attr(attend, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_bytes);
     if (m.b_mma) {
         // The rows copy as b_chunk-byte chunks straight into the tiles.
@@ -1301,7 +1304,7 @@ inline torch::Tensor decode_mtp_codec(
                     last_verify_static_smem + smem_bytes, " B of SMEM per CTA, over the ", optin,
                     " B this device allows; use a narrower tile_tokens");
     }
-    if (smem_bytes > 48 * 1024 || wide || verify)
+    if (wide || verify || tkv_smem::needs_opt_in(attend, (size_t)smem_bytes))
         set_attr(attend, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_bytes);
     request_smem_residency(attend, smem_bytes, verify ? 64 : m.mtp_target_blocks);
 
@@ -1469,7 +1472,7 @@ inline torch::Tensor decode_mtp_bypass(
                         && head_dim * 2 % chunk == 0,
                     "mma verify: bypass slab layout is not ", chunk, "-byte chunked");
     }
-    if (smem_bytes > 48 * 1024 || wide || verify)
+    if (wide || verify || tkv_smem::needs_opt_in(attend, (size_t)smem_bytes))
         set_attr(attend, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_bytes);
     request_smem_residency(attend, smem_bytes, m.mtp_target_blocks);
 
@@ -1528,25 +1531,6 @@ inline TqHostFinal fill_final(int rows)
     TqHostFinal f{};
     f.plan_rows = rows;
     return f;
-}
-
-// A kernel's static SMEM, read once per kernel. Kernels outlive the process's
-// launches (their modules are never unloaded), so the address is a stable key.
-inline int func_static_smem(const void* kernel)
-{
-    static std::mutex mu;
-    static std::unordered_map<const void*, int> seen;
-    std::lock_guard<std::mutex> lock(mu);
-    auto it = seen.find(kernel);
-    if (it != seen.end()) return it->second;
-    cudaFuncAttributes fa{};
-    int bytes = 0;
-    if (cudaFuncGetAttributes(&fa, kernel) == cudaSuccess)
-        bytes = (int)fa.sharedSizeBytes;
-    else
-        (void)cudaGetLastError();
-    seen.emplace(kernel, bytes);
-    return bytes;
 }
 
 inline void check_smem_fits(int smem_bytes)
@@ -1627,10 +1611,10 @@ inline torch::Tensor shared_latent_decode(
     check_smem_fits(smem_bytes);
     // A body with static SMEM (the wide body's exchange) can pass 48 KB with
     // less dynamic SMEM than that, so the opt-in follows their sum.
-    const int static_bytes = func_static_smem(attend);
-    if (static_bytes + smem_bytes > 48 * 1024)
+    const bool opt_in = tkv_smem::needs_opt_in(attend, (size_t)smem_bytes);
+    if (opt_in)
         set_attr(attend, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_bytes);
-    if (m.sl_mma || static_bytes + smem_bytes > 48 * 1024)
+    if (m.sl_mma || opt_in)
         request_smem_residency(attend, smem_bytes, 64);
 
     cudaStream_t stream = at::cuda::getCurrentCUDAStream().stream();
@@ -1747,7 +1731,7 @@ inline torch::Tensor decode_mla_streamk(
     const void* attend = v.k.k[role];
     const int smem = m.sl_smem;
     check_smem_fits(smem);
-    if (func_static_smem(attend) + smem > 48 * 1024)
+    if (tkv_smem::needs_opt_in(attend, (size_t)smem))
         set_attr(attend, cudaFuncAttributeMaxDynamicSharedMemorySize, smem);
     request_smem_residency(attend, smem, 4);
     const int P = streamk_grid(attend, m.sl_block, smem, ctas);
@@ -1942,7 +1926,7 @@ inline torch::Tensor decode_mtp_mla(
                                                       m.slm_merge, token_stride)
                                     : m.slm_smem;
     check_smem_fits(smem_bytes);
-    if (smem_bytes > 48 * 1024)
+    if (tkv_smem::needs_opt_in(attend, (size_t)smem_bytes))
         set_attr(attend, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_bytes);
     request_smem_residency(attend, smem_bytes, m.sl_mma ? 64 : m.mtp_target_blocks);
 

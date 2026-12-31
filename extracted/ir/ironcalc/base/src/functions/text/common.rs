@@ -1,7 +1,7 @@
 use crate::{
     arithmetic::{array_of_errors, bcast_idx},
     calc_result::CalcResult,
-    cast::{array_node_to_string, calc_result_to_array_node},
+    cast::{array_node_to_string, calc_result_to_array_node, StringOrArray},
     expressions::{
         parser::{ArrayNode, Node},
         token::Error,
@@ -9,11 +9,11 @@ use crate::{
     },
     formatter::format::{format_number, parse_formatted_number},
     functions::{
-        text::util::{substitute, text_after, text_before, Case},
+        text::util::{lowercase, substitute, text_after, text_before, uppercase_char, Case},
         util::from_wildcard_to_regex,
     },
     model::Model,
-    number_format::to_precision,
+    number_format::{number_to_text, to_precision},
 };
 
 /// An argument of a text function that works element by element (LEFT, MID,
@@ -59,15 +59,19 @@ impl TextArg {
 }
 
 /// Coerces a single array element to a number for the start/length arguments of
-/// LEFT/RIGHT/MID. Booleans and strings are rejected with `#VALUE!`, matching the
-/// scalar behaviour of these functions; empties are treated as 0 and errors
-/// propagate.
+/// LEFT/RIGHT/MID. Numeric strings (`"2"`) are coerced as Excel does and other
+/// strings and booleans are rejected with `#VALUE!`; empties are treated as 0 and
+/// errors propagate.
 fn text_num_arg(node: &ArrayNode) -> Result<f64, Error> {
     match node {
         ArrayNode::Number(v) => Ok(*v),
         ArrayNode::Empty => Ok(0.0),
         ArrayNode::Error(e) => Err(e.clone()),
-        ArrayNode::Boolean(_) | ArrayNode::String(_) => Err(Error::VALUE),
+        ArrayNode::String(s) => match s.trim().parse::<f64>() {
+            Ok(v) if v.is_finite() => Ok(v),
+            _ => Err(Error::VALUE),
+        },
+        ArrayNode::Boolean(_) => Err(Error::VALUE),
     }
 }
 
@@ -131,6 +135,14 @@ fn len_element(text: &ArrayNode) -> Result<ArrayNode, Error> {
     Ok(ArrayNode::Number(s.chars().count() as f64))
 }
 
+/// UNICODE of a single element: the code point of its first character.
+/// An empty text (or an empty cell) is `#VALUE!`.
+fn unicode_element(text: &ArrayNode) -> Result<ArrayNode, Error> {
+    let s = array_node_to_string(text)?;
+    let c = s.chars().next().ok_or(Error::VALUE)?;
+    Ok(ArrayNode::Number(c as u32 as f64))
+}
+
 /// Computes a single FIND or SEARCH result from one element of each argument.
 /// SEARCH is the one that is not case sensitive and understands wildcards.
 fn find_element(
@@ -146,7 +158,13 @@ fn find_element(
         return Err(Error::VALUE);
     }
     let start_num = start_num as usize;
-    if start_num > within_text.len() {
+    let length = within_text.chars().count();
+    // FIND finds "" right after the end of the text too, as in Excel:
+    // FIND("", "abc", 4) is 4 and FIND("", "") is 1. SEARCH does not.
+    if !is_search && find_text.is_empty() && start_num == length + 1 {
+        return Ok(ArrayNode::Number(start_num as f64));
+    }
+    if start_num > length {
         return Err(Error::VALUE);
     }
     let position = if is_search {
@@ -302,13 +320,31 @@ fn search(search_for: &str, text: &str, start: usize) -> Option<i32> {
     None
 }
 
+/// Numbers join the concatenation as Excel formats them (`number_to_text`),
+/// not with Rust's `{}` formatting (CONCAT, TEXTJOIN #1665).
+fn array_node_into_calc_result(node: ArrayNode, cell: CellReferenceIndex) -> CalcResult {
+    match node {
+        ArrayNode::Number(n) => CalcResult::Number(n),
+        ArrayNode::String(s) => CalcResult::String(s),
+        ArrayNode::Boolean(b) => CalcResult::Boolean(b),
+        ArrayNode::Empty => CalcResult::EmptyCell,
+        ArrayNode::Error(e) => CalcResult::new_error(e, cell, "Array error".into()),
+    }
+}
+
+fn concat_number(result: String, value: f64) -> String {
+    result + &number_to_text(value)
+}
+
 impl<'a> Model<'a> {
     pub(crate) fn fn_concat(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
         let mut result = "".to_string();
         for arg in args {
             match self.evaluate_node_in_context(arg, cell) {
                 CalcResult::String(value) => result = format!("{result}{value}"),
-                CalcResult::Number(value) => result = format!("{result}{value}"),
+                CalcResult::Number(value) => {
+                    result = concat_number(result, value);
+                }
                 CalcResult::EmptyCell | CalcResult::EmptyArg => {}
                 CalcResult::Boolean(value) => {
                     if value {
@@ -336,7 +372,7 @@ impl<'a> Model<'a> {
                                 CalcResult::String(value) => {
                                     result = format!("{result}{value}");
                                 }
-                                CalcResult::Number(value) => result = format!("{result}{value}"),
+                                CalcResult::Number(value) => result = concat_number(result, value),
                                 CalcResult::Boolean(value) => {
                                     if value {
                                         result = format!("{result}TRUE");
@@ -347,7 +383,9 @@ impl<'a> Model<'a> {
                                 error @ CalcResult::Error { .. } => return error,
                                 CalcResult::EmptyCell | CalcResult::EmptyArg => {}
                                 CalcResult::Range { .. } => {}
-                                CalcResult::Array(_) | CalcResult::Lambda(_) => {
+                                CalcResult::Array(_)
+                                | CalcResult::Lambda(_)
+                                | CalcResult::Union(_) => {
                                     return CalcResult::Error {
                                         error: Error::NIMPL,
                                         origin: cell,
@@ -358,11 +396,30 @@ impl<'a> Model<'a> {
                         }
                     }
                 }
-                CalcResult::Array(_) | CalcResult::Lambda(_) => {
+                // An inline array or a spilled result, e.g. CONCAT(CHAR(A1:A5)).
+                // Elements are concatenated row by row, like a range.
+                CalcResult::Array(array) => {
+                    for row in array {
+                        for node in row {
+                            match node {
+                                ArrayNode::String(value) => result.push_str(&value),
+                                ArrayNode::Number(value) => result = concat_number(result, value),
+                                ArrayNode::Boolean(value) => {
+                                    result.push_str(if value { "TRUE" } else { "FALSE" })
+                                }
+                                ArrayNode::Empty => {}
+                                ArrayNode::Error(error) => {
+                                    return CalcResult::new_error(error, cell, String::new())
+                                }
+                            }
+                        }
+                    }
+                }
+                CalcResult::Lambda(_) | CalcResult::Union(_) => {
                     return CalcResult::Error {
                         error: Error::NIMPL,
                         origin: cell,
-                        message: "Arrays not supported yet".to_string(),
+                        message: "Lambdas not supported".to_string(),
                     }
                 }
             };
@@ -396,13 +453,14 @@ impl<'a> Model<'a> {
                     }
                 };
                 let locale = self.locale;
+                let date_system = self.date_system();
                 let mut output = Vec::with_capacity(arr.len());
                 for row in arr {
                     let mut data_row = Vec::with_capacity(row.len());
                     for node in row {
                         let out = match node {
                             ArrayNode::Number(f) => {
-                                let d = format_number(f, &format_code, locale);
+                                let d = format_number(f, &format_code, locale, date_system);
                                 if d.error.is_some() {
                                     ArrayNode::Error(Error::VALUE)
                                 } else {
@@ -410,7 +468,7 @@ impl<'a> Model<'a> {
                                 }
                             }
                             ArrayNode::Empty => {
-                                let d = format_number(0.0, &format_code, locale);
+                                let d = format_number(0.0, &format_code, locale, date_system);
                                 if d.error.is_some() {
                                     ArrayNode::Error(Error::VALUE)
                                 } else {
@@ -447,12 +505,15 @@ impl<'a> Model<'a> {
                         };
                     }
                     CalcResult::EmptyCell | CalcResult::EmptyArg => 0.0,
-                    CalcResult::Error { .. } | CalcResult::Array(_) | CalcResult::Lambda(_) => {
+                    CalcResult::Error { .. }
+                    | CalcResult::Array(_)
+                    | CalcResult::Lambda(_)
+                    | CalcResult::Union(_) => {
                         unreachable!()
                     }
                 };
-                let d = format_number(value, &format_code, self.locale);
-                if let Some(_e) = d.error {
+                let d = format_number(value, &format_code, self.locale, self.date_system());
+                if d.error.is_some() {
                     return CalcResult::Error {
                         error: Error::VALUE,
                         origin: cell,
@@ -575,7 +636,7 @@ impl<'a> Model<'a> {
     }
 
     pub(crate) fn fn_lower(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        self.apply_text_unary(args, cell, |s| s.to_lowercase())
+        self.apply_text_unary(args, cell, lowercase)
     }
 
     /// Applies a single-argument string transform element-wise.
@@ -588,18 +649,33 @@ impl<'a> Model<'a> {
         cell: CellReferenceIndex,
         f: impl Fn(&str) -> String,
     ) -> CalcResult {
+        self.try_apply_text_unary(args, cell, |s| Ok(f(s)))
+    }
+
+    /// Like [`Model::apply_text_unary`] for transforms that can fail on an
+    /// element (e.g. ENCODEURL when the result is too long). A failure is the
+    /// error for a scalar argument and an error element in an array.
+    pub(crate) fn try_apply_text_unary(
+        &mut self,
+        args: &[Node],
+        cell: CellReferenceIndex,
+        f: impl Fn(&str) -> Result<String, Error>,
+    ) -> CalcResult {
         if args.len() != 1 {
             return CalcResult::new_args_number_error(cell);
         }
         match self.get_string_or_array(&args[0], cell) {
-            Ok(crate::cast::StringOrArray::String(s)) => CalcResult::String(f(&s)),
-            Ok(crate::cast::StringOrArray::Array(arr)) => CalcResult::Array(
+            Ok(StringOrArray::String(s)) => match f(&s) {
+                Ok(s) => CalcResult::String(s),
+                Err(error) => CalcResult::new_error(error, cell, String::new()),
+            },
+            Ok(StringOrArray::Array(arr)) => CalcResult::Array(
                 arr.iter()
                     .map(|row| {
                         row.iter()
-                            .map(|n| match crate::cast::array_node_to_string(n) {
-                                Ok(s) => crate::expressions::parser::ArrayNode::String(f(&s)),
-                                Err(e) => crate::expressions::parser::ArrayNode::Error(e),
+                            .map(|n| match array_node_to_string(n).and_then(|s| f(&s)) {
+                                Ok(s) => ArrayNode::String(s),
+                                Err(e) => ArrayNode::Error(e),
                             })
                             .collect()
                     })
@@ -609,62 +685,21 @@ impl<'a> Model<'a> {
         }
     }
 
+    /// UNICODE(text) — Returns the code point of the first character of text.
+    /// Broadcasts element-wise: a range or array argument yields an array of code points.
     pub(crate) fn fn_unicode(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        if args.len() == 1 {
-            let s = match self.evaluate_node_in_context(&args[0], cell) {
-                CalcResult::Number(v) => format!("{v}"),
-                CalcResult::String(v) => v,
-                CalcResult::Boolean(b) => {
-                    if b {
-                        "TRUE".to_string()
-                    } else {
-                        "FALSE".to_string()
-                    }
-                }
-                error @ CalcResult::Error { .. } => return error,
-                CalcResult::Range { .. } => {
-                    // Implicit Intersection not implemented
-                    return CalcResult::Error {
-                        error: Error::NIMPL,
-                        origin: cell,
-                        message: "Implicit Intersection not implemented".to_string(),
-                    };
-                }
-                CalcResult::EmptyCell | CalcResult::EmptyArg => {
-                    return CalcResult::Error {
-                        error: Error::VALUE,
-                        origin: cell,
-                        message: "Empty cell".to_string(),
-                    }
-                }
-                CalcResult::Array(_) | CalcResult::Lambda(_) => {
-                    return CalcResult::Error {
-                        error: Error::NIMPL,
-                        origin: cell,
-                        message: "Arrays not supported yet".to_string(),
-                    }
-                }
-            };
-
-            match s.chars().next() {
-                Some(c) => {
-                    let unicode_number = c as u32;
-                    return CalcResult::Number(unicode_number as f64);
-                }
-                None => {
-                    return CalcResult::Error {
-                        error: Error::VALUE,
-                        origin: cell,
-                        message: "Empty cell".to_string(),
-                    };
-                }
-            }
+        if args.len() != 1 {
+            return CalcResult::new_args_number_error(cell);
         }
-        CalcResult::new_args_number_error(cell)
+        let text = match self.text_arg(&args[0], cell) {
+            Ok(t) => t,
+            Err(e) => return e,
+        };
+        broadcast_text(cell, &[&text], |i, j| unicode_element(text.elem(i, j)))
     }
 
     pub(crate) fn fn_upper(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        self.apply_text_unary(args, cell, |s| s.to_uppercase())
+        self.apply_text_unary(args, cell, |s| s.chars().map(uppercase_char).collect())
     }
 
     /// Evaluates an argument of a text function into a scalar value or a 2-D array of
@@ -861,6 +896,15 @@ impl<'a> Model<'a> {
                 message: "argument must be 0 or 1".to_string(),
             };
         };
+        if delimiter.is_empty() {
+            // An empty delimiter matches immediately: at the start of the text when
+            // searching from the front and at the end when searching from the back.
+            return if instance_num > 0 {
+                CalcResult::String(text)
+            } else {
+                CalcResult::String("".to_string())
+            };
+        }
         match text_after(&text, &delimiter, instance_num, match_mode) {
             Some(s) => CalcResult::String(s),
             None => {
@@ -966,6 +1010,15 @@ impl<'a> Model<'a> {
                 message: "argument must be 0 or 1".to_string(),
             };
         };
+        if delimiter.is_empty() {
+            // An empty delimiter matches immediately: at the start of the text when
+            // searching from the front and at the end when searching from the back.
+            return if instance_num > 0 {
+                CalcResult::String("".to_string())
+            } else {
+                CalcResult::String(text)
+            };
+        }
         match text_before(&text, &delimiter, instance_num, match_mode) {
             Some(s) => CalcResult::String(s),
             None => {
@@ -995,102 +1048,150 @@ impl<'a> Model<'a> {
 
     // TEXTJOIN(delimiter, ignore_empty, text1, [text2], …)
     pub(crate) fn fn_textjoin(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        let arg_count = args.len();
-        if arg_count < 3 {
+        if !(3..=254).contains(&args.len()) {
             return CalcResult::new_args_number_error(cell);
         }
-        let delimiter = match self.get_string(&args[0], cell) {
-            Ok(s) => s,
-            Err(error) => return error,
+        let to_text = |v: CalcResult| -> Result<String, CalcResult> {
+            match v {
+                CalcResult::String(s) => Ok(s),
+                CalcResult::Number(n) => Ok(concat_number(String::new(), n)),
+                CalcResult::Boolean(b) => Ok(if b { "TRUE" } else { "FALSE" }.into()),
+                CalcResult::EmptyCell | CalcResult::EmptyArg => Ok(String::new()),
+                e @ CalcResult::Error { .. } => Err(e),
+                _ => Err(CalcResult::new_error(
+                    Error::VALUE,
+                    cell,
+                    "Expected text or values".into(),
+                )),
+            }
         };
-        let ignore_empty = match self.get_boolean(&args[1], cell) {
-            Ok(b) => b,
-            Err(error) => return error,
+        // The delimiter might be a range or an array: its values are used in
+        // turn, row by row, starting again from the first after the last.
+        let mut delimiters = Vec::new();
+        match self.evaluate_node_in_context(&args[0], cell) {
+            CalcResult::Range { left, right } => {
+                if left.sheet != right.sheet {
+                    return CalcResult::new_error(
+                        Error::VALUE,
+                        cell,
+                        "Ranges are in different sheets".into(),
+                    );
+                }
+                for row in left.row..=right.row {
+                    for column in left.column..=right.column {
+                        match to_text(self.evaluate_cell(CellReferenceIndex {
+                            sheet: left.sheet,
+                            row,
+                            column,
+                        })) {
+                            Ok(s) => delimiters.push(s),
+                            Err(e) => return e,
+                        }
+                    }
+                }
+            }
+            CalcResult::Array(rows) => {
+                for v in rows.into_iter().flatten() {
+                    match to_text(array_node_into_calc_result(v, cell)) {
+                        Ok(s) => delimiters.push(s),
+                        Err(e) => return e,
+                    }
+                }
+            }
+            v => match to_text(v) {
+                Ok(s) => delimiters.push(s),
+                Err(e) => return e,
+            },
+        }
+        if delimiters.is_empty() {
+            delimiters.push(String::new());
+        }
+        let no_delimiter = delimiters.iter().all(|d| d.is_empty());
+        // An omitted ignore_empty is TRUE: =TEXTJOIN("-",,"a",,"b") is "a-b"
+        let ignore_empty = if matches!(args[1], Node::EmptyArgKind) {
+            true
+        } else {
+            match self.get_boolean(&args[1], cell) {
+                Ok(b) => b,
+                Err(e) => return e,
+            }
         };
-        let mut values = Vec::new();
+        let mut result = String::new();
+        let mut length = 0usize;
+        // number of texts joined so far
+        let mut count = 0usize;
+        let mut append = |v: CalcResult| -> Result<(), CalcResult> {
+            let text = to_text(v)?;
+            if ignore_empty && text.is_empty() {
+                return Ok(());
+            }
+            let delimiter = if count == 0 {
+                ""
+            } else {
+                delimiters[(count - 1) % delimiters.len()].as_str()
+            };
+            length += delimiter.chars().count() + text.chars().count();
+            if length > 32767 {
+                // Excel returns #CALC! here (stored as #VALUE! for old readers)
+                return Err(CalcResult::new_error(
+                    Error::CALC,
+                    cell,
+                    "TEXTJOIN result exceeds 32767 characters".into(),
+                ));
+            }
+            result.push_str(delimiter);
+            result.push_str(&text);
+            count += 1;
+            Ok(())
+        };
         for arg in &args[2..] {
             match self.evaluate_node_in_context(arg, cell) {
-                CalcResult::Number(value) => values.push(format!("{value}")),
                 CalcResult::Range { left, right } => {
                     if left.sheet != right.sheet {
                         return CalcResult::new_error(
                             Error::VALUE,
                             cell,
-                            "Ranges are in different sheets".to_string(),
+                            "Ranges are in different sheets".into(),
                         );
                     }
-                    let row1 = left.row;
-                    let mut row2 = right.row;
-                    let column1 = left.column;
-                    let mut column2 = right.column;
-                    match self.clip_to_used_area(left.sheet, row1, column1, row2, column2) {
-                        Ok((r, c)) => {
-                            row2 = r;
-                            column2 = c;
+                    let (mut row2, mut col2) = (right.row, right.column);
+                    // Clipping is safe only when omitted blanks contribute no delimiters.
+                    if ignore_empty || no_delimiter {
+                        match self.clip_to_used_area(left.sheet, left.row, left.column, row2, col2)
+                        {
+                            Ok((r, c)) => {
+                                row2 = r;
+                                col2 = c;
+                            }
+                            Err(e) => return CalcResult::new_error(Error::ERROR, cell, e),
                         }
-                        Err(message) => return CalcResult::new_error(Error::ERROR, cell, message),
                     }
-                    for row in row1..row2 + 1 {
-                        for column in column1..(column2 + 1) {
-                            match self.evaluate_cell(CellReferenceIndex {
+                    for row in left.row..=row2 {
+                        for column in left.column..=col2 {
+                            if let Err(e) = append(self.evaluate_cell(CellReferenceIndex {
                                 sheet: left.sheet,
                                 row,
                                 column,
-                            }) {
-                                CalcResult::Number(value) => {
-                                    values.push(format!("{value}"));
-                                }
-                                CalcResult::String(value) => values.push(value),
-                                CalcResult::Boolean(value) => {
-                                    if value {
-                                        values.push("TRUE".to_string())
-                                    } else {
-                                        values.push("FALSE".to_string())
-                                    }
-                                }
-                                CalcResult::EmptyCell => {
-                                    if !ignore_empty {
-                                        values.push("".to_string())
-                                    }
-                                }
-                                error @ CalcResult::Error { .. } => return error,
-                                CalcResult::EmptyArg | CalcResult::Range { .. } => {}
-                                CalcResult::Array(_) | CalcResult::Lambda(_) => {
-                                    return CalcResult::Error {
-                                        error: Error::NIMPL,
-                                        origin: cell,
-                                        message: "Arrays not supported yet".to_string(),
-                                    }
-                                }
+                            })) {
+                                return e;
                             }
                         }
                     }
                 }
-                error @ CalcResult::Error { .. } => return error,
-                CalcResult::String(value) => values.push(value),
-                CalcResult::Boolean(value) => {
-                    if value {
-                        values.push("TRUE".to_string())
-                    } else {
-                        values.push("FALSE".to_string())
+                CalcResult::Array(rows) => {
+                    for v in rows.into_iter().flatten() {
+                        if let Err(e) = append(array_node_into_calc_result(v, cell)) {
+                            return e;
+                        }
                     }
                 }
-                CalcResult::EmptyCell => {
-                    if !ignore_empty {
-                        values.push("".to_string())
+                v => {
+                    if let Err(e) = append(v) {
+                        return e;
                     }
                 }
-                CalcResult::EmptyArg => {}
-                CalcResult::Array(_) | CalcResult::Lambda(_) => {
-                    return CalcResult::Error {
-                        error: Error::NIMPL,
-                        origin: cell,
-                        message: "Arrays not supported yet".to_string(),
-                    }
-                }
-            };
+            }
         }
-        let result = values.join(&delimiter);
         CalcResult::String(result)
     }
 
@@ -1130,9 +1231,11 @@ impl<'a> Model<'a> {
                 text.elem(i, j),
                 old_text.elem(i, j),
                 new_text.elem(i, j),
-                instance_num
-                    .as_ref()
-                    .map(|n| self.text_number(n.elem(i, j))),
+                instance_num.as_ref().map(|n| match n.elem(i, j) {
+                    // Excel rejects a boolean instance_num, unlike LEFT, MID or FIND
+                    ArrayNode::Boolean(_) => Err(Error::VALUE),
+                    node => self.text_number(node),
+                }),
             )
         })
     }
@@ -1178,7 +1281,9 @@ impl<'a> Model<'a> {
         match self.evaluate_node_in_context(&args[0], cell) {
             CalcResult::String(text) => {
                 let currencies = vec!["$", "€"];
-                if let Ok((value, _)) = parse_formatted_number(&text, &currencies, self.locale) {
+                if let Ok((value, _)) =
+                    parse_formatted_number(&text, &currencies, self.locale, self.date_system())
+                {
                     return CalcResult::Number(value);
                 };
                 CalcResult::Error {
@@ -1203,11 +1308,13 @@ impl<'a> Model<'a> {
                 }
             }
             CalcResult::EmptyCell | CalcResult::EmptyArg => CalcResult::Number(0.0),
-            CalcResult::Array(_) | CalcResult::Lambda(_) => CalcResult::Error {
-                error: Error::NIMPL,
-                origin: cell,
-                message: "Arrays not supported yet".to_string(),
-            },
+            CalcResult::Array(_) | CalcResult::Lambda(_) | CalcResult::Union(_) => {
+                CalcResult::Error {
+                    error: Error::NIMPL,
+                    origin: cell,
+                    message: "Arrays not supported yet".to_string(),
+                }
+            }
         }
     }
 

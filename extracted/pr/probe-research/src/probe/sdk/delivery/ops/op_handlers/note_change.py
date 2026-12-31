@@ -11,6 +11,7 @@ from typing import Any
 
 from probe.foundation.compat.compat import StrEnum
 from probe.foundation.durable.durable import write_text_atomic
+from probe.generated.api_paths import SUB_NOTE
 
 from .... import errors
 from .note_text import is_same_note, load_saved_text, say_hidden_line, to_sent_note
@@ -111,7 +112,7 @@ def get_replace_route(target: str, entity_id: str, sub_id: str | None) -> str:
     """The route a note's replace is sent to, as the keyed-route list matches it: an experiment's
     project segment is not known here, and the list matches any (`foundation.idempotency`)."""
     if sub_id is not None:
-        return f"/v1/sub-notes/{sub_id}"
+        return SUB_NOTE.format(sub_note_id=sub_id)
     if target == "experiment":
         return f"/v1/projects/-/experiments/{entity_id}"
     return f"/v1/{target}s/{entity_id}"

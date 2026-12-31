@@ -14,6 +14,12 @@ pub fn column_to_number(column: &str) -> Result<i32, String> {
         return Err("Column identifier must be ASCII.".to_string());
     }
 
+    // The last column is XFD: longer identifiers are not columns (and would
+    // overflow below)
+    if column.len() > 3 {
+        return Err("Column is not valid.".to_string());
+    }
+
     let mut column_number = 0;
     for character in column.chars() {
         if !character.is_ascii_uppercase() {
@@ -157,7 +163,7 @@ pub fn parse_reference_a1(r: &str) -> Option<ParsedReference> {
     let mut absolute_row = false;
     let mut row = "".to_string();
     let mut column = "".to_string();
-    let mut state = 1; // 1(colum), 2(row)
+    let mut state = 1; // 1(column), 2(row)
 
     for ch in chars {
         match ch {
@@ -225,7 +231,7 @@ pub fn is_valid_a1_identifier(name: &str) -> bool {
     };
 
     // The first character of a name must be a letter, an underscore character (_), or a backslash (\).
-    if !(first.is_ascii_alphabetic() || first == '_' || first == '\\') {
+    if !(first.is_alphabetic() || first == '_' || first == '\\') {
         return false;
     }
     if upper == *"TRUE" || upper == *"FALSE" {

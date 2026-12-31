@@ -43,9 +43,9 @@ class Project(Record):
     created_by: Annotated[str | None, FieldFacts("Created by", ValueType.PERSON)] = None
     # An experiment's project; null on a project (projects are flat).
     parent_project_id: Annotated[UUID | None, FieldFacts("Parent project", ValueType.LINK, home=Column("project_id", table="experiments"))] = None
-    # 0149: a `ProjectKind` value, as a plain str on purpose: rows are DB-CHECK-guaranteed, and an
-    # enum-validated read would 500 a rolling deploy once a new member widens the CHECK first.
-    kind: Annotated[str, FieldFacts("Kind", ValueType.CHOICE, is_public=True)] = ProjectKind.GENERAL
+    # 0149. An answer keeps it plain text: an enum-validated read would 500 a rolling deploy once a new member
+    # widens the CHECK first.
+    kind: Annotated[ProjectKind, FieldFacts("Type", ValueType.CHOICE, is_public=True)] = ProjectKind.GENERAL
     # 0219, derived from `write_setting` since 0224; kept for older readers.
     access_mode: Annotated[str, FieldFacts("Access", ValueType.ACCESS, home=Worked("app.accounts.access_groups.access_groups:legacy_mode"))] = "inherit"
     # 0221. The two named settings that replace access_mode.

@@ -10,7 +10,7 @@ from pydantic import Field
 
 from ..field_facts import OPEN_FIELD, FieldFacts, Key, Unit, ValueType, Worked
 from ..records import Record
-from .vocabulary import LineageRelation, RelationEnd, UseRole
+from .vocabulary import LineageProvenance, LineageRelation, RelationEnd, UseRole
 
 
 class Relation(Record):
@@ -27,7 +27,7 @@ class Relation(Record):
     target_type: Annotated[RelationEnd, FieldFacts("To kind", ValueType.CHOICE)]
     target_id: Annotated[UUID, FieldFacts("To", ValueType.LINK)]
     reason: Annotated[str | None, FieldFacts("Why", ValueType.TEXT)] = None
-    provenance: Annotated[str | None, FieldFacts("How we know", ValueType.CHOICE)] = None
+    provenance: Annotated[LineageProvenance | None, FieldFacts("How we know", ValueType.CHOICE)] = None
     derived: Annotated[bool, FieldFacts("Worked out", ValueType.YES_NO, home=Worked("app.projects.lineage.rows:edge_rows_sql"))] = False
     created_at: Annotated[datetime, FieldFacts("Created", ValueType.TIME)]
     meta: Annotated[dict, OPEN_FIELD] = Field(default_factory=dict)

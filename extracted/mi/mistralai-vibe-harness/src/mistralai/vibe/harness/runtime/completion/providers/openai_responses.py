@@ -324,12 +324,7 @@ class OpenAIResponsesCompletionProvider(HttpStreamProvider):
                 # older servers put it at the top level.
                 error = response.get("error") if isinstance(response, dict) else None
                 error = error or event.get("error") or event
-                error_code = error.get("code") or error.get("type") or "unknown_error"
-                error_message = error.get("message") or "Unknown streaming error"
-                raise utils.ProviderStreamError(
-                    f"OpenAI Responses stream error ({error_code}): {error_message}",
-                    retryable=utils.is_retryable_provider_error_code(error_code),
-                )
+                raise utils.provider_stream_error("OpenAI Responses", error)
             case _:
                 return None
 

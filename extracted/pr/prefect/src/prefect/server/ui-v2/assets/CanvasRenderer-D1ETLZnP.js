@@ -1,0 +1,1 @@
+export{d as CanvasRenderer}from"./vendor-pixi-CJ-Og8Gm.js";

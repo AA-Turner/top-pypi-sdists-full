@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from probe.foundation.version_policy import version_policy
+from probe.generated.units import SECONDS_PER_HOUR, SECONDS_PER_MINUTE
 
 RUNS_DIRNAME = "runs"
 FLOCK_SUFFIX = ".flock"
@@ -30,9 +31,9 @@ LEASE_SECONDS = 1800
 OVERRIDE_ENV = "PROBE_ASSUME_NO_RUNS"
 
 #: On shared storage a holder touches its entry this often, since another host may not see its flock (F13).
-TOUCH_SECONDS = 15 * 60
+TOUCH_SECONDS = 15 * SECONDS_PER_MINUTE
 #: Another host's entry untouched this long is a dead run's leftover, where its flock cannot be seen from here.
-FOREIGN_STALE_SECONDS = 2 * 3600
+FOREIGN_STALE_SECONDS = 2 * SECONDS_PER_HOUR
 
 #: Above this many entries, report live without scanning: a big sweep is tens, so more means
 #: cleanup failed, and the every-command path must not pay for it.

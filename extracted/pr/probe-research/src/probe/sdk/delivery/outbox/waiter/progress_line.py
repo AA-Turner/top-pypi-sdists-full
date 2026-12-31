@@ -6,7 +6,7 @@ from __future__ import annotations
 import time
 from collections import deque
 
-from probe.generated.units import format_file_size
+from probe.generated.units import SECONDS_PER_HOUR, SECONDS_PER_MINUTE, format_file_size
 
 #: The window the rate is measured over, seconds.
 _RATE_WINDOW_SECONDS = 30.0
@@ -78,5 +78,5 @@ def _duration(seconds: float) -> str:
     if seconds < 90:
         return f"{max(1, round(seconds))} s"
     if seconds < 5400:
-        return f"{round(seconds / 60)} min"
-    return f"{seconds / 3600:.1f} h"
+        return f"{round(seconds / SECONDS_PER_MINUTE)} min"
+    return f"{seconds / SECONDS_PER_HOUR:.1f} h"

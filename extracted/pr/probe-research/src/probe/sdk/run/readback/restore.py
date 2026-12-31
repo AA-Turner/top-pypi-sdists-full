@@ -36,6 +36,7 @@ from ...errors import RosError
 from ...capture.code.git_remote import build_fetch_env, get_fetchable_remote, is_commit_id
 from ...capture.code.verified_file import hash_file
 from ...capture.code.code import is_inside_tree, tree_digest, wire_name
+from ...delivery.link_life import LinkLife
 
 #: A depth-1 fetch of one commit. Bounded for the same reason every other remote
 #: call here is: an audit of many runs must not wedge on one unreachable host.
@@ -649,7 +650,7 @@ def capture_blob_fetch(client: Any, files: list[dict[str, Any]], *, warn=None):
         def _load(batch: list[str]) -> dict[str, bytes | None]:
             out: dict[str, bytes | None] = {}
             ids = list(dict.fromkeys(path_to_aid[p] for p in batch if p in path_to_aid))
-            urls: dict[str, str] = {}
+            urls: dict[str, tuple[str, LinkLife]] = {}
             for start in range(0, len(ids), CAPTURE_DOWNLOAD_BATCH):
                 chunk = ids[start : start + CAPTURE_DOWNLOAD_BATCH]
                 try:
@@ -660,10 +661,11 @@ def capture_blob_fetch(client: Any, files: list[dict[str, Any]], *, warn=None):
                             blobs.reasons[p] = f"download refused: {exc}"
                     _say(f"warning: could not presign {len(chunk)} downloads: {exc}")
                     continue
+                life = LinkLife.start(presigned.get("expires_in"))
                 for aid, item in (presigned.get("items") or {}).items():
                     url = (item or {}).get("download_url")
                     if url and aid in wanted:
-                        urls[aid] = url
+                        urls[aid] = (url, life)
                 for aid, reason in (presigned.get("refused") or {}).items():
                     if aid in wanted:
                         for p in wanted[aid]:
@@ -672,8 +674,13 @@ def capture_blob_fetch(client: Any, files: list[dict[str, Any]], *, warn=None):
                     if aid in wanted:
                         for p in wanted[aid]:
                             blobs.reasons[p] = "no live artifact row for this file"
+
+            def _get(aid: str) -> bytes:
+                url, life = urls[aid]
+                return client.transport.get_url(client.presign_download(aid) if life.is_old() else url)
+
             with ThreadPoolExecutor(max_workers=CAPTURE_GET_WORKERS) as pool:
-                futures = {pool.submit(client.transport.get_url, url): aid for aid, url in urls.items()}
+                futures = {pool.submit(_get, aid): aid for aid in urls}
                 for fut in as_completed(futures):
                     aid = futures[fut]
                     try:

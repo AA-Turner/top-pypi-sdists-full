@@ -1,13 +1,22 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT license.
 
+import copy
 from abc import abstractmethod
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Self, cast
 
-from pyrit.models import ComponentIdentifier, MessageScorable, Scorable, ScorableUnion, Score, ScoringExpectation
+from pyrit.models import (
+    ComponentIdentifier,
+    FloatFeedback,
+    MessageScorable,
+    Scorable,
+    ScorableUnion,
+    Score,
+    ScorerCapabilityName,
+    ScoringExpectation,
+)
 from pyrit.score.observation.execution import _merge_observation_ids
-from pyrit.score.score_utils import ORIGINAL_FLOAT_VALUE_KEY
 from pyrit.score.scorer import (
     Scorer,
     SnapshotParticipation,
@@ -53,6 +62,26 @@ class _FallbackScorer(Scorer):
         target = self._scorer.get_chat_target()
         return target if target is not None else self._fallback_scorer.get_chat_target()
 
+    def with_scorer_block_policy(self, *, raise_if_scorer_blocks: bool) -> Self:
+        """
+        Apply the policy to both the primary and fallback scorers.
+
+        Args:
+            raise_if_scorer_blocks (bool): The policy to apply to LLM-backed leaves.
+
+        Returns:
+            Scorer: ``self`` when neither child changed, otherwise a copy wrapping the
+            updated children.
+        """
+        scoped_primary = self._scorer.with_scorer_block_policy(raise_if_scorer_blocks=raise_if_scorer_blocks)
+        scoped_fallback = self._fallback_scorer.with_scorer_block_policy(raise_if_scorer_blocks=raise_if_scorer_blocks)
+        if scoped_primary is self._scorer and scoped_fallback is self._fallback_scorer:
+            return self
+        scoped = copy.copy(self)
+        scoped._scorer = scoped_primary
+        scoped._fallback_scorer = scoped_fallback
+        return scoped
+
     def _build_identifier(self) -> ComponentIdentifier:
         """
         Build an identifier that preserves primary and fallback order.
@@ -62,6 +91,20 @@ class _FallbackScorer(Scorer):
         """
         return self._create_identifier(
             sub_scorers=[self._scorer.get_identifier(), self._fallback_scorer.get_identifier()],
+        )
+
+    def _preserves_float_scale_value(self) -> bool:
+        """
+        Promise float feedback only when both children do.
+
+        The wrapper keeps the selected child's value, so the promise holds whichever child decides.
+
+        Returns:
+            bool: Whether both the primary and the fallback guarantee the value.
+        """
+        return all(
+            child.capabilities.includes(capability=ScorerCapabilityName.PRESERVES_FLOAT_SCALE_VALUE)
+            for child in (self._scorer, self._fallback_scorer)
         )
 
     def _get_child_scorers(self) -> tuple[Scorer, ...]:
@@ -230,8 +273,9 @@ class _FallbackScorer(Scorer):
         }
         metadata["resolved_by"] = "fallback" if fallback is not None else "primary"
         # Attacks rank true/false scores by this top-level key, so keep the selected child's value.
-        if selected.score_metadata and ORIGINAL_FLOAT_VALUE_KEY in selected.score_metadata:
-            metadata[ORIGINAL_FLOAT_VALUE_KEY] = selected.score_metadata[ORIGINAL_FLOAT_VALUE_KEY]
+        feedback = FloatFeedback.read(selected)
+        if feedback is not None:
+            metadata.update(feedback.to_metadata())
         rationale = primary.score_rationale
         if fallback_attempted:
             metadata["primary_rationale"] = primary.score_rationale or ""

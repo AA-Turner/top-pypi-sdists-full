@@ -6,21 +6,18 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from probe.generated.threads.threads import ThreadStatus
 from probe.mcp.tools.view import _Req, _ViewData
 from probe.sdk import errors
 from probe.sdk.reads import links
 from probe.shared.reads.search_contract import EntityType
+from probe.shared.thread_links import is_picture
 
 from .page import fetch_thread_page, read_place
 
 NO_THREADS_NOTE = "This Probe server has no threads yet."
 #: The words `owner` takes here, and the server's.
 _OWNER_WORDS = {"me": "mine", "none": "unassigned"}
-#: The texts of a thread and of a history row, whole.
-_TEXTS = ("description", "context", "result")
-_EVENT_TEXTS = ("text", "context", "result")
-_CHANGED_WORDS = ("title", "kind", "status", "texts")
+_CHANGED_WORDS = ("title", "status")
 
 
 def find_threads_gap(exc: errors.RosError) -> str | None:
@@ -33,14 +30,12 @@ def to_assignee(owner: str | None) -> str | None:
 
 
 def build_thread_row(card: Mapping[str, Any]) -> dict[str, Any]:
-    """One thread of a list: `ref` opens it here and names it to `probe thread`; its `result` once resolved, else its
-    `description`."""
-    line = "result" if card.get("status") == ThreadStatus.RESOLVED.value else "description"
+    """One thread of a list: `ref` opens it here and names it to `probe thread`."""
     row = {
         "ref": f"{EntityType.THREAD.value}:{card.get('id')}",
         "name": _get_name(card),
-        **{key: card.get(key) for key in ("title", "kind", "status", "version")},
-        line: card.get("line") or None,
+        **{key: card.get(key) for key in ("title", "status", "version")},
+        "newest_comment": card.get("line") or None,
         "owners": _get_names(card.get("assignees")) or None,
         "linked_runs": card.get("linked_run_count") or None,
         "project": _get_project(card),
@@ -50,7 +45,7 @@ def build_thread_row(card: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def build_event_row(event: Mapping[str, Any], link_texts: Mapping[Any, str]) -> dict[str, Any]:
-    """One history row: who did what, when, in their words, with the refs it linked."""
+    """One comment, or what someone changed: who, when, and the refs it linked."""
     changes = event.get("changes") or {}
     changed = {key: changes[key] for key in _CHANGED_WORDS if changes.get(key)}
     for word, people in (changes.get("assignees") or {}).items():
@@ -63,7 +58,7 @@ def build_event_row(event: Mapping[str, Any], link_texts: Mapping[Any, str]) -> 
         "by": (event.get("actor") or {}).get("name"),
         "agent": source.get("agent"),
         "session": _get_session(source),
-        **{key: event.get(key) or None for key in _EVENT_TEXTS},
+        "body": event.get("body") or None,
         "changed": changed or None,
         "links": [link_texts[link_id] for link_id in event.get("links") or [] if link_id in link_texts] or None,
     }
@@ -71,8 +66,8 @@ def build_event_row(event: Mapping[str, Any], link_texts: Mapping[Any, str]) -> 
 
 
 def _build_link_row(link: Mapping[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in
-            {"ref": link.get("text"), "title": link.get("title"), "subtitle": link.get("subtitle")}.items() if value}
+    row = {"ref": link.get("text"), "title": link.get("title"), "subtitle": link.get("subtitle"), "picture": is_picture(link)}
+    return {key: value for key, value in row.items() if value}
 
 
 def _build_event_rows(activity: Mapping[str, Any], attached: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -103,7 +98,7 @@ class ThreadViewsMixin:
     """Part of ResearchReadService: its methods run with `self` the service; compose() folds them in."""
 
     def _build_thread_card_view(self, entity: dict, request: _Req) -> _ViewData:
-        """The whole thread: its texts (on `entity`), people, links and newest history."""
+        """The whole thread: its people, links, and newest comments and history."""
         activity, attached = entity.get("activity") or {}, entity.get("links") or []
         site = links.dashboard_base_url(self._api_base_url) if entity.get("url") else None
         payload = {

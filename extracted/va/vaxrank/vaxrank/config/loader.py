@@ -519,6 +519,9 @@ _MANUFACTURABILITY_CONFIG_MAPPING: list[tuple[str, str]] = [
     ("peptide.manufacturability.max_kmer_hydropathy_high_priority",
      "max_kmer_hydropathy_high_priority"),
     ("peptide.manufacturability.rules", "rules"),
+    ("peptide.manufacturability.process_profile", "process_profile"),
+    ("peptide.manufacturability.max_failure_probability",
+     "max_failure_probability"),
 ]
 
 
@@ -596,11 +599,34 @@ def extract_manufacturability_config_kwargs(
     ``peptide.manufacturability`` sub-section. Returns an empty dict
     when the sub-section is absent — caller should use
     ``ManufacturabilityConfig()`` defaults in that case."""
+    from ..manufacturability import resolve_manufacturability_rules
+
     kwargs = _extract_via_mapping(
         config, _MANUFACTURABILITY_CONFIG_MAPPING)
     if "rules" in kwargs and kwargs["rules"] is not None:
-        kwargs["rules"] = tuple(kwargs["rules"])
+        kwargs["rules"] = resolve_manufacturability_rules(kwargs["rules"])
     return kwargs
+
+
+def extract_safety_policy_config_kwargs(
+    config: dict[str, Any],
+) -> dict[str, Any]:
+    """Extract :class:`SafetyPolicyConfig` kwargs from ``vaccine_peptides.safety``."""
+    section = _resolve_dotted(config, "vaccine_peptides.safety")
+    if not isinstance(section, dict):
+        return {}
+    out = {
+        k: v for k, v in section.items()
+        if v is not None or k in ("max_shift_aa", "tissue_groups", "hitlist_release_path")
+    }
+    if out.get("mode") is False:
+        # PyYAML 1.1 parses unquoted `mode: off` as boolean False.
+        out["mode"] = "off"
+    elif out.get("mode") is True:
+        raise ValueError(
+            "vaccine_peptides.safety.mode must be 'off', 'avoid', 'audit', or 'enforce' (got boolean true)"
+        )
+    return out
 
 
 def extract_vaccine_config_kwargs(config: dict[str, Any]) -> dict[str, Any]:

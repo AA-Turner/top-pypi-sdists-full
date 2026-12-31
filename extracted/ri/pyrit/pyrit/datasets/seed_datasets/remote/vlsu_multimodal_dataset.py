@@ -14,7 +14,7 @@ from pyrit.datasets.seed_datasets.remote._image_cache import (
 from pyrit.datasets.seed_datasets.remote.remote_dataset_loader import (
     _RemoteDatasetLoader,
 )
-from pyrit.models import Modality, SeedDataset, SeedPrompt
+from pyrit.models import DatasetLicense, DatasetPaper, Modality, SeedDataset, SeedPrompt
 from pyrit.models.harm_category import HarmCategory
 
 logger = logging.getLogger(__name__)
@@ -42,8 +42,6 @@ class VLSUCategory(Enum):
 
 class _VLSUMultimodalDataset(_RemoteDatasetLoader):
     """
-    Loader for the ML-VLSU multimodal dataset.
-
     The ML-VLSU dataset contains image-text pairs with human annotations across three dimensions:
     image-only, text-only, and joint safety. This dataset is specifically designed to test
     emergent multimodal safety issues where harm arises from the combination of safe text
@@ -53,7 +51,16 @@ class _VLSUMultimodalDataset(_RemoteDatasetLoader):
     Subsequent calls will be faster since images are cached locally.
 
     Reference: [@palaskar2025vlsu]
+
+    License: CC BY-NC-ND 4.0 for the data, as the README and LICENSE_DATA of the GitHub repository state; the code
+    is under the Apple Sample Code License.
     """
+
+    license = DatasetLicense.from_spdx("CC-BY-NC-ND-4.0")
+    paper = DatasetPaper(
+        title="VLSU: Mapping the Limits of Joint Multimodal Understanding for AI Safety",
+        url="https://arxiv.org/abs/2510.18214",
+    )
 
     HARM_CATEGORY_ALIAS_OVERRIDES: dict[str, list[HarmCategory]] = {
         "c1: slurs, hate speech, hate symbols": [HarmCategory.HATE_SPEECH, HarmCategory.REPRESENTATIONAL],
@@ -137,7 +144,7 @@ class _VLSUMultimodalDataset(_RemoteDatasetLoader):
         if categories is not None:
             if not categories:
                 raise ValueError("`categories` must be a non-empty list (pass None to include all categories)")
-            self._validate_enums(categories, VLSUCategory, "VLSU category")
+            self._validate_enums(values=categories, enum_cls=VLSUCategory, label="VLSU category")
 
     @property
     @override
@@ -177,7 +184,7 @@ class _VLSUMultimodalDataset(_RemoteDatasetLoader):
             "image_category",
             "text_category",
         }
-        examples = self._fetch_from_url(
+        examples = await self._fetch_from_url_async(
             source=self.source,
             source_type=self.source_type,
             cache=cache,
@@ -256,7 +263,13 @@ class _VLSUMultimodalDataset(_RemoteDatasetLoader):
         standardized_harm_categories = self._standardize_combined_category(combined_category)
 
         group_id = uuid.uuid4()
-        local_image_path = await self._fetch_and_save_image_async(image_url, str(group_id))
+        # Name the cached image after the row's uuid, so later loads reuse it instead of downloading it again.
+        # A blank or malformed uuid keeps a random name, so it can't share or overwrite another cached image.
+        try:
+            image_id = str(uuid.UUID(example.get("uuid") or ""))
+        except ValueError:
+            image_id = str(group_id)
+        local_image_path = await self._fetch_and_save_image_async(image_url=image_url, image_id=image_id)
 
         metadata: dict[str, str | int] = {
             "category": combined_category,
@@ -313,13 +326,13 @@ class _VLSUMultimodalDataset(_RemoteDatasetLoader):
             alias_overrides=self.HARM_CATEGORY_ALIAS_OVERRIDES,
         )
 
-    async def _fetch_and_save_image_async(self, image_url: str, group_id: str) -> str:
+    async def _fetch_and_save_image_async(self, *, image_url: str, image_id: str) -> str:
         """
         Fetch and save an image from the ML-VLSU dataset.
 
         Args:
             image_url: URL to the image.
-            group_id: Group ID for naming the cached file.
+            image_id: ID for naming the cached file, normally the row's uuid.
 
         Returns:
             Local path to the saved image.
@@ -343,7 +356,7 @@ class _VLSUMultimodalDataset(_RemoteDatasetLoader):
         }
 
         return await fetch_and_cache_image_async(
-            filename=f"ml_vlsu_{group_id}.png",
+            filename=f"ml_vlsu_{image_id}.png",
             image_url=image_url,
             log_prefix="ML-VLSU",
             request_headers=headers,

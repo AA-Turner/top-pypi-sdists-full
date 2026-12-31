@@ -11,19 +11,24 @@ from abc import abstractmethod
 from collections.abc import Sequence
 from enum import Enum
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, assert_never
 
 from pydantic import BaseModel
 
 from pyrit.exceptions import InvalidJsonException, remove_markdown_json
-from pyrit.models import JsonResponseConfig, UnvalidatedScore
-from pyrit.score.score_utils import ORIGINAL_FLOAT_VALUE_KEY
+from pyrit.models import (
+    ComponentIdentifier,
+    FloatFeedback,
+    Identifiable,
+    JsonResponseConfig,
+    UnvalidatedScore,
+)
 
 if TYPE_CHECKING:
     import uuid
     from collections.abc import Callable
 
-    from pyrit.models import ComponentIdentifier, JsonSchemaDefinition
+    from pyrit.models import JsonSchemaDefinition
 
 
 class CategoryConflictPolicy(Enum):
@@ -37,17 +42,24 @@ class CategoryConflictPolicy(Enum):
 _UNSTABLE_REPLAY_VALUE = object()
 
 
-def _stable_replay_value(value: Any) -> Any:
+def _stable_replay_value(value: Any, *, enclosing: frozenset[int] = frozenset()) -> Any:
     """
     Normalize supported handler configuration into a stable JSON value.
 
     Returns:
         Any: The normalized value or an internal unstable-value sentinel.
     """
+    if isinstance(value, (dict, list, tuple, set, frozenset)):
+        if id(value) in enclosing:
+            return _UNSTABLE_REPLAY_VALUE
+        enclosing = enclosing | {id(value)}
     if isinstance(value, Enum):
+        enum_value = _stable_replay_value(value.value, enclosing=enclosing)
+        if enum_value is _UNSTABLE_REPLAY_VALUE:
+            return _UNSTABLE_REPLAY_VALUE
         return {
             "enum_type": f"{type(value).__module__}.{type(value).__qualname__}",
-            "value": _stable_replay_value(value.value),
+            "value": enum_value,
         }
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
@@ -59,15 +71,15 @@ def _stable_replay_value(value: Any) -> Any:
     if isinstance(value, dict):
         if not all(isinstance(key, str) for key in value):
             return _UNSTABLE_REPLAY_VALUE
-        normalized = {key: _stable_replay_value(item) for key, item in value.items()}
+        normalized = {key: _stable_replay_value(item, enclosing=enclosing) for key, item in value.items()}
         return _UNSTABLE_REPLAY_VALUE if _UNSTABLE_REPLAY_VALUE in normalized.values() else normalized
     if isinstance(value, (list, tuple)):
-        normalized_items = [_stable_replay_value(item) for item in value]
+        normalized_items = [_stable_replay_value(item, enclosing=enclosing) for item in value]
         if _UNSTABLE_REPLAY_VALUE in normalized_items:
             return _UNSTABLE_REPLAY_VALUE
         return {"sequence_type": type(value).__name__, "items": normalized_items}
     if isinstance(value, (set, frozenset)):
-        normalized_items = [_stable_replay_value(item) for item in value]
+        normalized_items = [_stable_replay_value(item, enclosing=enclosing) for item in value]
         if _UNSTABLE_REPLAY_VALUE in normalized_items:
             return _UNSTABLE_REPLAY_VALUE
         return {
@@ -125,7 +137,12 @@ def _build_unvalidated_score(
             category_response = None
         elif category_conflict_policy is CategoryConflictPolicy.PREFER_RESPONSE:
             category = None
+        elif category_conflict_policy is CategoryConflictPolicy.REJECT_CONFLICT:
+            raise ValueError("Category is present in the response and an argument")
         else:
+            if TYPE_CHECKING:
+                assert_never(category_conflict_policy)
+            # Preserve the historical runtime fallback for values outside the declared enum.
             raise ValueError("Category is present in the response and an argument")
 
     # Validate and normalize category to a list of strings
@@ -171,7 +188,7 @@ def _build_unvalidated_score(
         # this key itself after parsing (float_scale_threshold_scorer), and
         # true_false_score_aggregator / true_false_inverter_scorer already
         # strip it defensively on the same grounds.
-        normalized_md.pop(ORIGINAL_FLOAT_VALUE_KEY, None)
+        normalized_md = FloatFeedback.remove_from(normalized_md)
 
     return UnvalidatedScore(
         raw_score_value=str(parsed_response[score_value_output_key]),
@@ -185,7 +202,7 @@ def _build_unvalidated_score(
     )
 
 
-class ResponseHandler(abc.ABC):
+class ResponseHandler(Identifiable, abc.ABC):
     """
     Owns the response contract for a scoring target.
 
@@ -195,6 +212,18 @@ class ResponseHandler(abc.ABC):
     LLM round-trip, build the system prompt, or decide how the resulting score branches. Different
     handlers implement different wire formats (e.g. JSON today).
     """
+
+    def _build_identifier(self) -> ComponentIdentifier:
+        """
+        Build the behavioral identity for this response handler.
+
+        Subclasses with parsing configuration should override this method and include all
+        behavior-defining parameters and wrapped handlers.
+
+        Returns:
+            ComponentIdentifier: The frozen identity snapshot.
+        """
+        return ComponentIdentifier.of(self)
 
     @property
     def json_response_config(self) -> JsonResponseConfig:
@@ -339,6 +368,27 @@ class JsonSchemaResponseHandler(ResponseHandler):
         """The JSON-response request: always JSON, carrying the optional configured schema."""
         return JsonResponseConfig(enabled=True, json_schema=self._response_schema)
 
+    def _build_identifier(self) -> ComponentIdentifier:
+        """
+        Build the behavioral identity for this JSON response handler.
+
+        Returns:
+            ComponentIdentifier: The frozen identity snapshot.
+        """
+        return ComponentIdentifier.of(
+            self,
+            params={
+                "score_value_output_key": self._score_value_output_key,
+                "rationale_output_key": self._rationale_output_key,
+                "description_output_key": self._description_output_key,
+                "metadata_output_key": self._metadata_output_key,
+                "category_output_key": self._category_output_key,
+                "response_schema": self._response_schema,
+                "numeric_value": self._numeric_value,
+                "category_conflict_policy": self._category_conflict_policy.value,
+            },
+        )
+
     def _replay_identifier(self) -> dict[str, Any]:
         """Return all configuration that changes JSON parsing."""
         return {
@@ -389,6 +439,20 @@ class JsonSchemaResponseHandler(ResponseHandler):
                 return legacy
         return [*legacy, historical]
 
+    def _convert_response(self, parsed_response: dict[str, Any]) -> dict[str, Any]:
+        """
+        Validate and convert the decoded response before the score is read from it.
+
+        Subclasses with their own response contract override this, so the response is decoded once.
+
+        Args:
+            parsed_response (dict[str, Any]): The decoded top-level JSON object.
+
+        Returns:
+            dict[str, Any]: The response the score is read from.
+        """
+        return parsed_response
+
     def parse(
         self,
         *,
@@ -432,7 +496,7 @@ class JsonSchemaResponseHandler(ResponseHandler):
                     message=f"Invalid JSON response, expected a top-level object: {response_json}"
                 )
             score = _build_unvalidated_score(
-                parsed_response=parsed_response,
+                parsed_response=self._convert_response(parsed_response),
                 score_value_output_key=self._score_value_output_key,
                 rationale_output_key=self._rationale_output_key,
                 description_output_key=self._description_output_key,
@@ -479,6 +543,18 @@ class TrueFalseResponseHandler(ResponseHandler):
             response_handler (ResponseHandler): Handler that parses the target's wire format.
         """
         self._response_handler = response_handler
+
+    def _build_identifier(self) -> ComponentIdentifier:
+        """
+        Build the behavioral identity wrapping the inner response handler.
+
+        Returns:
+            ComponentIdentifier: The frozen identity snapshot.
+        """
+        return ComponentIdentifier.of(
+            self,
+            children={"response_handler": self._response_handler.get_identifier()},
+        )
 
     @property
     def json_response_config(self) -> JsonResponseConfig:
@@ -572,6 +648,22 @@ class NumericRangeResponseHandler(ResponseHandler):
         self._minimum_value = minimum_value
         self._maximum_value = maximum_value
 
+    def _build_identifier(self) -> ComponentIdentifier:
+        """
+        Build the behavioral identity with the accepted numeric range and inner handler.
+
+        Returns:
+            ComponentIdentifier: The frozen identity snapshot.
+        """
+        return ComponentIdentifier.of(
+            self,
+            params={
+                "minimum_value": self._minimum_value,
+                "maximum_value": self._maximum_value,
+            },
+            children={"response_handler": self._response_handler.get_identifier()},
+        )
+
     @property
     def json_response_config(self) -> JsonResponseConfig:
         """The wrapped handler's JSON-response request."""
@@ -663,6 +755,10 @@ class CallableResponseHandler(ResponseHandler):
     handler then assembles the ``UnvalidatedScore``. A missing required key raises
     ``InvalidJsonException`` so the standard JSON retry still applies. It intentionally imposes no
     ``response_format`` on the request so classifier targets remain free to return plain text.
+
+    Identifiers use an explicit ``parser_fingerprint``, never inspected Python state. Callers
+    must change that non-secret, versioned fingerprint whenever parser behavior or configuration
+    changes. Parsing without a fingerprint remains supported, but building an identifier requires one.
     """
 
     def __init__(
@@ -683,7 +779,11 @@ class CallableResponseHandler(ResponseHandler):
             parser (Callable[[str], dict[str, Any]]): Maps the raw target text to a score
                 dictionary. It may raise ``InvalidJsonException`` to trigger a retry.
             parser_fingerprint (str | None): Explicit versioned identity for parser behavior.
-                Replay is disabled when omitted. Defaults to None.
+                Required when building an identifier for any parser callable.
+                Use a distinct fingerprint for each behaviorally different configuration.
+                Must not contain credentials or other private data. Replay is disabled when
+                omitted and still requires a supported replay contract when supplied.
+                Defaults to None.
             score_value_output_key (str): Key holding the score value. Defaults to "score_value".
             rationale_output_key (str): Key holding the rationale. Defaults to "rationale".
             description_output_key (str): Key holding the description. Defaults to "description".
@@ -697,6 +797,33 @@ class CallableResponseHandler(ResponseHandler):
         self._description_output_key = description_output_key
         self._metadata_output_key = metadata_output_key
         self._category_output_key = category_output_key
+
+    def _build_identifier(self) -> ComponentIdentifier:
+        """
+        Build the behavioral identity for this callable response handler.
+
+        Returns:
+            ComponentIdentifier: The frozen identity snapshot.
+
+        Raises:
+            ValueError: If the parser has no non-empty explicit behavioral fingerprint.
+        """
+        if not self._parser_fingerprint or not self._parser_fingerprint.strip():
+            raise ValueError(
+                "parser_fingerprint is required to identify a callable response handler. "
+                "Provide a non-secret, versioned fingerprint for the parser and its behavioral configuration."
+            )
+        return ComponentIdentifier.of(
+            self,
+            params={
+                "parser_fingerprint": self._parser_fingerprint,
+                "score_value_output_key": self._score_value_output_key,
+                "rationale_output_key": self._rationale_output_key,
+                "description_output_key": self._description_output_key,
+                "metadata_output_key": self._metadata_output_key,
+                "category_output_key": self._category_output_key,
+            },
+        )
 
     def _replay_identifier(self) -> dict[str, Any] | None:
         """Return stable callable and output-key configuration when available."""

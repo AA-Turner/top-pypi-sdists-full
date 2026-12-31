@@ -1827,6 +1827,7 @@ mod tests {
     fn summary_call(call: usize, name: &str, status: CallStatus) -> ToolStateItem {
         let id = format!("operation-{call}");
         let function = ToolFunction {
+            unknown: Default::default(),
             name: name.to_string(),
             arguments: json!({}),
         };
@@ -1837,6 +1838,7 @@ mod tests {
                 function,
                 result: json!({}),
                 content: Vec::new(),
+                unknown: Default::default(),
             },
             CallStatus::Failed => ToolState::Rejected {
                 kind: ToolKind::External,
@@ -1844,6 +1846,7 @@ mod tests {
                 function,
                 error: json!({"name": "ToolError", "message": "exit code 1"}),
                 content: Vec::new(),
+                unknown: Default::default(),
             },
             CallStatus::Running | CallStatus::NotStarted => ToolState::Pending {
                 kind: ToolKind::External,
@@ -1914,11 +1917,13 @@ Do not repeat done calls; continue with the rest."
             kind: ToolKind::External,
             id: "operation-1".to_string(),
             function: ToolFunction {
+                unknown: Default::default(),
                 name: "self.sleep".to_string(),
                 arguments: json!({}),
             },
             error: json!({"name": name, "message": "rejected", "details": details}),
             content: Vec::new(),
+            unknown: Default::default(),
         };
         let invalid = rejected(
             "invalid_arguments",
@@ -1936,11 +1941,13 @@ Do not repeat done calls; continue with the rest."
             kind: ToolKind::External,
             id: "operation-1".to_string(),
             function: ToolFunction {
+                unknown: Default::default(),
                 name: "self.sleep".to_string(),
                 arguments: json!({}),
             },
             error: json!({"type": "jsonSchemaArgumentValidationError"}),
             content: Vec::new(),
+            unknown: Default::default(),
         };
 
         assert_eq!(

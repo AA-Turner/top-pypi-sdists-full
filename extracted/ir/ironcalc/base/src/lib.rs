@@ -27,6 +27,7 @@
 
 #![warn(clippy::print_stdout)]
 
+pub mod autofilters;
 pub mod builtin_styles;
 pub mod calc_result;
 pub mod cell;
@@ -44,6 +45,8 @@ pub mod types;
 pub mod worksheet;
 
 pub use crate::constants::COLUMN_WIDTH_FACTOR;
+pub use crate::constants::DEFAULT_COLUMN_WIDTH;
+pub use crate::constants::DEFAULT_ROW_HEIGHT;
 pub use crate::constants::ROW_HEIGHT_FACTOR;
 
 mod actions;
@@ -58,6 +61,7 @@ mod implicit_intersection;
 pub mod links;
 mod merged_cells;
 mod model;
+mod names;
 mod styles;
 mod tz;
 mod units;
@@ -74,9 +78,16 @@ pub mod mock_time;
 pub use locale::get_supported_locales;
 pub use merged_cells::MergeStructure;
 pub use model::get_milliseconds_since_epoch;
+pub use model::DefinedNameEntry;
 pub use model::FmtSettings;
+pub use model::FormattedCell;
 pub use model::Model;
+pub use model::NamedFunctionCheck;
+pub use model::NamedFunctionEntry;
 pub use user_model::BorderArea;
+pub use user_model::CellText;
+pub use user_model::CellsBlock;
 pub use user_model::ClipboardData;
+pub use user_model::FillRun;
 pub use user_model::UserModel;
 pub use utils::get_all_timezones;

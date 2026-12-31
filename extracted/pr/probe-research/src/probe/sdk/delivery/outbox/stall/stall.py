@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from probe.foundation.compat.compat import StrEnum
+from probe.generated.api_paths import RUN_DELIVERY_STALLED
 
 log = logging.getLogger(__name__)
 
@@ -168,8 +169,8 @@ def _post(run_ref: str, report: StallReport, context: dict | None) -> bool:
     client: Any = delivery_client()(settings=settings, async_writes=False)
     try:
         with fresh_deadline_scope(time.monotonic() + _REPORT_SECONDS):
-            body = gate_stall_report(client, "POST", f"/v1/runs/{run_ref}/delivery-stalled", report.to_body())
-            client.transport.request("POST", f"/v1/runs/{run_ref}/delivery-stalled", json_body=body)
+            body = gate_stall_report(client, "POST", RUN_DELIVERY_STALLED.format(run_ref=run_ref), report.to_body())
+            client.transport.request("POST", RUN_DELIVERY_STALLED.format(run_ref=run_ref), json_body=body)
         return True
     except errors.RosError as exc:
         return getattr(exc, "status", None) in _OLDER_SERVER

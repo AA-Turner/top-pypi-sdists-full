@@ -28,7 +28,7 @@ from guardianhub.models.agent.contracts import DiscoveryRequest,DiscoveryRespons
 from guardianhub.models.agent.contracts import  HistoryRequest,HistoryResponse
 from guardianhub.models.agent.contracts.tactical import TacticalBundle,TacticalAuditReport
 from guardianhub.agents.managed_prompts import register_default, system_prompt
-from guardianhub.agents.plan_risk import PLAN_RISK_PROMPT, PROMPT_NAME, rule_hits, score_plan
+from guardianhub.agents.plan_risk import PLAN_RISK_PROMPT, PROMPT_NAME, reads_only, rule_hits, score_plan
 
 # Langfuse-managed specialist prompts (guardianhub.agents.managed_prompts): code defaults, synced at startup
 register_default(PROMPT_NAME, PLAN_RISK_PROMPT)
@@ -167,6 +167,12 @@ class SovereignSpecialistBase:
         # 5. API Gateway Setup
         self.router = APIRouter(prefix="/v1/mission")
         self._setup_routes()
+
+        # The gates the agent opens itself (specs/gates/). A wrong file stops the start: it would refuse work unnoticed
+        from guardianhub.agents import agent_gates
+        names = agent_gates.load()
+        if names:
+            logger.info(f"🚪 [GATES] {self.name} declares: {', '.join(names)}")
 
         # 6. The agent's own prompts (prompts/agents/<agent-id>/) to Langfuse, in the background
         from guardianhub.agents.prompt_sync import start_prompt_sync
@@ -718,6 +724,13 @@ class SovereignSpecialistBase:
 
         # 🟢 TEMPORAL BEST PRACTICE: Using activity.now() or datetime through Temporal
         start_time = activity.datetime.now()
+
+        reads = reads_only(bundle.proposed_plan.steps)
+        if reads:
+            return TacticalAuditReport(
+                success=True, correlation_id=bundle.session_id, decision="PROCEED", risk_score=0.0, justification=reads,
+                error_message="None",
+                telemetry={"audited_steps": len(bundle.proposed_plan.steps), "checked_by": "declared_abilities"})
 
         ctx = await self.get_sovereign_context()
         try:
@@ -1428,6 +1441,21 @@ class SovereignSpecialistBase:
         """The fixed rules on a plan's steps (plan_risk.rule_hits): steps a person must see first, whatever the audit
         said. An activity, so a changed rule never changes the replay of a running mission. arg: {steps}."""
         return {"hits": rule_hits(arg.get("steps"))}
+
+    @activity.defn(name="record_change_decision")
+    async def record_change_decision(self, arg: dict) -> dict:
+        """A person's decision on one change (agents/change_gate.py), in the mission ledger: the step's own row and, when it
+        was approved, the run's `approved_change`. Raises when it cannot be written: nothing may change without it."""
+        from . import change_gate
+        from .mission_ledger import MissionLedgerClient
+        record, session_id = arg["record"], arg["session_id"]
+        ledger, approved = MissionLedgerClient(arg["tenant_id"]), record.get("decision") == change_gate.APPROVED
+        who = record.get("approved_by") or record.get("rejected_by") or "nobody in time"
+        row = {"status": "COMPLETED", "attained": True, "agent_name": "operator", "step_name": "Decision on a change",
+               "summary": f"{record.get('action')}: {'approved' if approved else 'not approved'} by {who}", "data": record}
+        for step_id in [change_gate.RECORD + str(record["step_id"]), *([change_gate.APPROVED_STEP] if approved else [])]:
+            await ledger.put_step(session_id, step_id, **row)
+        return {"recorded": True}
 
     @activity.defn(name="check_mission_budget")
     async def check_mission_budget(self, arg: dict) -> dict:

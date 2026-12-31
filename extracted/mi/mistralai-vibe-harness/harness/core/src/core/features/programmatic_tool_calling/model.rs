@@ -16,6 +16,8 @@ pub(crate) enum ToolKind {
 pub(crate) struct ToolFunction {
     pub name: String,
     pub arguments: Value,
+    #[serde(skip)]
+    pub(crate) unknown: UnknownFields,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -35,6 +37,9 @@ pub(crate) enum ToolState {
         result: Value,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         content: Vec<ContentBlock>,
+        /// The saved internal outcome or settled external execution, never sent to JavaScript.
+        #[serde(skip)]
+        unknown: UnknownFields,
     },
     #[serde(rename = "rejected_tool")]
     Rejected {
@@ -44,6 +49,9 @@ pub(crate) enum ToolState {
         error: Value,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         content: Vec<ContentBlock>,
+        /// The saved internal outcome or settled external execution, never sent to JavaScript.
+        #[serde(skip)]
+        unknown: UnknownFields,
     },
 }
 
@@ -55,50 +63,22 @@ impl ToolState {
     }
 }
 
-/// One program operation's state, with the fields a newer build wrote on its
-/// checkpoint object. The fields sit beside the state, not inside it. The
-/// JavaScript runtime sends and receives only the state, so the serialized
-/// form is the state alone.
+/// The operation outlives its pending and settled states. Its own checkpoint
+/// fields survive settlement, but never enter the JavaScript replay state.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(transparent)]
 pub(crate) struct ToolStateItem {
     pub(crate) state: ToolState,
     #[serde(skip)]
-    pub(crate) unknown: OperationUnknown,
+    pub(crate) unknown: UnknownFields,
 }
 
 impl From<ToolState> for ToolStateItem {
     fn from(state: ToolState) -> Self {
         Self {
             state,
-            unknown: OperationUnknown::default(),
+            unknown: UnknownFields::new(),
         }
-    }
-}
-
-/// Fields a newer build wrote on the checkpoint objects of one program
-/// operation. Each nested object has its own named slot, so the compiler
-/// checks every one: the operation object, the function object, the outcome
-/// object, the external execution object, the external call, the programmatic
-/// name and the tool result (with its protocol error).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct OperationUnknown {
-    pub(crate) operation: UnknownFields,
-    pub(crate) function: UnknownFields,
-    pub(crate) outcome: UnknownFields,
-    pub(crate) execution: UnknownFields,
-    pub(crate) call: UnknownFields,
-    pub(crate) programmatic_name: UnknownFields,
-    pub(crate) result: crate::core::wire::tool::ToolResultUnknown,
-}
-
-impl OperationUnknown {
-    /// The operation moved to its next stage in place, or settled: the stage's object and its
-    /// programmatic name are new and start with no kept fields (ADR 0044 rule 7), while the
-    /// operation, its function and its call, the same objects, keep theirs.
-    pub(crate) fn forget_stage(&mut self) {
-        self.execution = UnknownFields::new();
-        self.programmatic_name = UnknownFields::new();
     }
 }
 

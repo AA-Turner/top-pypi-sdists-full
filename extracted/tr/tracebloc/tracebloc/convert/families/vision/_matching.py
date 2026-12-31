@@ -18,6 +18,7 @@ import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping, cast
 
+from tracebloc.convert.literals import as_source
 from tracebloc.utils.constants import TaskCategory
 
 if TYPE_CHECKING:
@@ -32,6 +33,12 @@ TORCHVISION_TASKS = {
 #: The two class counts a candidate is built with. The keys whose shapes differ
 #: between them are its head, and each head shape is linear in the count.
 PROBE_COUNTS = (3, 5)
+#: The builders that switch ``transform_input`` on for torchvision's published
+#: weights and leave it off otherwise; the weights do not record it.
+INPUT_TRANSFORM = ("googlenet", "inception_v3")
+#: Module attributes that change no output: the size a model was built for,
+#: which its input size carries, and what only sets the initial weights.
+_RECORDS = {"img_size", "grid_size", "num_patches", "feature_size", "init_values"}
 _NBT = ".num_batches_tracked"
 
 Shapes = Mapping[str, tuple[int, ...]]
@@ -253,7 +260,7 @@ def match_head(state: Mapping[str, Any], weights: Shapes) -> tuple[tuple[str, ..
 
 def _candidate(library: str, name: str, **fields: Any) -> dict[str, Any]:
     state: dict[str, Any] = dict(
-        library=library, name=name, module=None, kwargs={}, offset=0
+        library=library, name=name, module=None, kwargs={}, offset=0, notes=[]
     )
     state.update(frozen=None, swiglu=False, task=TaskCategory.IMAGE_CLASSIFICATION)
     return {**state, **fields}
@@ -271,7 +278,16 @@ def torchvision_candidates(weights: Shapes) -> Iterable[dict[str, Any]]:
             kwargs["aux_loss"] = True
         offset = int(task is TaskCategory.OBJECT_DETECTION)
         for name in torchvision.models.list_models(importlib.import_module(module)):
-            fields = dict(module=module, task=task, kwargs=kwargs, offset=offset)
+            fields: dict[str, Any] = dict(
+                module=module, task=task, kwargs=kwargs, offset=offset
+            )
+            if name in INPUT_TRANSFORM:
+                fields["kwargs"] = {**kwargs, "transform_input": True}
+                fields["notes"] = [
+                    "built with transform_input=True, as torchvision's published "
+                    f"{name} weights need; the weights do not say if yours were "
+                    "trained without it"
+                ]
             yield _candidate("torchvision", name, **fields)
 
 
@@ -319,16 +335,44 @@ def timm_candidates(weights: Shapes, arch: str | None) -> Iterable[dict[str, Any
             yield timm_candidate(name, {}, weights)
 
 
+def _plain(value: Any) -> Any:
+    """A module attribute as a value two builds can compare."""
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in cast("Iterable[Any]", value)]
+    return getattr(value, "__qualname__", type(value).__qualname__)
+
+
+def _computation(state: Mapping[str, Any]) -> list[tuple[str, str, dict[str, Any]]]:
+    """Each module's name, type and settings: what the model does with its weights."""
+    model = _on_meta(lambda: _construct(state, PROBE_COUNTS[0]))
+    return [
+        (
+            name,
+            type(module).__qualname__,
+            {
+                key: _plain(value)
+                for key, value in cast("dict[str, Any]", vars(module)).items()
+                if not key.startswith("_") and key not in _RECORDS
+            },
+        )
+        for name, module in model.named_modules()
+    ]
+
+
 def fit(candidates: Iterable[dict[str, Any]], weights: Shapes) -> FitResult | None:
     """``(state, head keys, class count)`` for the first candidate the weights fit.
 
-    Any other that fits builds the same parameters; the report names it.
+    The report names any other that fits and computes the same. One that
+    computes differently would change the predictions, so the fit is refused
+    until the checkpoint names its model.
     """
     fits: list[FitResult] = []
     given = set(_tracked(weights))
-    for state in candidates:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        for state in candidates:
             try:
                 built = _shapes(state, PROBE_COUNTS[0])
                 if not given <= set(_tracked(built)):
@@ -338,13 +382,48 @@ def fit(candidates: Iterable[dict[str, Any]], weights: Shapes) -> FitResult | No
                 found = match_head(state, weights) if state["frozen"] != "?" else None
             except (TypeError, ValueError, RuntimeError, NotImplementedError):
                 continue
-        if found:
-            fits.append((state, *found))
+            if found:
+                fits.append((state, *found))
+        if len(fits) > 1:
+            first, *others = (_computation(state) for state, *_ in fits)
+            if any(other != first for other in others):
+                raise _ambiguous([state["name"] for state, *_ in fits])
     if not fits:
         return None
     others = ", ".join(other["name"] for other, *_ in fits[1:])
-    fits[0][0]["notes"] = [f"the weights fit {others} as well"] if others else []
+    if others:
+        fits[0][0]["notes"].append(f"the weights fit {others} as well")
     return fits[0]
+
+
+def _ambiguous(names: list[str]) -> Exception:
+    from tracebloc.convert.interfaces import ConversionRefusedError, RefusalCause
+
+    return ConversionRefusedError(
+        RefusalCause.NO_SOURCE,
+        f"the weights fit {', '.join(names)}, which compute differently; name the "
+        "one they were trained with: torch.save({'arch': '<name>', 'state_dict': "
+        "model.state_dict()}, 'model.pth'), and upload that file",
+    )
+
+
+def match(weights: Shapes, arch: str | None) -> FitResult | None:
+    """The model the weights fit: the one the checkpoint names, else by their shapes.
+
+    torchvision goes before timm, whose models of the same name compute the same.
+    """
+    name = (arch or "").split(".")[0]  # timm's scripts save a pretrained tag with it
+    found: FitResult | None = None
+    if name:
+        named = (s for s in torchvision_candidates(weights) if s["name"] == name)
+        found = fit(named, weights)
+    if name and not found:
+        import timm
+
+        if name in timm.list_models():
+            found = fit(timm_candidates(weights, name), weights)
+    found = found or fit(torchvision_candidates(weights), weights)
+    return found or fit(timm_candidates(weights, name), weights)
 
 
 def predicts_more_than_boxes(state: Mapping[str, Any]) -> bool:
@@ -392,7 +471,7 @@ def write_weights(
 
 def model_source(state: Mapping[str, Any]) -> str:
     """The model file: ``_construct``'s calls, with every download switched off."""
-    args = [f"{key}={value!r}" for key, value in state["kwargs"].items()]
+    args = [f"{key}={as_source(value)!r}" for key, value in state["kwargs"].items()]
     if state["library"] == "timm":
         args[:0] = [
             repr(state["name"]),

@@ -1,593 +1,165 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: pormake
-Version: 0.2.3
+Version: 1.0.0
 Summary: Python library for the construction of porous materials using topology and building blocks
-Project-URL: repository, https://github.com/Sangwon91/PORMAKE
+Project-URL: Homepage, https://github.com/Sangwon91/PORMAKE
+Project-URL: Repository, https://github.com/Sangwon91/PORMAKE
+Project-URL: Issues, https://github.com/Sangwon91/PORMAKE/issues
+Project-URL: Changelog, https://github.com/Sangwon91/PORMAKE/blob/main/CHANGELOG.md
 Author-email: Sangwon Lee <lsw91.main@gmail.com>
-License-Expression: MIT
+License-Expression: MIT AND CC-BY-4.0
 License-File: LICENSE.md
-Classifier: Programming Language :: Python :: 3.10
-Classifier: Programming Language :: Python :: 3.11
+License-File: LICENSES/CC-BY-4.0.txt
+License-File: LICENSES/core-mof-2019.txt
+License-File: LICENSES/pymatgen.txt
+Keywords: building-block,cif,cof,crystal-structure,materials-science,metal-organic-framework,mof,porous-materials,rcsr,topology
+Classifier: Development Status :: 5 - Production/Stable
+Classifier: Intended Audience :: Science/Research
+Classifier: Operating System :: MacOS
+Classifier: Operating System :: POSIX :: Linux
+Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Programming Language :: Python :: 3.12
-Requires-Python: >=3.10
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Topic :: Scientific/Engineering :: Chemistry
+Classifier: Typing :: Typed
+Requires-Python: >=3.12
 Requires-Dist: ase>=3.23.0
-Requires-Dist: jax[cpu]>=0.4.13
-Requires-Dist: networkx>=3.1
-Requires-Dist: pymatgen>=2023.8.10
-Provides-Extra: web
-Requires-Dist: streamlit<=1.41.1; extra == 'web'
+Requires-Dist: numpy>=1.26
+Requires-Dist: scipy>=1.11.2
 Description-Content-Type: text/markdown
 
 # PORMAKE
-**Por**ous materials **Make**r
 
-> Python library for the construction of porous materials using topology and building blocks.
->
-> [Please cite me if you find it useful!](https://pubs.acs.org/doi/abs/10.1021/acsami.1c02471)
+**Por**ous materials **Make**r: choose a net and a few building blocks, and get the crystal.
 
-Development Roadmap (updated 2024.12.20):
-1. Change of project management tool: `poetry` to `uv`
-1. Simple web application for the generation of porous materials
-1. Enrich the code with descriptive docstrings.
-1. Fortify the project by implementing comprehensive test code.
-1. Development of an enhanced algorithm for improved placement of edge building blocks (considering symmetry).
+![A net and two building blocks give the crystal HKUST-1](https://raw.githubusercontent.com/Sangwon91/PORMAKE/main/docs/assets/idea.svg)
 
-## Release Note
-#### New fork
-[Repository URL](https://github.com/geonho42/PORMAKE)
+PORMAKE is a Python library. It puts building blocks on the nodes and edges of a net, works out the cell, and writes a CIF file. The result can be a MOF, a COF, a ZIF, or another framework, known or hypothetical. PORMAKE computes geometry only, not energy, so relax the structure with another program before computing properties.
 
-This fork attempted to solve an issue in PORMAKE where, when generating Porous materials, linkers would be inserted with random rotation around the axis formed by two connection points. In addition, single metal node building blocks are added as an alternative to cluster building blocks, and corresponding organic linkers and organic node building blocks are added to generate porous materials with small pore sizes. For those who need this functionality, please refer to the [README](https://github.com/geonho42/PORMAKE/blob/main/example/script/pormake_v2/README.md) of this fork.
+## Why it does more than that
 
-Thank you for your valuable contribution @geonho42 !
+The sentence at the top is all you need to know to begin. The rest answers the questions that come after it:
 
-#### Version: `0.2.1`
+1. **Can I trust the structure?** Blocks turn and settle together with the cell until the bonds between them are right, and PORMAKE says what does not fit. UiO-66 gets a cell length of 20.72 Å, compared with 20.75 Å in the experimental crystal. This happens automatically.
+2. **Can my material be built?** Infinite metal rods as in MOF-74, bent linkers as in ZIF-8, the layers of 2D COFs, single metal atoms, and hydrogen bonds can be placed on a net as well.
+3. **Which net and which blocks?** PORMAKE ranks the nets that suit your blocks and the blocks that suit your net. It has more than 2,400 nets and 900 blocks, and fetches nearly every other [RCSR](http://rcsr.net) net by name.
+4. **What if the crystal is not perfect?** Leave out linkers or clusters, mix them, change the layer stacking, or build interpenetrating nets.
+5. **Can I start from a crystal?** PORMAKE takes a CIF file apart into building blocks and a net, verifies them by rebuilding the crystal, and lets you replace them.
+6. **Can I work without a script, or with thousands of structures?** There is a command-line tool, a local web page, and a skill for AI agents. Scripts for version 1.0 will run with every version 1.x.
 
-**New feature added**: Building blocks with partial charge
-
-The example can be found in [here](./example/notebook/test_charged.py). 
-
-Thank you for your valuable contribution @aniruddha-seal !
-
-#### Version: `0.2.0`
-
-**New feature added**: A module for extracting building blocks from MOFs
-
-[MOF Decomposer README](./pormake/experimental/decomposer/README.md)
-
-<image src="docs/assets/decomposer.png" width="500px"></image>
+[What PORMAKE can do, and why](https://github.com/Sangwon91/PORMAKE/blob/main/docs/features.md) lists every function under these questions.
 
 ## Installation
 
-### 1. Using PIP
+PORMAKE needs Python 3.12 or newer and runs on Linux, macOS and Windows. With [uv](https://docs.astral.sh/uv/), which also gets the right Python:
 
- This method is only valid for Linux and macOS as `jax` supports those operating
-systems. It is recommended to use WSL for Windows users.
-
-```
-pip install pormake
-```
-
-### 2. From source
-
-#### 1. Directly install from Github repository
-```
-pip install git+https://github.com/Sangwon91/PORMAKE.git
-```
-
-#### 2. Editable installation
-```
-git clone https://github.com/Sangwon91/PORMAKE.git
-pip install -e ./PORMAKE
-```
-
-### 3. Using UV
-```
-# From PyPI
+```bash
+uv init --python 3.12 mof-study && cd mof-study
 uv add pormake
-# or from Github repository
-uv add git+https://github.com/Sangwon91/PORMAKE.git
-# or editable installation
-git clone https://github.com/Sangwon91/PORMAKE.git
-cd PORMAKE
-uv sync
 ```
 
-### <span style="color: red">4. Troubleshooting</span>
-If you encounter version conflicts with NumPy or other dependencies, try the following installation commands. These examples demonstrate how to specify a NumPy version.
+In your own Python environment, run `pip install pormake`. To run only the command-line tool or web page without setting up a project, `uvx --python 3.12 pormake web` is enough. If something goes wrong, see [this list](https://github.com/Sangwon91/PORMAKE/blob/main/docs/examples.md#if-the-installation-makes-trouble).
 
-```
-pip install "numpy<2" git+https://github.com/Sangwon91/PORMAKE.git
-# or
-pip install "numpy<2" pormake
-# or
-pip install "numpy<2" && pip install -e ./PORMAKE
-```
+## Your first structure
 
-## Examples
-
-### 1. Construction of HKUST-1
-
-Import `pormake` .
+HKUST-1 has the net `tbo`. Its nodes with three neighbors are benzene rings, and those with four are pairs of copper atoms.
 
 ```python
 import pormake as pm
-```
 
-Load `tbo` topology from the default database.
-
-```python
 database = pm.Database()
-tbo = database.get_topo("tbo")
+framework = pm.Builder().build_by_type(
+    topology=database.get_topo("tbo"),
+    node_bbs={0: database.get_bb("N10"), 1: database.get_bb("N409")},
+)
+framework.write_cif("HKUST-1.cif")
+
+print(framework.atoms.get_chemical_formula())
+print("cell: %.2f Å" % framework.atoms.cell.lengths().mean())
+print("doubts:", pm.find_doubts(framework))
 ```
 
-You can check the information using `.describe()` method.
+```text
+C288H96Cu48O192
+cell: 26.37 Å
+doubts: []
+```
+
+The experimental crystal has a cell length of 26.34 Å ([Chui et al., 1999](https://doi.org/10.1126/science.283.5405.1148)). The same call with a linker on the edges of the net gives a larger analog:
 
 ```python
-tbo.describe()
+larger = pm.Builder().build_by_type(
+    topology=database.get_topo("tbo"),
+    node_bbs={0: database.get_bb("N10"), 1: database.get_bb("N409")},
+    edge_bbs={(0, 1): database.get_bb("E14")},  # benzene ring
+)
+print("cell: %.2f Å" % larger.atoms.cell.lengths().mean())
 ```
 
-In this case, there are two node types (`0` and `1`) and one edge type (`(0, 1)`). `CN` in the node information indicates coordination number (number of adjacent nodes).
-
-```
-===============================================================================
-Topology tbo
-Spacegroup: Fm-3m
--------------------------------------------------------------------------------
-# of slots: 152 (56 nodes, 96 edges)
-# of node types: 2
-# of edge types: 1
-
--------------------------------------------------------------------------------
-Node type information
--------------------------------------------------------------------------------
-Node type: 0, CN: 3
-  slot indices: 0, 1, 2, 3, 4, 5, 6, 7, 8, 9
-                10, 11, 12, 13, 14, 15, 16, 17, 18, 19
-                20, 21, 22, 23, 24, 25, 26, 27, 28, 29
-                30, 31
-Node type: 1, CN: 4
-  slot indices: 32, 33, 34, 35, 36, 37, 38, 39, 40, 41
-                42, 43, 44, 45, 46, 47, 48, 49, 50, 51
-                52, 53, 54, 55
-
--------------------------------------------------------------------------------
-Edge type information (adjacent node types)
--------------------------------------------------------------------------------
-Edge type: (0, 1)
-  slot indices: 56, 57, 58, 59, 60, 61, 62, 63, 64, 65
-                66, 67, 68, 69, 70, 71, 72, 73, 74, 75
-                76, 77, 78, 79, 80, 81, 82, 83, 84, 85
-                86, 87, 88, 89, 90, 91, 92, 93, 94, 95
-                96, 97, 98, 99, 100, 101, 102, 103, 104, 105
-                106, 107, 108, 109, 110, 111, 112, 113, 114, 115
-                116, 117, 118, 119, 120, 121, 122, 123, 124, 125
-                126, 127, 128, 129, 130, 131, 132, 133, 134, 135
-                136, 137, 138, 139, 140, 141, 142, 143, 144, 145
-                146, 147, 148, 149, 150, 151
-===============================================================================
+```text
+cell: 47.39 Å
 ```
 
-You can also visualize the topology using `.view()` method.
+## Without a script
 
-```python
-tbo.view()
+```bash
+pormake nets 3 4                                   # nets for blocks with three and four connection points
+pormake build tbo -n 0=N10 -n 1=N409 -o HKUST-1.cif
+pormake web                                        # choose, build and look at it in 3D
 ```
 
-<img src="docs/assets/tbo.png" width=400>
+AI agents know only old versions of PORMAKE. The folder [`skills/pormake`](https://github.com/Sangwon91/PORMAKE/tree/main/skills/pormake) teaches them how to choose blocks, build structures, and check them. Copy it to where your agent looks for skills, such as `.claude/skills/` or `.agents/skills/`.
 
-In order to construct HKUST-1, copper paddle-wheel cluster and BTC linker are required.  You can load the building blocks from the database. All visual description of the building blocks can be found at [here](docs/assets/building_blocks.pdf).
+## Where to read on
 
-```python
-# bb: budilding block.
-# Copper paddle-wheel.
-N409 = database.get_bb("N409")
-# BTC linker.
-N10 = database.get_bb("N10")
-```
+| You want to | Read |
+| --- | --- |
+| See what is possible, and which function does it | [What PORMAKE can do, and why](https://github.com/Sangwon91/PORMAKE/blob/main/docs/features.md) |
+| Build something like an example | [Examples](https://github.com/Sangwon91/PORMAKE/blob/main/docs/examples.md), from HKUST-1 to crystals that are taken apart |
+| Evaluate a structure | [Numbers of a build](https://github.com/Sangwon91/PORMAKE/blob/main/docs/examples.md#numbers-of-a-build) |
+| Know what it cannot do | [Known limits](https://github.com/Sangwon91/PORMAKE/blob/main/docs/handbook/purpose.md#known-limits) |
+| Migrate a script from version 0.2 | [CHANGELOG.md](https://github.com/Sangwon91/PORMAKE/blob/main/CHANGELOG.md) |
+| Change PORMAKE itself | [Handbook](https://github.com/Sangwon91/PORMAKE/blob/main/docs/handbook/index.md) and [plans](https://github.com/Sangwon91/PORMAKE/blob/main/ROADMAP.md) |
 
-You can visualize building blocks using `.view()` method.
+## What stays the same in new versions
 
-```python
-N409.view()
-N10.view()
-```
+A script that runs with version 1.0 runs with every version 1.x. This applies to the public interface, though generated structures can still improve:
 
-<img src="docs/assets/N409.png" width=350> <img src="docs/assets/N10.png" width=350>
+| Stays the same in all versions 1.x | Can change |
+| --- | --- |
+| The names that `pormake` offers, the methods of its objects, and the names, order and defaults of their arguments ([full list](https://github.com/Sangwon91/PORMAKE/blob/main/tests/data/interface.json)) | What you import from a submodule, such as `pormake.assembly`. The import paths of version 0.2 keep working |
+| The numbers and types of the slots of a net, and the order of their neighbors | The structure that comes out, if the builder finds a better one or a mistake is corrected |
+| The names of nets and building blocks, and the indices of the atoms in a block | The coordinates of the atoms in a block that turns out to be wrong. A wrong rod or sheet may also be removed, and the error then says why |
+| The keys of `Framework.info` | Message text and command-line output |
+| The commands of `pormake` and their options | The web page and its HTTP endpoints |
+| The files that PORMAKE can read | The versions of Python and of other packages that it needs |
 
-Next, make `Builder` instance.
+[CHANGELOG.md](https://github.com/Sangwon91/PORMAKE/blob/main/CHANGELOG.md) lists every change in the results that we know of. With the same versions of PORMAKE and its dependencies, the same input gives the same structure, so record `pormake.__version__` with your results.
 
-```python
-builder = pm.Builder()
-```
+Versions such as `1.0.0rc1` are release candidates for testing. You only get one if you request it by version number: `uv add pormake==1.0.0rc1`, or `pip install pormake==1.0.0rc1`.
 
-Make node type to building block dictionary. This dictionary is used for the construction of the MOF. Building blocks have to be assigned to each node type (in this case, `0` and `1`).
+## How to cite
 
-```python
-# N10 is assigned to node type 0 because the coordination number of node type 0 is 3.
-# Likewise, N409 is assigned to node type 1.
-node_bbs = {
-    0: N10,
-    1: N409
-}
-```
+If you use PORMAKE in your work, please cite
 
-Construct HKUST-1 using `builder`.
+> S. Lee, B. Kim, H. Cho, H. Lee, S. Y. Lee, E. S. Cho, J. Kim, Computational Screening of Trillions of Metal–Organic Frameworks for High-Performance Methane Storage, *ACS Applied Materials & Interfaces* **2021**, 13 (20), 23647–23654. [doi:10.1021/acsami.1c02471](https://doi.org/10.1021/acsami.1c02471)
 
-```python
-HKUST1 = builder.build_by_type(topology=tbo, node_bbs=node_bbs)
-```
-
-You can visualize constructed MOF using `.view()` method.
-
-```python
-HKUST1.view()
-```
-
-<img src="docs/assets/HKUST-1.png" width=400>
-
-And save the HKUST-1 in `cif` format.
-
-```python
-HKUST1.write_cif("HKUST-1.cif")
-```
-
-
-
-### 2. Inserting edge building block to HKUST-1
-
-From the above example, we can insert edge building blocks between `N409` and `N10`.
-
-Load long and thin edge building block from the database.
-
-```python
-E41 = database.get_bb("E41")
-E41.view()
-```
-
-<img src="docs/assets/E41.png" width=400>
-
-Make edge type to building block dictionary. Edge type is a tuple of the types of adjacent nodes: (`0`, `1`).
-
-```python
-edge_bbs = {(0, 1): E41}
-```
-
-Make new MOF with  `edge_bbs`.
-
-```python
-MOF = builder.build_by_type(topology=tbo, node_bbs=node_bbs, edge_bbs=edge_bbs)
-```
-
-Check the constructed MOF.
-
-```python
-MOF.view()
-```
-
-`E41` is inserted properly between `N409` and `N10`.
-
-<img src="docs/assets/MOF.png" width=400>
-
-
-
-### 3. Construction of *Chimera* MOF
-
-`pormake` can assign different building block to each slot. In this example, we will replace some of `N409` to porphyrin.
-
-Load porphyrin from the database.
-
-```python
-N13 = database.get_bb("N13")
-N13.view()
-```
-
-<img src="docs/assets/N13.png" width=400>
-
-Before the next step, you should know the equivalence of the following two approaches for MOF construction.
-
-```python
-# Approach 1.
-MOF = builder.build_by_type(topology=tbo, node_bbs=node_bbs, edge_bbs=edge_bbs)
-
-# Approach 2.
-# Same operation with different code.
-bbs = builder.make_bbs_by_type(topology=tbo, node_bbs=node_bbs, edge_bbs=edge_bbs)
-MOF = builder.build(topology=tbo, bbs=bbs)
-```
-
-Here, `bbs` is the list of building blocks. `bbs[i]` is the building block at i'th slot.
-
-Change some of `N409` to `N13`. You can get the indices from the `tbo.describe()`
-
-```python
-bbs = builder.make_bbs_by_type(topology=tbo, node_bbs=node_bbs, edge_bbs=edge_bbs)
-
-bbs[33] = N13.copy()
-bbs[38] = N13.copy()
-bbs[40] = N13.copy()
-bbs[49] = N13.copy()
-bbs[53] = N13.copy()
-bbs[55] = N13.copy()
-```
-
-Make chimera MOF with modified `bbs`.
-
-```python
-MOF = builder.build(topology=tbo, bbs=bbs)
-MOF.view()
-```
-
-<img src="docs/assets/chimera.png" width=400>
-
-### 4. Calculation of RMSD between node and building block
-
-The root-mean-square deviation of atomic positions (RMSD) between node and building block can be used as a criterion for determining whether a particular building block can be located to a particular node.
-
-Load metal cluster of triangular prism shape.
-
-```python
-N198 = database.get_bb("N198")
-N198.view()
-```
-
-<img src="docs/assets/N198.PNG" width=400>
-
-Load two test topologies: `pcu` and `acs`. `pcu` has nodes of octahedron shape and `acs` has nodes of triangular prism shape. Each topology has single node type (`0`).
-
-```python
-pcu = database.get_topo("pcu")
-pcu.describe()
-```
-
-```
-===============================================================================
-Topology pcu
-Spacegroup: Pm-3m
--------------------------------------------------------------------------------
-# of slots: 4 (1 nodes, 3 edges)
-# of node types: 1
-# of edge types: 1
-
--------------------------------------------------------------------------------
-Node type information
--------------------------------------------------------------------------------
-Node type: 0, CN: 6
-  slot indices: 0
-
--------------------------------------------------------------------------------
-Edge type information (adjacent node types)
--------------------------------------------------------------------------------
-Edge type: (0, 0)
-  slot indices: 1, 2, 3
-===============================================================================
-```
-
-
-
-```python
-acs = database.get_topo("acs")
-acs.describe()
-```
-
-```
-===============================================================================
-Topology acs
-Spacegroup: P63/mmc
--------------------------------------------------------------------------------
-# of slots: 8 (2 nodes, 6 edges)
-# of node types: 1
-# of edge types: 1
-
--------------------------------------------------------------------------------
-Node type information
--------------------------------------------------------------------------------
-Node type: 0, CN: 6
-  slot indices: 0, 1
-
--------------------------------------------------------------------------------
-Edge type information (adjacent node types)
--------------------------------------------------------------------------------
-Edge type: (0, 0)
-  slot indices: 2, 3, 4, 5, 6, 7
-===============================================================================
-```
-
-You can check the shape of node via `LocalStructure` object.
-
-```python
-# 0 is the type of node.
-# Octahedron shape.
-pcu_local_0 = pcu.unique_local_structures[0]
-pcu_local_0.view()
-```
-
-<img src="docs/assets/oct.png" width=350> <img src="docs/assets/oct_2.png" width=350>
-
-```python
-# 0 is the type of node.
-# Triangular prism shape.
-acs_local_0 = acs.unique_local_structures[0]
-acs_local_0.view()
-```
-
-<img src="docs/assets/tri.png" width=350> <img src="docs/assets/tri_2.png" width=350>
-
-Make `Locator` instance.
-
-```python
-locator = pm.Locator()
-```
-
-Calculate RMSD values using the `locator`. As expected, you can see that the RMSD value of the `pcu` (0.42) is bigger than that of `acs` (0.02).
-
-```python
-acs_rmsd_0 = locator.calculate_rmsd(acs_local_0, N198)
-print("RMSD at acs node type 0: %.2f" % acs_rmsd_0)
-```
-
-```
-RMSD at acs node type 0: 0.02
-```
-
-
-
-```python
-pcu_rmsd_0 = locator.calculate_rmsd(pcu_local_0, N198)
-print("RMSD at pcu node type 0: %.2f" % pcu_rmsd_0)
-```
-
-```
-RMSD at pcu node type 0: 0.42
-```
-
-In general, `RMSD < 0.3`  is good threshold for the MOF constructions.
-
-
-
-### 5. Simple example of MOF construction using low-symmetry building blocks
-
-Load `ith` topology.
-
-```python
-ith = database.get_topo("ith")
-ith.describe()
-```
-
-```
-===============================================================================
-Topology ith
-Spacegroup: Pm-3n
--------------------------------------------------------------------------------
-# of slots: 32 (8 nodes, 24 edges)
-# of node types: 2
-# of edge types: 1
-
--------------------------------------------------------------------------------
-Node type information
--------------------------------------------------------------------------------
-Node type: 0, CN: 4
-  slot indices: 0, 1, 2, 3, 4, 5
-Node type: 1, CN: 12
-  slot indices: 6, 7
-
--------------------------------------------------------------------------------
-Edge type information (adjacent node types)
--------------------------------------------------------------------------------
-Edge type: (0, 1)
-  slot indices: 8, 9, 10, 11, 12, 13, 14, 15, 16, 17
-                18, 19, 20, 21, 22, 23, 24, 25, 26, 27
-                28, 29, 30, 31
-===============================================================================
-```
-
-Load and visualize node building blocks. `N114` is the building block of low-symmetry.
-
-```python
-node_bbs = {
-    0: database.get_bb("N3"),
-    1: database.get_bb("N114"),
-}
-
-for bb in node_bbs.values():
-    bb.view()
-```
-
-<img src="docs/assets/N3.png" width=350> <img src="docs/assets/N114.png" width=350>
-
-Check RMSD values.
-
-```python
-for key, bb in node_bbs.items():
-    local = ith.unique_local_structures[key]
-    rmsd = locator.calculate_rmsd(local, bb)
-    print("RMSD: %.2f" % rmsd)
-```
-
-```
-RMSD: 0.16
-RMSD: 0.27
-```
-
-Load edge building block.
-
-```python
-edge_bbs = {(0, 1): database.get_bb("E41")}
-edge_bbs[(0, 1)].view()
-```
-
-<img src="docs/assets/E41.png" width=400>
-
-Make MOF.
-
-```python
-MOF = builder.build_by_type(topology=ith, node_bbs=node_bbs, edge_bbs=edge_bbs)
-MOF.view()
-```
-
-<img src="docs/assets/LS_MOF.png" width=350> <img src="docs/assets/LS_MOF_2.png" width=350>
-
-### 6. Custom building block
-
-PORMAKE can read building blocks from xyz file. In xyz file, all connection points are denoted as symbol `X`.
-
-Users can assign bond manually as shown below:
-
-`N10.xyz`:
-```
-12
-    9   10   11
-C    0.0000 0.0000 0.0000
-C    0.7700 -1.3336 0.0000
-C    2.3100 -1.3336 0.0000
-C    3.0800 0.0000 0.0000
-C    2.3100 1.3336 0.0000
-C    0.7700 1.3336 0.0000
-H    0.2000 -2.3210 0.0000
-H    4.2200 0.0000 0.0000
-H    0.2000 2.3210 0.0000
-X    -0.7500 0.0000 0.0000
-X    2.6850 -1.9831 0.0000
-X    2.6850 1.9831 0.0000
-   0    1 A
-   0    5 A
-   1    2 A
-   1    6 S
-   2    3 A
-   3    4 A
-   3    7 S
-   4    5 A
-   5    8 S
-   9    0 S
-  10    2 S
-  11    4 S
-```
-
-The first two columns are the indices of atoms consisting the bond and the third term is bond type.
-Supported bond types include single (`A`), double (`D`), triple (`T`), and aromatic (`A`).
-If no bond information is fed, bonds are automatically generated by distance threshold but all bond types are assignged to single bond.
-
-You can load building block using `BuilingBlock` object like below:
-
-```python
-bb = pm.BuildingBlock('N10.xyz')
-```
+"Cite this repository" on the page of the repository gives the same reference for BibTeX.
 
 ## Contributions
-This project is managed through [`uv`](https://docs.astral.sh/uv/). It is strongly recommended to use `uv` for development. Additionally, support for Python versions below `3.10` will be discontinued in the future, so it is recommended to use Python `3.10` or higher. Below are examples of commands used when developing with `uv`.
 
-### 1. Install required libraries
+The [Handbook](https://github.com/Sangwon91/PORMAKE/blob/main/docs/handbook/index.md) says how PORMAKE works, what must not change, and how to check a change. You need [uv](https://docs.astral.sh/uv/), `make`, and Git Bash on Windows.
+
 ```bash
-git clone [this repository]
-cd [this repository]
-uv sync
+git clone https://github.com/Sangwon91/PORMAKE.git
+cd PORMAKE
+make setup   # Installs everything, and a git hook that formats each commit.
+make check   # A minute or two: lint checks, formatting, types, and code structure.
+make verify  # The same and all tests, before a pull request.
 ```
 
-### 2. Apply pre-commit before commit
-```bash
-uvx pre-commit
-```
+## Acknowledgements
 
-### 3. Install new libraries for new functionalities
-```bash
-uv add [library name]
-```
+- [@geonho42](https://github.com/geonho42) first worked on the rotation of linkers about their axes, in a [fork](https://github.com/geonho42/PORMAKE) of PORMAKE. PORMAKE now chooses this rotation itself, with another method. The fork also has building blocks with single metal atoms and small linkers; see its [README](https://github.com/geonho42/PORMAKE/blob/main/example/script/pormake_v2/README.md).
+- [@aniruddha-seal](https://github.com/aniruddha-seal) contributed building blocks with partial charges.

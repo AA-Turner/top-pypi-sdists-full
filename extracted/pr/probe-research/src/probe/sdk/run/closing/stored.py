@@ -7,6 +7,8 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Callable
 
+from probe.generated.units import SECONDS_PER_HOUR, SECONDS_PER_MINUTE
+
 #: How often the run is read again while the server reports data accepted but not stored.
 POLL_SECONDS = 1.0
 PROGRESS_EVERY_SECONDS = 5.0
@@ -231,8 +233,8 @@ def _say_seconds(seconds: float) -> str:
     if seconds < 120:
         return f"{round(seconds)} s"
     if seconds < 7200:
-        return f"{round(seconds / 60)} min"
-    return f"{seconds / 3600:.1f} h"
+        return f"{round(seconds / SECONDS_PER_MINUTE)} min"
+    return f"{seconds / SECONDS_PER_HOUR:.1f} h"
 
 
 def _render_line(run_ref: str, ingest: dict, waited: float, *, stopped_by: str | None = None) -> str:

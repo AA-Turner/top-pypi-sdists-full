@@ -14,6 +14,10 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from probe.generated.units import BYTES_PER_MIB
+
+from ...delivery.link_life import get_renew_seconds
+
 #: The most one spill holds: one presigned PUT (R2 takes at most 4.995 GiB in one); the server refuses more.
 MAX_SPILL_BYTES = 5_363_000_000
 #: A spill at `finish()` (no SIGTERM) sends for at most this long; a SIGTERM's spill, until its grace ends.
@@ -23,7 +27,7 @@ SPILL_URL_REFRESH_SECONDS = 86_400.0
 #: Room each op file gets in the tar: a drain rewriting it (its attempt count) meanwhile still fits, padded with
 #: spaces, which JSON ignores. A file gone meanwhile is sent as NULs, which every reader skips as torn.
 _OP_SLACK_BYTES = 512
-_CHUNK = 1024 * 1024
+_CHUNK = BYTES_PER_MIB
 _FORMAT = tarfile.PAX_FORMAT
 #: Folders holding staged bytes (an upload's blob, one waiting for its scan, a multipart upload's copy): capped and
 #: named on the loss report when left out; the queue files never are.
@@ -416,11 +420,13 @@ def is_outbox_throwaway(run: Any) -> bool:
 
 def save_spill_url(run: Any, answer: Any, *, is_beat_answer: bool = False) -> None:
     """Keep the spill URL a run-open or lease-beat answer carried, with when it came, and take it out of the answer:
-    it is a 7-day write grant, never shown by `run.data` (M7). A beat answer to an ask that got none is remembered
+    it is a write grant (7 days, or as long as the server says), never shown by `run.data` (M7). A beat answer to an ask that got none is remembered
     too, so the next ask waits a day (M1)."""
     url = answer.pop("spill_url", None) if isinstance(answer, dict) else None
+    expires_in = answer.pop("spill_url_expires_in", None) if isinstance(answer, dict) else None
     if isinstance(url, str) and url:
         run._spill_url, run._spill_url_at = url, time.monotonic()
+        run._spill_url_refresh_seconds = min(SPILL_URL_REFRESH_SECONDS, get_renew_seconds(expires_in))
         start_loading_spill_code()  # a throwaway disk's close may spill: loaded now, off the job's thread
     elif is_beat_answer and isinstance(answer, dict) and getattr(run, "_is_asking_spill_url", False):
         run._spill_url_refused_at = time.monotonic()
@@ -430,17 +436,19 @@ def save_spill_url(run: Any, answer: Any, *, is_beat_answer: bool = False) -> No
 
 def should_ask_spill_url(run: Any) -> bool:
     """A lease beat asks for a URL when the run's outbox is on a throwaway disk and it holds none, or an old one;
-    once a day at most after a beat that asked got none (switched off, a keyed team, a service credential)."""
+    after a beat that asked got none (switched off, a keyed team, a service credential), as long again passes first:
+    a day, or half of what a server on a cloud role says its URLs live."""
     if not is_outbox_throwaway(run):
         return False
     if getattr(run, "_spill_url", None) is None:
         save_spill_url(run, getattr(run, "_data", None))  # the run-open answer's
     now = time.monotonic()
     refused_at = getattr(run, "_spill_url_refused_at", None)
-    if refused_at is not None and now - refused_at <= SPILL_URL_REFRESH_SECONDS:
+    refresh_seconds = getattr(run, "_spill_url_refresh_seconds", SPILL_URL_REFRESH_SECONDS)
+    if refused_at is not None and now - refused_at <= refresh_seconds:
         return False
     at = getattr(run, "_spill_url_at", None)
-    is_asking = at is None or now - at > SPILL_URL_REFRESH_SECONDS
+    is_asking = at is None or now - at > refresh_seconds
     run._is_asking_spill_url = is_asking
     return is_asking
 

@@ -95,6 +95,9 @@ def _in_process_module():
             verbose=False,
         )
         commit_build(_NAME, _dir, includes, src_dirs=src_dirs, sources=_sources, cflags=_cflags)
+    from tkv.kernels._jit_recipe import record_call
+
+    record_call(f"{__name__}:_in_process_module")
     return module
 
 

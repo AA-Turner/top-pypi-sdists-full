@@ -9,7 +9,7 @@ import importlib
 import importlib.util
 from typing import TYPE_CHECKING
 
-__version__ = "3.5.1"
+__version__ = "3.6.2"
 
 # Common utilities are internal - not exported as public API
 # Use agenticstar_platform.common for internal SDK development only
@@ -157,7 +157,7 @@ _EXTRA_DEPENDENCIES = {
     "storage-aws": ("boto3",),
     "storage-gcp": ("google.cloud.storage",),
     "webhook": ("aiohttp",),
-    "security": ("google.cloud.dlp_v2", "google.cloud.aiplatform"),
+    "security": ("google.cloud.dlp_v2", "google.genai"),
     "security-aws": ("boto3",),
     "runner": ("asyncpg", "azure.identity", "aiohttp"),
 }

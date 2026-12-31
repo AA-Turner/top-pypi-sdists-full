@@ -49,6 +49,10 @@ def get_key_refusal(key: str | None, server: str, context: Mapping | None = None
 
     if can_send_key(key, server, context):
         return None
+    if not is_our_address(server):
+        place = remove_url_login(server) or "<that server>"
+        return (f"the saved key is for {remove_url_login(get_saved_server(context)) or 'another server'}, so it was not "
+                f"sent to {place}, your team's own Probe server. Sign in there: `probe login --base-url {place}`")
     home = (context or {}).get("base_url")
     is_known = isinstance(home, str) and bool(home.strip()) and not is_our_address(home)
     own = (remove_url_login(home) if is_known else None) or "<your server's address>"

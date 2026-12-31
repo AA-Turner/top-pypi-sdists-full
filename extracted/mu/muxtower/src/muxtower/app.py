@@ -123,6 +123,7 @@ from muxtower.security.retention import AuditRetention
 from muxtower.security.wiring import wire_incidents
 from muxtower.serving import serve
 from muxtower.sessions.archive import SessionArchive
+from muxtower.sessions.archive_reminder import ArchiveReminder
 from muxtower.sessions.archive_repository import SqliteArchiveRepository
 from muxtower.sessions.archiving import Archiver
 from muxtower.sessions.ended_bridges import EndedBridges
@@ -340,6 +341,7 @@ def create_app(
     directory.held_pictures = HeldPictures(settings.state_dir / "held")
     directory.load_held(SqliteHeldInputs(db))  # the owner's held messages, read back before anything sends
     shared = SharedStore(settings.state_dir / "shared", lambda: settings.attachments.max_mb * 1024 * 1024)
+    directory.linked_max_bytes = lambda: settings.attachments.max_mb * 1024 * 1024  # files linked in replies
     directory.shared = shared  # files agents share (`share_file`), kept here for this daemon's sessions
     launcher = Launcher(directory, [s for s in looped if isinstance(s, HeadlessStarter) and s.headless], node_sessions)
     if run_loops:
@@ -461,6 +463,7 @@ def create_app(
     directory.writing = Writing(writes, lambda sid: r.name if (r := sessions.repo.get(sid)) else None).of
     team_tasks = TaskService(teams, directory, SqliteTaskRepository(db))
     watches.releases = concierge.releases = team_tasks.releases  # one message a release, whoever sends it
+    watches.reminder = ArchiveReminder(marks, audit, directory.conversation, team_tasks.waits_for)
     team_tasks.others = [watches.waits_for, concierge.waits_for]
     titles = directory.titles = Titles(directory)
     token_usage = LocalTokens(db, sessions, archive, lambda: settings.inbox.zone())  # each session's tokens
@@ -618,6 +621,7 @@ def create_app(
     mcp.session_tools.may_escalate = lambda: settings.launch.agents_may_escalate
     mcp.session_tools.agent_started = lambda: settings.notify.agent_started
     mcp.session_tools.audit = audit
+    mcp.session_tools.reported = lambda name: nodes.node(name).record.runtimes
     mcp.session_tools.labels = machine_labels
     directory.labels = machine_labels
     mcp.session_tools.starting = push.starting

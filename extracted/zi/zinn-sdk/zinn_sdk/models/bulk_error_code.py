@@ -40,6 +40,7 @@ class BulkErrorCode(StrEnum):
     REGISTRY_WAITING = "registry_waiting"
     RESTORE_POINT_FAILED = "restore_point_failed"
     SAME_ACCOUNT = "same_account"
+    SERVER_GONE = "server_gone"
     SITE_BUSY = "site_busy"
     SITE_MISSING = "site_missing"
     SSL_NOT_SERVING = "ssl_not_serving"

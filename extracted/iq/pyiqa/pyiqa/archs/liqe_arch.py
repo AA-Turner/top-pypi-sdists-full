@@ -1,4 +1,4 @@
-"""LIQE Model
+"""LIQE model.
 
 github repo link: https://github.com/zwx8981/LIQE
 
@@ -194,7 +194,7 @@ class LIQE(nn.Module):
             num_patch = self.num_patch
 
         if self.training:
-            sel = torch.randint(low=0, high=x.size(0), size=(num_patch,))
+            sel = torch.randint(low=0, high=x.size(1), size=(num_patch,))
         else:
             sel_step = max(1, x.size(1) // num_patch)
             sel = torch.zeros(num_patch)

@@ -38,6 +38,8 @@ import tempfile
 import threading
 import time
 
+from probe.generated.units import SECONDS_PER_HOUR
+
 from ...foundation.durable import homedir
 
 #: Why a capture skipped a path under one of these folders (``skipped`` in a
@@ -47,7 +49,7 @@ REASON = "probe_state"
 CODE_PREFIX = "probe-code-"
 
 #: A capture is done with its folder within minutes; one this old was left by a job that was killed.
-_OLD_CODE_FOLDER_SECONDS = 6 * 3600
+_OLD_CODE_FOLDER_SECONDS = 6 * SECONDS_PER_HOUR
 
 #: What every credential queue the SDK opens holds (`journal.Journal`): any one marks the folder a queue.
 _QUEUE_MARKS = (".append.lock", ".drain.lock", "producers", "progress.json", "status.json", "delivery-v1")

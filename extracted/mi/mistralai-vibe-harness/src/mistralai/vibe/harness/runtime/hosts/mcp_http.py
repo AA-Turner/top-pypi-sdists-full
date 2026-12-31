@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from http import HTTPStatus
 from time import monotonic as _monotonic
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Protocol, cast
+from urllib.parse import urlsplit
 
 from pydantic import AnyHttpUrl, Field, JsonValue, TypeAdapter, field_validator
 
@@ -38,7 +39,13 @@ from ..capabilities.plugins.mcp import (
     McpSourceUnavailableError,
     McpToolCallRequest,
 )
-from ..http import env_proxy_transport, parse_retry_after, shown_origin
+from ..http import (
+    checked_egress_proxy_url,
+    egress_proxy_transport,
+    env_proxy_transport,
+    parse_retry_after,
+    shown_origin,
+)
 from ..http_pool import HttpTransportPool
 from ..logging import bound_log_ids, get_logger
 from ..model import RuntimeModel
@@ -48,9 +55,11 @@ from .mcp import (
     MCP_HTTP,
     AnswerRefusedPhase,
     McpClientInfo,
+    McpReadResourceResult,
     _resolve_max_answer_bytes,
     answer_refusal,
     build_mcp_read_resource_request,
+    build_mcp_read_resource_result,
     build_mcp_remote_tool_definition,
     build_mcp_tool_call_result,
     capped_mcp_stream_options,
@@ -123,6 +132,11 @@ class McpHttpTransportPolicy:
     max_answer_bytes: int | None = field(
         default_factory=lambda: _resolve_max_answer_bytes(_DEFAULT_CAP)
     )
+    # Every request, redirects included, goes through this proxy, whatever the proxy
+    # environment says; None routes by the environment.
+    egress_proxy_url: str | None = field(default=None, repr=False)
+    # Refuse an endpoint that is not https before any connection.
+    require_https: bool = False
 
     def __post_init__(self) -> None:
         if isinstance(self.max_list_pages, bool) or self.max_list_pages < 1:
@@ -130,6 +144,8 @@ class McpHttpTransportPolicy:
         if self.user_agent == "":
             raise ValueError("user_agent must be a non-empty string or None")
         _resolve_max_answer_bytes(self.max_answer_bytes)
+        if self.egress_proxy_url is not None:
+            checked_egress_proxy_url(self.egress_proxy_url)
 
 
 DEFAULT_MCP_HTTP_TRANSPORT_POLICY = McpHttpTransportPolicy()
@@ -168,9 +184,7 @@ class McpHttpReadResourceRequest(RuntimeModel):
     read_timeout_seconds: Annotated[float, Field(gt=0)]
 
 
-class McpHttpReadResourceResult(RuntimeModel):
-    contents: list[dict[str, JsonValue]]
-    meta: dict[str, JsonValue] | None = None
+McpHttpReadResourceResult = McpReadResourceResult
 
 
 class McpHttpClient(Protocol):
@@ -306,14 +320,7 @@ class StreamableHttpMcpClient(McpHttpClient):
                     mcp_types.ReadResourceResult,
                     request_read_timeout_seconds=mcp_timeout(request.read_timeout_seconds),
                 )
-                payload = result.model_dump(mode="json", by_alias=True, exclude_none=True)
-                raw_meta = payload.get("_meta")
-                return McpHttpReadResourceResult.model_validate(
-                    {
-                        "contents": payload.get("contents", []),
-                        "meta": raw_meta if isinstance(raw_meta, dict) else None,
-                    }
-                )
+                return build_mcp_read_resource_result(result)
         except McpAnswerRefusedError as error:
             record_answer_refused(phase=phase, refusal=error.refusal)
             raise
@@ -390,6 +397,10 @@ async def _open_mcp_session(
     from . import mcp_client  # noqa: PLC0415
 
     policy = transport_policy or McpHttpTransportPolicy()
+    if policy.require_https and urlsplit(endpoint.url).scheme != "https":
+        raise McpSourceUnavailableError(
+            f"MCP server {shown_origin(endpoint.url)} is refused: only https is allowed"
+        )
     request_headers = dict(endpoint.headers)
     if policy.user_agent is not None and not any(
         name.lower() == "user-agent" for name in request_headers
@@ -414,11 +425,9 @@ async def _open_mcp_session(
         )
     try:
         base_cm = (
-            http_transport_pool.borrow_transport(pool_class="mcp", http_module=MCP_HTTP)
+            _borrowed_transport(http_transport_pool, policy.egress_proxy_url)
             if http_transport_pool is not None
-            else nullcontext(
-                env_proxy_transport(MCP_HTTP, verify=MCP_HTTP.create_ssl_context(trust_env=True))
-            )
+            else nullcontext(_unpooled_transport(policy.egress_proxy_url))
         )
         async with base_cm as base:
             transport = _PreCallRetryTransport(
@@ -453,6 +462,22 @@ async def _open_mcp_session(
             sent_credentials=bool(endpoint.headers),
             max_answer_bytes=policy.max_answer_bytes,
         ) from group
+
+
+def _borrowed_transport(pool: HttpTransportPool, egress_proxy_url: str | None) -> Any:
+    # Named only when set, so a pool written before the argument existed still lends.
+    if egress_proxy_url is None:
+        return pool.borrow_transport(pool_class="mcp", http_module=MCP_HTTP)
+    return pool.borrow_transport(
+        pool_class="mcp", http_module=MCP_HTTP, egress_proxy_url=egress_proxy_url
+    )
+
+
+def _unpooled_transport(egress_proxy_url: str | None) -> Any:
+    verify = MCP_HTTP.create_ssl_context(trust_env=True)
+    if egress_proxy_url is None:
+        return env_proxy_transport(MCP_HTTP, verify=verify)
+    return egress_proxy_transport(MCP_HTTP, proxy_url=egress_proxy_url, verify=verify)
 
 
 class _PreCallRetryTransport(MCP_HTTP.AsyncBaseTransport):

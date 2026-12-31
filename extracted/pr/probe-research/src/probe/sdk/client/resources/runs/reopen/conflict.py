@@ -8,6 +8,8 @@ import sys
 import uuid
 from dataclasses import dataclass
 from typing import Any
+
+from probe.generated.enums import RunStatus
 from ..... import agent_session
 
 from ..... import errors
@@ -231,7 +233,7 @@ class ReopenConflictMixin:
         if isinstance(on_conflict, Rewind):
             # Rewind: `completed` is ALLOWED (naming the step is the consent); a live writer still refuses.
             takeover = status in self._LIVE_RUN_STATUSES and self._supports_takeover()
-            if status not in self._DEAD_RUN_STATUSES and status != "completed" and not takeover:
+            if status not in self._DEAD_RUN_STATUSES and status != RunStatus.completed and not takeover:
                 raise errors.ConflictError(
                     f"run {base!r} is {status} and its writer may still be "
                     "alive — rewind refuses to hijack an open run. End it (or "
@@ -276,7 +278,7 @@ class ReopenConflictMixin:
                 return self._resume_run(row, run_kw, takeover=True)
         except IncumbentCompleted:
             return None  # its queued close was just delivered (`_resume_run`)
-        if status == "completed":
+        if status == RunStatus.completed:
             return None
         raise errors.ConflictError(
             f"run {label!r} is {status} and its writer may still be alive "

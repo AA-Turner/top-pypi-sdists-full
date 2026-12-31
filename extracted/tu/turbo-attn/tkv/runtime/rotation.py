@@ -9,6 +9,7 @@ import torch
 
 from tkv.config import tkv_flags
 from tkv.core import is_exact_head
+from tkv.kernels.verify_shape import declared_verify_shape
 from tkv.runtime.memory_plan import device_cast_into, persistent_cast, persistent_pool
 
 
@@ -42,13 +43,27 @@ def _captured(x: torch.Tensor) -> bool:
 def _mm(x: torch.Tensor, w: torch.Tensor, out: torch.Tensor | None = None) -> torch.Tensor:
     """``x @ w``, into ``out`` when given; ``out`` may be ``x``.
 
-    A 16-bit product on a card runs our kernel, whose rows do not depend on the batch and whose launch a
-    bound step can hold. fp32 (the ``rotation_accum`` diagnostic) and CPU tensors take the library's."""
+    A 16-bit product on a card runs our kernel, whose launch a bound step can hold. fp32 (the
+    ``rotation_accum`` diagnostic) and CPU tensors take the library's."""
     if _owned(x) or (x.is_cuda and _invariant_rotation()):
         from tkv.runtime._rows_matmul import rows_matmul
 
         if _owned(x):
-            return rows_matmul(x, w, out=out)
+            invariant = _invariant_rotation()
+            declared = declared_verify_shape()
+            if declared is not None and not invariant and x.ndim == 3:
+                # The in-place product changes reduction order at 16 and 48
+                # tokens. The out-of-place product also switches at a device-
+                # dependent size. Give the verifying prefix exactly its own
+                # launch, including when the output buffer aliases the input.
+                n = declared.num_seqs * declared.block_m
+                if n < x.shape[0]:
+                    if out is None:
+                        out = x.new_empty((*x.shape[:-1], w.shape[-1]))
+                    rows_matmul(x[:n], w, out=out[:n])
+                    rows_matmul(x[n:], w, out=out[n:])
+                    return out
+            return rows_matmul(x, w, out=out, one_order=invariant)
         y = rows_matmul(x, w)
     elif w.dim() == 3:
         y = torch.bmm(x.transpose(0, 1), w).transpose(0, 1).contiguous()

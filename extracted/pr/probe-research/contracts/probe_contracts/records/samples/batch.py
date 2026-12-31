@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, FiniteFloat, model_validator
 
+from ...units import BYTES_PER_MIB
 from ..command import CommandKind
 from .capture import MAX_PRODUCERS, FieldReasons, Plan, Producer, Refusal, Seal
 from .live.turns import LiveTurnIn
@@ -19,7 +20,7 @@ from .weights import WeightVersion
 
 #: Per list in one batch; the SDK also splits a POST past 4 MiB (`MAX_BATCH_BYTES`).
 MAX_BATCH_ITEMS = 1_000
-MAX_BATCH_BYTES = 4 * 1024 * 1024
+MAX_BATCH_BYTES = 4 * BYTES_PER_MIB
 
 
 class TaskIn(Task.project("task_key", "scenario", "prompt", "prompt_blob", "dataset", "label", "reward_max",

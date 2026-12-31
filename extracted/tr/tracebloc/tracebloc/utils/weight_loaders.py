@@ -34,6 +34,8 @@ from tracebloc.utils.safetensors_io import (
     FORMAT_SAFETENSORS,
     detect_format,
     load_torch_safetensors,
+    refuse_complex,
+    tied_names,
 )
 
 # The upload/ logger name: a user's logging config and caplog tests filter on it.
@@ -180,8 +182,7 @@ def stage_pretrained_weights(weights_path: str, destination_path: str, framework
       * SafeTensors input (SEC-03 Phase 1) -> converted back to the legacy form;
       * new flexible-in formats (``.bin``/``.ckpt``, ``.joblib``) -> loaded and
         re-serialized;
-      * a canonical legacy file (bare ``.pth`` / pickled object)
-        -> byte-copied (cheapest, and unchanged from before #315).
+      * a pickled object, or a file torch cannot load -> byte-copied.
     """
     weights_ext = os.path.splitext(weights_path)[1].lower()
     with open(weights_path, "rb") as f:
@@ -225,9 +226,7 @@ def stage_pretrained_weights(weights_path: str, destination_path: str, framework
         # SafeTensors is a tensor format; only PyTorch stages it here. Any other
         # framework reaching this point means SafeTensors input on a framework
         # that can't consume it — fail loudly rather than silently staging
-        # nothing (this else previously held the TensorFlow positional-list
-        # branch, removed in #2300; without it the chain fell through to a
-        # no-op that reported success).
+        # nothing.
         raise ValueError(
             f"SafeTensors pretrained weights are not supported for framework "
             f"'{framework}'. Upload the weights in the framework's native "
@@ -253,7 +252,8 @@ def stage_pretrained_weights(weights_path: str, destination_path: str, framework
 #
 #   * an unexpected key  -> reject. The dump does not belong to this model.
 #   * a missing key      -> reject UNLESS the model file declared it via
-#                           ``SEED_EXCLUDED_PREFIXES``. Anything else missing is
+#                           ``SEED_EXCLUDED_PREFIXES``, or the model ties it to
+#                           a key the seed carries. Anything else missing is
 #                           a silent drop: a layer that keeps its random init
 #                           while the log says "weights loaded".
 #   * a shape mismatch   -> reject. torch raises regardless of ``strict``.
@@ -319,7 +319,10 @@ def read_seed_excluded_prefixes(model_path: WeightsPath | None) -> tuple[str, ..
             if isinstance(target, ast.Name) and target.id == SEED_EXCLUDED_CONSTANT:
                 try:
                     declared = ast.literal_eval(node.value)
-                except ValueError:
+                except (ValueError, TypeError, MemoryError, RecursionError):
+                    # The engine's four (``core/cycle/seed_contract.py``): a
+                    # well-formed literal that cannot be built, such as
+                    # ``{[1]: 2}``, is a TypeError.
                     _warn_unreadable_declaration(model_path, "not a literal")
                     return ()
                 if isinstance(declared, str):
@@ -352,7 +355,12 @@ def load_seed_state_dict(
     a separate job with its own failure modes (a zip upload, a deleted temp
     dir), and mixing the two put a file-path bug inside the contract itself
     (Bugbot). ``seed_excluded_prefixes_for`` owns that resolution.
+
+    A missing key the model ties to a loaded one is not a drop: loading the one
+    filled both, so a file saved without the duplicate is complete.
     """
+    if isinstance(state, Mapping):  # pyright: ignore[reportUnnecessaryIsInstance] - a file may hold anything; torch names what it is not
+        refuse_complex(state)
     try:
         result: Any = model.load_state_dict(state, strict=False)
     except TypeError:
@@ -378,6 +386,10 @@ def load_seed_state_dict(
         # the same char-splat hole the reader guards on the declaration side.
         prefixes = (prefixes,)
     undeclared = [key for key in missing if not key.startswith(tuple(prefixes))]
+    if undeclared:
+        model_state = model.state_dict()
+        tied = tied_names(model_state, model_state.keys() - set(missing))
+        undeclared = [key for key in undeclared if key not in tied]
     if undeclared:
         raise ValueError(
             f"{len(undeclared)} key(s) missing from the weights file, e.g. "

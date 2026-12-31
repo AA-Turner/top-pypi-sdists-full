@@ -23,6 +23,7 @@ from ._http_pool_core import (
 from .http import (
     ClientCertificate,
     build_ssl_context,
+    egress_proxy_transport,
     env_proxy_transport,
     keepalive_socket_options,
     proxy_settings,
@@ -85,17 +86,27 @@ def _build_transport(
     verify: Any,
     limits: Any,
     policy: HttpTransportPoolPolicy,
+    egress_proxy_url: str | None = None,
 ) -> Any:
+    socket_options = keepalive_socket_options(
+        idle_seconds=policy.keepalive_idle_seconds,
+        interval_seconds=policy.keepalive_interval_seconds,
+        probes=policy.keepalive_probes,
+    )
+    if egress_proxy_url is not None:
+        return egress_proxy_transport(
+            http_module,
+            proxy_url=egress_proxy_url,
+            verify=verify,
+            limits=limits,
+            socket_options=socket_options,
+        )
     return env_proxy_transport(
         http_module=http_module,
         proxies=proxies,
         verify=verify,
         limits=limits,
-        socket_options=keepalive_socket_options(
-            idle_seconds=policy.keepalive_idle_seconds,
-            interval_seconds=policy.keepalive_interval_seconds,
-            probes=policy.keepalive_probes,
-        ),
+        socket_options=socket_options,
     )
 
 
@@ -142,6 +153,7 @@ class HttpTransportPool:
         pool_class: PoolClass = "completion",
         tls: HttpTlsConfig | None = None,
         http_module: ModuleType = httpx,
+        egress_proxy_url: str | None = None,
     ) -> AsyncIterator[Any]:
         effective_tls = self._effective_tls(tls)
         entry, owned = await self._core.acquire(
@@ -165,8 +177,10 @@ class HttpTransportPool:
                 verify=verify,
                 limits=limits,
                 policy=self._policy,
+                egress_proxy_url=egress_proxy_url,
             ),
             with_client=False,
+            egress_proxy_url=egress_proxy_url,
         )
         try:
             yield borrowed_transport_for(http_module, entry.transport, self._settings)
@@ -185,6 +199,7 @@ class HttpTransportPool:
         headers: Mapping[str, str] | None = None,
         transform_request: Callable[[Any], Any] | None = None,
         http_module: ModuleType = httpx,
+        egress_proxy_url: str | None = None,
     ) -> AsyncIterator[ScopedAsyncClient]:
         effective_tls = self._effective_tls(tls)
         entry, owned = await self._core.acquire(
@@ -208,8 +223,10 @@ class HttpTransportPool:
                 verify=verify,
                 limits=limits,
                 policy=self._policy,
+                egress_proxy_url=egress_proxy_url,
             ),
             with_client=True,
+            egress_proxy_url=egress_proxy_url,
         )
         assert entry.client is not None
         scoped: ScopedAsyncClient | None = None

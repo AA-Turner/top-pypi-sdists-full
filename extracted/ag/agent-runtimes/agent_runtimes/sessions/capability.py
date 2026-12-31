@@ -24,15 +24,22 @@ leaves it to them.
 
 A save that lost a race, or a session opened twice, is Pydantic AI's
 `ConversationConflict`, surfaced as a `SessionsRefused` (409) in a sentence.
+
+What a turn tells its agent of a team in one session (`tell_team`: the names
+it is typed as) is an instruction of each of its model requests
+(`before_model_request`), whatever runs the turn: nothing is read for it,
+and no message of the conversation says it.
 """
 
 from __future__ import annotations
 
 import contextlib
 import contextvars
+import dataclasses
 from dataclasses import KW_ONLY, dataclass, field
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence
 
+from agent_teams.mentions.contract import MODES, mode_of
 from pydantic import TypeAdapter
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.conversation import Conversation
@@ -43,6 +50,7 @@ from pydantic_ai.conversation_store import (
 )
 from pydantic_ai.exceptions import UserError
 from pydantic_ai.messages import (
+    InstructionPart,
     ModelMessage,
     ModelMessagesTypeAdapter,
     ModelRequest,
@@ -61,6 +69,7 @@ from agent_runtimes.sessions.addresses import (
     parse_address,
     ulid_of,
 )
+from agent_runtimes.sessions.refused import SessionsRefused
 from agent_runtimes.sessions.stores import MemoryConversationStore, now_iso
 
 _USAGE = TypeAdapter(RunUsage)
@@ -71,6 +80,80 @@ STATES = ("open", "paused")
 
 #: A session's name is at most this long.
 NAME_LIMIT = 200
+
+#: What each mode is called, and what it is, in a line: said wherever a
+#: session is shown, since the mode says what an invited agent reads.
+MODE_WORDS: Dict[str, Dict[str, str]] = {
+    "team": {
+        "label": "Team mode",
+        "description": "Each agent keeps its own session; agents work together by messages.",
+    },
+    "session": {
+        "label": "Session mode",
+        "description": "One shared session: every agent in it reads the whole of it.",
+    },
+}
+
+#: What a change of a session's mode is answered.
+MODE_IS_FIXED = (
+    "A session's mode is said when it is created and fixed for its life: "
+    "this one is in {mode} mode. Fork it into the other mode "
+    "(`agent sessions fork {address} --mode {other}`)."
+)
+
+
+def said_mode(mode: Any) -> str:
+    """The mode a creation says, checked: ``team`` when none is said.
+
+    Parameters
+    ----------
+    mode : Any
+        ``"team"``, ``"session"``, or nothing (``None``, ``""``).
+
+    Returns
+    -------
+    str
+        The mode of the session to create.
+
+    Raises
+    ------
+    SessionsRefused
+        422 for any other word.
+    """
+    try:
+        return str(mode_of(mode or None))
+    except ValueError as wrong:
+        raise SessionsRefused(422, str(wrong)) from None
+
+
+def kept_mode(mode: Any, where: str) -> str:
+    """The mode a kept session says: every session says one.
+
+    Parameters
+    ----------
+    mode : Any
+        What the session's record, or its export, says.
+    where : str
+        The session, for the sentence.
+
+    Returns
+    -------
+    str
+        ``"team"`` or ``"session"``.
+
+    Raises
+    ------
+    SessionsRefused
+        422 when none is said, or a word that is no mode.
+    """
+    if mode not in MODES:
+        raise SessionsRefused(
+            422,
+            f"Session {where} says no mode ({mode!r}): every session is in "
+            f"{' or '.join(MODES)} mode, said when it is created.",
+        )
+    return str(mode)
+
 
 #: Set by a caller that saves the run's conversation itself.
 _SAVING_ELSEWHERE: contextvars.ContextVar[bool] = contextvars.ContextVar(
@@ -88,13 +171,26 @@ def saving_elsewhere() -> Iterator[None]:
         _SAVING_ELSEWHERE.reset(token)
 
 
-class SessionsRefused(Exception):
-    """Why a session operation did not happen, in a sentence, with the HTTP status to say it with."""
+#: What the turn under way tells its agent of its session's team (`tell_team`).
+_TEAM_TOLD: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "agent_runtimes_sessions_team_told", default=""
+)
 
-    def __init__(self, status: int, reason: str):
-        super().__init__(reason)
-        self.status = status
-        self.reason = reason
+
+def tell_team(told: str) -> None:
+    """Say what the turn under way tells its agent of its session's team.
+
+    For the rest of the current task: each way a turn runs says it before
+    its agent is run, and the capability adds it to the instructions of the
+    turn's model requests (`SessionsCapability.before_model_request`).
+
+    Parameters
+    ----------
+    told : str
+        The instruction (`agent_teams.mentions.envelope.own_agent_told`);
+        ``""`` for a session nobody was named in: nothing is added.
+    """
+    _TEAM_TOLD.set(told)
 
 
 def turns_of(messages: Sequence[ModelMessage]) -> int:
@@ -121,6 +217,7 @@ DETAIL_KEYS = (
     "last_activity_at",
     "turns",
     "agent_spec_id",
+    "mode",
 )
 
 
@@ -133,6 +230,8 @@ class SessionInfo:
     locality: str
     scope: str
     name: str
+    mode: str
+    """``team`` or ``session``: said at creation, fixed for the session's life."""
     state: str
     turns: int
     usage: Dict[str, Any]
@@ -157,6 +256,7 @@ class SessionInfo:
             "locality": self.locality,
             "scope": self.scope,
             "name": self.name,
+            "mode": self.mode,
             "state": self.state,
             "turns": self.turns,
             "usage": dict(self.usage),
@@ -175,6 +275,10 @@ class SessionInfo:
             locality=str(metadata.get("locality") or LOCAL),
             scope=str(record.scope or ""),
             name=str(record.title or ""),
+            mode=kept_mode(
+                metadata.get("mode"),
+                address_of(agent_uid, record.conversation_id),
+            ),
             state=str(metadata.get("state") or "open"),
             turns=int(metadata.get("turns") or 0),
             usage=usage_of(record.usage),
@@ -217,6 +321,39 @@ class SessionsCapability(AbstractCapability[Any]):
         """Bound once: the agent `run` runs when none is given."""
         self._agent = agent
         return self
+
+    async def before_model_request(self, ctx: Any, request_context: Any) -> Any:
+        """Add what the turn tells its agent of its session's team to the
+        request's instructions.
+
+        Read from the turn, in memory: an instruction, never a message.
+
+        Parameters
+        ----------
+        ctx : RunContext
+            The run.
+        request_context : ModelRequestContext
+            The request about to be made.
+
+        Returns
+        -------
+        ModelRequestContext
+            The request, itself when the turn tells nothing.
+        """
+        told = _TEAM_TOLD.get()
+        if not told:
+            return request_context
+        parameters = request_context.model_request_parameters
+        return dataclasses.replace(
+            request_context,
+            model_request_parameters=dataclasses.replace(
+                parameters,
+                instruction_parts=[
+                    *(parameters.instruction_parts or []),
+                    InstructionPart(content=told, dynamic=True),
+                ],
+            ),
+        )
 
     async def after_run(self, ctx: Any, *, result: Any) -> Any:
         """Save a run's conversation when it is a session of this agent that
@@ -327,17 +464,20 @@ class SessionsCapability(AbstractCapability[Any]):
         session_uid: str = "",
         locality: Optional[str] = None,
         details: Optional[Mapping[str, Any]] = None,
+        mode: Optional[str] = None,
     ) -> SessionInfo:
-        """Open a session: a new ULID unless one is given, nothing said yet.
+        """Open a session: a new ULID unless one is given, nothing said yet,
+        in ``mode`` (``team`` when none is said), fixed for its life.
 
         Raises
         ------
         SessionsRefused
-            422 for a uid that is not a ULID, a name too long or a locality
-            that is none; 409 for a uid kept already.
+            422 for a uid that is not a ULID, a name too long, a mode or a
+            locality that is none; 409 for a uid kept already.
         """
         uid = ulid_or_refused(session_uid) if session_uid else new_session_uid()
         name = check_name(name)
+        mode = said_mode(mode)
         locality = locality or self.locality
         if locality not in LOCALITIES:
             raise SessionsRefused(
@@ -353,6 +493,7 @@ class SessionsCapability(AbstractCapability[Any]):
             "last_activity_at": now,
             "turns": 0,
             "agent_spec_id": self.agent_spec_id,
+            "mode": mode,
         }
         try:
             await self.store.save(Conversation(conversation_id=uid), scope=scope)
@@ -409,9 +550,24 @@ class SessionsCapability(AbstractCapability[Any]):
             ) from None
         return await self.touch(uid, turns=turns_of(whole.messages))
 
+    def _mode_unchanged(
+        self, record: ConversationRecord, changes: Mapping[str, Any]
+    ) -> None:
+        """Refuse (409) a change of the mode, in a sentence that names the fork."""
+        if "mode" not in changes:
+            return
+        address = self.address_of(record.conversation_id)
+        mode = kept_mode(dict(record.metadata or {}).get("mode"), address)
+        if changes["mode"] != mode:
+            other = next(word for word in MODES if word != mode)
+            raise SessionsRefused(
+                409, MODE_IS_FIXED.format(mode=mode, address=address, other=other)
+            )
+
     async def touch(self, session_uid: str, **changes: Any) -> SessionInfo:
         """The details brought up to date: ``last_activity_at`` now, and ``changes``."""
         record = await self._record(session_uid, None)
+        self._mode_unchanged(record, changes)
         metadata = {
             **dict(record.metadata or {}),
             **changes,
@@ -431,6 +587,7 @@ class SessionsCapability(AbstractCapability[Any]):
                 422, f"A session is {' or '.join(STATES)}, not {state!r}."
             )
         record = await self._record(uid, None)
+        self._mode_unchanged(record, changes)
         record = await self.store.update(
             uid, metadata={**dict(record.metadata or {}), **changes}
         )
@@ -498,13 +655,22 @@ class SessionsCapability(AbstractCapability[Any]):
         name: str = "",
         scope: Optional[str] = None,
         session_uid: str = "",
+        mode: Optional[str] = None,
     ) -> SessionInfo:
         """A new session from this one's history — all of it, or its first
         ``at`` messages — sharing the entries rather than copying them;
-        ``session_uid`` names the fork's uid, a new one unsaid.
+        ``session_uid`` names the fork's uid, a new one unsaid; ``mode`` the
+        fork's mode, its source's unsaid.
         """
         uid = self.session_uid_of(address_or_uid)
         source = await self._record(uid, scope)
+        forked_mode = (
+            said_mode(mode)
+            if mode
+            else kept_mode(
+                dict(source.metadata or {}).get("mode"), self.address_of(uid)
+            )
+        )
         forked_uid = ulid_or_refused(session_uid) if session_uid else new_session_uid()
         name = check_name(name)
         try:
@@ -528,6 +694,7 @@ class SessionsCapability(AbstractCapability[Any]):
             "opened_at": now,
             "last_activity_at": now,
             "turns": turns_of(forked.messages),
+            "mode": forked_mode,
         }
         record = await self.store.update(
             forked.conversation_id, title=name or source.title, metadata=metadata
@@ -607,6 +774,7 @@ class SessionsCapability(AbstractCapability[Any]):
         # it there is nobody here.
         details.pop("rules", None)
         details.pop("held_by", None)
+        kept_mode(details.get("mode"), self.address_of(uid))
         if await self.store.read_record(uid) is not None:
             if not replace:
                 raise SessionsRefused(
@@ -685,6 +853,10 @@ __all__ = [
     "SessionsCapability",
     "SessionsRefused",
     "check_name",
+    "kept_mode",
+    "said_mode",
+    "MODE_IS_FIXED",
+    "MODE_WORDS",
     "saving_elsewhere",
     "turns_of",
     "ulid_or_refused",

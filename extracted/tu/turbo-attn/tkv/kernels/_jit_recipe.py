@@ -82,6 +82,7 @@ def record_kernel(
     extra_include_paths: list[str] | None,
     derived_defines: dict | None = None,
     device: bool = False,
+    in_process: bool = False,
 ) -> None:
     "Record a resolved kernel build request for later replay."
     if not _LOG:
@@ -119,6 +120,10 @@ def record_kernel(
                 for k, (r, v) in (derived_defines or {}).items()
             ],
             **({"device": True} if device else {}),
+            # The torch-linked build of a unit that serves device-only (the bit-identity tests compare the two). A
+            # replay that did not know would build the device module again, and every lane would compile this one on
+            # its card.
+            **({"in_process": True} if in_process else {}),
         }
     )
 

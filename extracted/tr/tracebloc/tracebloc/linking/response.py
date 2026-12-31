@@ -36,7 +36,7 @@ from ..api.retry_after import busy_message, is_busy_503
 from ..client import BUSY_MESSAGE
 from ..console.logger import say
 from ..raw_mode.width_note import raw_width_note
-from .answer import compared_keys
+from .answer import compared_keys, match_point_name
 from .link_checks import (
     reject_non_averageable,
     check_bio_tag_head,
@@ -51,13 +51,6 @@ from ..training.subdataset import dataset_record_total
 from ..utils.class_order import class_order_text
 from ..utils.data_probes import get_images_count
 from ..validation.header_rules import NO_OUTPUT_CLASSES, SINGLE_OUTPUT
-from tracebloc.utils.constants import (
-    TABULAR_CLASSIFICATION,
-    TABULAR_REGRESSION,
-    KEYPOINT_DETECTION,
-    TIME_SERIES_FORECASTING,
-    TIME_SERIES_CLASSIFICATION,
-)
 
 if TYPE_CHECKING:
     import requests
@@ -268,16 +261,9 @@ def _render_mismatch_diagnostics(  # pyright: ignore[reportUnusedFunction] - cal
         for key_to_match in keys_to_match:
             if key_to_match in match_points:
                 expected = match_points[key_to_match].get("expected")
-                if expected is not None and category in [
-                    TABULAR_CLASSIFICATION,
-                    TABULAR_REGRESSION,
-                    KEYPOINT_DETECTION,
-                    TIME_SERIES_FORECASTING,
-                    TIME_SERIES_CLASSIFICATION,
-                ]:
-                    expected_msg += f"  num_feature_points : {expected}\n"
-                elif expected is not None:
-                    expected_msg += f"  {key_to_match} : {expected}\n"
+                if expected is not None:
+                    name = match_point_name(category, key_to_match)
+                    expected_msg += f"  {name} : {expected}\n"
     if not expected_msg.strip():
         expected_msg = f"  {content}\n"
 
@@ -287,16 +273,8 @@ def _render_mismatch_diagnostics(  # pyright: ignore[reportUnusedFunction] - cal
     if category not in NO_OUTPUT_CLASSES:
         model_msg += f"  output_classes : {content.get('output_class')}\n"
     for key_to_match in compared_keys(content, keys_to_match):
-        if category in [
-            TABULAR_CLASSIFICATION,
-            TABULAR_REGRESSION,
-            KEYPOINT_DETECTION,
-            TIME_SERIES_FORECASTING,
-            TIME_SERIES_CLASSIFICATION,
-        ]:
-            model_msg += f"  num_feature_points : {model_features[key_to_match]}\n"
-        else:
-            model_msg += f"  {key_to_match} : {model_features[key_to_match]}\n"
+        name = match_point_name(category, key_to_match)
+        model_msg += f"  {name} : {model_features[key_to_match]}\n"
 
     return (
         f"Dataset '{dataset_id}' expected parameters:\n"

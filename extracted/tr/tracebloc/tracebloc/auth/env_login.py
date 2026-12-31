@@ -77,7 +77,9 @@ trimmed — a trailing newline off a mounted secret is normal — but an
 *interior* whitespace or control character is refused, because a token
 carrying one reaches ``requests``, which raises ``InvalidHeader``
 quoting the whole ``Bearer <token>`` header, which
-``TraceblocClient.request`` then wraps into an ``APIError`` message.
+``TraceblocClient.request`` then wraps into an ``APIError`` message. A
+*non-ASCII* character in the token is refused too: no tracebloc token holds
+one, and most fail the first request with a bare ``UnicodeEncodeError``.
 That message is exactly what a user pastes into a ticket, so the
 credential has to be stopped here, where it can be named without being
 echoed. **No error raised by this module ever prints the value of
@@ -152,9 +154,10 @@ def _read_var(environ: Mapping[str, str], name: str) -> Optional[str]:
     """Return a stripped environment value, or ``None`` when unset.
 
     Raises:
-        ValueError: ``name`` is set but blank, or holds an interior
-            whitespace or control character. Neither message echoes the
-            value — see the module docstring.
+        ValueError: ``name`` is set but blank, holds an interior
+            whitespace or control character, or is the token and holds a
+            non-ASCII one. No message echoes the value — see the module
+            docstring.
     """
     if name not in environ:
         return None
@@ -169,6 +172,13 @@ def _read_var(environ: Mapping[str, str], name: str) -> Optional[str]:
             f"{name} contains whitespace or control characters and cannot be "
             f"sent. Its value is not shown here because it may be a "
             f"credential; a wrapped or concatenated secret is the usual cause."
+        )
+    # Only the token goes into a header; a URL's host may be non-ASCII.
+    if name == TOKEN_ENV_VAR and not value.isascii():
+        raise ValueError(
+            f"{name} contains a character no tracebloc token has. Its value is "
+            f"not shown here because it is a credential; curly quotes pasted "
+            f"around it are the usual cause."
         )
     return value
 
@@ -263,7 +273,8 @@ class EnvironmentLogin:
     which is the ordinary interactive case.
     """
 
-    token: Optional[str] = None
+    # Out of the repr: a traceback that shows locals would print the credential.
+    token: Optional[str] = dataclasses.field(default=None, repr=False)
     api_base_url: Optional[str] = None
     app_url: Optional[str] = None
 

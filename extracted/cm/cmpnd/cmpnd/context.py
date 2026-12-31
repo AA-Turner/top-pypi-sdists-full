@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
-from types import TracebackType
-from typing import TYPE_CHECKING, Any, Literal
+from types import MappingProxyType, TracebackType
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 from uuid import UUID, uuid4
 
 from cmpnd_ingest.span_context import ExportContext, SpanContext
@@ -224,6 +224,54 @@ def optimization_program_id(optimization_run_id: str | None) -> str | None:
     return _optimization_program_ids.get(optimization_run_id)
 
 
+class TraceDescription(NamedTuple):
+    """What an optimizer's tracked compile says about a trace that is starting in its run."""
+
+    # One of `cmpnd.labels.OPTIMIZATION_PHASES`, or None for the phase the SDK works out.
+    phase: str | None = None
+    labels: Mapping[str, str] = MappingProxyType({})
+    # The program the trace goes to, or None for the program the run optimizes. An
+    # optimizer whose own models do much work names them, so the program's traces stay its own.
+    program_name: str | None = None
+
+
+TraceDescriber = Callable[[str], TraceDescription | None]
+
+# The describer of each optimization run that has one, by run id, for the reason
+# `_optimization_program_ids` is keyed by run id.
+_trace_describers: dict[str, TraceDescriber] = {}
+
+
+def set_trace_describer(optimization_run_id: str, describer: TraceDescriber | None) -> None:
+    """Call ``describer`` with the id of each trace that starts in a run, or clear it with None.
+
+    The call runs in the thread and the context that start the trace, before anything about
+    the trace is sent. A tracked compile learns the trace's id while the trace is still open,
+    and answers with the trace's phase, labels and program. It must return quickly.
+    """
+    if describer is None:
+        _trace_describers.pop(optimization_run_id, None)
+    else:
+        _trace_describers[optimization_run_id] = describer
+
+
+def describe_trace(optimization_run_id: str | None, trace_id: str) -> TraceDescription:
+    """What the run's describer says about a trace that is starting. Empty without one, and when it fails."""
+    from . import labels
+
+    describer = _trace_describers.get(optimization_run_id) if optimization_run_id is not None else None
+    if describer is None:
+        return TraceDescription()
+    try:
+        described = describer(trace_id) or TraceDescription()
+        if described.phase is not None and described.phase not in labels.OPTIMIZATION_PHASES:
+            raise ValueError(f"phase must be one of {list(labels.OPTIMIZATION_PHASES)}, got {described.phase!r}")
+        return described
+    except Exception:  # noqa: BLE001 — telemetry never fails the program
+        logging.getLogger("cmpnd").warning("cmpnd: a trace's description failed", exc_info=True)
+        return TraceDescription()
+
+
 # The kinds of call `warn_untraced_once` has warned about, so each warns once per process.
 _untraced_warned: set[str] = set()
 
@@ -348,4 +396,5 @@ def clear_context() -> None:
     _current_optimization_phase.set(None)
     _current_trace_labels.set(())
     _optimization_program_ids.clear()
+    _trace_describers.clear()
     _untraced_warned.clear()

@@ -379,6 +379,7 @@ ROUTE_CONTRACT_MAP: list[tuple[str, str, str]] = [
     # Files panel or `agntspace run`). Confirm tier — the request IS the
     # user's approval; the agent tool goes through the ConfirmationGate.
     ("POST", "/api/run-command", "run_command"),
+    ("POST", "/api/rea/action", "run_command"),  # Per-server MCP checks in the route.
     # B2: the agent's browser. Reading a page (dock URL bar, CLI, the
     # worker/scheduler proxy) is browser_read (allow tier — the block tier
     # refuses it exactly as it refuses the tool); session management

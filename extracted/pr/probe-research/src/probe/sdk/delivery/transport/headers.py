@@ -12,6 +12,7 @@ from typing import Any
 
 from probe.foundation.compat.compat import StrEnum
 from probe.foundation.safe_warn import safe_warn
+from probe.generated.api_paths import WORKSPACES
 from probe.sdk import errors, routes, session_marker
 from probe.sdk.settings import workspace_limit as _workspace_limit
 from probe.sdk.settings.key_home import refuse_foreign_key
@@ -24,12 +25,13 @@ from ...agent_session import (
     AGENT_SESSION_HEADER,
     EVENT_AT_ENV,
     EVENT_AT_HEADER,
+    PERSON_WRITE_ORIGIN,
     RUN_WRITE_ORIGIN,
     WRITE_ORIGIN_HEADER,
     agent_session_headers,
     build_switch_headers,
-    recorded_session_headers,
-    run_write_origin)
+    get_write_origin,
+    recorded_session_headers)
 
 
 class Attribution(StrEnum):
@@ -106,7 +108,7 @@ def _event_at_header() -> dict[str, str]:
     return {EVENT_AT_HEADER: value[:64]} if value else {}
 
 
-#: No `queued_origin_scope` in force: this process's own (`run_write_origin`).
+#: No `queued_origin_scope` in force: this process's own (`get_write_origin`).
 _OWN_ORIGIN = object()
 _queued_origin: ContextVar[Any] = ContextVar("probe_queued_origin", default=_OWN_ORIGIN)
 
@@ -114,8 +116,8 @@ _queued_origin: ContextVar[Any] = ContextVar("probe_queued_origin", default=_OWN
 @contextmanager
 def queued_origin_scope(recorded: str | None):
     """Send every request in this block with the write origin an outbox op
-    recorded (`agent_session.run_write_origin`), or with none: the drainer
-    delivers a run's queued write as the run's, and never lends its own."""
+    recorded (`agent_session.get_write_origin`), or with none: the drainer
+    delivers a queued write as its writer's, and never lends its own."""
     token = _queued_origin.set(recorded)
     try:
         yield
@@ -125,11 +127,14 @@ def queued_origin_scope(recorded: str | None):
 
 def _write_origin_header(session: Mapping[str, str]) -> dict[str, str]:
     """`WRITE_ORIGIN_HEADER` for a request sent as the session `session`'s
-    headers name (R41): a run process's write says so."""
+    headers name (R41): a run process's write says so, and with no session a
+    person's own command does."""
+    named = f"{session.get(AGENT_HEADER)}:{session[AGENT_SESSION_HEADER]}" if session.get(AGENT_SESSION_HEADER) else None
     recorded = _queued_origin.get()
     if recorded is _OWN_ORIGIN:
-        recorded = run_write_origin(f"{session.get(AGENT_HEADER)}:{session.get(AGENT_SESSION_HEADER)}")
-    return {WRITE_ORIGIN_HEADER: RUN_WRITE_ORIGIN} if recorded == RUN_WRITE_ORIGIN else {}
+        recorded = get_write_origin(named)
+    sent = PERSON_WRITE_ORIGIN if named is None else RUN_WRITE_ORIGIN
+    return {WRITE_ORIGIN_HEADER: sent} if recorded == sent else {}
 
 
 _KNOWN_SURFACES = frozenset(surface.value for surface in Surface)
@@ -267,7 +272,7 @@ class RequestHeadersMixin:
 
         def listed() -> Any:
             with _workspace_limit.without_limit():
-                return self.request("GET", "/v1/workspaces", idempotent=True).json()
+                return self.request("GET", WORKSPACES, idempotent=True).json()
 
         bearer = self.settings.get_api_bearer()
         ident = _workspace_limit.resolve_id(

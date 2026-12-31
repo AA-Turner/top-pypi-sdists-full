@@ -10,6 +10,7 @@ use super::xml::XmlNode;
 
 use crate::error::XlsxError;
 
+use super::shared_strings::decode_xlsx_escapes;
 use super::util::{get_attribute, get_bool, get_bool_false, get_color_indexed, get_number};
 
 /// Reads the workbook's `<colors><indexedColors>` palette override (OOXML §18.8.27) from the
@@ -65,7 +66,11 @@ fn get_border(
             Some("mediumdashed") => BorderStyle::MediumDashed,
             Some("mediumdashdot") => BorderStyle::MediumDashDot,
             Some("mediumdashdotdot") => BorderStyle::MediumDashDotDot,
-            // TODO: Should we fail in this case or set the border to None?
+            // ECMA-376 §18.18.3: of all the border styles, only `none` draws no line
+            Some("none") => {
+                return Ok(None);
+            }
+            // The line styles IronCalc does not have are drawn as thin lines
             Some(_) => BorderStyle::Thin,
             None => {
                 return Ok(None);
@@ -87,11 +92,23 @@ fn get_border(
     Ok(Some(BorderItem { style, color }))
 }
 
+/// A `patternFill` of pattern `none` paints nothing, whatever colours it carries
+/// (ECMA-376 §18.18.55): some generators leave an `fgColor` or a `bgColor` in it.
+fn is_no_fill(pattern_fill: &XmlNode) -> bool {
+    pattern_fill.attribute("patternType") == Some("none")
+}
+
 pub(super) fn load_styles<R: Read + std::io::Seek>(
     archive: &mut zip::read::ZipArchive<R>,
     theme: &Theme,
 ) -> Result<Styles, XlsxError> {
-    let file = archive.by_name("xl/styles.xml")?;
+    // OPC does not require a styles part and some generators leave it out:
+    // such a package gets the default styles rather than failing to load.
+    let file = match archive.by_name("xl/styles.xml") {
+        Ok(file) => file,
+        Err(zip::result::ZipError::FileNotFound) => return Ok(Styles::default()),
+        Err(e) => return Err(e.into()),
+    };
     let doc = XmlNode::parse(BufReader::new(file))?;
     let style_sheet = &doc;
 
@@ -109,6 +126,13 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
         for num_fmt in num_fmts_nodes[0].children() {
             let num_fmt_id = get_number(num_fmt, "numFmtId");
             let format_code = num_fmt.attribute("formatCode").unwrap_or("").to_string();
+            // An empty format code defines no format. Some writers redefine the
+            // built-in id 0 that way. Leaving it out keeps the id's built-in
+            // meaning (General for 0 and for any custom id); kept, every number
+            // in the cells that use it would show #VALUE!.
+            if format_code.is_empty() {
+                continue;
+            }
             num_fmts.push(NumFmt {
                 num_fmt_id,
                 format_code,
@@ -117,11 +141,8 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
     }
 
     let mut fonts = Vec::new();
-    let font_nodes = style_sheet
-        .children()
-        .filter(|n| n.has_tag_name("fonts"))
-        .collect::<Vec<&XmlNode>>()[0];
-    for font in font_nodes.children() {
+    let font_nodes = style_sheet.children().find(|n| n.has_tag_name("fonts"));
+    for font in font_nodes.iter().flat_map(|n| n.children()) {
         let mut sz = 11;
         let mut name = "Inter".to_string();
         // NOTE: In Excel you can have simple underline or double underline
@@ -203,11 +224,8 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
     }
 
     let mut fills = Vec::new();
-    let fill_nodes = style_sheet
-        .children()
-        .filter(|n| n.has_tag_name("fills"))
-        .collect::<Vec<&XmlNode>>()[0];
-    for fill in fill_nodes.children() {
+    let fill_nodes = style_sheet.children().find(|n| n.has_tag_name("fills"));
+    for fill in fill_nodes.iter().flat_map(|n| n.children()) {
         let pattern_fill = fill
             .children()
             .filter(|n| n.has_tag_name("patternFill"))
@@ -238,7 +256,9 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
         }
         // Prefer fgColor (solid fill convention); fall back to bgColor
         fills.push(Fill {
-            color: if fg_color.is_some() {
+            color: if is_no_fill(pattern_fill) {
+                Color::None
+            } else if fg_color.is_some() {
                 fg_color
             } else {
                 bg_color
@@ -247,11 +267,8 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
     }
 
     let mut borders = Vec::new();
-    let border_nodes = style_sheet
-        .children()
-        .filter(|n| n.has_tag_name("borders"))
-        .collect::<Vec<&XmlNode>>()[0];
-    for border in border_nodes.children() {
+    let border_nodes = style_sheet.children().find(|n| n.has_tag_name("borders"));
+    for border in border_nodes.iter().flat_map(|n| n.children()) {
         let diagonal_up = get_bool_false(border, "diagonal_up");
         let diagonal_down = get_bool_false(border, "diagonal_down");
         let left = get_border(border, "left", theme, indexed)?;
@@ -273,9 +290,8 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
     let mut cell_style_xfs = Vec::new();
     let cell_style_xfs_nodes = style_sheet
         .children()
-        .filter(|n| n.has_tag_name("cellStyleXfs"))
-        .collect::<Vec<&XmlNode>>()[0];
-    for xfs in cell_style_xfs_nodes.children() {
+        .find(|n| n.has_tag_name("cellStyleXfs"));
+    for xfs in cell_style_xfs_nodes.iter().flat_map(|n| n.children()) {
         let num_fmt_id = get_number(xfs, "numFmtId");
         let font_id = get_number(xfs, "fontId");
         let fill_id = get_number(xfs, "fillId");
@@ -305,12 +321,14 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
     let mut style_names = HashMap::new();
     let cell_style_nodes = style_sheet
         .children()
-        .filter(|n| n.has_tag_name("cellStyles"))
-        .collect::<Vec<&XmlNode>>()[0];
-    for cell_style in cell_style_nodes.children() {
-        let name = get_attribute(cell_style, "name")?.to_string();
+        .find(|n| n.has_tag_name("cellStyles"));
+    for cell_style in cell_style_nodes.iter().flat_map(|n| n.children()) {
+        let name = decode_xlsx_escapes(get_attribute(cell_style, "name")?);
         let xf_id = get_number(cell_style, "xfId");
-        let builtin_id = get_number(cell_style, "builtinId");
+        // Custom styles do not have a builtinId
+        let builtin_id = cell_style
+            .attribute("builtinId")
+            .and_then(|id| id.parse::<i32>().ok());
         // NB: A builtin style could be hidden (this is removed in the UI)
         // <cellStyle name="Linked Cell" xfId="8" builtinId="24" hidden="1"/>
         // NB: A builtin style could be modified
@@ -326,11 +344,8 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
     }
 
     let mut cell_xfs = Vec::new();
-    let cell_xfs_nodes = style_sheet
-        .children()
-        .filter(|n| n.has_tag_name("cellXfs"))
-        .collect::<Vec<&XmlNode>>()[0];
-    for xfs in cell_xfs_nodes.children() {
+    let cell_xfs_nodes = style_sheet.children().find(|n| n.has_tag_name("cellXfs"));
+    for xfs in cell_xfs_nodes.iter().flat_map(|n| n.children()) {
         // `xfId` is optional on a cellXfs <xf> (it references cellStyleXfs;
         // many Excel/LibreOffice files omit it). Default to 0 when absent.
         let xf_id = xfs
@@ -414,7 +429,7 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
 
     let dxfs = load_dxfs(style_sheet, theme, indexed)?;
 
-    Ok(Styles {
+    let mut styles = Styles {
         num_fmts,
         fonts,
         fills,
@@ -423,7 +438,58 @@ pub(super) fn load_styles<R: Read + std::io::Seek>(
         cell_xfs,
         cell_styles,
         dxfs,
-    })
+    };
+    complete_styles(&mut styles);
+    Ok(styles)
+}
+
+/// Every list of a stylesheet is optional (`minOccurs="0"`), and files written by
+/// other tools leave some of them out. Empty lists get the defaults of a new
+/// workbook, and ids that point past the end of a list are reset to 0, so that
+/// looking a style up never indexes out of bounds.
+fn complete_styles(styles: &mut Styles) {
+    let defaults = Styles::default();
+    if styles.fonts.is_empty() {
+        styles.fonts = defaults.fonts;
+    }
+    if styles.fills.is_empty() {
+        styles.fills = defaults.fills;
+    }
+    if styles.borders.is_empty() {
+        styles.borders = defaults.borders;
+    }
+    if styles.cell_style_xfs.is_empty() {
+        styles.cell_style_xfs = defaults.cell_style_xfs;
+    }
+    if styles.cell_xfs.is_empty() {
+        styles.cell_xfs = defaults.cell_xfs;
+    }
+    if styles.cell_styles.is_empty() {
+        styles.cell_styles = defaults.cell_styles;
+    }
+    let fix = |id: &mut i32, len: usize| {
+        if *id < 0 || *id as usize >= len {
+            *id = 0;
+        }
+    };
+    let fonts = styles.fonts.len();
+    let fills = styles.fills.len();
+    let borders = styles.borders.len();
+    let cell_style_xfs = styles.cell_style_xfs.len();
+    for xf in &mut styles.cell_style_xfs {
+        fix(&mut xf.font_id, fonts);
+        fix(&mut xf.fill_id, fills);
+        fix(&mut xf.border_id, borders);
+    }
+    for xf in &mut styles.cell_xfs {
+        fix(&mut xf.font_id, fonts);
+        fix(&mut xf.fill_id, fills);
+        fix(&mut xf.border_id, borders);
+        fix(&mut xf.xf_id, cell_style_xfs);
+    }
+    for style in &mut styles.cell_styles {
+        fix(&mut style.xf_id, cell_style_xfs);
+    }
 }
 
 fn load_dxfs(
@@ -511,7 +577,9 @@ pub(super) fn parse_dxf(
                     }
                     // Prefer fgColor (solid fill convention); fall back to bgColor
                     fill = Some(Fill {
-                        color: if fg_color.is_some() {
+                        color: if is_no_fill(pf) {
+                            Color::None
+                        } else if fg_color.is_some() {
                             fg_color
                         } else {
                             bg_color
@@ -640,6 +708,70 @@ mod indexed_color_tests {
         assert_eq!(styles.fonts[1].color, Color::Rgb("#FE634D".to_string()));
     }
 
+    // A fill of pattern `none` has no colour, even when it carries colour elements.
+    #[test]
+    fn pattern_none_ignores_its_colors() {
+        let xml = styles_xml("").replace(
+            "<fill><patternFill patternType=\"none\"/></fill>",
+            concat!(
+                "<fill><patternFill patternType=\"none\">",
+                "<fgColor indexed=\"64\"/><bgColor indexed=\"65\"/>",
+                "</patternFill></fill>",
+            ),
+        );
+        // A second one, with colours that are not system colours
+        let xml = xml.replace(
+            "<fill><patternFill patternType=\"gray125\"/></fill>",
+            concat!(
+                "<fill><patternFill patternType=\"none\">",
+                "<fgColor rgb=\"FFFF0000\"/><bgColor rgb=\"FF00FF00\"/>",
+                "</patternFill></fill>",
+            ),
+        );
+        assert!(xml.contains("indexed=\"65\"") && xml.contains("FFFF0000"));
+        let mut archive = archive_of(&xml);
+        let styles = load_styles(&mut archive, &Theme::default()).unwrap();
+        assert_eq!(styles.fills[0].color, Color::None);
+        assert_eq!(styles.fills[1].color, Color::None);
+        // The solid fill after it keeps its colour
+        assert_eq!(styles.fills[2].color, Color::Rgb("#FFFF00".to_string()));
+    }
+
+    // The system background colour (65) is not black: a solid fill of it has no colour.
+    #[test]
+    fn solid_fill_of_system_background_has_no_color() {
+        let xml = styles_xml("").replace(
+            "<fgColor indexed=\"13\"/>",
+            "<fgColor indexed=\"65\"/><bgColor indexed=\"64\"/>",
+        );
+        assert!(xml.contains("indexed=\"65\""));
+        let mut archive = archive_of(&xml);
+        let styles = load_styles(&mut archive, &Theme::default()).unwrap();
+        assert_eq!(styles.fills[2].color, Color::None);
+    }
+
+    // The same holds for the fill of a differential format.
+    #[test]
+    fn dxf_pattern_none_ignores_its_colors() {
+        let xml = styles_xml(concat!(
+            "<dxfs count=\"2\">",
+            "<dxf><fill><patternFill patternType=\"none\">",
+            "<fgColor indexed=\"64\"/><bgColor rgb=\"FF00FF00\"/>",
+            "</patternFill></fill></dxf>",
+            "<dxf><fill><patternFill><bgColor rgb=\"FFFF0000\"/></patternFill></fill></dxf>",
+            "</dxfs>",
+        ));
+        let mut archive = archive_of(&xml);
+        let styles = load_styles(&mut archive, &Theme::default()).unwrap();
+        assert_eq!(styles.dxfs[0].fill, Some(Fill { color: Color::None }));
+        assert_eq!(
+            styles.dxfs[1].fill,
+            Some(Fill {
+                color: Color::Rgb("#FF0000".to_string())
+            })
+        );
+    }
+
     // Without an override, `indexed=` resolves against the legacy default palette (unchanged).
     #[test]
     fn no_override_keeps_default_palette() {
@@ -683,8 +815,9 @@ mod indexed_color_tests {
             resolve(r#"<c rgb="FF112233"/>"#),
             Color::Rgb("#112233".to_string())
         );
-        // System index 64 (transparent) -> None, never a palette lookup.
+        // System indices 64 and 65 -> None, never a palette lookup.
         assert_eq!(resolve(r#"<c indexed="64"/>"#), Color::None);
+        assert_eq!(resolve(r#"<c indexed="65"/>"#), Color::None);
         // Out-of-range index -> default palette fallback (index 5 default = #FFFF00).
         assert_eq!(
             resolve(r#"<c indexed="5"/>"#),
@@ -701,5 +834,60 @@ mod indexed_color_tests {
             resolve(r#"<c theme="3" tint="0.0"/>"#),
             Color::Theme(3, 0.0)
         );
+    }
+}
+
+#[cfg(test)]
+mod missing_styles_part_tests {
+    #![allow(clippy::unwrap_used)]
+    use std::io::{Cursor, Write};
+
+    use ironcalc_base::types::Styles;
+
+    use crate::import::load_from_xlsx_bytes;
+
+    // OPC does not require a styles part, and some generators leave it out.
+    fn package_without_styles() -> Vec<u8> {
+        let parts = [
+            (
+                "[Content_Types].xml",
+                r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#,
+            ),
+            (
+                "_rels/.rels",
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#,
+            ),
+            (
+                "xl/workbook.xml",
+                r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
+            ),
+            (
+                "xl/worksheets/sheet1.xml",
+                r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>42</v></c></row></sheetData></worksheet>"#,
+            ),
+        ];
+        let mut buffer = Vec::new();
+        {
+            let mut zip = zip::ZipWriter::new(Cursor::new(&mut buffer));
+            for (name, text) in parts {
+                zip.start_file(name, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                zip.write_all(text.as_bytes()).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        buffer
+    }
+
+    #[test]
+    fn a_package_without_a_styles_part_loads_with_default_styles() {
+        let model = load_from_xlsx_bytes(&package_without_styles(), "no-styles", "en", "UTC", "en")
+            .unwrap();
+        assert_eq!(model.workbook.styles, Styles::default());
+        assert_eq!(model.workbook.worksheets.len(), 1);
     }
 }

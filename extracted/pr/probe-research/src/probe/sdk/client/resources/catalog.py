@@ -3,12 +3,42 @@ sources, manifests, datasets, provenance, versions, pin impact, upload gc
 (twin: app/files/catalog)."""
 
 from __future__ import annotations
-from ....generated.models import ArtifactPinImpact, ArtifactVersionOut, SourceListOut, SourceOut, UsageOut
+from ....generated.sdk_models import ArtifactPinImpact, ArtifactVersionOut, SourceListOut, SourceOut, UsageOut
 from ..resource import Resource
 import os
 import warnings
 from pathlib import Path
 from typing import Any
+
+from probe.generated.api_paths import (
+    ARTIFACT,
+    ARTIFACTS_UPLOADS_GC,
+    ARTIFACT_CONFIRM,
+    ARTIFACT_PIN_IMPACT,
+    ARTIFACT_VERSIONS,
+    ARTIFACT_VERSION_DOWNLOAD,
+    CATALOG_CHECKPOINT,
+    CATALOG_CHECKPOINTS,
+    CATALOG_DATASET,
+    CATALOG_DATASETS,
+    CATALOG_DATASETS_UPLOADS,
+    CATALOG_DATASET_FILES,
+    CATALOG_DATASET_RUNS,
+    CATALOG_ENVIRONMENT,
+    CATALOG_ENVIRONMENTS,
+    CATALOG_EVAL,
+    CATALOG_EVALS,
+    CATALOG_MANIFEST,
+    CATALOG_SOURCES,
+    CATALOG_USAGE,
+    ENVIRONMENTS,
+    EVALS,
+    PROVENANCE,
+    RUN_USES,
+    SHARED_FILE_CONFIRM,
+    SOURCE,
+    SOURCES,
+)
 from ....models import (
     ArtifactVersionCreate,
     UploadGcRequest)
@@ -69,48 +99,48 @@ class CatalogMixin:
         same canonical uri and revision. ``{id, ref, canonical_key, provider,
         kind, revision, created}``."""
         if can_queue:
-            return self.write("POST", "/v1/sources", body)
-        return self.transport.post("/v1/sources", body)
+            return self.write("POST", SOURCES, body)
+        return self.transport.post(SOURCES, body)
 
     def create_environment(self, body: dict) -> dict:
         """``POST /v1/environments``: register an RL environment version, or get the one registered under
         the same name@version. ``{id, ref, name, version, provider, tasks, created}``."""
-        return self.transport.post("/v1/environments", body)
+        return self.transport.post(ENVIRONMENTS, body)
 
     def list_environments(self, **params: Any) -> dict:
         """``GET /v1/catalog/environments`` (``q``, ``tag``, ``cursor``, ``limit``): one row per name, its newest
         version, task counts and runs using it."""
-        return self.transport.get("/v1/catalog/environments", params=_present(params))
+        return self.transport.get(CATALOG_ENVIRONMENTS, params=_present(params))
 
     def get_environment(self, name: str, version: str | None = None) -> dict:
         """``GET /v1/catalog/environments/{name}``: the version asked for (else the newest), every version, the
         README and the runs that used it."""
-        return self.transport.get(f"/v1/catalog/environments/{name.strip()}", params=_present({"version": version}))
+        return self.transport.get(CATALOG_ENVIRONMENT.format(name=name.strip()), params=_present({"version": version}))
 
     def create_eval(self, body: dict, *, can_queue: bool = False) -> dict | None:
         """``POST /v1/evals``: register an eval version, or get the one registered under the same name@version
         (409 when its harness, prompt hash or dataset differ). ``{id, ref, name, version, harness, created}``."""
         if can_queue:
-            return self.write("POST", "/v1/evals", body)
-        return self.transport.post("/v1/evals", body)
+            return self.write("POST", EVALS, body)
+        return self.transport.post(EVALS, body)
 
     def list_evals(self, **params: Any) -> dict:
         """``GET /v1/catalog/evals`` (``q``, ``tag``, ``cursor``, ``limit``): one row per name, its newest version
         and the runs using it."""
-        return self.transport.get("/v1/catalog/evals", params=_present(params))
+        return self.transport.get(CATALOG_EVALS, params=_present(params))
 
     def get_eval(self, name: str, version: str | None = None) -> dict:
         """``GET /v1/catalog/evals/{name}``: the version asked for (else the newest), every version, the README and
         the runs that used it with the scores that count for their version."""
-        return self.transport.get(f"/v1/catalog/evals/{name.strip()}", params=_present({"version": version}))
+        return self.transport.get(CATALOG_EVAL.format(name=name.strip()), params=_present({"version": version}))
 
     def get_source(self, ref: str) -> dict:
         """``GET /v1/sources/{ref}``: one source with its use counts."""
-        return self.transport.get(f"/v1/sources/{catalog_path_ref(ref)}")
+        return self.transport.get(SOURCE.format(source_ref=catalog_path_ref(ref)))
 
     def list_sources(self, **params: Any) -> dict:
         """``GET /v1/catalog/sources`` (``q``, ``provider``, ``kind``, ``cursor``, ``limit``)."""
-        return self.transport.get("/v1/catalog/sources", params=_present(params))
+        return self.transport.get(CATALOG_SOURCES, params=_present(params))
 
     def use_in_run(self, run_id: str, body: dict, *, can_queue: bool = False) -> dict | None:
         """``POST /v1/runs/{run}/uses``: what a run used, with its roles --
@@ -118,15 +148,15 @@ class CatalogMixin:
         run's train shares in one transaction, ``{mixture: [{target, share}],
         role}`` (V12)."""
         if can_queue:
-            return self.write("POST", f"/v1/runs/{run_id}/uses", body)
-        return self.transport.post(f"/v1/runs/{run_id}/uses", body)
+            return self.write("POST", RUN_USES.format(run_ref=run_id), body)
+        return self.transport.post(RUN_USES.format(run_ref=run_id), body)
 
     def put_manifest(self, digest: str, gz: bytes) -> None:
         """``PUT /v1/catalog/manifests/{sha256}``: a folder dataset's manifest,
         gzip JSON, keyed by its identity hash (idempotent: 204 either way)."""
         self.transport.request(
             "PUT",
-            f"/v1/catalog/manifests/{digest}",
+            CATALOG_MANIFEST.format(content_hash=digest),
             content=gz,
             content_headers={"Content-Type": "application/json", "Content-Encoding": "gzip"},
             idempotent=True,
@@ -141,7 +171,7 @@ class CatalogMixin:
         retry: asking again re-answers the same rows and resumes the same
         multipart uploads."""
         return self.transport.post(
-            "/v1/catalog/datasets/uploads", {"name": name, "manifest_hash": manifest_hash}, idempotent=True
+            CATALOG_DATASETS_UPLOADS, {"name": name, "manifest_hash": manifest_hash}, idempotent=True
         )
 
     def confirm_hosted_blob(self, artifact_id: str, *, shared: bool = False) -> dict:
@@ -149,23 +179,23 @@ class CatalogMixin:
         Shared folder's own when the upload names it, else the generic one
         (both delegate to the same core)."""
         if shared:
-            return self.transport.post(f"/v1/shared/files/{artifact_id}/confirm", None)
-        return self.transport.post(f"/v1/artifacts/{artifact_id}/confirm", None)
+            return self.transport.post(SHARED_FILE_CONFIRM.format(artifact_id=artifact_id), None)
+        return self.transport.post(ARTIFACT_CONFIRM.format(artifact_id=artifact_id), None)
 
     def register_dataset(self, body: dict, *, can_queue: bool = False) -> dict | None:
         """``POST /v1/catalog/datasets``: the next version of a team dataset,
         from a run's file, a reference or hosted bytes, in one request (Q9)."""
         if can_queue:
-            return self.write("POST", "/v1/catalog/datasets", body)
-        return self.transport.post("/v1/catalog/datasets", body)
+            return self.write("POST", CATALOG_DATASETS, body)
+        return self.transport.post(CATALOG_DATASETS, body)
 
     def dataset(self, ref: str) -> dict:
         """``GET /v1/catalog/datasets/{ref}``: one dataset and every version."""
-        return self.transport.get(f"/v1/catalog/datasets/{catalog_path_ref(ref)}")
+        return self.transport.get(CATALOG_DATASET.format(dataset_ref=catalog_path_ref(ref)))
 
     def list_datasets(self, **params: Any) -> dict:
         """``GET /v1/catalog/datasets`` (``q``, ``project``, ``registered``, ``cursor``, ``limit``)."""
-        return self.transport.get("/v1/catalog/datasets", params=_present(params))
+        return self.transport.get(CATALOG_DATASETS, params=_present(params))
 
     def dataset_files(self, ref: str, *, cursor: str | None = None) -> dict:
         """``GET /v1/catalog/datasets/{ref}/files``: one version's files
@@ -176,29 +206,29 @@ class CatalogMixin:
         :meth:`presign_version_download` (an older version of a one-file team
         dataset); a file with neither is kept outside Probe."""
         return self.transport.get(
-            f"/v1/catalog/datasets/{catalog_path_ref(ref)}/files", params=_present({"cursor": cursor})
+            CATALOG_DATASET_FILES.format(dataset_ref=catalog_path_ref(ref)), params=_present({"cursor": cursor})
         )
 
     def list_checkpoints(self, **params: Any) -> dict:
         """``GET /v1/catalog/checkpoints`` (``project``, ``experiment``, ``run``,
         ``best``, ``stored``, ``cursor``, ``limit``): every checkpoint team-wide."""
-        return self.transport.get("/v1/catalog/checkpoints", params=_present(params))
+        return self.transport.get(CATALOG_CHECKPOINTS, params=_present(params))
 
     def get_catalog_checkpoint(self, ref: str) -> dict:
         """``GET /v1/catalog/checkpoints/{ref}``: one checkpoint by ``checkpoint:<id>`` or
         ``checkpoint:<run>@best|latest|step<N>`` (its ``id``, ``step``, run and saves)."""
-        return self.transport.get(f"/v1/catalog/checkpoints/{catalog_path_ref(ref)}")
+        return self.transport.get(CATALOG_CHECKPOINT.format(checkpoint_ref=catalog_path_ref(ref)))
 
     def provenance(self, ref: str, direction: str = "upstream", depth: int = 4) -> dict:
         """``GET /v1/provenance``: the bounded graph up to the sources, or down
         to everything that used ``ref``."""
         return self.transport.get(
-            "/v1/provenance", params={"ref": ref, "direction": str(direction), "depth": int(depth)}
+            PROVENANCE, params={"ref": ref, "direction": str(direction), "depth": int(depth)}
         )
 
     def provenance_steps(self, ref: str) -> dict:
         """``GET /v1/provenance?format=steps``: the methods view, source first."""
-        return self.transport.get("/v1/provenance", params={"ref": ref, "format": "steps"})
+        return self.transport.get(PROVENANCE, params={"ref": ref, "format": "steps"})
 
     # -- artifact versions (an artifact's content history) ------------------
     def list_artifact_versions(self, artifact_id: str) -> list[dict]:
@@ -207,7 +237,7 @@ class CatalogMixin:
         An artifact is a named thing in a container; this is the chain of immutable,
         content-addressed versions behind that name. Immutability lives on the version,
         never the artifact, so renames and moves do not break a pin."""
-        return self.transport.get(f"/v1/artifacts/{artifact_id}/versions")
+        return self.transport.get(ARTIFACT_VERSIONS.format(artifact_id=artifact_id))
 
     def create_artifact_version(
         self,
@@ -243,9 +273,9 @@ class CatalogMixin:
         )
         if can_queue:
             return self.write(
-                "POST", f"/v1/artifacts/{artifact_id}/versions", model.model_dump(mode="json", exclude_none=True))
+                "POST", ARTIFACT_VERSIONS.format(artifact_id=artifact_id), model.model_dump(mode="json", exclude_none=True))
         return self.transport.post(
-            f"/v1/artifacts/{artifact_id}/versions",
+            ARTIFACT_VERSIONS.format(artifact_id=artifact_id),
             model.model_dump(mode="json", exclude_none=True),
         )
 
@@ -257,7 +287,7 @@ class CatalogMixin:
         410 WITH its deletion metadata, so a manifest can tell "deliberately destroyed"
         apart from "never existed"."""
         return self.transport.post(
-            f"/v1/artifacts/{artifact_id}/versions/{version}/download", None
+            ARTIFACT_VERSION_DOWNLOAD.format(artifact_id=artifact_id, version=version), None
         )["download_url"]
 
     def download_artifact_version(self, artifact_id: str, version: int) -> bytes:
@@ -290,18 +320,18 @@ class CatalogMixin:
         """Which projects -- and which experiments within them -- pin this artifact's
         versions. What a delete confirmation should show a human before destroying
         something reproducible: not a count, but the work that would break."""
-        return self.transport.get(f"/v1/artifacts/{artifact_id}/pin-impact")
+        return self.transport.get(ARTIFACT_PIN_IMPACT.format(artifact_id=artifact_id))
 
     def delete_artifact(self, artifact_id: str) -> None:
         """Delete an artifact row."""
-        self.transport.delete(f"/v1/artifacts/{artifact_id}")
+        self.transport.delete(ARTIFACT.format(artifact_id=artifact_id))
 
     def gc_uploads(self, older_than: str) -> dict:
         """Sweep abandoned (never-confirmed) artifact uploads older than
         ``older_than``. Only ever touches pending rows; confirmed artifacts are
         untouched."""
         model = UploadGcRequest(older_than=older_than)
-        return self.transport.post("/v1/artifacts/uploads/gc", model.model_dump(mode="json"))
+        return self.transport.post(ARTIFACTS_UPLOADS_GC, model.model_dump(mode="json"))
 
     def list_dataset_runs(
         self, dataset_ref: str, *, cursor: str | None = None, query: str | None = None,
@@ -313,11 +343,11 @@ class CatalogMixin:
             for key, value in {"cursor": cursor, "q": query, "workspace_id": workspace_id, "limit": limit}.items()
             if value is not None
         }
-        return self.transport.get(f"/v1/catalog/datasets/{dataset_ref}/runs", params=filters or None)
+        return self.transport.get(CATALOG_DATASET_RUNS.format(dataset_ref=dataset_ref), params=filters or None)
 
     def get_catalog_usage(self) -> dict:
         """``GET /v1/catalog/usage``: how much data the team keeps on Probe's storage."""
-        return self.transport.get("/v1/catalog/usage")
+        return self.transport.get(CATALOG_USAGE)
 
 
 class CatalogResource(Resource):

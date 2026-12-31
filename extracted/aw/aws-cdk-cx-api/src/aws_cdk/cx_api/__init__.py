@@ -848,10 +848,11 @@ class AssemblyBuildOptions:
 
         Example::
 
-            // The code below shows an example of how to instantiate this type.
-            // The values are placeholders you should change.
-            import * as cx_api from '@aws-cdk/cx-api';
-            const assemblyBuildOptions: cx_api.AssemblyBuildOptions = { };
+            # The code below shows an example of how to instantiate this type.
+            # The values are placeholders you should change.
+            import aws_cdk.cx_api as cx_api
+            
+            assembly_build_options = cx_api.AssemblyBuildOptions()
         '''
         self._values: typing.Dict[builtins.str, typing.Any] = {}
 
@@ -900,19 +901,20 @@ class AwsCloudFormationStackProperties:
 
         Example::
 
-            // The code below shows an example of how to instantiate this type.
-            // The values are placeholders you should change.
-            import * as cx_api from '@aws-cdk/cx-api';
-            const awsCloudFormationStackProperties: cx_api.AwsCloudFormationStackProperties = {
-              templateFile: 'templateFile',
+            # The code below shows an example of how to instantiate this type.
+            # The values are placeholders you should change.
+            import aws_cdk.cx_api as cx_api
             
-              // the properties below are optional
-              parameters: {
-                parametersKey: 'parameters',
-              },
-              stackName: 'stackName',
-              terminationProtection: false,
-            };
+            aws_cloud_formation_stack_properties = cx_api.AwsCloudFormationStackProperties(
+                template_file="templateFile",
+            
+                # the properties below are optional
+                parameters={
+                    "parameters_key": "parameters"
+                },
+                stack_name="stackName",
+                termination_protection=False
+            )
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5abac3cf66d2656ed285dd725dabe6b7b816561b0242ad43f05f3887f603039f)
@@ -990,66 +992,67 @@ class CloudArtifact(metaclass=jsii.JSIIMeta, jsii_type="@aws-cdk/cx-api.CloudArt
 
     Example::
 
-        // The code below shows an example of how to instantiate this type.
-        // The values are placeholders you should change.
-        import * as cloud_assembly_schema from '@aws-cdk/cloud-assembly-schema';
-        import * as cx_api from '@aws-cdk/cx-api';
+        # The code below shows an example of how to instantiate this type.
+        # The values are placeholders you should change.
+        import aws_cdk.cloud_assembly_schema as cloud_assembly_schema
+        import aws_cdk.cx_api as cx_api
         
-        declare const assumeRoleAdditionalOptions: any;
-        declare const cloudAssembly: cx_api.CloudAssembly;
-        const cloudArtifact = cx_api.CloudArtifact.fromManifest(cloudAssembly, 'MyCloudArtifact', {
-          type: cloud_assembly_schema.ArtifactType.NONE,
+        # assume_role_additional_options: Any
+        # cloud_assembly: cx_api.CloudAssembly
         
-          // the properties below are optional
-          additionalMetadataFile: 'additionalMetadataFile',
-          dependencies: ['dependencies'],
-          displayName: 'displayName',
-          environment: 'environment',
-          metadata: {
-            metadataKey: [{
-              type: 'type',
+        cloud_artifact = cx_api.CloudArtifact.from_manifest(cloud_assembly, "MyCloudArtifact",
+            type=cloud_assembly_schema.ArtifactType.NONE,
         
-              // the properties below are optional
-              data: 'data',
-              trace: ['trace'],
-            }],
-          },
-          properties: {
-            templateFile: 'templateFile',
+            # the properties below are optional
+            additional_metadata_file="additionalMetadataFile",
+            dependencies=["dependencies"],
+            display_name="displayName",
+            environment="environment",
+            metadata={
+                "metadata_key": [cloud_assembly_schema.MetadataEntry(
+                    type="type",
         
-            // the properties below are optional
-            assumeRoleAdditionalOptions: {
-              assumeRoleAdditionalOptionsKey: assumeRoleAdditionalOptions,
+                    # the properties below are optional
+                    data="data",
+                    trace=["trace"]
+                )]
             },
-            assumeRoleArn: 'assumeRoleArn',
-            assumeRoleExternalId: 'assumeRoleExternalId',
-            bootstrapStackVersionSsmParameter: 'bootstrapStackVersionSsmParameter',
-            cloudFormationExecutionRoleArn: 'cloudFormationExecutionRoleArn',
-            lookupRole: {
-              arn: 'arn',
+            properties=cloud_assembly_schema.AssetManifestProperties(
+                template_file="templateFile",
         
-              // the properties below are optional
-              assumeRoleAdditionalOptions: {
-                assumeRoleAdditionalOptionsKey: assumeRoleAdditionalOptions,
-              },
-              assumeRoleExternalId: 'assumeRoleExternalId',
-              bootstrapStackVersionSsmParameter: 'bootstrapStackVersionSsmParameter',
-              requiresBootstrapStackVersion: 123,
-            },
-            notificationArns: ['notificationArns'],
-            parameters: {
-              parametersKey: 'parameters',
-            },
-            requiresBootstrapStackVersion: 123,
-            stackName: 'stackName',
-            stackTemplateAssetObjectUrl: 'stackTemplateAssetObjectUrl',
-            tags: {
-              tagsKey: 'tags',
-            },
-            terminationProtection: false,
-            validateOnSynth: false,
-          },
-        });
+                # the properties below are optional
+                assume_role_additional_options={
+                    "assume_role_additional_options_key": assume_role_additional_options
+                },
+                assume_role_arn="assumeRoleArn",
+                assume_role_external_id="assumeRoleExternalId",
+                bootstrap_stack_version_ssm_parameter="bootstrapStackVersionSsmParameter",
+                cloud_formation_execution_role_arn="cloudFormationExecutionRoleArn",
+                lookup_role=cloud_assembly_schema.BootstrapRole(
+                    arn="arn",
+        
+                    # the properties below are optional
+                    assume_role_additional_options={
+                        "assume_role_additional_options_key": assume_role_additional_options
+                    },
+                    assume_role_external_id="assumeRoleExternalId",
+                    bootstrap_stack_version_ssm_parameter="bootstrapStackVersionSsmParameter",
+                    requires_bootstrap_stack_version=123
+                ),
+                notification_arns=["notificationArns"],
+                parameters={
+                    "parameters_key": "parameters"
+                },
+                requires_bootstrap_stack_version=123,
+                stack_name="stackName",
+                stack_template_asset_object_url="stackTemplateAssetObjectUrl",
+                tags={
+                    "tags_key": "tags"
+                },
+                termination_protection=False,
+                validate_on_synth=False
+            )
+        )
     '''
 
     def __init__(
@@ -1207,15 +1210,16 @@ class CloudAssembly(metaclass=jsii.JSIIMeta, jsii_type="@aws-cdk/cx-api.CloudAss
 
     Example::
 
-        // The code below shows an example of how to instantiate this type.
-        // The values are placeholders you should change.
-        import * as cx_api from '@aws-cdk/cx-api';
-        const cloudAssembly = new cx_api.CloudAssembly('directory', /* all optional props */ {
-          skipEnumCheck: false,
-          skipVersionCheck: false,
-          topoSort: false,
-          validateSchema: false,
-        });
+        # The code below shows an example of how to instantiate this type.
+        # The values are placeholders you should change.
+        import aws_cdk.cx_api as cx_api
+        
+        cloud_assembly = cx_api.CloudAssembly("directory",
+            skip_enum_check=False,
+            skip_version_check=False,
+            topo_sort=False,
+            validate_schema=False
+        )
     '''
 
     def __init__(
@@ -1450,15 +1454,16 @@ class CloudAssemblyBuilder(
 
     Example::
 
-        // The code below shows an example of how to instantiate this type.
-        // The values are placeholders you should change.
-        import * as cx_api from '@aws-cdk/cx-api';
+        # The code below shows an example of how to instantiate this type.
+        # The values are placeholders you should change.
+        import aws_cdk.cx_api as cx_api
         
-        declare const cloudAssemblyBuilder_: cx_api.CloudAssemblyBuilder;
-        const cloudAssemblyBuilder = new cx_api.CloudAssemblyBuilder(/* all optional props */ 'outdir', /* all optional props */ {
-          assetOutdir: 'assetOutdir',
-          parentBuilder: cloudAssemblyBuilder_,
-        });
+        # cloud_assembly_builder_: cx_api.CloudAssemblyBuilder
+        
+        cloud_assembly_builder = cx_api.CloudAssemblyBuilder("outdir",
+            asset_outdir="assetOutdir",
+            parent_builder=cloud_assembly_builder_
+        )
     '''
 
     def __init__(
@@ -1605,15 +1610,16 @@ class CloudAssemblyBuilderProps:
 
         Example::
 
-            // The code below shows an example of how to instantiate this type.
-            // The values are placeholders you should change.
-            import * as cx_api from '@aws-cdk/cx-api';
+            # The code below shows an example of how to instantiate this type.
+            # The values are placeholders you should change.
+            import aws_cdk.cx_api as cx_api
             
-            declare const cloudAssemblyBuilder: cx_api.CloudAssemblyBuilder;
-            const cloudAssemblyBuilderProps: cx_api.CloudAssemblyBuilderProps = {
-              assetOutdir: 'assetOutdir',
-              parentBuilder: cloudAssemblyBuilder,
-            };
+            # cloud_assembly_builder: cx_api.CloudAssemblyBuilder
+            
+            cloud_assembly_builder_props = cx_api.CloudAssemblyBuilderProps(
+                asset_outdir="assetOutdir",
+                parent_builder=cloud_assembly_builder
+            )
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__590a3b3a71f6b2c893878940a87374b9d91553fa42dcff113d27a028bfc186fd)
@@ -1665,66 +1671,67 @@ class CloudFormationStackArtifact(
 
     Example::
 
-        // The code below shows an example of how to instantiate this type.
-        // The values are placeholders you should change.
-        import * as cloud_assembly_schema from '@aws-cdk/cloud-assembly-schema';
-        import * as cx_api from '@aws-cdk/cx-api';
+        # The code below shows an example of how to instantiate this type.
+        # The values are placeholders you should change.
+        import aws_cdk.cloud_assembly_schema as cloud_assembly_schema
+        import aws_cdk.cx_api as cx_api
         
-        declare const assumeRoleAdditionalOptions: any;
-        declare const cloudAssembly: cx_api.CloudAssembly;
-        const cloudFormationStackArtifact = new cx_api.CloudFormationStackArtifact(cloudAssembly, 'artifactId', {
-          type: cloud_assembly_schema.ArtifactType.NONE,
+        # assume_role_additional_options: Any
+        # cloud_assembly: cx_api.CloudAssembly
         
-          // the properties below are optional
-          additionalMetadataFile: 'additionalMetadataFile',
-          dependencies: ['dependencies'],
-          displayName: 'displayName',
-          environment: 'environment',
-          metadata: {
-            metadataKey: [{
-              type: 'type',
+        cloud_formation_stack_artifact = cx_api.CloudFormationStackArtifact(cloud_assembly, "artifactId",
+            type=cloud_assembly_schema.ArtifactType.NONE,
         
-              // the properties below are optional
-              data: 'data',
-              trace: ['trace'],
-            }],
-          },
-          properties: {
-            templateFile: 'templateFile',
+            # the properties below are optional
+            additional_metadata_file="additionalMetadataFile",
+            dependencies=["dependencies"],
+            display_name="displayName",
+            environment="environment",
+            metadata={
+                "metadata_key": [cloud_assembly_schema.MetadataEntry(
+                    type="type",
         
-            // the properties below are optional
-            assumeRoleAdditionalOptions: {
-              assumeRoleAdditionalOptionsKey: assumeRoleAdditionalOptions,
+                    # the properties below are optional
+                    data="data",
+                    trace=["trace"]
+                )]
             },
-            assumeRoleArn: 'assumeRoleArn',
-            assumeRoleExternalId: 'assumeRoleExternalId',
-            bootstrapStackVersionSsmParameter: 'bootstrapStackVersionSsmParameter',
-            cloudFormationExecutionRoleArn: 'cloudFormationExecutionRoleArn',
-            lookupRole: {
-              arn: 'arn',
+            properties=cloud_assembly_schema.AssetManifestProperties(
+                template_file="templateFile",
         
-              // the properties below are optional
-              assumeRoleAdditionalOptions: {
-                assumeRoleAdditionalOptionsKey: assumeRoleAdditionalOptions,
-              },
-              assumeRoleExternalId: 'assumeRoleExternalId',
-              bootstrapStackVersionSsmParameter: 'bootstrapStackVersionSsmParameter',
-              requiresBootstrapStackVersion: 123,
-            },
-            notificationArns: ['notificationArns'],
-            parameters: {
-              parametersKey: 'parameters',
-            },
-            requiresBootstrapStackVersion: 123,
-            stackName: 'stackName',
-            stackTemplateAssetObjectUrl: 'stackTemplateAssetObjectUrl',
-            tags: {
-              tagsKey: 'tags',
-            },
-            terminationProtection: false,
-            validateOnSynth: false,
-          },
-        });
+                # the properties below are optional
+                assume_role_additional_options={
+                    "assume_role_additional_options_key": assume_role_additional_options
+                },
+                assume_role_arn="assumeRoleArn",
+                assume_role_external_id="assumeRoleExternalId",
+                bootstrap_stack_version_ssm_parameter="bootstrapStackVersionSsmParameter",
+                cloud_formation_execution_role_arn="cloudFormationExecutionRoleArn",
+                lookup_role=cloud_assembly_schema.BootstrapRole(
+                    arn="arn",
+        
+                    # the properties below are optional
+                    assume_role_additional_options={
+                        "assume_role_additional_options_key": assume_role_additional_options
+                    },
+                    assume_role_external_id="assumeRoleExternalId",
+                    bootstrap_stack_version_ssm_parameter="bootstrapStackVersionSsmParameter",
+                    requires_bootstrap_stack_version=123
+                ),
+                notification_arns=["notificationArns"],
+                parameters={
+                    "parameters_key": "parameters"
+                },
+                requires_bootstrap_stack_version=123,
+                stack_name="stackName",
+                stack_template_asset_object_url="stackTemplateAssetObjectUrl",
+                tags={
+                    "tags_key": "tags"
+                },
+                termination_protection=False,
+                validate_on_synth=False
+            )
+        )
     '''
 
     def __init__(
@@ -1995,14 +2002,15 @@ class EndpointServiceAvailabilityZonesContextQuery:
 
         Example::
 
-            // The code below shows an example of how to instantiate this type.
-            // The values are placeholders you should change.
-            import * as cx_api from '@aws-cdk/cx-api';
-            const endpointServiceAvailabilityZonesContextQuery: cx_api.EndpointServiceAvailabilityZonesContextQuery = {
-              account: 'account',
-              region: 'region',
-              serviceName: 'serviceName',
-            };
+            # The code below shows an example of how to instantiate this type.
+            # The values are placeholders you should change.
+            import aws_cdk.cx_api as cx_api
+            
+            endpoint_service_availability_zones_context_query = cx_api.EndpointServiceAvailabilityZonesContextQuery(
+                account="account",
+                region="region",
+                service_name="serviceName"
+            )
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__09d00185a251267ba4f39a802205f730232aa3a577ccd2ace1dfd11b775a1f9d)
@@ -2082,14 +2090,15 @@ class Environment:
 
         Example::
 
-            // The code below shows an example of how to instantiate this type.
-            // The values are placeholders you should change.
-            import * as cx_api from '@aws-cdk/cx-api';
-            const environment: cx_api.Environment = {
-              account: 'account',
-              name: 'name',
-              region: 'region',
-            };
+            # The code below shows an example of how to instantiate this type.
+            # The values are placeholders you should change.
+            import aws_cdk.cx_api as cx_api
+            
+            environment = cx_api.Environment(
+                account="account",
+                name="name",
+                region="region"
+            )
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__0df1d0215d31b92e7792e2396126db1d49440a9efab1489fe2455535f51940e4)
@@ -2174,14 +2183,15 @@ class EnvironmentPlaceholderValues:
 
         Example::
 
-            // The code below shows an example of how to instantiate this type.
-            // The values are placeholders you should change.
-            import * as cx_api from '@aws-cdk/cx-api';
-            const environmentPlaceholderValues: cx_api.EnvironmentPlaceholderValues = {
-              accountId: 'accountId',
-              partition: 'partition',
-              region: 'region',
-            };
+            # The code below shows an example of how to instantiate this type.
+            # The values are placeholders you should change.
+            import aws_cdk.cx_api as cx_api
+            
+            environment_placeholder_values = cx_api.EnvironmentPlaceholderValues(
+                account_id="accountId",
+                partition="partition",
+                region="region"
+            )
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__e8763a8c0f7fb0ef16db2ca1379324e371cb48ba0b37f6a1d9b3a2d5d6f2d14f)
@@ -2252,10 +2262,11 @@ class EnvironmentPlaceholders(
 
     Example::
 
-        // The code below shows an example of how to instantiate this type.
-        // The values are placeholders you should change.
-        import * as cx_api from '@aws-cdk/cx-api';
-        const environmentPlaceholders = new cx_api.EnvironmentPlaceholders();
+        # The code below shows an example of how to instantiate this type.
+        # The values are placeholders you should change.
+        import aws_cdk.cx_api as cx_api
+        
+        environment_placeholders = cx_api.EnvironmentPlaceholders()
     '''
 
     def __init__(self) -> None:
@@ -2355,10 +2366,11 @@ class EnvironmentUtils(
 
     Example::
 
-        // The code below shows an example of how to instantiate this type.
-        // The values are placeholders you should change.
-        import * as cx_api from '@aws-cdk/cx-api';
-        const environmentUtils = new cx_api.EnvironmentUtils();
+        # The code below shows an example of how to instantiate this type.
+        # The values are placeholders you should change.
+        import aws_cdk.cx_api as cx_api
+        
+        environment_utils = cx_api.EnvironmentUtils()
     '''
 
     def __init__(self) -> None:
@@ -2500,12 +2512,13 @@ class KeyContextResponse:
 
         Example::
 
-            // The code below shows an example of how to instantiate this type.
-            // The values are placeholders you should change.
-            import * as cx_api from '@aws-cdk/cx-api';
-            const keyContextResponse: cx_api.KeyContextResponse = {
-              keyId: 'keyId',
-            };
+            # The code below shows an example of how to instantiate this type.
+            # The values are placeholders you should change.
+            import aws_cdk.cx_api as cx_api
+            
+            key_context_response = cx_api.KeyContextResponse(
+                key_id="keyId"
+            )
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__86cfd8a621a93502bf0b60207be4830c74691486ed80331a590d027d441ee9e9)
@@ -2575,17 +2588,18 @@ class LoadBalancerContextResponse:
 
         Example::
 
-            // The code below shows an example of how to instantiate this type.
-            // The values are placeholders you should change.
-            import * as cx_api from '@aws-cdk/cx-api';
-            const loadBalancerContextResponse: cx_api.LoadBalancerContextResponse = {
-              ipAddressType: cx_api.LoadBalancerIpAddressType.IPV4,
-              loadBalancerArn: 'loadBalancerArn',
-              loadBalancerCanonicalHostedZoneId: 'loadBalancerCanonicalHostedZoneId',
-              loadBalancerDnsName: 'loadBalancerDnsName',
-              securityGroupIds: ['securityGroupIds'],
-              vpcId: 'vpcId',
-            };
+            # The code below shows an example of how to instantiate this type.
+            # The values are placeholders you should change.
+            import aws_cdk.cx_api as cx_api
+            
+            load_balancer_context_response = cx_api.LoadBalancerContextResponse(
+                ip_address_type=cx_api.LoadBalancerIpAddressType.IPV4,
+                load_balancer_arn="loadBalancerArn",
+                load_balancer_canonical_hosted_zone_id="loadBalancerCanonicalHostedZoneId",
+                load_balancer_dns_name="loadBalancerDnsName",
+                security_group_ids=["securityGroupIds"],
+                vpc_id="vpcId"
+            )
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b8945ab7e16ce61f6a29a939b761748fb0d49053fccc5fc2002bc8d37dd3a5bd)
@@ -2732,14 +2746,15 @@ class LoadBalancerListenerContextResponse:
 
         Example::
 
-            // The code below shows an example of how to instantiate this type.
-            // The values are placeholders you should change.
-            import * as cx_api from '@aws-cdk/cx-api';
-            const loadBalancerListenerContextResponse: cx_api.LoadBalancerListenerContextResponse = {
-              listenerArn: 'listenerArn',
-              listenerPort: 123,
-              securityGroupIds: ['securityGroupIds'],
-            };
+            # The code below shows an example of how to instantiate this type.
+            # The values are placeholders you should change.
+            import aws_cdk.cx_api as cx_api
+            
+            load_balancer_listener_context_response = cx_api.LoadBalancerListenerContextResponse(
+                listener_arn="listenerArn",
+                listener_port=123,
+                security_group_ids=["securityGroupIds"]
+            )
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b54b307c2b08922d6c877b21587304c7faf7770ba07126997e90cdeb3cd1ddd9)
@@ -2821,17 +2836,18 @@ class MetadataEntryResult(_aws_cdk_cloud_assembly_schema_cae1d136.MetadataEntry)
 
         Example::
 
-            // The code below shows an example of how to instantiate this type.
-            // The values are placeholders you should change.
-            import * as cx_api from '@aws-cdk/cx-api';
-            const metadataEntryResult: cx_api.MetadataEntryResult = {
-              path: 'path',
-              type: 'type',
+            # The code below shows an example of how to instantiate this type.
+            # The values are placeholders you should change.
+            import aws_cdk.cx_api as cx_api
             
-              // the properties below are optional
-              data: 'data',
-              trace: ['trace'],
-            };
+            metadata_entry_result = cx_api.MetadataEntryResult(
+                path="path",
+                type="type",
+            
+                # the properties below are optional
+                data="data",
+                trace=["trace"]
+            )
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__de77435a8388b388a3788abe2a0f532fff7b7f8c48d501d071411098e021c1e2)
@@ -2908,66 +2924,67 @@ class NestedCloudAssemblyArtifact(
 
     Example::
 
-        // The code below shows an example of how to instantiate this type.
-        // The values are placeholders you should change.
-        import * as cloud_assembly_schema from '@aws-cdk/cloud-assembly-schema';
-        import * as cx_api from '@aws-cdk/cx-api';
+        # The code below shows an example of how to instantiate this type.
+        # The values are placeholders you should change.
+        import aws_cdk.cloud_assembly_schema as cloud_assembly_schema
+        import aws_cdk.cx_api as cx_api
         
-        declare const assumeRoleAdditionalOptions: any;
-        declare const cloudAssembly: cx_api.CloudAssembly;
-        const nestedCloudAssemblyArtifact = new cx_api.NestedCloudAssemblyArtifact(cloudAssembly, 'name', {
-          type: cloud_assembly_schema.ArtifactType.NONE,
+        # assume_role_additional_options: Any
+        # cloud_assembly: cx_api.CloudAssembly
         
-          // the properties below are optional
-          additionalMetadataFile: 'additionalMetadataFile',
-          dependencies: ['dependencies'],
-          displayName: 'displayName',
-          environment: 'environment',
-          metadata: {
-            metadataKey: [{
-              type: 'type',
+        nested_cloud_assembly_artifact = cx_api.NestedCloudAssemblyArtifact(cloud_assembly, "name",
+            type=cloud_assembly_schema.ArtifactType.NONE,
         
-              // the properties below are optional
-              data: 'data',
-              trace: ['trace'],
-            }],
-          },
-          properties: {
-            templateFile: 'templateFile',
+            # the properties below are optional
+            additional_metadata_file="additionalMetadataFile",
+            dependencies=["dependencies"],
+            display_name="displayName",
+            environment="environment",
+            metadata={
+                "metadata_key": [cloud_assembly_schema.MetadataEntry(
+                    type="type",
         
-            // the properties below are optional
-            assumeRoleAdditionalOptions: {
-              assumeRoleAdditionalOptionsKey: assumeRoleAdditionalOptions,
+                    # the properties below are optional
+                    data="data",
+                    trace=["trace"]
+                )]
             },
-            assumeRoleArn: 'assumeRoleArn',
-            assumeRoleExternalId: 'assumeRoleExternalId',
-            bootstrapStackVersionSsmParameter: 'bootstrapStackVersionSsmParameter',
-            cloudFormationExecutionRoleArn: 'cloudFormationExecutionRoleArn',
-            lookupRole: {
-              arn: 'arn',
+            properties=cloud_assembly_schema.AssetManifestProperties(
+                template_file="templateFile",
         
-              // the properties below are optional
-              assumeRoleAdditionalOptions: {
-                assumeRoleAdditionalOptionsKey: assumeRoleAdditionalOptions,
-              },
-              assumeRoleExternalId: 'assumeRoleExternalId',
-              bootstrapStackVersionSsmParameter: 'bootstrapStackVersionSsmParameter',
-              requiresBootstrapStackVersion: 123,
-            },
-            notificationArns: ['notificationArns'],
-            parameters: {
-              parametersKey: 'parameters',
-            },
-            requiresBootstrapStackVersion: 123,
-            stackName: 'stackName',
-            stackTemplateAssetObjectUrl: 'stackTemplateAssetObjectUrl',
-            tags: {
-              tagsKey: 'tags',
-            },
-            terminationProtection: false,
-            validateOnSynth: false,
-          },
-        });
+                # the properties below are optional
+                assume_role_additional_options={
+                    "assume_role_additional_options_key": assume_role_additional_options
+                },
+                assume_role_arn="assumeRoleArn",
+                assume_role_external_id="assumeRoleExternalId",
+                bootstrap_stack_version_ssm_parameter="bootstrapStackVersionSsmParameter",
+                cloud_formation_execution_role_arn="cloudFormationExecutionRoleArn",
+                lookup_role=cloud_assembly_schema.BootstrapRole(
+                    arn="arn",
+        
+                    # the properties below are optional
+                    assume_role_additional_options={
+                        "assume_role_additional_options_key": assume_role_additional_options
+                    },
+                    assume_role_external_id="assumeRoleExternalId",
+                    bootstrap_stack_version_ssm_parameter="bootstrapStackVersionSsmParameter",
+                    requires_bootstrap_stack_version=123
+                ),
+                notification_arns=["notificationArns"],
+                parameters={
+                    "parameters_key": "parameters"
+                },
+                requires_bootstrap_stack_version=123,
+                stack_name="stackName",
+                stack_template_asset_object_url="stackTemplateAssetObjectUrl",
+                tags={
+                    "tags_key": "tags"
+                },
+                termination_protection=False,
+                validate_on_synth=False
+            )
+        )
     '''
 
     def __init__(
@@ -3088,13 +3105,14 @@ class SecurityGroupContextResponse:
 
         Example::
 
-            // The code below shows an example of how to instantiate this type.
-            // The values are placeholders you should change.
-            import * as cx_api from '@aws-cdk/cx-api';
-            const securityGroupContextResponse: cx_api.SecurityGroupContextResponse = {
-              allowAllOutbound: false,
-              securityGroupId: 'securityGroupId',
-            };
+            # The code below shows an example of how to instantiate this type.
+            # The values are placeholders you should change.
+            import aws_cdk.cx_api as cx_api
+            
+            security_group_context_response = cx_api.SecurityGroupContextResponse(
+                allow_all_outbound=False,
+                security_group_id="securityGroupId"
+            )
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__231a71ac92c47c072852256e9f75691a20383f73321be22b4b51a234b13e59d8)
@@ -3166,20 +3184,22 @@ class SynthesisMessage:
 
         Example::
 
-            // The code below shows an example of how to instantiate this type.
-            // The values are placeholders you should change.
-            import * as cx_api from '@aws-cdk/cx-api';
-            const synthesisMessage: cx_api.SynthesisMessage = {
-              entry: {
-                type: 'type',
+            from aws_cdk.cloud_assembly_schema import MetadataEntry
+            # The code below shows an example of how to instantiate this type.
+            # The values are placeholders you should change.
+            import aws_cdk.cx_api as cx_api
             
-                // the properties below are optional
-                data: 'data',
-                trace: ['trace'],
-              },
-              id: 'id',
-              level: cx_api.SynthesisMessageLevel.INFO,
-            };
+            synthesis_message = cx_api.SynthesisMessage(
+                entry=MetadataEntry(
+                    type="type",
+            
+                    # the properties below are optional
+                    data="data",
+                    trace=["trace"]
+                ),
+                id="id",
+                level=cx_api.SynthesisMessageLevel.INFO
+            )
         '''
         if isinstance(entry, dict):
             entry = _aws_cdk_cloud_assembly_schema_cae1d136.MetadataEntry(**entry)
@@ -3265,66 +3285,67 @@ class TreeCloudArtifact(
 
     Example::
 
-        // The code below shows an example of how to instantiate this type.
-        // The values are placeholders you should change.
-        import * as cloud_assembly_schema from '@aws-cdk/cloud-assembly-schema';
-        import * as cx_api from '@aws-cdk/cx-api';
+        # The code below shows an example of how to instantiate this type.
+        # The values are placeholders you should change.
+        import aws_cdk.cloud_assembly_schema as cloud_assembly_schema
+        import aws_cdk.cx_api as cx_api
         
-        declare const assumeRoleAdditionalOptions: any;
-        declare const cloudAssembly: cx_api.CloudAssembly;
-        const treeCloudArtifact = new cx_api.TreeCloudArtifact(cloudAssembly, 'name', {
-          type: cloud_assembly_schema.ArtifactType.NONE,
+        # assume_role_additional_options: Any
+        # cloud_assembly: cx_api.CloudAssembly
         
-          // the properties below are optional
-          additionalMetadataFile: 'additionalMetadataFile',
-          dependencies: ['dependencies'],
-          displayName: 'displayName',
-          environment: 'environment',
-          metadata: {
-            metadataKey: [{
-              type: 'type',
+        tree_cloud_artifact = cx_api.TreeCloudArtifact(cloud_assembly, "name",
+            type=cloud_assembly_schema.ArtifactType.NONE,
         
-              // the properties below are optional
-              data: 'data',
-              trace: ['trace'],
-            }],
-          },
-          properties: {
-            templateFile: 'templateFile',
+            # the properties below are optional
+            additional_metadata_file="additionalMetadataFile",
+            dependencies=["dependencies"],
+            display_name="displayName",
+            environment="environment",
+            metadata={
+                "metadata_key": [cloud_assembly_schema.MetadataEntry(
+                    type="type",
         
-            // the properties below are optional
-            assumeRoleAdditionalOptions: {
-              assumeRoleAdditionalOptionsKey: assumeRoleAdditionalOptions,
+                    # the properties below are optional
+                    data="data",
+                    trace=["trace"]
+                )]
             },
-            assumeRoleArn: 'assumeRoleArn',
-            assumeRoleExternalId: 'assumeRoleExternalId',
-            bootstrapStackVersionSsmParameter: 'bootstrapStackVersionSsmParameter',
-            cloudFormationExecutionRoleArn: 'cloudFormationExecutionRoleArn',
-            lookupRole: {
-              arn: 'arn',
+            properties=cloud_assembly_schema.AssetManifestProperties(
+                template_file="templateFile",
         
-              // the properties below are optional
-              assumeRoleAdditionalOptions: {
-                assumeRoleAdditionalOptionsKey: assumeRoleAdditionalOptions,
-              },
-              assumeRoleExternalId: 'assumeRoleExternalId',
-              bootstrapStackVersionSsmParameter: 'bootstrapStackVersionSsmParameter',
-              requiresBootstrapStackVersion: 123,
-            },
-            notificationArns: ['notificationArns'],
-            parameters: {
-              parametersKey: 'parameters',
-            },
-            requiresBootstrapStackVersion: 123,
-            stackName: 'stackName',
-            stackTemplateAssetObjectUrl: 'stackTemplateAssetObjectUrl',
-            tags: {
-              tagsKey: 'tags',
-            },
-            terminationProtection: false,
-            validateOnSynth: false,
-          },
-        });
+                # the properties below are optional
+                assume_role_additional_options={
+                    "assume_role_additional_options_key": assume_role_additional_options
+                },
+                assume_role_arn="assumeRoleArn",
+                assume_role_external_id="assumeRoleExternalId",
+                bootstrap_stack_version_ssm_parameter="bootstrapStackVersionSsmParameter",
+                cloud_formation_execution_role_arn="cloudFormationExecutionRoleArn",
+                lookup_role=cloud_assembly_schema.BootstrapRole(
+                    arn="arn",
+        
+                    # the properties below are optional
+                    assume_role_additional_options={
+                        "assume_role_additional_options_key": assume_role_additional_options
+                    },
+                    assume_role_external_id="assumeRoleExternalId",
+                    bootstrap_stack_version_ssm_parameter="bootstrapStackVersionSsmParameter",
+                    requires_bootstrap_stack_version=123
+                ),
+                notification_arns=["notificationArns"],
+                parameters={
+                    "parameters_key": "parameters"
+                },
+                requires_bootstrap_stack_version=123,
+                stack_name="stackName",
+                stack_template_asset_object_url="stackTemplateAssetObjectUrl",
+                tags={
+                    "tags_key": "tags"
+                },
+                termination_protection=False,
+                validate_on_synth=False
+            )
+        )
     '''
 
     def __init__(
@@ -3468,40 +3489,41 @@ class VpcContextResponse:
 
         Example::
 
-            // The code below shows an example of how to instantiate this type.
-            // The values are placeholders you should change.
-            import * as cx_api from '@aws-cdk/cx-api';
-            const vpcContextResponse: cx_api.VpcContextResponse = {
-              availabilityZones: ['availabilityZones'],
-              vpcId: 'vpcId',
+            # The code below shows an example of how to instantiate this type.
+            # The values are placeholders you should change.
+            import aws_cdk.cx_api as cx_api
             
-              // the properties below are optional
-              isolatedSubnetIds: ['isolatedSubnetIds'],
-              isolatedSubnetNames: ['isolatedSubnetNames'],
-              isolatedSubnetRouteTableIds: ['isolatedSubnetRouteTableIds'],
-              ownerAccountId: 'ownerAccountId',
-              privateSubnetIds: ['privateSubnetIds'],
-              privateSubnetNames: ['privateSubnetNames'],
-              privateSubnetRouteTableIds: ['privateSubnetRouteTableIds'],
-              publicSubnetIds: ['publicSubnetIds'],
-              publicSubnetNames: ['publicSubnetNames'],
-              publicSubnetRouteTableIds: ['publicSubnetRouteTableIds'],
-              region: 'region',
-              subnetGroups: [{
-                name: 'name',
-                subnets: [{
-                  availabilityZone: 'availabilityZone',
-                  routeTableId: 'routeTableId',
-                  subnetId: 'subnetId',
+            vpc_context_response = cx_api.VpcContextResponse(
+                availability_zones=["availabilityZones"],
+                vpc_id="vpcId",
             
-                  // the properties below are optional
-                  cidr: 'cidr',
-                }],
-                type: cx_api.VpcSubnetGroupType.PUBLIC,
-              }],
-              vpcCidrBlock: 'vpcCidrBlock',
-              vpnGatewayId: 'vpnGatewayId',
-            };
+                # the properties below are optional
+                isolated_subnet_ids=["isolatedSubnetIds"],
+                isolated_subnet_names=["isolatedSubnetNames"],
+                isolated_subnet_route_table_ids=["isolatedSubnetRouteTableIds"],
+                owner_account_id="ownerAccountId",
+                private_subnet_ids=["privateSubnetIds"],
+                private_subnet_names=["privateSubnetNames"],
+                private_subnet_route_table_ids=["privateSubnetRouteTableIds"],
+                public_subnet_ids=["publicSubnetIds"],
+                public_subnet_names=["publicSubnetNames"],
+                public_subnet_route_table_ids=["publicSubnetRouteTableIds"],
+                region="region",
+                subnet_groups=[cx_api.VpcSubnetGroup(
+                    name="name",
+                    subnets=[cx_api.VpcSubnet(
+                        availability_zone="availabilityZone",
+                        route_table_id="routeTableId",
+                        subnet_id="subnetId",
+            
+                        # the properties below are optional
+                        cidr="cidr"
+                    )],
+                    type=cx_api.VpcSubnetGroupType.PUBLIC
+                )],
+                vpc_cidr_block="vpcCidrBlock",
+                vpn_gateway_id="vpnGatewayId"
+            )
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__5802148645cd66cb183df454c12036a746516413f0ee0c5eb65ff04423ebbf5d)
@@ -3782,17 +3804,18 @@ class VpcSubnet:
 
         Example::
 
-            // The code below shows an example of how to instantiate this type.
-            // The values are placeholders you should change.
-            import * as cx_api from '@aws-cdk/cx-api';
-            const vpcSubnet: cx_api.VpcSubnet = {
-              availabilityZone: 'availabilityZone',
-              routeTableId: 'routeTableId',
-              subnetId: 'subnetId',
+            # The code below shows an example of how to instantiate this type.
+            # The values are placeholders you should change.
+            import aws_cdk.cx_api as cx_api
             
-              // the properties below are optional
-              cidr: 'cidr',
-            };
+            vpc_subnet = cx_api.VpcSubnet(
+                availability_zone="availabilityZone",
+                route_table_id="routeTableId",
+                subnet_id="subnetId",
+            
+                # the properties below are optional
+                cidr="cidr"
+            )
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__313c359e3b8a4b9eeba5b4eeb84f0738c9490c028aebc9ded4ee2f03660719ce)
@@ -3889,21 +3912,22 @@ class VpcSubnetGroup:
 
         Example::
 
-            // The code below shows an example of how to instantiate this type.
-            // The values are placeholders you should change.
-            import * as cx_api from '@aws-cdk/cx-api';
-            const vpcSubnetGroup: cx_api.VpcSubnetGroup = {
-              name: 'name',
-              subnets: [{
-                availabilityZone: 'availabilityZone',
-                routeTableId: 'routeTableId',
-                subnetId: 'subnetId',
+            # The code below shows an example of how to instantiate this type.
+            # The values are placeholders you should change.
+            import aws_cdk.cx_api as cx_api
             
-                // the properties below are optional
-                cidr: 'cidr',
-              }],
-              type: cx_api.VpcSubnetGroupType.PUBLIC,
-            };
+            vpc_subnet_group = cx_api.VpcSubnetGroup(
+                name="name",
+                subnets=[cx_api.VpcSubnet(
+                    availability_zone="availabilityZone",
+                    route_table_id="routeTableId",
+                    subnet_id="subnetId",
+            
+                    # the properties below are optional
+                    cidr="cidr"
+                )],
+                type=cx_api.VpcSubnetGroupType.PUBLIC
+            )
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__76a1073a81d668b09b32ca10634a87254ebe5f94de23a606acb6e44d3b170041)
@@ -4001,66 +4025,67 @@ class AssetManifestArtifact(
 
     Example::
 
-        // The code below shows an example of how to instantiate this type.
-        // The values are placeholders you should change.
-        import * as cloud_assembly_schema from '@aws-cdk/cloud-assembly-schema';
-        import * as cx_api from '@aws-cdk/cx-api';
+        # The code below shows an example of how to instantiate this type.
+        # The values are placeholders you should change.
+        import aws_cdk.cloud_assembly_schema as cloud_assembly_schema
+        import aws_cdk.cx_api as cx_api
         
-        declare const assumeRoleAdditionalOptions: any;
-        declare const cloudAssembly: cx_api.CloudAssembly;
-        const assetManifestArtifact = new cx_api.AssetManifestArtifact(cloudAssembly, 'name', {
-          type: cloud_assembly_schema.ArtifactType.NONE,
+        # assume_role_additional_options: Any
+        # cloud_assembly: cx_api.CloudAssembly
         
-          // the properties below are optional
-          additionalMetadataFile: 'additionalMetadataFile',
-          dependencies: ['dependencies'],
-          displayName: 'displayName',
-          environment: 'environment',
-          metadata: {
-            metadataKey: [{
-              type: 'type',
+        asset_manifest_artifact = cx_api.AssetManifestArtifact(cloud_assembly, "name",
+            type=cloud_assembly_schema.ArtifactType.NONE,
         
-              // the properties below are optional
-              data: 'data',
-              trace: ['trace'],
-            }],
-          },
-          properties: {
-            templateFile: 'templateFile',
+            # the properties below are optional
+            additional_metadata_file="additionalMetadataFile",
+            dependencies=["dependencies"],
+            display_name="displayName",
+            environment="environment",
+            metadata={
+                "metadata_key": [cloud_assembly_schema.MetadataEntry(
+                    type="type",
         
-            // the properties below are optional
-            assumeRoleAdditionalOptions: {
-              assumeRoleAdditionalOptionsKey: assumeRoleAdditionalOptions,
+                    # the properties below are optional
+                    data="data",
+                    trace=["trace"]
+                )]
             },
-            assumeRoleArn: 'assumeRoleArn',
-            assumeRoleExternalId: 'assumeRoleExternalId',
-            bootstrapStackVersionSsmParameter: 'bootstrapStackVersionSsmParameter',
-            cloudFormationExecutionRoleArn: 'cloudFormationExecutionRoleArn',
-            lookupRole: {
-              arn: 'arn',
+            properties=cloud_assembly_schema.AssetManifestProperties(
+                template_file="templateFile",
         
-              // the properties below are optional
-              assumeRoleAdditionalOptions: {
-                assumeRoleAdditionalOptionsKey: assumeRoleAdditionalOptions,
-              },
-              assumeRoleExternalId: 'assumeRoleExternalId',
-              bootstrapStackVersionSsmParameter: 'bootstrapStackVersionSsmParameter',
-              requiresBootstrapStackVersion: 123,
-            },
-            notificationArns: ['notificationArns'],
-            parameters: {
-              parametersKey: 'parameters',
-            },
-            requiresBootstrapStackVersion: 123,
-            stackName: 'stackName',
-            stackTemplateAssetObjectUrl: 'stackTemplateAssetObjectUrl',
-            tags: {
-              tagsKey: 'tags',
-            },
-            terminationProtection: false,
-            validateOnSynth: false,
-          },
-        });
+                # the properties below are optional
+                assume_role_additional_options={
+                    "assume_role_additional_options_key": assume_role_additional_options
+                },
+                assume_role_arn="assumeRoleArn",
+                assume_role_external_id="assumeRoleExternalId",
+                bootstrap_stack_version_ssm_parameter="bootstrapStackVersionSsmParameter",
+                cloud_formation_execution_role_arn="cloudFormationExecutionRoleArn",
+                lookup_role=cloud_assembly_schema.BootstrapRole(
+                    arn="arn",
+        
+                    # the properties below are optional
+                    assume_role_additional_options={
+                        "assume_role_additional_options_key": assume_role_additional_options
+                    },
+                    assume_role_external_id="assumeRoleExternalId",
+                    bootstrap_stack_version_ssm_parameter="bootstrapStackVersionSsmParameter",
+                    requires_bootstrap_stack_version=123
+                ),
+                notification_arns=["notificationArns"],
+                parameters={
+                    "parameters_key": "parameters"
+                },
+                requires_bootstrap_stack_version=123,
+                stack_name="stackName",
+                stack_template_asset_object_url="stackTemplateAssetObjectUrl",
+                tags={
+                    "tags_key": "tags"
+                },
+                termination_protection=False,
+                validate_on_synth=False
+            )
+        )
     '''
 
     def __init__(

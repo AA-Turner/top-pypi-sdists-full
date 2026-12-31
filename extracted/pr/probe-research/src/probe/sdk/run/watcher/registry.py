@@ -159,7 +159,7 @@ def register(
     """Declare that this process owns `run_id`. Returns the entry path, or None
     if anything at all went wrong. ``writer`` (SDK reliability 2.2) is the
     session, epoch and sole-writer belief the watcher needs to report this
-    process's death to the server, not only as a span. ``ppid`` (this process's
+    process's death to the server, not only as an event. ``ppid`` (this process's
     parent when ``pid`` is not given) is what an older launcher finds its own
     child's entry by (`Run._release_dead_writer`). ``queue_dir``: the run's own outbox queue, for a run with a key of its
     own (`PROBE_TOKEN`). The key stays there (`kept_key`), never here."""

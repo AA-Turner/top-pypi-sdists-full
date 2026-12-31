@@ -9,6 +9,9 @@ from ..types.grid_changed_out import GridChangedOut
 from ..types.grid_changes_out import GridChangesOut
 from ..types.grid_column_in import GridColumnIn
 from ..types.grid_criterion_in import GridCriterionIn
+from ..types.grid_monitor_schedule_in import GridMonitorScheduleIn
+from ..types.grid_monitor_set_out import GridMonitorSetOut
+from ..types.grid_monitors_out import GridMonitorsOut
 from ..types.grid_out import GridOut
 from ..types.grid_quote_out import GridQuoteOut
 from ..types.grid_row_detail_out import GridRowDetailOut
@@ -24,7 +27,9 @@ from .raw_client import AsyncRawGridsClient, RawGridsClient
 from .types.grid_run_in_depth import GridRunInDepth
 from .types.grid_run_in_kind import GridRunInKind
 from .types.query_grid_rows_in_matches_item import QueryGridRowsInMatchesItem
+from .types.quote_new_grid_in_depth import QuoteNewGridInDepth
 from .types.set_grid_answer_in_value import SetGridAnswerInValue
+from .types.set_grid_monitor_in_depth import SetGridMonitorInDepth
 from .types.start_grid_run_in_depth import StartGridRunInDepth
 from .types.start_grid_run_in_kind import StartGridRunInKind
 from .types.update_grid_in_row_kind import UpdateGridInRowKind
@@ -47,6 +52,100 @@ class GridsClient:
         RawGridsClient
         """
         return self._raw_client
+
+    def list_monitors(
+        self, *, workspace_id: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> GridMonitorsOut:
+        """
+        List the monitors of the workspace's Grids you can open, those turned off too, newest first.
+
+        Parameters
+        ----------
+        workspace_id : str
+            The workspace whose Grids to list the monitors of.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        GridMonitorsOut
+            Successful Response
+
+        Examples
+        --------
+        from athena import Athena
+
+        client = Athena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+        client.grids.list_monitors(
+            workspace_id="workspace_92492920-d118-42d3-95b4-00eccfe0754f",
+        )
+        """
+        _response = self._raw_client.list_monitors(workspace_id=workspace_id, request_options=request_options)
+        return _response.data
+
+    def quote_new(
+        self,
+        *,
+        workspace_id: str,
+        columns: typing.Optional[int] = OMIT,
+        criteria: typing.Optional[int] = OMIT,
+        depth: typing.Optional[QuoteNewGridInDepth] = OMIT,
+        target: typing.Optional[int] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> GridQuoteOut:
+        """
+        Ask what finding the first rows of a Grid would cost, about and at most, before you make the Grid. Nothing is made, nothing is asked of the web and nothing is spent.
+
+        Parameters
+        ----------
+        workspace_id : str
+            The workspace the Grid would be made in, which would pay.
+
+        columns : typing.Optional[int]
+            How many columns the Grid would have.
+
+        criteria : typing.Optional[int]
+            How many criteria the Grid would have.
+
+        depth : typing.Optional[QuoteNewGridInDepth]
+            How hard to look: `quick`, `standard` or `thorough`. Deeper finds more and is surer, takes longer and costs more.
+
+        target : typing.Optional[int]
+            How many rows that meet every criterion to look for.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        GridQuoteOut
+            Successful Response
+
+        Examples
+        --------
+        from athena import Athena
+
+        client = Athena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+        client.grids.quote_new(
+            workspace_id="workspace_92492920-d118-42d3-95b4-00eccfe0754f",
+        )
+        """
+        _response = self._raw_client.quote_new(
+            workspace_id=workspace_id,
+            columns=columns,
+            criteria=criteria,
+            depth=depth,
+            target=target,
+            request_options=request_options,
+        )
+        return _response.data
 
     def get(self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None) -> GridOut:
         """
@@ -86,6 +185,7 @@ class GridsClient:
         *,
         columns: typing.Optional[typing.Sequence[GridColumnIn]] = OMIT,
         criteria: typing.Optional[typing.Sequence[GridCriterionIn]] = OMIT,
+        exclude_grids: typing.Optional[typing.Sequence[str]] = OMIT,
         question: typing.Optional[str] = OMIT,
         remove: typing.Optional[typing.Sequence[str]] = OMIT,
         row_kind: typing.Optional[UpdateGridInRowKind] = OMIT,
@@ -93,7 +193,7 @@ class GridsClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> GridOut:
         """
-        Change what a Grid looks for, its criteria and its columns. What you leave out stays as it is, so two people can change two columns at once. Nothing is asked of the web: start a run for that. Answers to an earlier wording stay, each with the `wording_id` it answered. Needs edit access.
+        Change what a Grid looks for, its criteria, its columns and the Grids whose rows it leaves out. What you leave out stays as it is, so two people can change two columns at once. Nothing is asked of the web: start a run for that. Answers to an earlier wording stay, each with the `wording_id` it answered. Needs edit access.
 
         Parameters
         ----------
@@ -105,6 +205,9 @@ class GridsClient:
 
         criteria : typing.Optional[typing.Sequence[GridCriterionIn]]
             The criteria to add or change. The others stay as they are.
+
+        exclude_grids : typing.Optional[typing.Sequence[str]]
+            Other Grids of the workspace, by asset id. A run that looks for rows leaves out the rows of theirs that meet every one of their criteria. Whoever starts one has to be able to open each. All of them: an empty list leaves out none.
 
         question : typing.Optional[str]
             What to look for, in your own words.
@@ -142,6 +245,7 @@ class GridsClient:
             asset_id,
             columns=columns,
             criteria=criteria,
+            exclude_grids=exclude_grids,
             question=question,
             remove=remove,
             row_kind=row_kind,
@@ -188,11 +292,152 @@ class GridsClient:
         _response = self._raw_client.list_changes(asset_id, since=since, request_options=request_options)
         return _response.data
 
+    def get_monitor(
+        self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> GridMonitorSetOut:
+        """
+        Read what a Grid's monitor looks for, when, and when it looks next. One that was turned off keeps what it was set to.
+
+        Parameters
+        ----------
+        asset_id : str
+            The Grid's asset id.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        GridMonitorSetOut
+            Successful Response
+
+        Examples
+        --------
+        from athena import Athena
+
+        client = Athena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+        client.grids.get_monitor(
+            asset_id="asset_92492920-d118-42d3-95b4-00eccfe0754f",
+        )
+        """
+        _response = self._raw_client.get_monitor(asset_id, request_options=request_options)
+        return _response.data
+
+    def set_monitor(
+        self,
+        asset_id: str,
+        *,
+        looks_for: str,
+        schedule: GridMonitorScheduleIn,
+        depth: typing.Optional[SetGridMonitorInDepth] = OMIT,
+        email: typing.Optional[bool] = OMIT,
+        most_rows: typing.Optional[int] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> GridMonitorSetOut:
+        """
+        Set what a Grid's monitor looks for and when, and turn it on. Each time it looks it starts a find for up to `most_rows` rows, which costs what `quote_run` says of one. It looks as you, for as long as you may edit the Grid. Needs edit access and a membership of the Grid's workspace; for now, only Athena's staff can set one.
+
+        Parameters
+        ----------
+        asset_id : str
+            The Grid's asset id.
+
+        looks_for : str
+            What a new row has to be, beyond what the Grid asks. The Grid itself is not changed: only what meets this when the monitor looks is added.
+
+        schedule : GridMonitorScheduleIn
+            When it looks.
+
+        depth : typing.Optional[SetGridMonitorInDepth]
+            How hard to look: `quick`, `standard` or `thorough`. Deeper finds more and is surer, takes longer and costs more.
+
+        email : typing.Optional[bool]
+            Whether the person who set it is written to when a look finds new rows.
+
+        most_rows : typing.Optional[int]
+            The most rows one look adds.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        GridMonitorSetOut
+            Successful Response
+
+        Examples
+        --------
+        from athena import Athena, GridMonitorScheduleIn
+
+        client = Athena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+        client.grids.set_monitor(
+            asset_id="asset_92492920-d118-42d3-95b4-00eccfe0754f",
+            looks_for="opened in the past month",
+            schedule=GridMonitorScheduleIn(
+                every="day",
+                hour=8,
+                timezone="America/New_York",
+            ),
+        )
+        """
+        _response = self._raw_client.set_monitor(
+            asset_id,
+            looks_for=looks_for,
+            schedule=schedule,
+            depth=depth,
+            email=email,
+            most_rows=most_rows,
+            request_options=request_options,
+        )
+        return _response.data
+
+    def disable_monitor(
+        self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> GridMonitorSetOut:
+        """
+        Turn a Grid's monitor off. What it is set to stays, and setting it again turns it on. A find it has started goes on. Needs edit access.
+
+        Parameters
+        ----------
+        asset_id : str
+            The Grid's asset id.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        GridMonitorSetOut
+            Successful Response
+
+        Examples
+        --------
+        from athena import Athena
+
+        client = Athena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+        client.grids.disable_monitor(
+            asset_id="asset_92492920-d118-42d3-95b4-00eccfe0754f",
+        )
+        """
+        _response = self._raw_client.disable_monitor(asset_id, request_options=request_options)
+        return _response.data
+
     def query_rows(
         self,
         asset_id: str,
         *,
+        facts: typing.Optional[typing.Sequence[str]] = OMIT,
         filters: typing.Optional[typing.Sequence[GridRowFilterIn]] = OMIT,
+        latest_find_first: typing.Optional[bool] = OMIT,
         limit: typing.Optional[int] = OMIT,
         matches: typing.Optional[typing.Sequence[QueryGridRowsInMatchesItem]] = OMIT,
         offset: typing.Optional[int] = OMIT,
@@ -208,8 +453,14 @@ class GridsClient:
         asset_id : str
             The Grid's asset id.
 
+        facts : typing.Optional[typing.Sequence[str]]
+            Names of what the search service says of a row, as `get_row` answers them in `facts`, to send with each row. Left out, none is sent.
+
         filters : typing.Optional[typing.Sequence[GridRowFilterIn]]
             Only rows that fit every one of these.
+
+        latest_find_first : typing.Optional[bool]
+            The rows of the latest find before those of the one before it. `sort` then orders the rows of each find.
 
         limit : typing.Optional[int]
             The most rows to answer.
@@ -248,7 +499,9 @@ class GridsClient:
         """
         _response = self._raw_client.query_rows(
             asset_id,
+            facts=facts,
             filters=filters,
+            latest_find_first=latest_find_first,
             limit=limit,
             matches=matches,
             offset=offset,
@@ -523,7 +776,7 @@ class GridsClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> GridRunsOut:
         """
-        List the runs of a Grid, newest first, with what each one cost.
+        List the runs of a Grid, newest first, with what each one cost. The ones a person took back (`undone`) are here and nowhere else.
 
         Parameters
         ----------
@@ -749,6 +1002,44 @@ class GridsClient:
         _response = self._raw_client.get_run(asset_id, run_id, request_options=request_options)
         return _response.data
 
+    def restore_run(
+        self, asset_id: str, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> GridRowsChangedOut:
+        """
+        Take a Grid back to what it held when this find ended. What later finds put in it is no longer shown, and those finds become `undone`. What the Grid asks, its answers and the rows a person took out stay. Nothing is deleted, but there is no way forward again. Needs edit access.
+
+        Parameters
+        ----------
+        asset_id : str
+            The Grid's asset id.
+
+        run_id : str
+            A run's id.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        GridRowsChangedOut
+            Successful Response
+
+        Examples
+        --------
+        from athena import Athena
+
+        client = Athena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+        client.grids.restore_run(
+            asset_id="asset_92492920-d118-42d3-95b4-00eccfe0754f",
+            run_id="grun_5b0c5f0a4a4a4f0e8f6b2c1d7e9a3b42",
+        )
+        """
+        _response = self._raw_client.restore_run(asset_id, run_id, request_options=request_options)
+        return _response.data
+
     def stop_run(
         self, asset_id: str, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
     ) -> StoppedGridRunOut:
@@ -803,6 +1094,116 @@ class AsyncGridsClient:
         """
         return self._raw_client
 
+    async def list_monitors(
+        self, *, workspace_id: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> GridMonitorsOut:
+        """
+        List the monitors of the workspace's Grids you can open, those turned off too, newest first.
+
+        Parameters
+        ----------
+        workspace_id : str
+            The workspace whose Grids to list the monitors of.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        GridMonitorsOut
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from athena import AsyncAthena
+
+        client = AsyncAthena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+
+
+        async def main() -> None:
+            await client.grids.list_monitors(
+                workspace_id="workspace_92492920-d118-42d3-95b4-00eccfe0754f",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.list_monitors(workspace_id=workspace_id, request_options=request_options)
+        return _response.data
+
+    async def quote_new(
+        self,
+        *,
+        workspace_id: str,
+        columns: typing.Optional[int] = OMIT,
+        criteria: typing.Optional[int] = OMIT,
+        depth: typing.Optional[QuoteNewGridInDepth] = OMIT,
+        target: typing.Optional[int] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> GridQuoteOut:
+        """
+        Ask what finding the first rows of a Grid would cost, about and at most, before you make the Grid. Nothing is made, nothing is asked of the web and nothing is spent.
+
+        Parameters
+        ----------
+        workspace_id : str
+            The workspace the Grid would be made in, which would pay.
+
+        columns : typing.Optional[int]
+            How many columns the Grid would have.
+
+        criteria : typing.Optional[int]
+            How many criteria the Grid would have.
+
+        depth : typing.Optional[QuoteNewGridInDepth]
+            How hard to look: `quick`, `standard` or `thorough`. Deeper finds more and is surer, takes longer and costs more.
+
+        target : typing.Optional[int]
+            How many rows that meet every criterion to look for.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        GridQuoteOut
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from athena import AsyncAthena
+
+        client = AsyncAthena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+
+
+        async def main() -> None:
+            await client.grids.quote_new(
+                workspace_id="workspace_92492920-d118-42d3-95b4-00eccfe0754f",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.quote_new(
+            workspace_id=workspace_id,
+            columns=columns,
+            criteria=criteria,
+            depth=depth,
+            target=target,
+            request_options=request_options,
+        )
+        return _response.data
+
     async def get(self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None) -> GridOut:
         """
         Read what a Grid looks for, the criteria it checks each row against, its columns, how many rows it holds and its latest runs. Its rows are read with `query_rows`.
@@ -849,6 +1250,7 @@ class AsyncGridsClient:
         *,
         columns: typing.Optional[typing.Sequence[GridColumnIn]] = OMIT,
         criteria: typing.Optional[typing.Sequence[GridCriterionIn]] = OMIT,
+        exclude_grids: typing.Optional[typing.Sequence[str]] = OMIT,
         question: typing.Optional[str] = OMIT,
         remove: typing.Optional[typing.Sequence[str]] = OMIT,
         row_kind: typing.Optional[UpdateGridInRowKind] = OMIT,
@@ -856,7 +1258,7 @@ class AsyncGridsClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> GridOut:
         """
-        Change what a Grid looks for, its criteria and its columns. What you leave out stays as it is, so two people can change two columns at once. Nothing is asked of the web: start a run for that. Answers to an earlier wording stay, each with the `wording_id` it answered. Needs edit access.
+        Change what a Grid looks for, its criteria, its columns and the Grids whose rows it leaves out. What you leave out stays as it is, so two people can change two columns at once. Nothing is asked of the web: start a run for that. Answers to an earlier wording stay, each with the `wording_id` it answered. Needs edit access.
 
         Parameters
         ----------
@@ -868,6 +1270,9 @@ class AsyncGridsClient:
 
         criteria : typing.Optional[typing.Sequence[GridCriterionIn]]
             The criteria to add or change. The others stay as they are.
+
+        exclude_grids : typing.Optional[typing.Sequence[str]]
+            Other Grids of the workspace, by asset id. A run that looks for rows leaves out the rows of theirs that meet every one of their criteria. Whoever starts one has to be able to open each. All of them: an empty list leaves out none.
 
         question : typing.Optional[str]
             What to look for, in your own words.
@@ -913,6 +1318,7 @@ class AsyncGridsClient:
             asset_id,
             columns=columns,
             criteria=criteria,
+            exclude_grids=exclude_grids,
             question=question,
             remove=remove,
             row_kind=row_kind,
@@ -967,11 +1373,176 @@ class AsyncGridsClient:
         _response = await self._raw_client.list_changes(asset_id, since=since, request_options=request_options)
         return _response.data
 
+    async def get_monitor(
+        self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> GridMonitorSetOut:
+        """
+        Read what a Grid's monitor looks for, when, and when it looks next. One that was turned off keeps what it was set to.
+
+        Parameters
+        ----------
+        asset_id : str
+            The Grid's asset id.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        GridMonitorSetOut
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from athena import AsyncAthena
+
+        client = AsyncAthena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+
+
+        async def main() -> None:
+            await client.grids.get_monitor(
+                asset_id="asset_92492920-d118-42d3-95b4-00eccfe0754f",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.get_monitor(asset_id, request_options=request_options)
+        return _response.data
+
+    async def set_monitor(
+        self,
+        asset_id: str,
+        *,
+        looks_for: str,
+        schedule: GridMonitorScheduleIn,
+        depth: typing.Optional[SetGridMonitorInDepth] = OMIT,
+        email: typing.Optional[bool] = OMIT,
+        most_rows: typing.Optional[int] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> GridMonitorSetOut:
+        """
+        Set what a Grid's monitor looks for and when, and turn it on. Each time it looks it starts a find for up to `most_rows` rows, which costs what `quote_run` says of one. It looks as you, for as long as you may edit the Grid. Needs edit access and a membership of the Grid's workspace; for now, only Athena's staff can set one.
+
+        Parameters
+        ----------
+        asset_id : str
+            The Grid's asset id.
+
+        looks_for : str
+            What a new row has to be, beyond what the Grid asks. The Grid itself is not changed: only what meets this when the monitor looks is added.
+
+        schedule : GridMonitorScheduleIn
+            When it looks.
+
+        depth : typing.Optional[SetGridMonitorInDepth]
+            How hard to look: `quick`, `standard` or `thorough`. Deeper finds more and is surer, takes longer and costs more.
+
+        email : typing.Optional[bool]
+            Whether the person who set it is written to when a look finds new rows.
+
+        most_rows : typing.Optional[int]
+            The most rows one look adds.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        GridMonitorSetOut
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from athena import AsyncAthena, GridMonitorScheduleIn
+
+        client = AsyncAthena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+
+
+        async def main() -> None:
+            await client.grids.set_monitor(
+                asset_id="asset_92492920-d118-42d3-95b4-00eccfe0754f",
+                looks_for="opened in the past month",
+                schedule=GridMonitorScheduleIn(
+                    every="day",
+                    hour=8,
+                    timezone="America/New_York",
+                ),
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.set_monitor(
+            asset_id,
+            looks_for=looks_for,
+            schedule=schedule,
+            depth=depth,
+            email=email,
+            most_rows=most_rows,
+            request_options=request_options,
+        )
+        return _response.data
+
+    async def disable_monitor(
+        self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> GridMonitorSetOut:
+        """
+        Turn a Grid's monitor off. What it is set to stays, and setting it again turns it on. A find it has started goes on. Needs edit access.
+
+        Parameters
+        ----------
+        asset_id : str
+            The Grid's asset id.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        GridMonitorSetOut
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from athena import AsyncAthena
+
+        client = AsyncAthena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+
+
+        async def main() -> None:
+            await client.grids.disable_monitor(
+                asset_id="asset_92492920-d118-42d3-95b4-00eccfe0754f",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.disable_monitor(asset_id, request_options=request_options)
+        return _response.data
+
     async def query_rows(
         self,
         asset_id: str,
         *,
+        facts: typing.Optional[typing.Sequence[str]] = OMIT,
         filters: typing.Optional[typing.Sequence[GridRowFilterIn]] = OMIT,
+        latest_find_first: typing.Optional[bool] = OMIT,
         limit: typing.Optional[int] = OMIT,
         matches: typing.Optional[typing.Sequence[QueryGridRowsInMatchesItem]] = OMIT,
         offset: typing.Optional[int] = OMIT,
@@ -987,8 +1558,14 @@ class AsyncGridsClient:
         asset_id : str
             The Grid's asset id.
 
+        facts : typing.Optional[typing.Sequence[str]]
+            Names of what the search service says of a row, as `get_row` answers them in `facts`, to send with each row. Left out, none is sent.
+
         filters : typing.Optional[typing.Sequence[GridRowFilterIn]]
             Only rows that fit every one of these.
+
+        latest_find_first : typing.Optional[bool]
+            The rows of the latest find before those of the one before it. `sort` then orders the rows of each find.
 
         limit : typing.Optional[int]
             The most rows to answer.
@@ -1035,7 +1612,9 @@ class AsyncGridsClient:
         """
         _response = await self._raw_client.query_rows(
             asset_id,
+            facts=facts,
             filters=filters,
+            latest_find_first=latest_find_first,
             limit=limit,
             matches=matches,
             offset=offset,
@@ -1360,7 +1939,7 @@ class AsyncGridsClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> GridRunsOut:
         """
-        List the runs of a Grid, newest first, with what each one cost.
+        List the runs of a Grid, newest first, with what each one cost. The ones a person took back (`undone`) are here and nowhere else.
 
         Parameters
         ----------
@@ -1616,6 +2195,52 @@ class AsyncGridsClient:
         asyncio.run(main())
         """
         _response = await self._raw_client.get_run(asset_id, run_id, request_options=request_options)
+        return _response.data
+
+    async def restore_run(
+        self, asset_id: str, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> GridRowsChangedOut:
+        """
+        Take a Grid back to what it held when this find ended. What later finds put in it is no longer shown, and those finds become `undone`. What the Grid asks, its answers and the rows a person took out stay. Nothing is deleted, but there is no way forward again. Needs edit access.
+
+        Parameters
+        ----------
+        asset_id : str
+            The Grid's asset id.
+
+        run_id : str
+            A run's id.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        GridRowsChangedOut
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from athena import AsyncAthena
+
+        client = AsyncAthena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+
+
+        async def main() -> None:
+            await client.grids.restore_run(
+                asset_id="asset_92492920-d118-42d3-95b4-00eccfe0754f",
+                run_id="grun_5b0c5f0a4a4a4f0e8f6b2c1d7e9a3b42",
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.restore_run(asset_id, run_id, request_options=request_options)
         return _response.data
 
     async def stop_run(

@@ -98,6 +98,22 @@ way, each wired below via :func:`_register_auto_action`:
   all; this cause only ever matters for a row that tick's own walk is no
   longer reaching (e.g. one #3888's `no_progress_rows` had to rescue from
   a budget-exhausted, silently-dropped episode).
+* ``CAUSE_SIZE_TRIAGE_PROCEEDED`` (`coord.board_doctor.
+  _reclassify_size_triage_proceeded`, #4509) — a `parked` row still
+  carrying `coord.dispatch.enforce_preflight_guard`'s size-triage-pending
+  refusal (#3971) whose matching size-triage review leg has since gone
+  terminal. `coord.drive_queue.plan_tick`'s own size-triage branch
+  already resumes a LIVE `parked` row matching this shape on every
+  ordinary tick with no board-doctor involvement at all; this cause only
+  ever matters for a row that tick's own walk is no longer reaching
+  (quadraui#4026: the row drifted through `blocked-on-prereq` ->
+  `stranded-prereq-blocked` -> `no-pr` across three sweeps instead,
+  because nothing in `queue_diagnose`'s rule chain recognised the park's
+  own marker — needing a manual `remove`+`add`). Reuses the SAME
+  `drive_queue_requeue` primitive `CAUSE_AFTER_PREREQS_LANDED`/
+  `CAUSE_RESUME_CAP_STALE` above call, dispatched through the same
+  audited `investigator_requeue` verb for the same in-flight-work-guard
+  reason `CAUSE_AFTER_PREREQS_LANDED`'s own bullet spells out.
 * ``queue_diagnose.CAUSE_MERGE_CONFLICT`` (#3918) — moved OFF the
   investigate tier onto this allow-list: a merge conflict already has a
   known-safe mechanical fix (the ordinary conflict-fix leg), so leaving it
@@ -236,6 +252,7 @@ from coord.board_doctor import (
     CAUSE_MERGE_PENDING_STUCK,
     CAUSE_NEXT_ACTION_UNPERFORMED,
     CAUSE_RESUME_CAP_STALE,
+    CAUSE_SIZE_TRIAGE_PROCEEDED,
     CAUSE_SMOKE_NO_VERDICT,
     CAUSE_SMOKE_TIMEOUT_GREEN,
     CAUSE_STRANDED_PREREQ,
@@ -246,6 +263,9 @@ from coord.board_doctor import (
     TRIAGE_BUCKET_EVIDENCE_PREFIX,
     StuckRow,
     after_prereqs_landed_for_entry,
+    latest_work_like_assignment_any_status,
+    leg_died_of_agent_restart,
+    size_triage_proceeded_for_entry,
     stranded_prereq_dep,
     stranded_prereq_guard,
 )
@@ -1935,6 +1955,67 @@ def _requeue_after_prereqs_landed(row: StuckRow) -> bool:
     return _run_mechanical_action("drive_queue_requeue", row, _body)
 
 
+def _requeue_size_triage_proceeded(row: StuckRow) -> bool:
+    """#4509: requeue a `parked` row whose size-triage-pending park
+    (#3971) has already been posted a verdict.
+
+    Same shape as :func:`_requeue_after_prereqs_landed` just above — run
+    through :func:`_run_mechanical_action` (an uncaught exception here
+    must not abort the whole sweep), re-derive the FULL eligibility live
+    via :func:`coord.board_doctor.size_triage_proceeded_for_entry` — the
+    SAME predicate :func:`coord.board_doctor._reclassify_size_triage_
+    proceeded` used to mint this cause in the first place (#2096) — and
+    dispatch through `investigator_requeue` for the same audit-trail and
+    in-flight-work guard reasons that function's docstring spells out.
+
+    The live re-check matters here even more than it does for
+    `_requeue_after_prereqs_landed`: an operator may already have cleared
+    this exact row by hand (`coord drive-queue remove`+`add`, the manual
+    recovery the quadraui#4026 incident needed before this cause
+    existed), or the ordinary tick's own `coord.drive_queue.plan_tick`
+    size-triage branch may have already resumed it — either leaves the
+    row no longer `parked`, which the predicate reads as "no longer this
+    shape" and refuses rather than requeuing a row that does not need it.
+    """
+    def _body() -> bool:
+        parsed = _parse_row_key(row.key)
+        if parsed is None:
+            return False
+        repo_name, issue_number = parsed
+
+        import click  # noqa: PLC0415
+        from coord.drive_queue import entries_from_rows  # noqa: PLC0415
+        from coord.state import build_board, list_drive_queue  # noqa: PLC0415
+
+        board = build_board()
+        entries_by_key = {e.key: e for e in entries_from_rows(list_drive_queue())}
+        entry = entries_by_key.get(row.key)
+        if entry is None or not size_triage_proceeded_for_entry(entry):
+            click.echo(
+                f"warning: board-doctor NOT requeuing {repo_name}#"
+                f"{issue_number} — it no longer matches the "
+                "size-triage-proceeded shape this cause was diagnosed "
+                "from (an operator may have already resumed it, or the "
+                "triage leg's verdict reading changed) — leaving it for "
+                "the alert tier rather than requeuing a row that no "
+                "longer needs it",
+                err=True,
+            )
+            return False
+
+        result = dispatch_investigator_action(
+            "requeue", repo_name, issue_number, board,
+            reason=_SWEEP_REASON, actor="sweep",
+        )
+        if not result["acted"]:
+            return _warn_noop(
+                "drive_queue_requeue", repo_name, issue_number, result["detail"],
+            )
+        return True
+
+    return _run_mechanical_action("drive_queue_requeue", row, _body)
+
+
 def _requeue_resume_cap_stale(row: StuckRow) -> bool:
     """#4310: requeue a `blocked` row stuck behind its own stale
     resume-ceiling note while its `after=` graph now reads entirely
@@ -2014,6 +2095,11 @@ _register_auto_action(
     CAUSE_RESUME_CAP_STALE,
     "drive_queue_requeue",
     _requeue_resume_cap_stale,
+)
+_register_auto_action(
+    CAUSE_SIZE_TRIAGE_PROCEEDED,
+    "drive_queue_requeue",
+    _requeue_size_triage_proceeded,
 )
 _register_auto_action(
     queue_diagnose.CAUSE_PR_MERGED,
@@ -4024,6 +4110,301 @@ def _sealed_confined_lines(
     return failing_files
 
 
+def _ceiling_infra_restart_bypass(row: StuckRow, repo_name: str, issue_number: int) -> bool:
+    """#4508: a row's #2972/#3454 fix-round ceiling must never be read as
+    "already spent" off a leg that produced no worker result at all —
+    `coord.board_doctor.leg_died_of_agent_restart`'s shape: the agent
+    hosting it restarted mid-run and `AgentServer._load_state` force-
+    failed the still-PENDING/RUNNING assignment on load. That is a
+    statement about the agent's own process management, never a verdict
+    about the work, so it must count against neither the ceiling nor the
+    #3847 lifetime fix-it rebudget.
+
+    Checked unconditionally — before `_ci_red_mechanic_bypass` and before
+    `_fixit_rebudget_eligible` — because it answers a question that has
+    nothing to do with `row.cause`/`row.confidence`: it reads the issue's
+    own most recent work-like assignment
+    (:func:`coord.board_doctor.latest_work_like_assignment_any_status`)
+    directly off the board, never off *row* itself.
+
+    The remedy is the SAME mechanical remove+add
+    :func:`_requeue_ceiling_blocked_mergeable` already uses to hand a row
+    a fresh #2972 budget (`coord.board_doctor_permissions.
+    sweep_drive_queue_requeue`, via ``dispatch_sweep_action(
+    "drive_queue_requeue", ...)``) — re-stamping ``legs_at_enqueue``
+    forgives the dead leg (and everything counted before it) without ever
+    calling `coord.state.record_board_doctor_fixit_rebudget_spent`, so the
+    lifetime rebudget stays unspent.
+
+    Best-effort end to end, the same posture as every other bypass in this
+    module: an unparseable key, a board read failure, no work-like
+    assignment at all, a latest leg that did not die this way, or a
+    reported requeue no-op all return ``False`` — the caller falls through
+    to its existing ceiling-or-rebudget handling exactly as if this
+    function did not exist.
+    """
+    try:
+        from coord.state import build_board  # noqa: PLC0415
+
+        board = build_board()
+        latest = latest_work_like_assignment_any_status(repo_name, issue_number, board)
+        if not leg_died_of_agent_restart(latest):
+            return False
+    except Exception:  # noqa: BLE001 — best-effort; see docstring
+        return False
+
+    result = dispatch_sweep_action("drive_queue_requeue", repo_name, issue_number)
+    if not result.get("requeued"):
+        return False
+
+    import click  # noqa: PLC0415
+
+    from coord.audit import record_audit  # noqa: PLC0415
+
+    record_audit(
+        tier="operational",
+        category="board_doctor",
+        event_type="ceiling_infra_restart_requeue",
+        actor="daemon",
+        summary=(
+            f"board-doctor requeued {repo_name}#{issue_number} for a fresh "
+            "fix-round budget — its latest leg died from an agent restart, "
+            "not a verdict about the work (#4508)"
+        ),
+        repo=repo_name,
+        issue=issue_number,
+        details={"assignment_id": latest.assignment_id if latest else None},
+    )
+    click.echo(
+        f"warning: board-doctor bypassed the fix-round ceiling for "
+        f"{repo_name}#{issue_number} — its latest leg "
+        f"({latest.assignment_id if latest else '?'}) died from an agent "
+        "restart with no worker result, not evidence about the work; "
+        "requeued for a fresh budget without spending the #3847 lifetime "
+        "rebudget (#4508)",
+        err=True,
+    )
+    return True
+
+
+#: #4508: one per (row, check, head SHA) — the #4094 mechanic-leg per-SHA
+#: budget's own shape (`coord.board_doctor_permissions.
+#: _mechanic_leg_already_attempted_at_sha`), tracked the same durable way:
+#: read back out of the audit log rather than trusted in-memory state, so
+#: the refusal holds across separate sweep processes/runs.
+CEILING_SINGLE_CHECK_FIX_EVENT = "ceiling_single_check_fix_dispatched"
+
+
+def _single_check_fix_already_attempted(
+    repo_name: str, issue_number: int, branch_sha: str, check_name: str,
+) -> bool:
+    """True when a #4508 single-check fix has already been dispatched for
+    *repo_name*#*issue_number* at *branch_sha* against *check_name*."""
+    from coord.state import list_audit_log  # noqa: PLC0415
+
+    result = list_audit_log(
+        event_type=CEILING_SINGLE_CHECK_FIX_EVENT,
+        repo=repo_name,
+        issue=issue_number,
+        limit=50,
+    )
+    for entry in result.get("entries") or ():
+        details = entry.get("details") or {}
+        if details.get("sha") == branch_sha and details.get("check") == check_name:
+            return True
+    return False
+
+
+def _single_check_raw_job_log(
+    ci_store: object, repo_github: str, pr_number: int, check_name: str,
+) -> str | None:
+    """The FULL, unfiltered job log behind *check_name* — never
+    `coord.ci_github.build_ci_failure_detail`'s own ``log_excerpt``, which
+    `coord.ci_github._extract_relevant_log_lines` already narrows to
+    Rust-shaped diagnostics (``##[error]`` annotations, a rustc
+    diagnostic, a rust test-harness panic) before this module ever sees
+    it — dropping a non-Rust script's own plain stdout (a LOC ratchet's
+    OVER/UNDER table row, a plain ``cargo fmt --check``/clippy line with
+    no Rust ``error:`` anchor) entirely. #4508 needs that raw text, so
+    this re-resolves the same check -> job -> log path
+    :func:`coord.ci_github.build_ci_failure_detail` already walks, through
+    the SAME two duck-typed methods (``list_checks_for_pr``,
+    ``list_jobs_for_run``) and the SAME raw-log read
+    (`coord.github_ops.get_job_log`) — never a second, independently
+    maintained fetch.
+
+    Best-effort: ``None`` for no matching check/job, no readable job id,
+    or any read failure along the way — never a crash.
+    """
+    try:
+        from coord import github_ops  # noqa: PLC0415
+
+        checks = ci_store.list_checks_for_pr(repo_github, pr_number)  # type: ignore[attr-defined]
+        check = next((c for c in checks if c.name == check_name), None)
+        if check is None or not check.run_id:
+            return None
+        jobs = ci_store.list_jobs_for_run(repo_github, check.run_id) or []  # type: ignore[attr-defined]
+        job = next((j for j in jobs if j.name == check.name), None)
+        if job is None and len(jobs) == 1:
+            job = jobs[0]
+        if job is None or not job.job_id:
+            return None
+        return github_ops.get_job_log(repo_github, job.job_id)
+    except Exception:  # noqa: BLE001 — best-effort; see docstring
+        return None
+
+
+def _single_check_evidence_fix_bypass(
+    row: StuckRow, repo_name: str, issue_number: int,
+) -> bool:
+    """#4508: a ceiling-blocked row whose PR has EXACTLY ONE failing
+    required check, and that check's own RAW log triages deterministically
+    (a ratchet, a lint, a compile error, a stale-generated-artifact
+    check — :class:`coord.failure_evidence.FailureSignals`), gets ONE
+    targeted fix leg whose guidance is the extracted failure evidence —
+    the check name plus the failing numbers/lines
+    (:func:`coord.failure_evidence.format_evidence_block`) — pinned onto
+    the issue's own context (`coord.state.add_issue_context_entry`, the
+    same store ``coord fix --guidance`` writes to) and prepended to every
+    future briefing for this issue, work or fix alike
+    (`coord.dispatch`/`coord.auto_loop` both splice
+    `coord.state.issue_context_block` onto the briefing they build). The
+    row is then requeued for a fresh #2972 budget via the SAME mechanical
+    remove+add :func:`_ceiling_infra_restart_bypass` uses, so the pinned
+    guidance actually reaches a freshly-dispatched leg.
+
+    Distinct from, and tried AFTER, :func:`_ci_red_mechanic_bypass`: that
+    bypass triages `detail.log_excerpt` (the already Rust-filtered
+    excerpt `coord.ci_github.build_ci_failure_detail` returns), so it
+    never sees a non-Rust check's own plain stdout (quadraui#4023/#4025's
+    own shape: the "Backend line-count ratchet" check, OVER by name, with
+    the ratchet's own numbers sitting in exactly the part of the log that
+    filter drops). This fetches the RAW job log directly
+    (:func:`_single_check_raw_job_log`) instead, so it still sees them.
+
+    Bounded to ONE dispatch per (row, check, head SHA)
+    (:func:`_single_check_fix_already_attempted`) — never per-issue, so a
+    later commit (a different SHA) or a different failing check gets its
+    own fresh attempt.
+
+    Best-effort end to end: an unparseable key, a config/board read
+    failure, no branch/PR/CI-store resolvable, more than one (or zero)
+    failing required check, an already-attempted (row, check, SHA), an
+    unreadable raw log, or evidence carrying no deterministic signal all
+    return ``False`` — the caller falls through to its existing
+    ceiling-or-rebudget handling exactly as if this function did not
+    exist.
+    """
+    try:
+        from coord.commands._common import resolve_and_load_config  # noqa: PLC0415
+
+        config = resolve_and_load_config(None)
+    except Exception:  # noqa: BLE001 — best-effort; see docstring
+        return False
+    if not _investigate_tier_enabled(repo_name, config):
+        return False
+
+    try:
+        from coord import github_ops  # noqa: PLC0415
+        from coord.ci_github import failing_required_check_names  # noqa: PLC0415
+        from coord.ci_store import build_ci_store  # noqa: PLC0415
+        from coord.failure_evidence import (  # noqa: PLC0415
+            extract_failure_evidence,
+            format_evidence_block,
+        )
+        from coord.state import add_issue_context_entry, build_board  # noqa: PLC0415
+
+        repo_cfg = config.repo(repo_name)
+        if repo_cfg is None or not getattr(repo_cfg, "github", None):
+            return False
+        branch = _issue_branch(build_board(), repo_name, issue_number)
+        if not branch:
+            return False
+        pr = github_ops.find_pr_for_branch(repo_cfg.github, branch)
+        pr_number = pr.get("number") if pr else None
+        if not pr_number:
+            return False
+        branch_sha = github_ops.get_pr_head_sha(repo_cfg.github, int(pr_number))
+        if not branch_sha:
+            return False
+        ci_cfg = config.ci_store
+        ci_store = build_ci_store(
+            ci_cfg.type or "github", host=ci_cfg.host, token_env=ci_cfg.token_env,
+        )
+        names = failing_required_check_names(ci_store, repo_cfg.github, int(pr_number))
+        if len(names) != 1:
+            return False
+        check_name = names[0]
+
+        if _single_check_fix_already_attempted(
+            repo_name, issue_number, branch_sha, check_name,
+        ):
+            return False
+
+        raw_log = _single_check_raw_job_log(
+            ci_store, repo_cfg.github, int(pr_number), check_name,
+        )
+        if not raw_log:
+            return False
+        evidence = extract_failure_evidence(raw_log)
+        if evidence.is_empty:
+            return False
+        signals = evidence.signals
+        if not (
+            signals.ratchet
+            or signals.lint
+            or signals.compile_error
+            or signals.generated_stale
+        ):
+            return False
+
+        guidance = (
+            f"The single failing required check on this PR is: {check_name}\n\n"
+            f"{format_evidence_block(evidence)}"
+        )
+        add_issue_context_entry(
+            repo_name,
+            issue_number,
+            guidance,
+            pinned=True,
+            source="board-doctor sweep: single-check ceiling fix (#4508)",
+        )
+
+        result = dispatch_sweep_action("drive_queue_requeue", repo_name, issue_number)
+        if not result.get("requeued"):
+            return False
+
+        import click  # noqa: PLC0415
+
+        from coord.audit import record_audit  # noqa: PLC0415
+
+        record_audit(
+            tier="operational",
+            category="board_doctor",
+            event_type=CEILING_SINGLE_CHECK_FIX_EVENT,
+            actor="daemon",
+            summary=(
+                f"board-doctor dispatched one targeted fix for the single "
+                f"failing required check on {repo_name}#{issue_number}: "
+                f"{check_name}"
+            ),
+            repo=repo_name,
+            issue=issue_number,
+            details={"sha": branch_sha, "check": check_name},
+        )
+        click.echo(
+            f"warning: board-doctor bypassed the fix-round ceiling for "
+            f"{repo_name}#{issue_number} — its one live failing required "
+            f"check ({check_name}) triaged deterministically off its raw "
+            "job log; pinned the extracted failure evidence as guidance "
+            "and requeued for a fresh budget (#4508)",
+            err=True,
+        )
+        return True
+    except Exception:  # noqa: BLE001 — best-effort; see docstring
+        return False
+
+
 def _ci_red_mechanic_bypass(row: StuckRow, repo_name: str, issue_number: int) -> bool:
     """quadraui#3200's shape (#4262): a `CAUSE_CI_RED`/`CAUSE_INTEGRATION_RED`
     row whose drive-queue entry already hit the #2972 fix-round ceiling —
@@ -4404,6 +4785,241 @@ def _ci_red_infra_rerun_bypass(
         return False
 
 
+#: #4510: cap on automatic `CiStore.rerun_job` calls
+#: :func:`base_workflow_cancelled_only_rerun` spends per base commit,
+#: reusing `coord.merge_queue.MAX_CI_STUCK_RERUNS` (#4069's single-job
+#: rerun primitive, #4071's own one-shot-then-stop budget) — the SAME
+#: question "how many automatic reruns does a cancelled-only CI reading
+#: get before this stops auto-healing", never a second, independently
+#: tuned number for the identical action (#2096).
+_BASE_WORKFLOW_RERUN_NAMESPACE = "base_workflow_rerun"
+
+
+def _base_workflow_rerun_row_key(repo_name: str) -> str:
+    from coord.board_doctor import _BASELINE_RED_ROW_ISSUE  # noqa: PLC0415
+
+    return f"{repo_name}#{_BASELINE_RED_ROW_ISSUE}"
+
+
+def _base_workflow_rerun_counter_key(row_key: str, base_head_sha: str) -> str:
+    return f"{row_key}::{_BASE_WORKFLOW_RERUN_NAMESPACE}:{base_head_sha}"
+
+
+def base_workflow_cancelled_only_rerun(
+    repo_name: str, config: Any, board: Any, *, dry_run: bool = False,
+) -> bool:
+    """quadraui#4026 (#4510): a repo's baseline-red streak is sometimes
+    driven by a base-branch workflow run that concluded ``"failure"`` at
+    the GitHub Actions top level while every one of ITS OWN jobs only
+    ever got as far as ``"cancelled"`` (a runner-capacity blip — two
+    macOS jobs losing their runner is not evidence the code is broken).
+
+    The streak itself (:func:`coord.state.baseline_red_streaks`) comes
+    entirely from LOCAL Test-stage verdicts, never from a GitHub Actions
+    reading — so a live GH run is only trustworthy evidence about THIS
+    streak when it is provably about the SAME commit: *board* is walked
+    via :func:`coord.board_doctor.baseline_red_window_base_shas` for the
+    streak's own ``test_base_sha`` set, and the base branch's CURRENT tip
+    must be one of them before any `gh` read even happens. A base that
+    has since moved is evidence about a different commit and changes
+    nothing here. Every distinct workflow's own latest run on the branch
+    is then checked (not just whichever run happens to come back first) —
+    a genuinely red `CI` run must never be masked by a cancelled-only
+    `macOS` run on the identical push.
+
+    Called once per repo already in :func:`coord.board_doctor.
+    _collect_rows_with_board`'s ``blocked_streaks`` (i.e. the streak has
+    already crossed :func:`coord.state.baseline_red_merge_blocked`'s
+    limit), BEFORE that sweep folds every row for the repo into the
+    collapsed :func:`coord.board_doctor.baseline_red_rows` alert and
+    marks everything else ``suppressed=True``. Returns ``True`` only when
+    a bounded rerun was just fired for the base's own cancelled jobs —
+    telling the caller "do not trust the streak this sweep". ``False`` in
+    every other case, including a spent rerun budget (audited and logged,
+    but never a silent ``True`` forever — see below) and *dry_run* (no
+    live mutation reaches this classification — see below).
+
+    Never raises: any `gh`/config/state read failing degrades to
+    ``False``, the same best-effort contract :func:`_ci_red_infra_rerun_
+    bypass` already holds for the identical PR-scoped question.
+    """
+    try:
+        from coord import github_ops  # noqa: PLC0415
+        from coord.board_doctor import baseline_red_window_base_shas  # noqa: PLC0415
+        from coord.ci_store import build_ci_store  # noqa: PLC0415
+        from coord.merge_queue import (  # noqa: PLC0415
+            MAX_CI_STUCK_RERUNS,
+            base_branch_run_jobs_are_red,
+        )
+        from coord.state import (  # noqa: PLC0415
+            board_doctor_row_state,
+            prune_stale_head_sha_counters,
+            record_board_doctor_observation,
+        )
+
+        repo_cfg = config.repo(repo_name) if config is not None else None
+        if repo_cfg is None or not getattr(repo_cfg, "github", None):
+            return False
+
+        red_base_shas = baseline_red_window_base_shas(board, repo_name)
+        if not red_base_shas:
+            return False
+
+        default_branch = getattr(repo_cfg, "default_branch", None) or "main"
+        base_head_sha = github_ops.get_branch_sha(repo_cfg.github, default_branch)
+        if not base_head_sha or base_head_sha not in red_base_shas:
+            # Either `gh` could not say, or the base has moved past the
+            # exact commit the streak's own evidence is about — nothing
+            # below speaks to THAT streak either way.
+            return False
+
+        ci_cfg = config.ci_store
+        ci_store = build_ci_store(
+            ci_cfg.type or "github", host=ci_cfg.host, token_env=ci_cfg.token_env,
+        )
+        list_runs = getattr(ci_store, "list_runs_for_branch", None)
+        list_jobs = getattr(ci_store, "list_jobs_for_run", None)
+        rerun_job = getattr(ci_store, "rerun_job", None)
+        if list_runs is None or list_jobs is None or rerun_job is None:
+            return False
+        runs = list_runs(repo_cfg.github, default_branch, event="push", limit=20) or []
+        if not runs:
+            return False
+
+        # Every distinct workflow's own newest run, not just whichever run
+        # this list happened to put first — see docstring.
+        latest_by_workflow: dict[str, Any] = {}
+        for run in runs:
+            existing = latest_by_workflow.get(run.name)
+            if existing is None or (run.created_at or 0.0) > (existing.created_at or 0.0):
+                latest_by_workflow[run.name] = run
+
+        cancelled: list[tuple[Any, Any]] = []  # (run, job) pairs
+        for run in latest_by_workflow.values():
+            if run.conclusion in (None, "success"):
+                continue
+            jobs = list_jobs(repo_cfg.github, run.run_id) or []
+            if not jobs:
+                # Unreadable — "can't tell" must never relax a real
+                # suppression on absent evidence, the same false-negative
+                # bias `base_branch_run_jobs_are_red` itself documents.
+                return False
+            if base_branch_run_jobs_are_red(jobs):
+                return False
+            cancelled.extend(
+                (run, job) for job in jobs if job.conclusion == "cancelled" and job.job_id
+            )
+        if not cancelled:
+            return False
+
+        row_key = _base_workflow_rerun_row_key(repo_name)
+        # #4292-style pruning: a fresh base commit always starts its own
+        # fresh budget, so the OLD commit's counter never has to linger
+        # once a newer one is live.
+        prune_stale_head_sha_counters(
+            "baseline-red", row_key, _BASE_WORKFLOW_RERUN_NAMESPACE,
+            keep_sha=base_head_sha,
+        )
+        counter_key = _base_workflow_rerun_counter_key(row_key, base_head_sha)
+        prior = board_doctor_row_state("baseline-red", counter_key) or None
+        attempts_already = int(prior.get("count", 0)) if prior else 0
+
+        if attempts_already >= MAX_CI_STUCK_RERUNS:
+            # Past the cap: never a silent `True` forever (#4510 review) —
+            # returning `False` here keeps *repo_name* in `blocked_streaks`,
+            # so it gets the SAME collapsed `baseline_red_rows` alert (and
+            # that alert's own backoff/escalation, via `coord.board_doctor.
+            # sweep`'s ordinary ALERT-tier path) any other still-red repo
+            # does. A second, independent escalation on the identical
+            # ``("baseline-red", f"{repo_name}#0")`` row here would only
+            # cross-talk with that alert's own backoff bookkeeping, not add
+            # a new human-facing signal — an audit/log trail of WHY is
+            # enough for an operator reading `coord drive-queue doctor-log`.
+            if not dry_run:
+                from coord.audit import record_audit  # noqa: PLC0415
+
+                record_audit(
+                    tier="operational",
+                    category="board_doctor",
+                    event_type="base_workflow_rerun_cap_reached",
+                    actor="daemon",
+                    summary=(
+                        f"board-doctor base-workflow rerun cap reached "
+                        f"({attempts_already}/{MAX_CI_STUCK_RERUNS}) for "
+                        f"{repo_name}'s {default_branch} at "
+                        f"{base_head_sha[:12]} — still cancelled-only; "
+                        "needs a human look at the runner (#4510)"
+                    ),
+                    repo=repo_name,
+                    issue=None,
+                    details={"base_head_sha": base_head_sha},
+                )
+                import click  # noqa: PLC0415
+
+                click.echo(
+                    "warning: board-doctor base-workflow rerun cap reached "
+                    f"for {repo_name} (base {base_head_sha[:12]}) — "
+                    "leaving the baseline-red streak in place",
+                    err=True,
+                )
+            return False
+
+        if dry_run:
+            # #4510 review: `collect_rows`/`_collect_rows_with_board` is a
+            # pure, read-only walk — `--dry-run` must reach no live
+            # mutation. Everything above this point is a `gh`/board READ;
+            # the rerun itself and its bookkeeping are the only writes,
+            # and they stop here.
+            return False
+
+        authorize_sweep_action("ci_rerun")
+        fired_jobs: list[Any] = []
+        for run, job in cancelled:
+            try:
+                if rerun_job(repo_cfg.github, run.run_id, job.job_id):
+                    fired_jobs.append(job)
+            except Exception:  # noqa: BLE001 — best-effort; one job's rerun failing
+                # must not stop the others from getting their own attempt.
+                continue
+        if not fired_jobs:
+            return False
+
+        record_board_doctor_observation(
+            "baseline-red", counter_key, _BASE_WORKFLOW_RERUN_NAMESPACE,
+        )
+
+        from coord.audit import record_audit  # noqa: PLC0415
+
+        job_names = ", ".join(j.name for j in fired_jobs)
+        record_audit(
+            tier="operational",
+            category="board_doctor",
+            event_type="base_workflow_rerun",
+            actor="daemon",
+            summary=(
+                f"board-doctor requested rerun of {job_names} on "
+                f"{repo_name}'s {default_branch} at {base_head_sha[:12]} — "
+                "cancelled-only, not a real failure (#4510) "
+                f"({attempts_already + 1}/{MAX_CI_STUCK_RERUNS} reruns "
+                "spent for this base commit)"
+            ),
+            repo=repo_name,
+            issue=None,
+            details={"base_head_sha": base_head_sha, "jobs": job_names},
+        )
+        import click  # noqa: PLC0415
+
+        click.echo(
+            f"warning: board-doctor requested rerun of {job_names} on "
+            f"{repo_name}'s {default_branch} at {base_head_sha[:12]} — "
+            "cancelled-only, not evidence the base is red (#4510)",
+            err=True,
+        )
+        return True
+    except Exception:  # noqa: BLE001 — best-effort; see docstring
+        return False
+
+
 #: #4291: wires :func:`_ci_red_infra_rerun_bypass` into `coord.board_doctor.
 #: sweep`'s ``convergence_bypass`` hook, keyed by cause the same way
 #: :data:`AUTO_DISPATCHERS` is. Without this, a `CAUSE_CI_RED`/
@@ -4693,6 +5309,12 @@ def _investigate(row: StuckRow) -> bool:
 
     ceiling_bypassed = False
     if fix_round_ceiling_blocked_for_issue(repo_name, issue_number):
+        # #4508: the row's CURRENT head leg dying because the agent
+        # restarted mid-run (no worker result at all) is not evidence the
+        # ceiling should stay tripped — checked before every other ceiling
+        # branch, unconditionally, since it is never about `row.cause`.
+        if _ceiling_infra_restart_bypass(row, repo_name, issue_number):
+            return True
         # #4262: a mechanical verdict on the row's CURRENT live CI failure
         # bypasses the ceiling unconditionally, checked BEFORE
         # `_fixit_rebudget_eligible` — it spends neither that lifetime
@@ -4701,6 +5323,15 @@ def _investigate(row: StuckRow) -> bool:
         # quadraui#3200 shape: already ceiling-blocked AND already spent
         # its one lifetime rebudget leg).
         if _ci_red_mechanic_bypass(row, repo_name, issue_number):
+            return True
+        # #4508: the mechanic-leg triage above only ever sees `detail.
+        # log_excerpt` — already filtered to Rust-shaped diagnostics by
+        # `coord.ci_github._extract_relevant_log_lines` — so a non-Rust
+        # check whose whole failure is a bare script line (a LOC ratchet's
+        # own OVER/UNDER table row) never reaches it. This fetches the
+        # check's RAW job log directly when exactly one required check is
+        # red, one more ceiling bypass before falling to the rebudget gate.
+        if _single_check_evidence_fix_bypass(row, repo_name, issue_number):
             return True
         if not _fixit_rebudget_eligible(row, repo_name, issue_number):
             if _run_mechanical_action(

@@ -252,7 +252,7 @@ def _create_gcp_client(
         model_armor_region=config.get("location", "") if content_safety_backend == "model_armor" else "",
         vertex_ai_location=config.get("location", "global") if content_safety_backend == "vertex_ai_safety" else "global",
         vertex_harm_thresholds=harm_thresholds,
-        vertex_judge_model=config.get("judge_model", "gemini-2.5-flash"),
+        vertex_judge_model=config.get("judge_model", "gemini-3.5-flash-lite"),
         dlp_location=(pii_config or config).get("location", "global"),
         credentials_path=config.get("credentials_path"),
         credentials_json=config.get("credentials_json"),

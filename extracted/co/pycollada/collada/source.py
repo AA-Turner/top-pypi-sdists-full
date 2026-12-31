@@ -18,6 +18,22 @@ from collada.common import DaeObject, E, tag
 from collada.common import DaeIncompleteError, DaeMalformedError, DaeUnsupportedError
 
 
+_FLOAT_TYPE_SIZES = {
+    'float': 1, 'float2': 2, 'float3': 3, 'float4': 4,
+    'float2x2': 4, 'float3x3': 9, 'float4x4': 16,
+    # Not a COLLADA value type, but some exporters write it for vertex colors.
+    'double': 1,
+}
+
+
+def get_float_type_size(param_type):
+    """Return the scalar count of a supported COLLADA float parameter type."""
+    try:
+        return _FLOAT_TYPE_SIZES[param_type]
+    except KeyError:
+        raise DaeUnsupportedError('Unsupported float source parameter type %s' % param_type)
+
+
 class InputList(object):
     """Used for defining input sources to a geometry."""
 
@@ -141,10 +157,10 @@ class FloatSource(Source):
             self.xmlnode = xmlnode
             """ElementTree representation of the source."""
         else:
-            self.data.shape = (-1,)
+            self.data = self.data.reshape((-1,))
             txtdata = ' '.join(map(str, self.data.tolist()))
             rawlen = len(self.data)
-            self.data.shape = (-1, len(self.components))
+            self.data = self.data.reshape((-1, len(self.components)))
             acclen = len(self.data)
             stridelen = len(self.components)
             sourcename = "%s-array" % self.id
@@ -164,12 +180,12 @@ class FloatSource(Source):
 
     def save(self):
         """Saves the source back to :attr:`xmlnode`"""
-        self.data.shape = (-1,)
+        self.data = self.data.reshape((-1))
 
         txtdata = ' '.join(map(lambda x: '%.7g' % x, self.data.tolist()))
 
         rawlen = len(self.data)
-        self.data.shape = (-1, len(self.components))
+        self.data = self.data.reshape((-1, len(self.components)))
         acclen = len(self.data)
         node = self.xmlnode.find(tag('float_array'))
         node.text = txtdata
@@ -202,23 +218,64 @@ class FloatSource(Source):
             data[numpy.isnan(data)] = 0
 
         # Use cached xpath or build and cache it
-        accessor_path = getattr(collada, '_floatsource_accessor_xpath', None)
+        accessor_path = getattr(collada, '_floatsource_accessor_node_xpath', None)
         if accessor_path is None:
-            accessor_path = f"{collada.tag('technique_common')}/{collada.tag('accessor')}/{collada.tag('param')}"
-            collada._floatsource_accessor_xpath = accessor_path
-        paramnodes = node.findall(accessor_path)
+            accessor_path = f"{collada.tag('technique_common')}/{collada.tag('accessor')}"
+            collada._floatsource_accessor_node_xpath = accessor_path
+        accessor = node.find(accessor_path)
+        paramnodes = [] if accessor is None else accessor.findall(collada.tag('param'))
         if not paramnodes:
             raise DaeIncompleteError('No accessor info in source node')
-        components = [param.get('name') for param in paramnodes]
+
+        try:
+            count = accessor.get('count')
+            count = None if count is None else int(count)
+            offset = int(accessor.get('offset', '0'))
+            stride = accessor.get('stride')
+            stride = None if stride is None else int(stride)
+        except ValueError:
+            raise DaeMalformedError('Invalid float source accessor dimensions')
+
+        components = []
+        columns = []
+        width = 0
+        for param in paramnodes:
+            # Matrix parameters in skin sources consume more than one float.
+            param_type = param.get('type', 'float')
+            size = get_float_type_size(param_type)
+            if param.get('name') is not None:
+                components.append(param.get('name'))
+                columns.extend(range(width, width + size))
+            width += size
+        if not components:
+            raise DaeUnsupportedError('Float source accessor has no named parameters')
+        # Be lenient about missing attributes: assume packed values that fill the array.
+        if stride is None:
+            stride = width
+        if count is None and offset >= 0 and stride >= width:
+            count = max(0, (data.size - offset - width) // stride + 1)
+        if count is None or count < 0 or offset < 0 or stride < 0 or (count and stride < width):
+            raise DaeMalformedError('Invalid float source accessor dimensions')
+        if count and offset + (count - 1) * stride + width > data.size:
+            raise DaeMalformedError('Float source accessor exceeds array length')
+        if count and stride == len(columns) and columns == list(range(stride)):
+            # Keep the usual packed layout as a view rather than copying every column.
+            data = data[offset:offset + count * stride]
+        elif count:
+            # A final record need not have trailing padding.
+            data = numpy.column_stack([data[offset + column:offset + column + count * stride:stride]
+                                       for column in columns]).reshape(-1)
+        else:
+            data = data[:0]
         if len(components) == 2 and components[0] == 'U' and components[1] == 'V':
             # U,V is used for "generic" arguments - convert to S,T
             components = ['S', 'T']
         if len(components) == 3 and components[0] == 'S' and components[1] == 'T' and components[2] == 'P':
             components = ['S', 'T']
-            data.shape = (-1, 3)
+            data = data.reshape((-1, 3))
             # remove 3d texcoord dimension because we don't support it
             data = numpy.delete(data, -1, 1)
-            data.shape = (-1)
+            data = data.reshape((-1,))
         return FloatSource(sourceid, data, tuple(components), xmlnode=node)
 
     def __str__(self):
@@ -259,17 +316,17 @@ class IDRefSource(Source):
         """The unique string identifier for the source"""
         self.data = data
         """Numpy array with the source values. This will be shaped as ``(-1,N)`` where ``N = len(self.components)``"""
-        self.data.shape = (-1, len(components))
+        self.data = self.data.reshape((-1, len(components)))
         self.components = components
         """Tuple of strings describing the semantic of the data, e.g. ``('MORPH_TARGET')``"""
         if xmlnode is not None:
             self.xmlnode = xmlnode
             """ElementTree representation of the source."""
         else:
-            self.data.shape = (-1,)
+            self.data = self.data.reshape((-1,))
             txtdata = ' '.join(map(str, self.data.tolist()))
             rawlen = len(self.data)
-            self.data.shape = (-1, len(self.components))
+            self.data = self.data.reshape((-1, len(self.components)))
             acclen = len(self.data)
             stridelen = len(self.components)
             sourcename = "%s-array" % self.id
@@ -289,10 +346,10 @@ class IDRefSource(Source):
 
     def save(self):
         """Saves the source back to :attr:`xmlnode`"""
-        self.data.shape = (-1,)
+        self.data = self.data.reshape((-1,))
         txtdata = ' '.join(map(str, self.data.tolist()))
         rawlen = len(self.data)
-        self.data.shape = (-1, len(self.components))
+        self.data = self.data.reshape((-1, len(self.components)))
         acclen = len(self.data)
 
         node = self.xmlnode.find(tag('IDREF_array'))
@@ -370,19 +427,18 @@ class NameSource(Source):
 
         self.id = id
         """The unique string identifier for the source"""
-        self.data = data
+        self.data = data.reshape((-1, len(components)))
         """Numpy array with the source values. This will be shaped as ``(-1,N)`` where ``N = len(self.components)``"""
-        self.data.shape = (-1, len(components))
         self.components = components
         """Tuple of strings describing the semantic of the data, e.g. ``('JOINT')``"""
         if xmlnode is not None:
             self.xmlnode = xmlnode
             """ElementTree representation of the source."""
         else:
-            self.data.shape = (-1,)
+            self.data = self.data.reshape((-1,))
             txtdata = ' '.join(map(str, self.data.tolist()))
             rawlen = len(self.data)
-            self.data.shape = (-1, len(self.components))
+            self.data = self.data.reshape((-1, len(self.components)))
             acclen = len(self.data)
             stridelen = len(self.components)
             sourcename = "%s-array" % self.id
@@ -402,10 +458,10 @@ class NameSource(Source):
 
     def save(self):
         """Saves the source back to :attr:`xmlnode`"""
-        self.data.shape = (-1,)
+        self.data = self.data.reshape((-1,))
         txtdata = ' '.join(map(str, self.data.tolist()))
         rawlen = len(self.data)
-        self.data.shape = (-1, len(self.components))
+        self.data = self.data.reshape((-1, len(self.components)))
         acclen = len(self.data)
 
         node = self.xmlnode.find(tag('Name_array'))

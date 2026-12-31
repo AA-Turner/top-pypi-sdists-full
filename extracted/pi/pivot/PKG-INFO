@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pivot
-Version: 0.18.5
+Version: 0.18.6
 Summary: High-performance Python pipeline tool with automatic code change detection
 Author: Sami Jawhar
 Author-email: Sami Jawhar <sami@metr.org>
@@ -76,10 +76,10 @@ Requires-Dist: matplotlib>=3.5 ; extra == 'matplotlib'
 Requires-Dist: aioboto3>=13.0.0 ; extra == 's3'
 Requires-Dist: pivot-tui ; extra == 'tui'
 Requires-Python: >=3.13, <3.14
-Project-URL: Documentation, https://sjawhar.github.io/pivot/
 Project-URL: Homepage, https://github.com/sjawhar/pivot
-Project-URL: Issues, https://github.com/sjawhar/pivot/issues
+Project-URL: Documentation, https://sjawhar.github.io/pivot/
 Project-URL: Repository, https://github.com/sjawhar/pivot
+Project-URL: Issues, https://github.com/sjawhar/pivot/issues
 Provides-Extra: dev
 Provides-Extra: docs
 Provides-Extra: dvc

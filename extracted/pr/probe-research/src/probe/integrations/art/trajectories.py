@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from probe.generated.samples import TurnsSource
+from probe.generated.units import BYTES_PER_KIB
 from probe.sdk.run.samples import to_sampling_settings
 from probe.sdk.run.samples.refs import parse_generated_by
 from probe.sdk.run.samples.rollout import REASONING_KEYS, to_tool_call
@@ -46,7 +47,7 @@ SFT_SPLIT = "sft"
 HISTORY_TURNS_KEY = "history_turns"
 #: vLLM's token text when it returns token ids (`return_tokens_as_token_ids`).
 TOKEN_ID_PREFIX = "token_id:"
-MAX_METADATA_EXTRAS_BYTES = 4 * 1024
+MAX_METADATA_EXTRAS_BYTES = 4 * BYTES_PER_KIB
 #: A group's exceptions onto `SampleErrorReason`, first match wins, by the type's name, then the message.
 ERROR_REASONS = (
     ("timeout", "timeout"),

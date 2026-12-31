@@ -35,6 +35,7 @@ from tensor_grep.cli.repo_map_rust_modules import (
     _rust_path_from_file_module,
     _rust_relative_files,
     _rust_scan_modules,
+    _rust_strip_use_visibility,
     _RustModuleScan,
 )
 from tensor_grep.cli.repo_map_rust_modules import (
@@ -46,7 +47,11 @@ from tensor_grep.cli.repo_map_rust_modules import (
 from tensor_grep.cli.repo_map_rust_modules import (
     _rust_module_file_for_declaration as _rust_module_file_for_declaration,
 )
+from tensor_grep.cli.repo_map_rust_modules import (
+    _rust_nearest_manifest as _rust_nearest_manifest,
+)
 from tensor_grep.core.result import split_physical_lines
+from tensor_grep.io.project_path import join_project_path
 
 # Late-bound module attributes preserve the original patch targets. `_self` is
 # `tensor_grep.cli.repo_map`, NOT this module: the test suite patches names there, and a
@@ -268,7 +273,7 @@ def _rust_build_module_candidates(
     repo_root: Path | str | None = None,
 ) -> list[dict[str, Any]]:
     parts = [part.strip() for part in module_name.split("::") if part.strip()]
-    if not parts:
+    if not parts or join_project_path(Path(importer_path).parent, *parts) is None:
         return []
 
     normalized_root = _self._normalized_repo_root(repo_root)
@@ -450,12 +455,22 @@ def _rust_expand_local_uses(
     return expanded
 
 
-def _rust_names_library(module_name: str, library: Path, repo_root: Path | str | None) -> bool:
-    """Whether a `use` path starts with the crate name of the library rooted at ``library``."""
+def _rust_names_library(
+    module_name: str, library: Path, repo_root: Path | str | None, importer: Path
+) -> bool:
+    """Whether a `use` path in ``importer`` names the library rooted at ``library``."""
     head = module_name.split("::")[0].strip()
-    if _rust_own_library_entry(library, head, repo_root) == library:
-        return True
-    return _rust_workspace_entry_for_crate(head, repo_root) == library
+    return (
+        # The same for every importer, so it is asked once per name.
+        _remembered(
+            ("rust_names_library", head, str(library), str(repo_root)),
+            lambda: (
+                _rust_own_library_entry(library, head, repo_root) == library
+                or _rust_workspace_entry_for_crate(head, repo_root) == library
+            ),
+        )
+        or _rust_own_library_entry(importer, head, repo_root) == library
+    )
 
 
 def _rust_crate_roots_for(importer: Path, repo_root: Path | None) -> list[Path]:
@@ -1264,6 +1279,7 @@ def _rust_imports_with_lines(path: Path) -> list[dict[str, Any]]:
         return []
 
     entries: list[dict[str, Any]] = []
+    lines = _rust_strip_use_visibility(lines)
     # Same regex and line joining as `_regex_imports_and_symbols`.
     for line_number, line in enumerate(_rust_join_use_lines(lines), start=1):
         use_match = re.match(r"^\s*use\s+([^;]+);", line)

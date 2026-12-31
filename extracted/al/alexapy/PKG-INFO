@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: AlexaPy
-Version: 1.42.0
+Version: 1.43.0
 Summary: Python API to control Amazon Echo Devices Programmatically.
 License-Expression: Apache-2.0
 License-File: LICENSE
@@ -58,6 +58,64 @@ scheduling; a successful empty result is not cached by this method.
 
 This handling originated in
 [Alexa Media Player PR #3839](https://github.com/alandtse/alexa_media_player/pull/3839).
+
+# RVH HTTP 429 handling
+
+By default, customer-history requests retain AlexaPy's internal retry policy.
+Callers that manage their own rate-limit cooldown can pass the keyword-only
+`retry_on_429=False` to `AlexaAPI.get_customer_history_records()`,
+`AlexaAPI.get_customer_history_page()`, or `AlexaAPI.get_last_device_serial()`.
+On a received RVH HTTP 429 response, AlexaPy releases the response and raises
+`AlexapyTooManyRequestsError` before reading the error body or sleeping.
+
+This applies to each history page, including resumed pages. The caller is
+responsible for backing off and bounding request duration. Authentication,
+connection-error retries, and handling of other HTTP statuses are unchanged
+(including the existing body-based HTTP 400 throttling retry).
+
+# RVH activity metadata
+
+Normalized records returned by `AlexaAPI.get_customer_history_records()` and
+`AlexaAPI.get_customer_history_page()` include the Amazon-provided
+`deviceName` (from the nested device object) and `personsInfo` list.
+Missing or malformed values default to `None` and `[]`, respectively.
+List contents are preserved without inference or transformation. Existing
+metadata, including `customerId`, `domain`, `intent` and `skillName`,
+retains its existing behavior. Activity filtering and the return shape of
+`AlexaAPI.get_last_device_serial()` are unchanged.
+
+Device names and person/profile information may be sensitive. Consumers should
+avoid publishing or logging these fields indiscriminately.
+
+Thanks to [backcountrymountains](https://github.com/alandtse/alexa_media_player/discussions/3548#discussioncomment-19546986)
+for suggesting the additional metadata.
+
+# RVH activity classification
+
+AlexaPy exposes `is_voice_activity(record)` and
+`is_meaningful_activity(record)` for normalized Review Voice History records.
+`activity_rejection_reason(record)` provides a diagnostic reason when a record
+is not meaningful. These helpers do not modify records or make network requests.
+
+| Utterance type | Voice activity / Last Called | Meaningful activity |
+| --- | --- | --- |
+| `GENERAL`, `CIF`, `NO_TEXT_OR_AUDIO_STORED` | Yes | Yes |
+| `ROUTINES_3P` | No | Yes |
+| `DEVICE_ARBITRATION`, `ASR_TIMEOUT`, `WAKE_WORD_ONLY` | No | No |
+| Other or unknown types | No | No |
+
+Eligible records require a nonblank device serial and positive timestamp.
+Voice activity also requires a meaningful transcript; routine activity does
+not. The classification is provisional and does not assume that an
+unrecognized utterance type represents a voice command.
+
+`get_last_device_serial()` and the opt-in
+`get_customer_history_records(stop_on_usable_activity=True)` use the same voice
+predicate. This intentionally replaces the previous exclusion-list fallback
+that allowed unknown utterance types to become Last Called if they had text.
+The legacy method signatures and result shape are unchanged. Default history
+retrieval and the resumable page API still return all normalized records,
+regardless of classification.
 
 # Credits
 

@@ -1806,7 +1806,7 @@ def reads_hub(task: dict | None) -> bool:
 
 
 def dock_task(store, actor='owner') -> tuple[dict, bool]:
-    """Return the one durable guide conversation shared by desktop and remote chat - MetaChat's is its own (metachat.SEAT) - made where there is none,
+    """Return the one durable guide conversation of the desk, or of whoever talks with the coordinator: MetaChat's and each phone chat's is its own (metachat.seat) - made where there is none,
     once: two first writes at the same time make one."""
     if task := dock_of(store): return task, False
     with store.one_write():
@@ -1821,8 +1821,8 @@ def dock_task(store, actor='owner') -> tuple[dict, bool]:
         store.audit('task', tid, 'create_assistant_dock', actor)
         return store.get_task(tid), True
 def _dock_key() -> str:
-    from . import metachat, railwalk
-    return 'assistant_dock_task_id' + (f':{metachat.SEAT}' if railwalk.seat() == metachat.SEAT else '')
+    from . import railwalk
+    return 'assistant_dock_task_id' + (f':{s}' if (s := railwalk.seat()) else '')
 def dock_of(store) -> dict | None:
     "That conversation as it stands - None where nothing was said yet: a read makes none."
     raw = store.get_setting(_dock_key())
@@ -1838,9 +1838,8 @@ def retire_dock(store, actor='owner'):
     restart a new chat should be there not same chat"): the dock task id lives in settings, so
     without this the same conversation - and the same model session - came back forever. A dock
     nobody said anything in is left alone, or every launch would archive an empty guide task."""
-    raw = store.get_setting('assistant_dock_task_id')
-    task = store.get_task(int(raw)) if str(raw or '').isdigit() else None
-    if not (task and is_dock(task) and task.get('Status') not in ('done', 'dropped')): return None
+    task = dock_of(store)
+    if not task: return None
     if not history(store, task['TaskId']): return None
     from . import concierge
     store.update_task(task['TaskId'], {'Status': 'done'}, actor)

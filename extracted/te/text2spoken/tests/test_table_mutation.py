@@ -29,7 +29,7 @@ NO_ROW = {"en": {"address_position", "address_suffixes", "address_directions", "
           "it": {"phone_kept_shapes", "letter_names", "letter_code_letters", "date_cues", "version_words",
                  "no_date_words", "no_date_after", "date_cues_dash",
                  "punctuation_names"},
-          "nl": {"phone_shapes", "phone_unit_shapes", "phone_kept_shapes", "unnamed_letters"},
+          "nl": {"phone_shapes", "phone_unit_shapes", "phone_kept_shapes", "unnamed_letters", "defaults"},
           "zh": {"leads", "scales", "dimension_marks"}}
 """Tables that no row of the language shows: the shared readers need the key and the language leaves it empty
 (the phone shape tables, the Dutch `unnamed_letters`, which only the say-as `characters` reads and
@@ -42,13 +42,14 @@ French, which only the say-as `address` reads and tests/test_say_as_address.py c
 the
 params `letter_code` and `numeric_date` reach and tests/test_lang_it_transcript.py checks, and the Italian `punctuation_names`, which only the
 param `punctuation` reaches and tests/test_punctuation_spoken.py checks), or a row reads it only with a param other than the default (the 12-hour clock and the phrase style of French,
-which tests/test_french.py checks, and the Portuguese `roman_masculine_names`, which only a `noun_gender` param
+which tests/test_french.py checks, the Dutch `defaults`, which only a `date_order` param reaches and
+tests/test_say_as_dates.py checks, and the Portuguese `roman_masculine_names`, which only a `noun_gender` param
 reaches and tests/test_lang_pt.py checks), or a default that equals the order which `dates.resolve` takes with no order (the
 `DMY` date order of Tetun Dili)."""
 
 # One entry of each table of a language file; DELETE removes a table that holds one value.
 EN_ENTRIES = {
-    "number_marks": "Latn", "defaults": "clock", "sign_words": "-", "decimal_word": DELETE, "digit_words": "zero", "leads": "#",
+    "number_marks": "Latn", "defaults": "clock", "sign_words": "-", "decimal_word": DELETE, "decimal_break": DELETE, "digit_words": "zero", "leads": "#",
     "fraction_names": "2", "idioms": "24/7", "range_word": DELETE, "dimension_marks": "x", "dimension_word": DELETE,
     "operators": "+", "time_words": "at", "day_periods": "pm", "spoken_periods": "pm", "minute_phrases": "0",
     "months": "March", "numeric_date_reading": "full", "currencies": "USD", "currency_symbols": "CHF",
@@ -66,7 +67,7 @@ EN_ENTRIES = {
     "roman_letter_nouns": "chapter", "letter_words": "TO", "unjoined_symbols": "CD", "mixed_word": DELETE,
 }
 DE_ENTRIES = {
-    "number_marks": "Latn", "defaults": "decimal_mark", "sign_words": "-", "decimal_word": DELETE,
+    "number_marks": "Latn", "defaults": "decimal_mark", "sign_words": "-", "decimal_word": DELETE, "decimal_break": DELETE,
     "digit_words": "null", "leads": "#", "half": DELETE, "mixed_suffix": DELETE, "idioms": "24/7",
     "range_word": DELETE, "range_marks": "-",
     "time_suffixes": " Uhr",
@@ -86,7 +87,7 @@ DE_ENTRIES = {
 FR_ENTRIES = {
     "fraction_denominators": "1000",
     "spaced_unit_symbols": "s",
-    "number_marks": "Latn", "defaults": "decimal_mark", "sign_words": "-", "decimal_word": DELETE, "digit_words": "zéro",
+    "number_marks": "Latn", "defaults": "decimal_mark", "sign_words": "-", "decimal_word": DELETE, "decimal_break": DELETE, "digit_words": "zéro",
     "leads": "-", "idioms": "24h/24", "range_word": DELETE, "range_marks": "-", "dimension_marks": "x",
     "dimension_word": DELETE, "time_words": "à", "months": "novembre", "currencies": "EUR", "percent": "word",
     "units": "kg", "titles": "M.", "name_particles": "le", "abbreviations": "etc.", "sentence_final": "etc.",
@@ -212,7 +213,7 @@ ENTRIES = {
         "fraction_denominators": "1000",
         "spaced_unit_symbols": "s",
         "number_word_units": "mm", "unit_first_symbols": "mm",
-        "number_marks": "Latn", "sign_words": "-", "digit_words": "zero", "decimal_word": DELETE, "leads": "pag. ",
+        "number_marks": "Latn", "sign_words": "-", "digit_words": "zero", "decimal_word": DELETE, "decimal_break": DELETE, "leads": "pag. ",
         "percent": "word", "currency_symbols": "CHF", "currencies": "EUR",
         "scales": "milioni", "unit_symbols": "kg", "unit_aliases": "mcg", "range_words": "giorni", "code_words": "tel.", "weekdays": "sabato", "glued_ordinal_suffixes": "esima", "age_suffixes": "enne", "dimension_marks": "×", "dimension_word": DELETE, "operators": "+",
         "ordinal_marks": "ª", "noun_ordinal_marks": "°", "ordinal_nouns": "piano", "lo_onsets": "z",
@@ -251,10 +252,14 @@ ENTRIES = {
         "gender_suffixes": freeze(["a", "feminine"]), "function_words": "a",
     },
     "nl": {
-        "number_marks": "Latn", "sign_words": "-", "digit_words": "nul", "decimal_word": DELETE, "leads": "nr. ",
+        "number_marks": "Latn", "sign_words": "-", "digit_words": "nul", "decimal_word": DELETE, "decimal_break": DELETE, "months": "mei", "version_words": "versie", "leads": "nr. ",
         "ordinal_marks": "ste", "percent": "word", "currency_symbols": "EUR", "currencies": "JPY", "subunits": "EUR",
         "scales": "miljoen", "unit_symbols": "km", "unit_aliases": "km/h", "dimension_marks": "×", "operators": "=", "patterns": "expression",
         "titles": "ing.", "abbreviations": "dr.", "sentence_final": "enz.", "number_abbreviations": "blz.",
+        "final_titles": "dr.", "sentence_starters": "Hij", "regnal_names": "Leopold", "cardinal_numerals": "Willem",
+        "street_words": "laan", "one_and_half_nouns": "week",
+        "titled_names": "Frans", "ruler_titles": "koning", "other_ranks": "graaf", "home_country": DELETE,
+        "verse_words": "vers",
         "currency_words": "euro", "year_words": "in het jaar", "year_prepositions": "in", "mixed_word": DELETE, "mixed_half": "other",
         "phone_words": "fax", "short_codes": "112", "list_links": "of", "function_words": "naar",
         "clock_marks": freeze({"mark": ".", "seconds": False, "needs": "evidence"}), "time_suffixes": " uur",

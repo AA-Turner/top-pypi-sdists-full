@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "_cuda_compress_store_meta.h"
+#include "_tkv_smem.h"
 #include "_turbo_attn_decode_meta.h"
 
 namespace {
@@ -335,7 +336,8 @@ TKV_API tkv_status_t tkv_context_create(const tkv_config_t* cfg, tkv_context_t**
 
         // Configure dynamic SMEM opt-in for decode attend kernel once
         const void* attend = ctx->dec_kernels.k[kTqAttendCodec];
-        if (ctx->dec_meta.c_smem > 48 * 1024 || ctx->dec_meta.c_mma) {
+        if (ctx->dec_meta.c_mma
+            || tkv_smem::needs_opt_in(attend, (size_t)ctx->dec_meta.c_smem)) {
             TKV_CUDA_CHECK(cudaFuncSetAttribute(
                 attend, cudaFuncAttributeMaxDynamicSharedMemorySize, ctx->dec_meta.c_smem));
         }

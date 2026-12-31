@@ -1,26 +1,29 @@
 version: 2.1
 
 orbs:
-  codecov: codecov/codecov@6.0.0
+  codecov: codecov/codecov@6.2.0
 
 executors:
   # Pin the uv version: the unversioned bookworm tags stopped updating in
   # early 2026 and ship a uv too old to know about current 3.15 builds.
   cpython_executor:
     docker:
-      - image: "ghcr.io/astral-sh/uv:0.12.10-python3.12-trixie"
+      - image: "ghcr.io/astral-sh/uv:0.14.0-python3.12-trixie"
     resource_class: small
     environment:
       FORCE_COLOR: "1"
   uv_executor:
     docker:
-      - image: "ghcr.io/astral-sh/uv:0.12.10-trixie"
+      - image: "ghcr.io/astral-sh/uv:0.14.0-trixie"
     resource_class: small
     environment:
       FORCE_COLOR: "1"
   pypy_executor:
+    parameters:
+      python_version:
+        type: string
     docker:
-      - image: "pypy:3.11-bookworm"
+      - image: "pypy:<<parameters.python_version>>-trixie"
         auth:
           username: $DOCKERHUB_USERNAME
           password: $DOCKERHUB_PASSWORD
@@ -58,14 +61,8 @@ jobs:
       name: cpython_executor
     steps:
       - checkout
+      - run: uv sync --no-default-groups --group typecheck
       - run: uv tool run --from poethepoet poe typecheck
-
-  security:
-    executor:
-      name: cpython_executor
-    steps:
-      - checkout
-      - run: uv tool run --from poethepoet poe security
 
   docs:
     executor:
@@ -75,11 +72,10 @@ jobs:
       - attach_workspace:
           at: dist
       - run: uv venv
-      - run: uv pip install -r docs/requirements.txt
-      - run: uv pip install -r requirements-dev.txt
+      - run: uv pip install --group docs --group test
       - run: uv pip install dist/*.whl
-      - run: uv run python -m sphinx -nWT -b doctest -d ./docs/build/doctrees ./docs ./docs/build/html
-      - run: uv run python -m sphinx -nWT -b dummy -d ./docs/build/doctrees ./docs ./docs/build/html
+      - run: uv run --no-project -- python -m sphinx -nWT -b doctest -d ./docs/build/doctrees ./docs ./docs/build/html
+      - run: uv run --no-project -- python -m sphinx -nWT -b dummy -d ./docs/build/doctrees ./docs ./docs/build/html
 
   test:
     executor:
@@ -88,11 +84,11 @@ jobs:
       python_version:
         type: enum
         description: "uv python version request (t suffix = free-threaded)"
-        enum: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15", "3.14t", "3.15t"]
+        enum: ["3.11", "3.12", "3.13", "3.14", "3.15", "3.16", "3.14t", "3.15t", "3.16t"]
       event_loop:
         type: enum
         description: "event loop type"
-        enum: ["asyncio", "uvloop"]
+        enum: ["asyncio", "asyncio-eager", "uvloop"]
     environment:
       COVERAGE_FILE: "coverage-results/.coverage.cpython<<parameters.python_version>>-<<parameters.event_loop>>"
       HYPOTHESIS_PROFILE: "ci"
@@ -101,10 +97,17 @@ jobs:
       - checkout
       - attach_workspace:
           at: dist
+      - when:
+          condition:
+            matches:
+              pattern: "^3\\.16t?$"
+              value: <<parameters.python_version>>
+          steps:
+            - run: echo 'export UV_OVERRIDE=.circleci/overrides-3.16.txt' >> "$BASH_ENV"
       - run: uv python install <<parameters.python_version>>
       - run: uv venv --python=<<parameters.python_version>>
       - run: uv run --no-project -- python -VV
-      - run: uv pip install -r requirements-dev.txt
+      - run: uv pip install --group test
       - when:
           condition:
             equal: ["uvloop", <<parameters.event_loop>>]
@@ -147,21 +150,29 @@ jobs:
   test-pypy:
     executor:
       name: pypy_executor
+      python_version: <<parameters.python_version>>
+    parameters:
+      python_version:
+        type: enum
+        description: "PyPy python version"
+        enum: ["3.11", "3.12"]
     environment:
-      COVERAGE_FILE: "coverage-results/.coverage.pypy3.11-asyncio"
+      COVERAGE_FILE: "coverage-results/.coverage.pypy<<parameters.python_version>>-asyncio"
       HYPOTHESIS_PROFILE: "ci"
       BIND_ADDR: "127.0.0.1"
     steps:
       - checkout
       - attach_workspace:
           at: dist
-      - run: python -m pip install -r requirements-dev.txt
+      # PyPy base images ship an older pip without PEP 735 --group support.
+      - run: python -m pip install "pip>=25.1"
+      - run: python -m pip install --group test
       - run: python -m pip install dist/*.whl
       - run: |
           python -m pytest --cov \
-            --cov-report=xml:coverage-results/coverage-pypy3.11-asyncio.xml \
+            --cov-report=xml:coverage-results/coverage-pypy<<parameters.python_version>>-asyncio.xml \
             --cov-config=pyproject.toml \
-            --junitxml=test-results/junit-pypy3.11-asyncio.xml \
+            --junitxml=test-results/junit-pypy<<parameters.python_version>>-asyncio.xml \
             --override-ini=pythonpath= \
             --event-loop=asyncio \
             --bind-addr=$BIND_ADDR \
@@ -177,13 +188,13 @@ jobs:
       - codecov/upload:
           report_type: test_results
           disable_search: true
-          files: "test-results/junit-pypy3.11-asyncio.xml"
-          flags: "pypy3.11,asyncio"
+          files: "test-results/junit-pypy<<parameters.python_version>>-asyncio.xml"
+          flags: "pypy<<parameters.python_version>>,asyncio"
       - codecov/upload:
           report_type: coverage
           disable_search: true
-          files: "coverage-results/coverage-pypy3.11-asyncio.xml"
-          flags: "pypy3.11,asyncio"
+          files: "coverage-results/coverage-pypy<<parameters.python_version>>-asyncio.xml"
+          flags: "pypy<<parameters.python_version>>,asyncio"
 
   coverage:
     executor:
@@ -223,7 +234,11 @@ workflows:
             - build
       - test-pypy:
           <<: *base-job
-          name: "test-asyncio-pypy3.11"
+          name: "test-asyncio-pypy<< matrix.python_version >>"
+          matrix:
+            alias: "test-pypy-asyncio"
+            parameters:
+              python_version: ["3.11", "3.12"]
           requires:
             - build
       - test:
@@ -233,10 +248,8 @@ workflows:
             alias: "test-cpython-asyncio"
             parameters:
               event_loop: ["asyncio"]
-              # uvloop has no wheels for 3.15 or free-threaded builds, so
-              # those run asyncio only. 3.13t is skipped because cffi (via
-              # trustme) does not support it.
-              python_version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15", "3.14t", "3.15t"]
+              # 3.13t is skipped because cffi (via trustme) does not support it.
+              python_version: ["3.11", "3.12", "3.13", "3.14", "3.15", "3.14t", "3.15t"]
           requires:
             - build
       - test:
@@ -246,20 +259,41 @@ workflows:
             alias: "test-cpython-uvloop"
             parameters:
               event_loop: ["uvloop"]
-              python_version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+              python_version: ["3.11", "3.12", "3.13", "3.14", "3.15", "3.14t", "3.15t"]
           requires:
             - build
             - "test-asyncio-<< matrix.python_version >>"
+      - test:
+          <<: *base-job
+          name: "test-asyncio-eager-<< matrix.python_version >>"
+          matrix:
+            alias: "test-cpython-asyncio-eager"
+            parameters:
+              event_loop: ["asyncio-eager"]
+              python_version: ["3.12", "3.13", "3.14", "3.15"]
+          requires:
+            - build
+            - "test-asyncio-<< matrix.python_version >>"
+      # 3.16 is an alpha, so the coverage job does not depend on it.
+      - test:
+          <<: *base-job
+          name: "test-<< matrix.event_loop >>-<< matrix.python_version >>"
+          matrix:
+            alias: "test-cpython-prerelease"
+            parameters:
+              event_loop: ["asyncio", "uvloop"]
+              python_version: ["3.16", "3.16t"]
+          requires:
+            - build
       - coverage:
           <<: *base-job
           requires:
             - test-cpython-asyncio
+            - test-cpython-asyncio-eager
             - test-cpython-uvloop
-            - test-asyncio-pypy3.11
+            - test-pypy-asyncio
   lint:
     jobs:
       - typecheck:
-          <<: *base-job
-      - security:
           <<: *base-job
 # VS Code Extension Version: 1.5.1

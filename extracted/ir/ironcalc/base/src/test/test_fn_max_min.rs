@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
+use crate::model::DefinedNameEntry;
 use crate::test::util::new_empty_model;
 
 #[test]
@@ -173,14 +174,10 @@ fn inside_a_lambda() {
     model._set("Sheet2!B2", "e");
     model._set("Sheet2!D2", "4");
     model
-        .new_defined_name(
-            "score",
-            None,
-            "=LAMBDA(left_char, right_char, IF((left_char = \"\") + (right_char = \"\"), \"\", IFERROR(MAX(FILTER(Sheet2!$D:$D, (left_char = Sheet2!$A:$A) * (right_char = Sheet2!$B:$B), \"\")), \"\")))",
-        )
+        .new_defined_name(DefinedNameEntry::new("score", "=LAMBDA(left_char, right_char, IF((left_char = \"\") + (right_char = \"\"), \"\", IFERROR(MAX(FILTER(Sheet2!$D:$D, (left_char = Sheet2!$A:$A) * (right_char = Sheet2!$B:$B), \"\")), \"\")))"))
         .unwrap();
     model
-        .new_defined_name("biggest", None, "=LAMBDA(x, MAX(x))")
+        .new_defined_name(DefinedNameEntry::new("biggest", "=LAMBDA(x, MAX(x))"))
         .unwrap();
     model._set("A1", "h");
     model._set("B1", "e");
@@ -240,16 +237,16 @@ fn defined_names() {
     model._set("L1", "10");
     model._set("L2", "20");
     model
-        .new_defined_name("TextCell", None, "Sheet1!$K$1")
+        .new_defined_name(DefinedNameEntry::new("TextCell", "Sheet1!$K$1"))
         .unwrap();
     model
-        .new_defined_name("NumCell", None, "Sheet1!$K$2")
+        .new_defined_name(DefinedNameEntry::new("NumCell", "Sheet1!$K$2"))
         .unwrap();
     model
-        .new_defined_name("NumCells", None, "Sheet1!$L$1:$L$2")
+        .new_defined_name(DefinedNameEntry::new("NumCells", "Sheet1!$L$1:$L$2"))
         .unwrap();
     model
-        .new_defined_name("LocalText", Some(0), "Sheet1!$K$1")
+        .new_defined_name(DefinedNameEntry::new("LocalText", "Sheet1!$K$1").scope(0))
         .unwrap();
     model._set("A1", "=MAX(TextCell)");
     model._set("A2", "=MIN(TextCell)");
@@ -278,4 +275,40 @@ fn defined_names() {
     assert_eq!(model._get_text("A10"), *"7");
     assert_eq!(model._get_text("Sheet2!A1"), *"0");
     assert_eq!(model._get_text("Sheet2!A2"), *"20");
+}
+
+// ── whole columns and rows ───────────────────────────────────────────────────
+
+// A whole column or row is walked only as far as the sheet's used area: the
+// cells past it are empty, and MIN and MAX skip empty cells.
+#[test]
+fn whole_columns_and_rows() {
+    let mut model = new_empty_model();
+    model._set("D1", "5");
+    model._set("D2", "text");
+    model._set("D4", "-2");
+    model._set("D5", "3");
+    model._set("B7", "7");
+    model._set("C7", "9");
+    model._set("A1", "=MAX(D:D)");
+    model._set("A2", "=MIN(D:D)");
+    model._set("A3", "=MAX(7:7)");
+    model._set("A4", "=MIN(F:F)");
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), "5");
+    assert_eq!(model._get_text("A2"), "-2");
+    assert_eq!(model._get_text("A3"), "9");
+    assert_eq!(model._get_text("A4"), "0");
+}
+
+// The skipped part is on record, so a spill into it restarts the pass.
+#[test]
+fn whole_column_sees_a_spill_beyond_the_used_area() {
+    let mut model = new_empty_model();
+    model._set("A1", "=SEQUENCE(1,1,MAX(D:D))");
+    model._set("C1", "=SEQUENCE(3,1,10)");
+    model._set("D1", "=SEQUENCE(5)");
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), "5");
+    assert_eq!(model.evaluation.restarts_in_last_evaluation, 1);
 }

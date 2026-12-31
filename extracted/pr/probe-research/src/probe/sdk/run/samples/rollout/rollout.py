@@ -1,5 +1,5 @@
 """`RolloutCapture`: one rollout's messages as sent, its tool runs, and the files its own code attaches, hung on one
-`environment` span and exported into the adapter's own generator part (D1). Fail-open: nothing here raises into the
+`environment` event and exported into the adapter's own generator part (D1). Fail-open: nothing here raises into the
 rollout. Why: DESIGN.md "Rollout capture"."""
 
 from __future__ import annotations
@@ -29,9 +29,9 @@ from .uploads import UPLOAD_TIMEOUT_S, Attachment, get_upload_pool
 if TYPE_CHECKING:
     from ...run import Run
 
-#: The span every attaching rollout hangs its files on. Never `rollout`: that span type becomes a Trial (0135/0136)
+#: The event every attaching rollout hangs its files on. Never `rollout`: that event type becomes a Trial (0135/0136)
 #: and turns on the Trials view (D9).
-ENVIRONMENT_SPAN = "environment"
+ENVIRONMENT_EVENT = "environment"
 #: The fields an export carries into a generator part (`update_part`); `extras` is merged, never replaced.
 PART_FIELDS = ("turns", "turns_blob", "turn_count", "turns_source", "environment", "files_to_link")
 #: Failed files named by a warning per process; later ones are counted (`run.losses`), not shown.
@@ -93,19 +93,19 @@ class RolloutCapture:
     rollout's tools call `probe.samples.attach_file` / `attach_text`, the adapter records the messages and tool runs,
     and `export()` gives the fields its generator part carries (`update_part`)."""
 
-    def __init__(self, run: Run, attempt_key: str, *, epoch: int | None = None, span_id: str | None = None,
+    def __init__(self, run: Run, attempt_key: str, *, epoch: int | None = None, timeline_event_id: str | None = None,
                  upload_timeout: float = UPLOAD_TIMEOUT_S) -> None:  # fmt: skip
         self._run = run
         self.attempt_key = str(attempt_key)
         self.epoch = int(epoch or getattr(run, "write_epoch", None) or 1)
         self.upload_timeout = upload_timeout
-        self._span_id = span_id
-        #: Whether this capture wrote the span (its first attach), and when that write was queued (uploads wait for it).
-        self._is_span_open = False
-        self._span_sent = threading.Event()
-        self._span_started_at: str | None = None
-        #: The owner closes the span at export (`_close_span`); every write is final (`_send_span`).
-        self._is_span_owner = True
+        self._event_id = timeline_event_id
+        #: Whether this capture wrote the event (its first attach), and when that write was queued (uploads wait for it).
+        self._is_event_open = False
+        self._event_sent = threading.Event()
+        self._event_started_at: str | None = None
+        #: The owner closes the event at export (`_close_span`); every write is final (`_send_span`).
+        self._is_event_owner = True
         self._lock = threading.Lock()
         self._attachments: list[Attachment] = []
         self._files: list[dict] = []
@@ -142,36 +142,36 @@ class RolloutCapture:
 
     # -- across processes --------------------------------------------------------------------------
     @property
-    def span_id(self) -> str:
-        """The `environment` span's id, derived from the run and the attempt (the same in every process)."""
-        if self._span_id is None:
-            from ...metrics.spans import _span_id_for
+    def timeline_event_id(self) -> str:
+        """The `environment` event's id, derived from the run and the attempt (the same in every process)."""
+        if self._event_id is None:
+            from ...metrics.timeline import _timeline_event_id_for
 
             raw_key = hashlib.sha256(self.attempt_key.encode("utf-8")).hexdigest()
-            self._span_id = _span_id_for(str(self._run.id), ENVIRONMENT_SPAN, f"samples/e{self.epoch}/{raw_key}")
-        return self._span_id
+            self._event_id = _timeline_event_id_for(str(self._run.id), ENVIRONMENT_EVENT, f"samples/e{self.epoch}/{raw_key}")
+        return self._event_id
 
     def to_handle(self) -> dict:
         """What another process needs to attach to this rollout (verl's reward worker, D11): plain JSON."""
         return {"run_id": str(self._run.id), "attempt_key": self.attempt_key, "epoch": self.epoch,
-                "span_id": self.span_id}  # fmt: skip
+                "timeline_event_id": self.timeline_event_id}  # fmt: skip
 
     @classmethod
     def from_handle(cls, run: Run, handle: Mapping[str, Any]) -> RolloutCapture | None:
         """A capture in another process for the rollout ``handle`` names (`to_handle`): its attachments go back to the
         rollout's own capture through `collect_files` -> `add_files`. None (warned once) for a handle of another run,
-        or one that is not a handle: its files would hang on a span of a run this one cannot see."""
+        or one that is not a handle: its files would hang on an event of a run this one cannot see."""
         try:
             if str(handle.get("run_id")) != str(run.id):
                 warn_once("handle-run", f"probe: a rollout handle for run {handle.get('run_id')!r} was opened in run "
                           f"{run.id!r}, so nothing is attached through it. Later ones are not shown.", stacklevel=3)
                 return None
-            capture = cls(run, str(handle["attempt_key"]), epoch=handle.get("epoch"), span_id=handle.get("span_id"))
+            capture = cls(run, str(handle["attempt_key"]), epoch=handle.get("epoch"), timeline_event_id=handle.get("timeline_event_id"))
         except Exception as exc:  # noqa: BLE001 -- fail open: never raises into the reward worker
             warn_once("handle-bad", f"probe: a rollout handle could not be opened ({type(exc).__name__}: {exc}), so "
                       "nothing is attached through it. Later ones are not shown.", stacklevel=3)  # fmt: skip
             return None
-        capture._is_span_owner = False
+        capture._is_event_owner = False
         return capture
 
     # -- what the rollout's code attaches ----------------------------------------------------------
@@ -308,8 +308,8 @@ class RolloutCapture:
     def export(self) -> dict:
         """The capture as plain JSON for the adapter's own generator part (`update_part`): the turns scrubbed by value
         (inline up to 64 KiB, else a `turns_blob` ref; inline at any size when the blob was not stored), `turns_source`,
-        the tools offered, `environment` (span + landed files) and `files_to_link` (files the outbox still holds, which the
-        server links once stored, EL N17). Closes the span when this capture opened it or the sample names it. Seals the
+        the tools offered, `environment` (event + landed files) and `files_to_link` (files the outbox still holds, which the
+        server links once stored, EL N17). Closes the event when this capture opened it or the sample names it. Seals the
         capture: a later attach warns and is not linked (A2). Never raises; a file never stored is left out and counted
         in `extras.attach_failed`, files past the cap in `extras.files_unlinked` (C-9)."""
         with self._lock:
@@ -328,7 +328,7 @@ class RolloutCapture:
                 if to_link:
                     named_at = datetime.now(timezone.utc).timestamp()
                     payload["files_to_link"] = [{**found, "named_at": named_at} for found in to_link]
-            self._close_span(is_named=bool(files))
+            self._close_event(is_named=bool(files))
         except Exception as exc:  # noqa: BLE001 -- fail open: the part goes without what failed
             self._record_failure("export", exc)
         extras = {"attach_failed": self._failed, "files_unlinked": self._unlinked}
@@ -364,7 +364,7 @@ class RolloutCapture:
         return part
 
     # -- inside -----------------------------------------------------------------------------------
-    def _get_span_key(self) -> str:
+    def _get_event_key(self) -> str:
         """`samples/e<epoch>/<attempt key>`: the key as is when it is a safe name segment, else made one plus a hash
         of the raw key, so two keys that read alike never share a name."""
         safe = _SAFE.sub("_", self.attempt_key)
@@ -376,8 +376,8 @@ class RolloutCapture:
     def _attach(self, name: str, path: str, *, role: str, is_log: bool, temp_path: str | None = None,
                 meta: dict | None = None, step: int | None = None) -> Attachment:  # fmt: skip
         # Checked and the upload queued under ONE hold of the lock: an export between them would miss this file without
-        # counting it. The span is SENT after the lock (a low-disk send does network I/O); the upload waits for it.
-        should_send_span = False
+        # counting it. The event is SENT after the lock (a low-disk send does network I/O); the upload waits for it.
+        should_send_event = False
         problem = None
         try:
             with self._lock:
@@ -385,15 +385,15 @@ class RolloutCapture:
                 if is_late:
                     self._failed += 1
                 else:
-                    if not self._is_span_open:
-                        self._is_span_open = should_send_span = True
-                        self._span_started_at = _get_now()
+                    if not self._is_event_open:
+                        self._is_event_open = should_send_event = True
+                        self._event_started_at = _get_now()
                     attachment = Attachment(name=str(name), role=str(role), is_log=bool(is_log), temp_path=temp_path,
                                             meta=dict(meta or {}), step=step)  # fmt: skip
                     segment = _SAFE.sub("_", str(name))[:MAX_NAME_SEGMENT]
                     segment = "file" if segment in ("", ".", "..") else segment  # never an empty or dot path segment
                     # `log_artifact` adds the source's extension (attached text's `.txt`): every door uses that name.
-                    published = name_with_extension(f"{self._get_span_key()}/{segment}", path)
+                    published = name_with_extension(f"{self._get_event_key()}/{segment}", path)
                     problem = get_name_refusal(published)
                     if problem is not None:
                         self._failed += 1  # never queued: refused on every resend (T2); said by name below
@@ -403,8 +403,8 @@ class RolloutCapture:
                         attachment.future = get_upload_pool().submit(self._upload, attachment, path, published)
                         self._attachments.append(attachment)
         finally:
-            if should_send_span:  # even when the submit failed: later uploads and the close wait for this write
-                self._send_span()
+            if should_send_event:  # even when the submit failed: later uploads and the close wait for this write
+                self._send_event()
         if is_late:
             warn_once(f"late:{self.attempt_key}", f"probe: {name!r} was attached to rollout {self.attempt_key!r} after "
                       "its sample was written, so the sample does not name it (counted as a failed attach).")  # fmt: skip
@@ -416,16 +416,16 @@ class RolloutCapture:
 
     def _upload(self, attachment: Attachment, path: str, published: str) -> Any:
         """One upload (`log_artifact`, sync): named under the rollout (`samples/e<epoch>/<attempt>/<name>`) so two
-        rollouts' identical bytes stay two rows, each on its own span (O2)."""
+        rollouts' identical bytes stay two rows, each on its own event (O2)."""
         attachment.mark_started()
         row, is_answered = None, False
         try:
-            # The file cites the span: its write must be queued first (`log_artifact` flushes queued spans, else 422).
-            self._span_sent.wait(self.upload_timeout)
+            # The file cites the event: its write must be queued first (`log_artifact` flushes queued timeline events, else 422).
+            self._event_sent.wait(self.upload_timeout)
             from probe.sdk.guard import raise_to_caller
 
             with raise_to_caller("a rollout's file"):  # a raise hands the file to the outbox (`_settle_upload`)
-                row = self._run.log_artifact(published, sync=True, path=path, kind="file", span_id=self.span_id,
+                row = self._run.log_artifact(published, sync=True, path=path, kind="file", timeline_event_id=self.timeline_event_id,
                                              strict=False, meta=self._get_file_meta(attachment),
                                              step_index=attachment.step)  # fmt: skip
             is_answered = True
@@ -460,7 +460,7 @@ class RolloutCapture:
 
     def _queue_upload(self, attachment: Attachment, path: str, published: str) -> dict | None:
         """S3: a late or failed upload goes to the outbox, which retries it until stored under the rollout's name and
-        span; the sample names it to link (EL N17). The journal's answer (`op_id`, `staged`, `blob`); None when
+        event; the sample names it to link (EL N17). The journal's answer (`op_id`, `staged`, `blob`); None when
         nothing took it (counted), and the file stays where it is (an attached text's temp file too)."""
         journal = getattr(getattr(self._run, "_client", None), "journal", None)
         queued: dict = {}
@@ -468,7 +468,7 @@ class RolloutCapture:
             if journal is not None:
                 queued = journal.append_upload(
                     anchor="run", anchor_id=str(self._run.id), run_ref=str(self._run.id), name=published, src_path=path,
-                    inline_hash=True, kind=kind_to_send("file"), span_id=self.span_id,
+                    inline_hash=True, kind=kind_to_send("file"), timeline_event_id=self.timeline_event_id,
                     meta=self._get_file_meta(attachment), step_index=attachment.step)  # fmt: skip
         except Exception as exc:  # noqa: BLE001 -- fail open: the file stays, counted below
             self._record_failure("upload_queue", exc)  # not "attach_": `collect_files` counts it failed
@@ -483,33 +483,33 @@ class RolloutCapture:
         return {**attachment.meta, "sample_file": {"attempt_key": self.attempt_key, "epoch": self.epoch,
                                                    "role": attachment.role, "path": attachment.name}}
 
-    def _send_span(self) -> None:
-        """This capture's one write of the rollout's `environment` span, on its first attach (a rollout attaching
+    def _send_event(self) -> None:
+        """This capture's one write of the rollout's `environment` event, on its first attach (a rollout attaching
         nothing has none), outside the lock. Every write is final (`completed`, started and ended at its first
         attach), the owner's open included: a queued open can reach the server after a direct close (sync mode, or
-        the low-disk switch), and a final write landing last can only move `ended_at`, never reopen the span
+        the low-disk switch), and a final write landing last can only move `ended_at`, never reopen the event
         (DESIGN.md "Rollout capture"). Never raises; the uploads waiting on it go on either way."""
         try:
-            self._write_span("completed", started_at=self._span_started_at, ended_at=self._span_started_at)
-        except Exception as exc:  # noqa: BLE001 -- fail open: the uploads still go (a missing span fails them, counted)
-            self._record_failure("span", exc)
+            self._write_event("completed", started_at=self._event_started_at, ended_at=self._event_started_at)
+        except Exception as exc:  # noqa: BLE001 -- fail open: the uploads still go (a missing event fails them, counted)
+            self._record_failure("timeline", exc)
         finally:
-            self._span_sent.set()
+            self._event_sent.set()
 
-    def _close_span(self, *, is_named: bool) -> None:
-        """The owner's close (`completed`, now), after its own open: when it opened the span, or the sample names it
-        (``is_named``: files a handle attached came back through `add_files`). The span's start stays the first one
+    def _close_event(self, *, is_named: bool) -> None:
+        """The owner's close (`completed`, now), after its own open: when it opened the event, or the sample names it
+        (``is_named``: files a handle attached came back through `add_files`). The event's start stays the first one
         stored (an upsert keeps `started_at`)."""
-        if not self._is_span_owner or not (self._is_span_open or is_named):
+        if not self._is_event_owner or not (self._is_event_open or is_named):
             return
-        if self._is_span_open:
-            self._span_sent.wait(self.upload_timeout)  # queued after the open, never before it
-        self._write_span("completed", started_at=self._span_started_at, ended_at=_get_now())
+        if self._is_event_open:
+            self._event_sent.wait(self.upload_timeout)  # queued after the open, never before it
+        self._write_event("completed", started_at=self._event_started_at, ended_at=_get_now())
 
-    def _write_span(self, status: str, *, started_at: str | None, ended_at: str | None = None) -> None:
-        """One upsert of the span by its derived id (the same row from every process). A queued write."""
-        self._run.span(ENVIRONMENT_SPAN, id=self.span_id, external_key=self._get_span_key(), name=self.attempt_key,
-                       parent_span_id=None, status=status, started_at=started_at, ended_at=ended_at, blocking=False,
+    def _write_event(self, status: str, *, started_at: str | None, ended_at: str | None = None) -> None:
+        """One upsert of the event by its derived id (the same row from every process). A queued write."""
+        self._run.timeline_event(ENVIRONMENT_EVENT, id=self.timeline_event_id, external_key=self._get_event_key(), name=self.attempt_key,
+                       parent_event_id=None, status=status, started_at=started_at, ended_at=ended_at, blocking=False,
                        strict=False)  # fmt: skip
 
     def _export_turns(self) -> dict:
@@ -543,7 +543,7 @@ class RolloutCapture:
         return {"sha256": blob[1], "size_bytes": blob[2]}
 
     def _to_environment(self, files: list[dict]) -> tuple[dict, list[dict]]:
-        """`environment` (span + landed files) and the files still on their way (`FileToLink`s), both within the
+        """`environment` (event + landed files) and the files still on their way (`FileToLink`s), both within the
         256-file cap per list, landed ones kept first; past it, counted in `files_unlinked`."""
         is_on_its_way = lambda found: not found.get("artifact_id")  # noqa: E731 -- a sort key: landed first
         logs = sorted((found for found in files if found.get("is_log")), key=is_on_its_way)
@@ -556,7 +556,7 @@ class RolloutCapture:
         to_link = [found for found in kept if is_on_its_way(found)]
         logs = [_to_trial_file(found) for found in logs[:MAX_FILES] if not is_on_its_way(found)]
         outputs = [_to_trial_file(found) for found in outputs[:MAX_FILES] if not is_on_its_way(found)]
-        environment: dict[str, Any] = {"span_id": self.span_id, "artifact_ids": [
+        environment: dict[str, Any] = {"timeline_event_id": self.timeline_event_id, "artifact_ids": [
             found["artifact_id"] for found in files if not is_on_its_way(found)][:64]}  # fmt: skip
         if logs:
             environment["logs"] = logs

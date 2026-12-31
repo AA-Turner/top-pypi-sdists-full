@@ -45,21 +45,23 @@ class ContainerBuild:
             (no file at the repository's root names a language we can build), `folder_missing` (the link names a folder the
             repository does not have; `failure_file` names it), `repo_private` (we may not read the repository, or it does
             not exist), `repo_empty` (it has no commit), `branch_needed` (it names no default branch), `upload_unusable`
-            (the uploaded folder expired or is no archive), `build_memory` (a step ran out of memory), `lockfile` (the lock
-            file does not match the package list), `package_conflict` (two packages want versions that do not go together),
-            `package_missing` (a package or version does not exist), `script_missing` (the build calls a script the app does
-            not have), `base_image` (the Dockerfile's FROM image does not exist or is private), `module_missing` (the code
-            imports something that is not there), `code_error` (the compiler refused the code), `network` (a download did
-            not answer: build again), `step_failed` (a step stopped with an error only the log names), `timed_out`, `unpaid`
-            (the app's plan is not paid up), `replaced` (a newer build finished first), `our_side` (our builder or image
-            store stopped it: build again). `failure_file` names the package, script, image or import where the log does.
-            Empty when the cause is not one of these.
+            (the uploaded folder expired or is no archive), `build_memory` (a step ran out of memory), `build_disk` (the
+            build used more disk than a build gets), `lockfile` (the lock file does not match the package list),
+            `package_conflict` (two packages want versions that do not go together), `package_missing` (a package or version
+            does not exist), `script_missing` (the build calls a script the app does not have), `base_image` (the
+            Dockerfile's FROM image does not exist or is private), `module_missing` (the code imports something that is not
+            there), `code_error` (the compiler refused the code), `network` (a download did not answer: build again),
+            `step_failed` (a step stopped with an error only the log names), `timed_out`, `unpaid` (the app's plan is not
+            paid up), `replaced` (a newer build finished first), `our_side` (our builder or image store stopped it: build
+            again). `failure_file` names the package, script, image or import where the log does. Empty when the cause is
+            not one of these.
         failure_file (str | Unset): The Dockerfile path, COPY/ADD source, missing library or missing branch the failure
             names, or empty.
         log_tail (str | Unset): The last lines of the build log; only on `getContainerBuild`.
-        queue_state (ContainerBuildQueueState | Unset): Why a `queued` build waits: `waiting` (its turn has not come),
-            `restarting` (a running app needed its room; it starts again by itself), `held` (that happened more than three
-            times; it tries again every 30 minutes). Empty when the build is not queued.
+        queue_state (ContainerBuildQueueState | Unset): Why a build waits. While it is `queued`: `waiting` (its turn has
+            not come), `restarting` (a running app needed its room; it starts again by itself), `held` (that happened more
+            than three times; it tries again every 30 minutes). While it is `building`: `no_room` (no server has a free
+            place for it yet; it starts by itself and no build minutes are counted). Otherwise empty.
         queue_position (int | None | Unset): Its place in line over all builds, 1 = next; null when not queued or held.
         restarts (int | Unset): How often a running app needed this build's room and it was queued again.
     """

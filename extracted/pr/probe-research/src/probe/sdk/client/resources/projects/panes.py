@@ -7,6 +7,17 @@ from contextlib import contextmanager
 from typing import Any
 from urllib.parse import quote
 
+from probe.generated.api_paths import (
+    PROJECT_PANE,
+    PROJECT_PANES,
+    PROJECT_PANES_RESOLVE,
+    PROJECT_PANE_CHECK,
+    PROJECT_PANE_DATA,
+    PROJECT_PANE_VERSION,
+    PROJECT_PANE_VERSIONS,
+    PROJECT_PANE_VERSION_RESTORE,
+)
+
 from .... import errors
 from ....errors import CapabilityUnavailable
 
@@ -66,8 +77,8 @@ class PanesMixin:
                 from ....delivery.sender.sender import as_command_writes
 
                 with as_command_writes():  # a command's own write: a 403 when sent is a dead letter, not a login
-                    return self.write("PUT", f"/v1/projects/{scope_id}/panes/{_quote(slug)}", body)
-            return self.transport.put(f"/v1/projects/{scope_id}/panes/{_quote(slug)}", body)
+                    return self.write("PUT", PROJECT_PANE.format(project_id=scope_id, slug=_quote(slug)), body)
+            return self.transport.put(PROJECT_PANE.format(project_id=scope_id, slug=_quote(slug)), body)
 
     def check_pane(
         self,
@@ -90,7 +101,7 @@ class PanesMixin:
             self._require_pane_layout()
         scope_id = self._resolve_pane_scope(scope)
         try:
-            return self.transport.post(f"/v1/projects/{scope_id}/panes/{_quote(slug)}/check", body, idempotent=True)
+            return self.transport.post(PROJECT_PANE_CHECK.format(project_id=scope_id, slug=_quote(slug)), body, idempotent=True)
         except errors.RosError as exc:
             if _route_absent(exc) or exc.status == 405:
                 raise CapabilityUnavailable("pane check", _CANNOT_CHECK) from None
@@ -100,7 +111,7 @@ class PanesMixin:
         """``GET .../panes/{slug}``: one pane, with its HTML and recipe."""
         scope_id = self._resolve_pane_scope(scope)
         with _explain_old_server():
-            return self.transport.get(f"/v1/projects/{scope_id}/panes/{_quote(slug)}")
+            return self.transport.get(PROJECT_PANE.format(project_id=scope_id, slug=_quote(slug)))
 
     def list_panes(self, scope: str) -> list[dict]:
         """``GET .../panes``: the scope's panes, first to last (``position`` order)."""
@@ -110,7 +121,7 @@ class PanesMixin:
         """``GET .../panes`` whole: ``{panes}``, the panes first to last."""
         scope_id = self._resolve_pane_scope(scope)
         with _explain_old_server():
-            return self.transport.get(f"/v1/projects/{scope_id}/panes") or {}
+            return self.transport.get(PROJECT_PANES.format(project_id=scope_id)) or {}
 
     def _require_pane_layout(self) -> None:
         """Refuse a named width or page before anything is sent to a server that would drop it with a 2xx (an
@@ -125,7 +136,7 @@ class PanesMixin:
         so :meth:`restore_pane_version` brings it back; an older one deletes it for good."""
         scope_id = self._resolve_pane_scope(scope)
         with _explain_old_server():
-            self.transport.delete(f"/v1/projects/{scope_id}/panes/{_quote(slug)}")
+            self.transport.delete(PROJECT_PANE.format(project_id=scope_id, slug=_quote(slug)))
 
     # -- a pane's history: every push, restore and delete, and putting one back --
 
@@ -136,14 +147,14 @@ class PanesMixin:
         ``CapabilityUnavailable``."""
         scope_id = self._resolve_pane_scope(scope)
         with _explain_old_history():
-            return self.transport.get(f"/v1/projects/{scope_id}/panes/{_quote(slug)}/versions") or {}
+            return self.transport.get(PROJECT_PANE_VERSIONS.format(project_id=scope_id, slug=_quote(slug))) or {}
 
     def get_pane_version(self, scope: str, slug: str, version: int) -> dict:
         """``GET .../panes/{slug}/versions/{version}``: one version with its ``html`` and ``recipe``
         (None for a delete)."""
         scope_id = self._resolve_pane_scope(scope)
         with _explain_old_history():
-            return self.transport.get(f"/v1/projects/{scope_id}/panes/{_quote(slug)}/versions/{int(version)}")
+            return self.transport.get(PROJECT_PANE_VERSION.format(project_id=scope_id, slug=_quote(slug), version=int(version)))
 
     def restore_pane_version(self, scope: str, slug: str, version: int) -> dict:
         """``POST .../panes/{slug}/versions/{version}/restore``: put an earlier version back, as a new
@@ -153,7 +164,7 @@ class PanesMixin:
         scope_id = self._resolve_pane_scope(scope)
         with _explain_old_history():
             return self.transport.post(
-                f"/v1/projects/{scope_id}/panes/{_quote(slug)}/versions/{int(version)}/restore", {}
+                PROJECT_PANE_VERSION_RESTORE.format(project_id=scope_id, slug=_quote(slug), version=int(version)), {}
             )
 
     def read_pane_data(
@@ -175,11 +186,11 @@ class PanesMixin:
             if isinstance(slug_or_recipe, str):
                 query = {"run_ids": ",".join(ids)} if ids else None
                 slug = _quote(slug_or_recipe)
-                return self.transport.get(f"/v1/projects/{scope_id}/panes/{slug}/data", params=query)
+                return self.transport.get(PROJECT_PANE_DATA.format(project_id=scope_id, slug=slug), params=query)
             body: dict[str, Any] = {"recipe": dict(slug_or_recipe)}
             if ids:
                 body["run_ids"] = ids
-            return self.transport.post(f"/v1/projects/{scope_id}/panes:resolve", body, idempotent=True)
+            return self.transport.post(PROJECT_PANES_RESOLVE.format(project_id=scope_id), body, idempotent=True)
 
     def _resolve_pane_scope(self, scope: str) -> str:
         """The id a project or experiment is served at: its uuid as is (``id:`` dropped), a slug

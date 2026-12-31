@@ -8,6 +8,8 @@ import time
 import zlib
 from dataclasses import dataclass
 
+from probe.generated.units import BYTES_PER_MIB
+
 from .repository import GitUnreadable, RepositoryReader
 
 _SECTION = re.compile(rb"^(?=diff --git )", re.M)
@@ -15,9 +17,9 @@ _SECTION = re.compile(rb"^(?=diff --git )", re.M)
 #: and the secret scan would have to judge out of place.
 _HUNK_HEADING = re.compile(rb"^(@@ -[0-9,]+ \+[0-9,]+ @@)[^\n]*$", re.M)
 #: Compress fast past this size: the run waits for it.
-_FAST_ABOVE_BYTES = 16 * 1024 * 1024
+_FAST_ABOVE_BYTES = 16 * BYTES_PER_MIB
 #: The largest patch, unpacked, that is stored, and that a restore unpacks: 50 MB of gzip can hold many gigabytes.
-MAX_PATCH_BYTES = 512 * 1024 * 1024
+MAX_PATCH_BYTES = 512 * BYTES_PER_MIB
 _GITLINK_MODE = "160000"
 #: Of every file: a small one that was renamed and edited is sent whole, as cheap and with no guess in it.
 _SAME_BYTES = "-M100%"

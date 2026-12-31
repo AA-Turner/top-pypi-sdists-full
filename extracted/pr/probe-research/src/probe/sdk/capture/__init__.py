@@ -18,13 +18,13 @@ _HOMES = {
     "StrEnum": "probe.sdk.capture.capture",
     "_COLLECTED_STATES": "probe.sdk.capture.capture",
     "_FAILURE_STATES": "probe.sdk.capture.capture",
-    "_SPAN_NAMESPACE": "probe.sdk.capture.capture",
+    "_EVENT_NAMESPACE": "probe.sdk.capture.capture",
     "_now": "probe.sdk.capture.capture",
     "annotations": "probe.sdk.capture.capture",
     "json": "probe.sdk.capture.capture",
     "quote": "probe.sdk.capture.capture",
     "stable_external_key": "probe.sdk.capture.capture",
-    "stable_span_id": "probe.sdk.capture.capture",
+    "stable_timeline_event_id": "probe.sdk.capture.capture",
     "uuid": "probe.sdk.capture.capture",
     "write_text_atomic": "probe.sdk.capture.capture",
 }
@@ -34,7 +34,7 @@ __all__ = [
     "CaptureState",
     "SCHEMA_VERSION",
     "stable_external_key",
-    "stable_span_id",
+    "stable_timeline_event_id",
 ]
 
 serve_pieces(__name__, _HOMES, pieces=_PIECES, is_lazy=True)

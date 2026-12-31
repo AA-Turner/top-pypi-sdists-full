@@ -6,7 +6,18 @@ from __future__ import annotations
 
 from typing import Any
 
-from ......generated.models import (
+from probe.generated.api_paths import (
+    PROJECT_DATA,
+    PROJECT_EXPERIMENT_DATA,
+    PROJECT_EXPERIMENT_README,
+    PROJECT_GOOGLE_DOCS,
+    PROJECT_POINTS_STORE,
+    PROJECT_README,
+    PROJECT_WORKSPACES,
+    PROJECT_WORKSPACE_VISUALS,
+)
+
+from ......generated.sdk_models import (
     GoogleDocList,
     ProjectPointsStoreOut,
     ProjectReadmeOut,
@@ -20,35 +31,35 @@ class ProjectDetailsMixin:
 
     def get_project_data(self, project_id: str) -> dict:
         """``GET /v1/projects/{id}/data``: the datasets and checkpoints a project's runs use and make."""
-        return self.transport.get(f"/v1/projects/{project_id}/data")
+        return self.transport.get(PROJECT_DATA.format(project_ref=project_id))
 
     def get_experiment_data(self, experiment_id: str, *, project_id: str | None = None) -> dict:
         """``GET /v1/projects/{P}/experiments/{E}/data``: the datasets and checkpoints an experiment's runs use."""
         return self._on_experiment(
-            lambda p, e: self.transport.get(f"/v1/projects/{p}/experiments/{e}/data"), experiment_id, project_id
+            lambda p, e: self.transport.get(PROJECT_EXPERIMENT_DATA.format(project_ref=p, experiment_ref=e)), experiment_id, project_id
         )
 
     def get_project_readme(self, project_id: str) -> dict:
         """``GET /v1/projects/{id}/readme``: the README of the repo a project points at (`markdown` + source)."""
-        return self.transport.get(f"/v1/projects/{project_id}/readme")
+        return self.transport.get(PROJECT_README.format(project_id=project_id))
 
     def get_experiment_readme(self, experiment_id: str, *, project_id: str | None = None) -> dict:
         """``GET /v1/projects/{P}/experiments/{E}/readme``: the README of the repo an experiment points at."""
         return self._on_experiment(
-            lambda p, e: self.transport.get(f"/v1/projects/{p}/experiments/{e}/readme"), experiment_id, project_id
+            lambda p, e: self.transport.get(PROJECT_EXPERIMENT_README.format(project_ref=p, experiment_ref=e)), experiment_id, project_id
         )
 
     def list_project_workspaces(self, project_id: str) -> dict:
         """``GET /v1/projects/{id}/workspaces``: the workspaces a project is in."""
-        return self.transport.get(f"/v1/projects/{project_id}/workspaces")
+        return self.transport.get(PROJECT_WORKSPACES.format(project_id=project_id))
 
     def list_project_google_docs(self, project_id: str) -> dict:
         """``GET /v1/projects/{id}/google-docs``: the Google Docs synced into a project, and how each sync stands."""
-        return self.transport.get(f"/v1/projects/{project_id}/google-docs")
+        return self.transport.get(PROJECT_GOOGLE_DOCS.format(project_id=project_id))
 
     def get_project_points_store(self, project_id: str) -> dict:
         """``GET /v1/projects/{id}/points-store``: where a project's metric points live (`clickhouse`)."""
-        return self.transport.get(f"/v1/projects/{project_id}/points-store")
+        return self.transport.get(PROJECT_POINTS_STORE.format(project_ref=project_id))
 
     def list_project_visuals(
         self, project_id: str, *, scope: str | None = None, cursor: str | None = None, limit: int | None = None
@@ -57,7 +68,7 @@ class ProjectDetailsMixin:
         filters: dict[str, Any] = {
             key: value for key, value in {"scope": scope, "cursor": cursor, "limit": limit}.items() if value is not None
         }
-        return self.transport.get(f"/v1/projects/{project_id}/workspace/visuals", params=filters or None)
+        return self.transport.get(PROJECT_WORKSPACE_VISUALS.format(project_id=project_id), params=filters or None)
 
 
 class ProjectDetailsReads:

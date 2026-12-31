@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tracebloc
-Version: 7.2.4
+Version: 7.4.2
 Summary: Build AI with anyone. On data that can't move. SDK for the tracebloc collaborative AI workspace.
 Author-email: tracebloc <lukas@tracebloc.io>
 License-Expression: MIT
@@ -18,13 +18,14 @@ Requires-Dist: termcolor
 Requires-Dist: tqdm
 Provides-Extra: pytorch
 Requires-Dist: numpy; extra == "pytorch"
-Requires-Dist: Pillow; extra == "pytorch"
+Requires-Dist: Pillow>=13.0.0; extra == "pytorch"
 Requires-Dist: safetensors>=0.4.3; extra == "pytorch"
 Requires-Dist: torch<2.16,>=2.15.0; extra == "pytorch"
 Requires-Dist: torchvision<0.30,>=0.29.2; extra == "pytorch"
 Requires-Dist: torchmetrics>=1.9.0; extra == "pytorch"
 Requires-Dist: timm>=1.0.26; extra == "pytorch"
 Requires-Dist: pycox>=0.3.0; extra == "pytorch"
+Requires-Dist: numba>=0.61; extra == "pytorch"
 Requires-Dist: pytorch-forecasting>=1.4.0; extra == "pytorch"
 Requires-Dist: transformers>=5.8.0; extra == "pytorch"
 Requires-Dist: peft>=0.19.1; extra == "pytorch"
@@ -68,7 +69,7 @@ Requires-Dist: transformers==5.25.0; extra == "training"
 Requires-Dist: peft==0.19.1; extra == "training"
 Requires-Dist: torchao==0.17.0; extra == "training"
 Requires-Dist: scikit-learn==1.9.1; extra == "training"
-Requires-Dist: interpret-core==0.6.10; extra == "training"
+Requires-Dist: interpret-core==0.7.8; extra == "training"
 Requires-Dist: catboost==1.2.10; extra == "training"
 Requires-Dist: lightgbm==4.7.0; extra == "training"
 Requires-Dist: xgboost-cpu==3.2.0; sys_platform == "linux" and extra == "training"
@@ -111,9 +112,9 @@ pip install "tracebloc[all]"              # everything
 ```
 
 A model imports its framework when it is checked, so a model whose extra is
-missing fails `upload_model` with a `ModuleNotFoundError`. The message names
-the extra to install, e.g. a lifelines time-to-event template (`cox_ph`)
-asks for `pip install 'tracebloc[lifelines]'`, a scikit-survival one for
+missing fails `upload_model` with a `ModelValidationError` (from
+`tracebloc.exceptions`). The message names the extra to install, e.g. a
+lifelines time-to-event template (`cox_ph`) asks for `pip install 'tracebloc[lifelines]'`, a scikit-survival one for
 `tracebloc[scikit-survival]`. The extras are the
 `[project.optional-dependencies]` groups in [pyproject.toml](pyproject.toml).
 
@@ -225,13 +226,26 @@ doesn't exist."
 
 | Framework           | Use Cases                                                                                                                                       |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| **PyTorch**         | Image classification, object detection, semantic segmentation, tabular, text classification, time series, keypoint detection, survival analysis |
+| **PyTorch**         | Image classification, object detection, semantic segmentation, keypoint detection, text classification, multi-label text classification, sentence-pair classification, token classification, text regression, masked language modeling, causal language modeling, sequence-to-sequence, embeddings, tabular classification, tabular regression, time series forecasting, time series classification, survival analysis (time-to-event) |
 | **scikit-learn**    | Tabular classification, tabular regression                                                                                                      |
 | **XGBoost**         | Tabular classification, tabular regression                                                                                                      |
 | **CatBoost**        | Tabular classification, tabular regression                                                                                                      |
 | **LightGBM**        | Tabular classification, tabular regression                                                                                                      |
 | **lifelines**       | Survival analysis (time-to-event)                                                                                                               |
 | **scikit-survival** | Survival analysis (time-to-event)                                                                                                               |
+
+### Your own classes in a scikit-learn or survival model
+
+A scikit-learn, XGBoost, CatBoost, LightGBM, lifelines or scikit-survival
+model trained on tracebloc may hold only the libraries' own classes. Training
+loads it with a loader that admits nothing else, so the upload refuses a model
+that holds a function or class its model file defines, such as
+`FunctionTransformer(add)` with your own `add`, and names it. Build the model
+from the libraries' estimators and transformers instead.
+
+Your file may still define an estimator class when the fitted model is saved
+without it: give the class a `__reduce_ex__` that returns the fitted library
+estimator. PyTorch models are not affected.
 
 ### Loading a downloaded lifelines model
 
@@ -346,105 +360,6 @@ jupyter notebook notebooks/traceblocTrainingGuide.ipynb
 Select the **"quickstart"** kernel if it isn't already selected.
 
 **Note**: skip the `!pip install tracebloc[pytorch]` cell in the notebook — the package is already installed locally via one of the options above.
-
-## Releasing
-
-> Maintainer-only. Skip this section unless you're cutting a new
-> tracebloc release.
-
-Releases are tag-driven: pushing a tag matching `v*.*.*` on `develop`
-triggers `.github/workflows/publish-release.yml`, which validates the
-build matrix, publishes to TestPyPI, verifies the install, then waits
-for a manual approval before publishing to PyPI.
-
-End-to-end shape: **version check + validate matrix → TestPyPI → verify-from-TestPyPI → manual approval → PyPI → GitHub release** (~20 min wall-clock with a hold at the approval gate). The release number is the tag's: the version check accepts only the number the release train derived, and the build is stamped with it.
-
-### Pre-flight (one-time per repo)
-
-These are configured once and stay good. Sanity-check them before the
-first release on a new repo:
-
-- **GitHub secrets** in repo settings:
-  - `TEST_PYPI_API_TOKEN` — used by the publish-testpypi stage
-  - `PYPI_API_TOKEN` — used by the publish-pypi stage
-- **GitHub environment `production-pypi`** exists with required
-  reviewers configured. The publish-pypi job uses this environment to
-  force a manual approval gate before the PyPI upload.
-
-### Step 0 — Optional dry-run (first-ever tag pipeline run)
-
-Tag a release candidate first to exercise the pipeline without
-publishing to production PyPI — deny the approval gate to stop just
-before the PyPI upload:
-
-```bash
-git checkout develop && git pull --ff-only
-git tag v0.X.YrcN && git push origin v0.X.YrcN
-```
-
-Skip this step on subsequent releases once the pipeline is known good.
-
-### Step 1 — Tag the real release
-
-```bash
-git checkout develop
-git pull --ff-only
-
-# The tag names the release. The version check accepts only the number the
-# release train derived, and refuses any other.
-
-git tag v0.X.Y
-git push origin v0.X.Y
-```
-
-### Step 2 — Watch the workflow
-
-```bash
-gh run watch
-gh run list --workflow=publish-release.yml --limit 5
-```
-
-Stages:
-
-1. **validate** — Py 3.11 + 3.14 (both ends of the supported range) x 8 extras
-   cells, less `scikit-survival` on 3.14 (that extra source-builds `ecos`, which
-   has no wheel past cp312, and a red cell here blocks the tag — see the
-   `exclude:` comment in the workflow); ~10–15 min
-2. **publish-testpypi** — builds + uploads to TestPyPI; ~2 min
-3. **verify-testpypi** — installs from TestPyPI; ~2 min in the normal case. The
-   index can lag behind the upload (it lagged 78s on v0.18.0 and skipped that
-   release's production publish), so this stage polls instead of
-   sleeping: `scripts/pypi-await-install.sh` retries up to 7 times over ~7 min
-   of backoff, but **only** while pip says our exact version is not listed yet.
-   A missing dependency, a broken wheel or a 403 fails on the first attempt.
-4. **publish-pypi** — paused for approval
-
-### Step 3 — Approve the production publish
-
-GitHub: **Actions → workflow run → publish-pypi job → Review deployments → `production-pypi` → Approve**.
-
-Once approved, the PyPI upload runs (~1 min). Verify:
-
-```bash
-pip index versions tracebloc    # should show the new version
-```
-
-### Step 4 — Same-day cross-repo coordination
-
-Once the version is live on PyPI:
-
-1. **`tracebloc/quickstart`** — bump the notebook pin if the release ships user-facing API changes; flip the coordination PR from draft → ready-for-review; merge.
-2. **The docs site** (Mintlify) — install command + API example updates as a same-day PR.
-3. **The website** — homepage quickstart snippet PR if relevant.
-
-Skip 2 and 3 for quiet patch releases with no doc-visible surface.
-
-### Step 5 — Post-release
-
-1. Close any stale test-trigger PRs if still open.
-2. Announce per team norms.
-
-`CHANGELOG.md` needs no edit after a release. It is an unversioned log with no release headings (RFC-0255 D6); the release's notes are in the [product changelog](https://docs.tracebloc.io/changelog).
 
 ## Links
 

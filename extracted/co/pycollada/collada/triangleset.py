@@ -96,7 +96,7 @@ class TriangleSet(primitive.Primitive):
         self.index = index
         self.indices = self.index
         self.nindices = max_offset + 1
-        self.index.shape = (-1, 3, self.nindices)
+        self.index = self.index.reshape((-1, 3, self.nindices))
         self.ntriangles = len(self.index)
         self.sources = sources
 
@@ -165,10 +165,10 @@ class TriangleSet(primitive.Primitive):
         return len(self.index)
 
     def _recreateXmlNode(self):
-        self.index.shape = (-1)
+        self.index = self.index.reshape((-1))
         len(self.index)
         txtindices = ' '.join(map(str, self.index.tolist()))
-        self.index.shape = (-1, 3, self.nindices)
+        self.index = self.index.reshape((-1, 3, self.nindices))
 
         self.xmlnode = E.triangles(count=str(self.ntriangles))
         if self.material is not None:
@@ -250,9 +250,10 @@ class TriangleSet(primitive.Primitive):
         tris = self._vertex[self._vertex_index]
         n = numpy.cross(tris[::, 1] - tris[::, 0], tris[::, 2] - tris[::, 0])
         normalize_v3(n)
-        norms[self._vertex_index[:, 0]] += n
-        norms[self._vertex_index[:, 1]] += n
-        norms[self._vertex_index[:, 2]] += n
+        # Unbuffered addition preserves every face at repeated vertex indices.
+        numpy.add.at(norms, self._vertex_index[:, 0], n)
+        numpy.add.at(norms, self._vertex_index[:, 1], n)
+        numpy.add.at(norms, self._vertex_index[:, 2], n)
         normalize_v3(norms)
 
         self._normal = norms
@@ -281,7 +282,10 @@ class TriangleSet(primitive.Primitive):
         t1 = uvs[:, 1, 1] - uvs[:, 0, 1]
         t2 = uvs[:, 2, 1] - uvs[:, 1, 1]
 
-        r = 1.0 / (s1 * t2 - s2 * t1)
+        # A triangle whose texture coordinates have no area defines no direction,
+        # so it must not add anything to the vertices it shares with others.
+        det = s1 * t2 - s2 * t1
+        r = numpy.divide(1.0, det, out=numpy.zeros_like(det), where=det != 0)
 
         sdirx = (t2 * x1 - t1 * x2) * r
         sdiry = (t2 * y1 - t1 * y2) * r
@@ -289,20 +293,22 @@ class TriangleSet(primitive.Primitive):
         sdir = numpy.vstack((sdirx, sdiry, sdirz)).T
 
         tans1 = numpy.zeros(self._vertex.shape, dtype=self._vertex.dtype)
-        tans1[self._vertex_index[:, 0]] += sdir
-        tans1[self._vertex_index[:, 1]] += sdir
-        tans1[self._vertex_index[:, 2]] += sdir
+        numpy.add.at(tans1, self._vertex_index[:, 0], sdir)
+        numpy.add.at(tans1, self._vertex_index[:, 1], sdir)
+        numpy.add.at(tans1, self._vertex_index[:, 2], sdir)
 
         norm = self._normal[self._normal_index]
-        norm.shape = (-1, 3)
+        norm = norm.reshape((-1, 3))
         tan1 = tans1[self._vertex_index]
-        tan1.shape = (-1, 3)
+        tan1 = tan1.reshape((-1, 3))
 
         tangent = normalize_v3(tan1 - norm * dot_v3(norm, tan1)[:, numpy.newaxis])
 
         self._textangentset = (tangent,)
-        self._textangent_indexset = (numpy.arange(len(self._vertex_index) * 3, dtype=self._vertex_index.dtype),)
-        self._textangent_indexset[0].shape = (len(self._vertex_index), 3)
+        textangent_index = numpy.arange(
+            len(self._vertex_index) * 3, dtype=self._vertex_index.dtype
+        ).reshape((len(self._vertex_index), 3))
+        self._textangent_indexset = (textangent_index,)
 
         tdirx = (s1 * x2 - s2 * x1) * r
         tdiry = (s1 * y2 - s2 * y1) * r
@@ -310,24 +316,25 @@ class TriangleSet(primitive.Primitive):
         tdir = numpy.vstack((tdirx, tdiry, tdirz)).T
 
         tans2 = numpy.zeros(self._vertex.shape, dtype=self._vertex.dtype)
-        tans2[self._vertex_index[:, 0]] += tdir
-        tans2[self._vertex_index[:, 1]] += tdir
-        tans2[self._vertex_index[:, 2]] += tdir
+        numpy.add.at(tans2, self._vertex_index[:, 0], tdir)
+        numpy.add.at(tans2, self._vertex_index[:, 1], tdir)
+        numpy.add.at(tans2, self._vertex_index[:, 2], tdir)
 
         tan2 = tans2[self._vertex_index]
-        tan2.shape = (-1, 3)
+        tan2 = tan2.reshape((-1, 3))
 
         tanw = dot_v3(numpy.cross(norm, tan1), tan2)
         tanw = numpy.sign(tanw)
 
         binorm = numpy.cross(norm, tangent).flatten()
-        binorm.shape = (-1, 3)
+        binorm = binorm.reshape((-1, 3))
         binorm = binorm * tanw[:, numpy.newaxis]
 
         self._texbinormalset = (binorm,)
-        self._texbinormal_indexset = (numpy.arange(len(self._vertex_index) * 3,
-                                                   dtype=self._vertex_index.dtype),)
-        self._texbinormal_indexset[0].shape = (len(self._vertex_index), 3)
+        texbinormal_index = numpy.arange(
+            len(self._vertex_index) * 3, dtype=self._vertex_index.dtype
+        ).reshape((len(self._vertex_index), 3))
+        self._texbinormal_indexset = (texbinormal_index,)
 
     def __str__(self):
         return '<TriangleSet length=%d>' % len(self)
@@ -349,7 +356,7 @@ class BoundTriangleSet(primitive.BoundPrimitive):
         This gets created when a triangle set is instantiated in a scene. Do not create this manually."""
         M = numpy.asmatrix(matrix).transpose()
         self._vertex = None if ts.vertex is None else numpy.asarray(ts._vertex * M[:3, :3]) + matrix[:3, 3]
-        self._normal = None if ts._normal is None else numpy.asarray(ts._normal * M[:3, :3])
+        self._normal = self._transformNormals(ts._normal, matrix)
         self._texcoordset = ts._texcoordset
         self._textangentset = ts._textangentset
         self._texbinormalset = ts._texbinormalset
@@ -412,9 +419,10 @@ class BoundTriangleSet(primitive.BoundPrimitive):
         tris = self._vertex[self._vertex_index]
         n = numpy.cross(tris[::, 1] - tris[::, 0], tris[::, 2] - tris[::, 0])
         normalize_v3(n)
-        norms[self._vertex_index[:, 0]] += n
-        norms[self._vertex_index[:, 1]] += n
-        norms[self._vertex_index[:, 2]] += n
+        # Unbuffered addition preserves every face at repeated vertex indices.
+        numpy.add.at(norms, self._vertex_index[:, 0], n)
+        numpy.add.at(norms, self._vertex_index[:, 1], n)
+        numpy.add.at(norms, self._vertex_index[:, 2], n)
         normalize_v3(norms)
 
         self._normal = norms

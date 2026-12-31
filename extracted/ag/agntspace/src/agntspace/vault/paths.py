@@ -187,6 +187,12 @@ class VaultPaths:
         root_resolved, _internals, _bases = self._resolved_layout()
         return confine(physical, root_resolved, root_is_resolved=True)
 
+    def logical_roots(self) -> tuple[str, ...]:
+        """The logical top-level folders (``knowledge``, ``journal``, ...,
+        ``system``, ``memory``), in match order. Every other name resolves
+        inside ``agntspace/``."""
+        return tuple(prefix.rstrip("/") for prefix, _base in self._prefix_map)
+
     def has_logical_prefix(self, relative_path: str) -> bool:
         """True when ``relative_path`` starts with a logical prefix
         (``knowledge/…``, ``journal/…``) or is one (``knowledge``).

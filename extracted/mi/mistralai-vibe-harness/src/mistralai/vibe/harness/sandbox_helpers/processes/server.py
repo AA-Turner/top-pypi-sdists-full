@@ -39,6 +39,7 @@ from .protocol import (
     PROCESS_RESPONSE_MARGIN_SECONDS,
     PROCESS_SERVER_HOST,
     PROCESS_SERVER_MARKER,
+    PROCESS_SERVER_STARTUP_PROGRESS_ENV,
     PROCESS_SERVER_TOKEN_ENV,
     PROCESS_STOP_GRACE_SECONDS,
     PROTOCOL_VERSION,
@@ -49,6 +50,7 @@ from .protocol import (
     ProcessOwner,
     ProcessProtocolError,
     decode_frame,
+    direct_argv,
     encode_frame,
     failure,
     optional_env_base,
@@ -82,7 +84,39 @@ _FINISHED_STDERR_TAILS = 64
 # The bundled helper has only the standard library. The client sends the daemon's stderr to
 # the `server.log` file in its state directory.
 logger = logging.getLogger(__name__)
-_STRIPPED_BASE_ENV_KEYS = frozenset({PROCESS_SERVER_TOKEN_ENV, PROCESS_SERVER_PARENT_ENV})
+_STRIPPED_BASE_ENV_KEYS = frozenset(
+    {PROCESS_SERVER_TOKEN_ENV, PROCESS_SERVER_PARENT_ENV, PROCESS_SERVER_STARTUP_PROGRESS_ENV}
+)
+
+
+class _StartupProgressWriter:
+    def __init__(
+        self,
+        path: Path,
+        *,
+        flush_interval_seconds: float = 0.25,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._path = path
+        self._temp_path = path.with_name(f"{path.name}.tmp")
+        self._interval = flush_interval_seconds
+        self._clock = clock
+        self._completed = 0
+        self._last_flush = clock()
+
+    def record_unit(self) -> None:
+        self._completed += 1
+        now = self._clock()
+        if now - self._last_flush < self._interval:
+            return
+        try:
+            fd = os.open(self._temp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="ascii") as handle:
+                handle.write(f"{self._completed}\n")
+            os.replace(self._temp_path, self._path)
+        except OSError:
+            return
+        self._last_flush = now
 
 
 class ProcessServer:
@@ -303,6 +337,8 @@ class ProcessServer:
         owner = optional_process_owner(payload, "owner")
         if "\0" in command or "\0" in cwd:
             raise ProcessProtocolError("invalid_request", "command and cwd must not contain NUL")
+        if command_environment == "direct":
+            direct_argv(command)
         env = _string_mapping(payload.get("env", {}), "env")
         base_env: dict[str, str] | None = None
         if "baseEnv" in payload:
@@ -371,6 +407,13 @@ class ProcessServer:
                 env_base=env_base,
                 stdio=stdio,
             )
+        except ProcessProtocolError:
+            # A backend raises it before it starts anything, so a retry can run the start.
+            with self._condition:
+                self._starting_processes -= 1
+                self.store.abandon_operation(operation_id)
+                self._condition.notify_all()
+            raise
         except (OSError, subprocess.SubprocessError):
             with self._condition:
                 self._starting_processes -= 1
@@ -755,16 +798,10 @@ class ProcessServer:
     def _wait_for_handle_finalization(
         self, process_id: str, handle: ProcessHandle, group_ended_at: float, deadline: float
     ) -> str | None:
-        """Wait for the drain of a handle whose group ended to finalize its record. Return
-        None once it has, or why it has not by the `deadline`, on the server's clock.
+        """Wait until the drain finalizes ``handle`` or ``deadline`` expires.
 
-        The group ended, so its output ends once the drain reads what the pipe or the terminal
-        still holds, and once a process outside the group, one that left it, closes it. The
-        record then becomes final: only the drain decides, never an empty read or an amount
-        of output. The `deadline` is the end of the caller's budget for the answer, less
-        `PROCESS_RESPONSE_MARGIN_SECONDS`, so the caller still gets the failure. Whether the
-        output was still open then is the diagnostic. A drain blocked on a store write holds
-        the server lock, and so blocks every operation, this one included.
+        Only the drain finalizes a record; ``deadline`` sits ``PROCESS_RESPONSE_MARGIN_SECONDS``
+        before the caller's budget so timeouts still return a diagnostic.
         """
         with self._condition:
             while self._handles.get(process_id) is handle:
@@ -1084,6 +1121,7 @@ def serve(
     idle_timeout_seconds: float | None = None,
     idle_clock: Callable[[], float] = time.monotonic,
     parent_pid: int | None = None,
+    startup_progress_path: str | Path | None = None,
 ) -> None:
     """Serve the Session's processes until a shutdown, the idle timeout, or, when `parent_pid`
     is set, the end of that process, the one that started this server."""
@@ -1101,7 +1139,12 @@ def serve(
             ) from error
 
         store = ProcessStore(state_directory.path, session_id)
-        store.recover()
+        progress = (
+            _StartupProgressWriter(Path(startup_progress_path))
+            if startup_progress_path is not None
+            else None
+        )
+        store.recover(on_progress=None if progress is None else progress.record_unit)
         start_nonce = secrets.token_hex(16)
         process_server = ProcessServer(
             session_id=session_id,
@@ -1157,6 +1200,7 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     token = os.environ.pop(PROCESS_SERVER_TOKEN_ENV, None)
+    startup_progress_path = os.environ.pop(PROCESS_SERVER_STARTUP_PROGRESS_ENV, None)
     if not token:
         parser.error(f"{PROCESS_SERVER_TOKEN_ENV} is required")
     serve(
@@ -1167,6 +1211,7 @@ def main(argv: list[str] | None = None) -> int:
         process_limit=arguments.process_limit,
         idle_timeout_seconds=arguments.idle_timeout_seconds,
         parent_pid=arguments.parent_pid,
+        startup_progress_path=startup_progress_path or None,
     )
     return 0
 

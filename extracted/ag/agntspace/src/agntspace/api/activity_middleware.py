@@ -331,6 +331,7 @@ _CLASSIFICATION: list[tuple[str, str, str, str, str, str]] = [
     ("DELETE", "/api/routines/{name}",                "user",          "routine_deleted",      "User deleted a routine", "medium"),
     # B1 workspace shell (the route writes its own detailed high-importance row too)
     ("POST",   "/api/run-command",                    "user",          "command_requested",    "User ran a command in a project workspace", "medium"),
+    ("POST",   "/api/rea/action",                     "user",          "rea_action",           "User approved a local REA action", "high"),
     # B2 agent browser (the profile manager writes its own high-importance security rows for sign-in/out)
     ("POST",   "/api/browser/read",                   "user",          "browser_read_requested", "User opened a page in the agent browser", "medium"),
     ("POST",   "/api/browser/screens",                "user",          "browser_screen_opened", "User opened a new agent browser screen", "low"),

@@ -5,9 +5,9 @@ same implementation into a managed sandbox without installing the Harness
 wheel there.
 """
 
+import codecs
 import contextlib
 import json
-import locale
 import os
 import re
 import secrets
@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import BinaryIO, TypedDict
 
 from .line_endings import (
+    MAX_NEWLINE_SNIFF_BYTES,
     dominant_newline,
     edit_strings_to_lf,
     new_file_newline,
@@ -29,8 +30,17 @@ from .path_policy import (
     get_trusted_extra_roots,
     optional_authorized_path,
     resolve_file_tool_path,
+    trusted_runtime_folders,
 )
 from .results import JsonValue, SandboxToolError, build_permission_denied
+from .text_encodings import (
+    UTF8,
+    TextEncoding,
+    candidate_encodings,
+    count_escaped,
+    shown,
+    unencodable,
+)
 from .workspace import get_trusted_workspace
 
 MAX_EDIT_FILE_BYTES = 512 * 1024 * 1024
@@ -119,17 +129,25 @@ def edit(
     resolved = resolve_file_tool_path(
         workspace,
         _required_nonempty_str(request, "file_path"),
+        runtime_folders=trusted_runtime_folders(request),
         extra_roots=get_trusted_extra_roots(request),
         allow_outside_default_scope=allow_outside,
         authorized_path=optional_authorized_path(request),
     )
     target = resolved.path
     raw_old_string = _required_str(request, "old_string")
+    raw_new_string = _required_str(request, "new_string")
+    try:
+        raw_new_string.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise SandboxToolError(
+            "invalid_encoding",
+            "new_string is not valid UTF-8",
+            details={"path": str(target)},
+        ) from error
     if not raw_old_string.removesuffix("\r"):
         raise SandboxToolError("invalid_arguments", "old_string cannot be empty")
-    old_string, new_string = edit_strings_to_lf(
-        raw_old_string, _required_str(request, "new_string")
-    )
+    old_string, new_string = edit_strings_to_lf(raw_old_string, raw_new_string)
     replace_all = _optional_bool(request, "replace_all", default=False)
     sandbox = _optional_bool(request, "sandbox", default=False)
 
@@ -143,7 +161,7 @@ def edit(
     with _open_parent_directory(resolved, target) as parent_fd:
         raw, opened_status = _read_regular_file(target, parent_fd=parent_fd)
         decoded, encoding = _decode_text(target, raw)
-        original = to_lf(decoded)
+        original = to_lf(shown(decoded))
         if old_string == new_string:
             raise SandboxToolError(
                 "invalid_arguments",
@@ -205,15 +223,37 @@ def edit(
             written, _ = replace_passages(
                 decoded, old_string, new_string, matches if replace_all else 1, default_newline
             )
-            preview_blocks = _with_written_lines(preview_blocks, decoded, written)
-            _atomic_write_text(
+            preview_blocks = _with_written_lines(preview_blocks, shown(decoded), shown(written))
+            try:
+                encoded = encoding.encode(written)
+            except UnicodeEncodeError as error:
+                raise SandboxToolError(
+                    "invalid_encoding",
+                    f"{target} is encoded as {encoding.codec}, which cannot hold"
+                    f" {unencodable(error)!r} from new_string. Use characters"
+                    f" {encoding.codec} can hold, or convert the file to UTF-8 first"
+                    " (for example with iconv)",
+                    details={"path": str(target), "encoding": encoding.codec},
+                ) from error
+            _atomic_write_bytes(
                 target,
-                written,
-                encoding=encoding,
+                encoded,
                 mode=stat.S_IMODE(opened_status.st_mode),
                 expected_status=opened_status,
                 parent_fd=parent_fd,
             )
+            escaped = count_escaped(decoded)
+            dropped = escaped - count_escaped(written)
+            if dropped:
+                warnings.append(
+                    "bytes that are not valid UTF-8 were in the replaced text and new_string"
+                    f" did not keep them as U+FFFD, so they were dropped ({dropped})"
+                )
+            elif escaped:
+                warnings.append(
+                    f"the file has bytes that are not valid UTF-8 ({escaped}): the edit"
+                    " kept them as they are"
+                )
     return (
         {
             "file": str(target),
@@ -225,7 +265,7 @@ def edit(
     )
 
 
-def _replaced_text(raw: bytes, decoded: str, encoding: str) -> str | None:
+def _replaced_text(raw: bytes, decoded: str, encoding: TextEncoding) -> str | None:
     """The file's text before an edit, so a reader can restore it exactly.
 
     Carried only when it fits the previous content byte limit and encoding it
@@ -233,11 +273,11 @@ def _replaced_text(raw: bytes, decoded: str, encoding: str) -> str | None:
     strips the BOM when decoding, so it is put back. The text is the decoded
     file, not its LF form, so it keeps the file's line endings.
     """
-    if len(raw) > MAX_FILE_PREVIOUS_CONTENT_BYTES:
+    if len(raw) > MAX_FILE_PREVIOUS_CONTENT_BYTES or count_escaped(decoded):
         return None
-    if encoding == "utf-8":
+    if encoding.codec == "utf-8":
         return decoded
-    if encoding == "utf-8-sig":
+    if encoding.codec == "utf-8-sig":
         return "\ufeff" + decoded
     return None
 
@@ -585,23 +625,22 @@ def _match_start_lines(text: str, old_str: str) -> list[int]:
     return starts
 
 
-def _decode_text(path: Path, raw: bytes) -> tuple[str, str]:
-    for encoding in candidate_encodings(raw[:SNIFF_BYTES]):
+def _decode_text(path: Path, raw: bytes) -> tuple[str, TextEncoding]:
+    for encoding in candidate_encodings(
+        raw[:MAX_NEWLINE_SNIFF_BYTES],
+        lookahead=raw[MAX_NEWLINE_SNIFF_BYTES : MAX_NEWLINE_SNIFF_BYTES + 3],
+    ):
         try:
-            content = raw.decode(encoding, errors="strict")
+            content = raw.decode(encoding.codec, errors=encoding.errors)
         except UnicodeDecodeError:
             continue
-        if any(
-            character not in "\t\n\r\v\f\x1c\x1d\x1e\x85"
-            and (ord(character) < 32 or 127 <= ord(character) <= 159)
-            for character in content
-        ):
+        if has_control_characters(content):
             raise SandboxToolError(
                 "invalid_encoding",
                 f"Binary files are not supported: {path}",
                 details={"path": str(path)},
             )
-        if encoding not in {"utf-16", "utf-32"} and b"\x00" in raw:
+        if encoding.codec not in {"utf-16", "utf-32"} and b"\x00" in raw:
             raise SandboxToolError(
                 "invalid_encoding",
                 f"Binary files are not supported: {path}",
@@ -615,17 +654,35 @@ def _decode_text(path: Path, raw: bytes) -> tuple[str, str]:
     )
 
 
-def candidate_encodings(raw: bytes) -> list[str]:
-    """The encodings to try, in order, for text that starts with ``raw``."""
-    bom: str | None = None
-    if raw.startswith(b"\xef\xbb\xbf"):
-        bom = "utf-8-sig"
-    elif raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
-        bom = "utf-32"
-    elif raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-        bom = "utf-16"
-    candidates = [bom, "utf-8", locale.getpreferredencoding(False), "cp1252", "latin-1"]
-    return list(dict.fromkeys(candidate for candidate in candidates if candidate))
+def has_control_characters(text: str) -> bool:
+    return any(
+        character not in "\t\n\r\v\f\x1c\x1d\x1e\x85"
+        and (ord(character) < 32 or 127 <= ord(character) <= 159)
+        for character in text
+    )
+
+
+def existing_encoding(path: Path) -> TextEncoding:
+    try:
+        with path.open("rb") as handle:
+            prefix = handle.read(MAX_NEWLINE_SNIFF_BYTES)
+            lookahead = handle.read(3) if len(prefix) == MAX_NEWLINE_SNIFF_BYTES else b""
+    except OSError:
+        return UTF8
+    return sniff_encoding(prefix, lookahead=lookahead)
+
+
+def sniff_encoding(prefix: bytes, *, lookahead: bytes = b"") -> TextEncoding:
+    for encoding in candidate_encodings(prefix, lookahead=lookahead):
+        decoder = codecs.getincrementaldecoder(encoding.codec)(encoding.errors)
+        try:
+            decoder.decode(prefix, final=not lookahead)
+        except UnicodeDecodeError:
+            continue
+        if encoding.codec not in {"utf-16", "utf-32"} and b"\x00" in prefix[:SNIFF_BYTES]:
+            return UTF8
+        return encoding._replace(errors="strict")
+    return UTF8
 
 
 def _replace_and_preview_changed_lines(
@@ -831,20 +888,18 @@ def _preview_blocks_bytes(blocks: list[FileDiffPreviewBlock]) -> int:
     return len(json.dumps(blocks, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
 
 
-def _atomic_write_text(
+def _atomic_write_bytes(
     target: Path,
-    content: str,
+    data: bytes,
     *,
-    encoding: str,
     mode: int,
     expected_status: os.stat_result,
     parent_fd: int | None,
 ) -> None:
     if parent_fd is not None:
-        _atomic_write_text_at(
+        _atomic_write_bytes_at(
             target,
-            content,
-            encoding=encoding,
+            data,
             mode=mode,
             expected_status=expected_status,
             parent_fd=parent_fd,
@@ -855,28 +910,19 @@ def _atomic_write_text(
     try:
         _assert_same_file(target, expected_status=expected_status, parent_fd=None)
         with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding=encoding,
-            errors="strict",
-            newline="",
+            mode="wb",
             dir=target.parent,
             prefix=TEMPORARY_FILE_PREFIX,
             delete=False,
         ) as handle:
             temporary_path = Path(handle.name)
-            handle.write(content)
+            handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
         temporary_path.chmod(mode)
         _assert_same_file(target, expected_status=expected_status, parent_fd=None)
         os.replace(temporary_path, target)
         temporary_path = None
-    except UnicodeError as error:
-        raise SandboxToolError(
-            "invalid_encoding",
-            f"Replacement content cannot use the file encoding: {target}",
-            details={"path": str(target), "encoding": encoding},
-        ) from error
     except PermissionError as error:
         raise build_permission_denied(target) from error
     except OSError as error:
@@ -887,16 +933,14 @@ def _atomic_write_text(
                 temporary_path.unlink(missing_ok=True)
 
 
-def _atomic_write_text_at(
+def _atomic_write_bytes_at(
     target: Path,
-    content: str,
+    data: bytes,
     *,
-    encoding: str,
     mode: int,
     expected_status: os.stat_result,
     parent_fd: int,
 ) -> None:
-    encoded = content.encode(encoding, errors="strict")
     temporary_name: str | None = None
     try:
         _assert_same_file(target, expected_status=expected_status, parent_fd=parent_fd)
@@ -919,7 +963,7 @@ def _atomic_write_text_at(
             raise OSError("could not allocate a temporary file")
 
         with os.fdopen(file_descriptor, "wb") as handle:
-            handle.write(encoded)
+            handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
             os.fchmod(handle.fileno(), mode)
@@ -931,12 +975,6 @@ def _atomic_write_text_at(
             dst_dir_fd=parent_fd,
         )
         temporary_name = None
-    except UnicodeError as error:
-        raise SandboxToolError(
-            "invalid_encoding",
-            f"Replacement content cannot use the file encoding: {target}",
-            details={"path": str(target), "encoding": encoding},
-        ) from error
     except PermissionError as error:
         raise build_permission_denied(target) from error
     except OSError as error:

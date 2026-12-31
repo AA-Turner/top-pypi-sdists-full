@@ -10,6 +10,14 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from probe.generated.api_paths import (
+    PROJECT_EXPERIMENT_RUNS,
+    PROJECT_RUNS,
+    RUN,
+    RUNS,
+    RUNS_BY_CREATION_KEY_BY_CREATION_KEY,
+)
+
 from .... import errors
 from .....foundation.durable.durable import write_text_atomic
 from .....foundation.safe_warn import safe_warn as _diagnostics
@@ -202,7 +210,7 @@ def _fetch_created_run(journal: Journal, client: Client, key: str) -> dict | Non
     if last is not None and time.monotonic() - last < LOOKUP_RECHECK_SECONDS:
         return None
     try:
-        row = client.transport.get(f"/v1/runs/by-creation-key/{key}")
+        row = client.transport.get(RUNS_BY_CREATION_KEY_BY_CREATION_KEY.format(creation_key=key))
     except errors.NotFoundError:
         row = None  # Probe answered: no run has this key
     except errors.RosError:
@@ -382,7 +390,7 @@ def _post(client: Client, path: str, body: dict) -> dict:
 
 
 #: Where an older CLI sent a run with no home. Never sent again: every run has a project.
-UNFILED_CREATE_PATH = "/v1/runs"
+UNFILED_CREATE_PATH = RUNS
 
 
 def _no_home(key: str, journal: Journal | None = None, *, op_id: str | None = None) -> errors.ValidationError:
@@ -462,8 +470,8 @@ def _home_path(client: Client, create: dict, key: str, journal: Journal | None =
                 )
             # The experiment API's run create: under the project it is filed
             # in (an experiment row always names it).
-            return f"/v1/projects/{exp['project_id']}/experiments/{exp['id']}/runs"
-        return f"/v1/projects/{project_id}/runs"
+            return PROJECT_EXPERIMENT_RUNS.format(project_ref=exp['project_id'], experiment_ref=exp['id'])
+        return PROJECT_RUNS.format(project_id=project_id)
     except errors.NotFoundError as exc:
         where = f"project {project!r}" + (f", experiment {experiment!r}" if experiment else "")
         raise errors.ValidationError(
@@ -503,7 +511,7 @@ def _fetch_parent_home(client: Client, create: dict, key: str, journal: Journal)
 
     parent = _bind_run_ref(journal, client, str(create["home_of_run"]))
     try:
-        row = client.transport.get(f"/v1/runs/{quote(parent, safe=':')}") or {}
+        row = client.transport.get(RUN.format(run_ref=quote(parent, safe=':'))) or {}
     except errors.NotFoundError as exc:
         raise errors.ValidationError(
             f"run {local_ref(key)} was opened under run {parent}, which is not on this server ({exc})", status=422
@@ -515,9 +523,9 @@ def _fetch_parent_home(client: Client, create: dict, key: str, journal: Journal)
         project_id = row.get("project_id") or client.resolve_or_raise("experiment", f"id:{row['experiment_id']}")[
             "project_id"
         ]
-        return f"/v1/projects/{project_id}/experiments/{row['experiment_id']}/runs", row
+        return PROJECT_EXPERIMENT_RUNS.format(project_ref=project_id, experiment_ref=row['experiment_id']), row
     if row.get("project_id"):
-        return f"/v1/projects/{row['project_id']}/runs", row
+        return PROJECT_RUNS.format(project_id=row['project_id']), row
     raise errors.ValidationError(
         f"run {local_ref(key)} was opened under run {parent}, which is filed nowhere: move that run into a project",
         status=422,
@@ -583,7 +591,7 @@ def _conflict_message(client: Client, ref: str, base: str | None, conflict: erro
     status = None
     if holder:
         try:
-            status = (client.transport.get(f"/v1/runs/{holder}") or {}).get("status")
+            status = (client.transport.get(RUN.format(run_ref=holder)) or {}).get("status")
         except errors.RosError:
             status = None  # only for the message
     held = f"run {holder}" + (f" ({status})" if status else "") if holder else "another run"
@@ -609,7 +617,7 @@ def _mark_supersede(client: Client, row: dict, incumbent: str | None, attempt: i
             json_body={"foreign_keys": {"retry_of": str(incumbent), "retry_attempt": attempt}},
             idempotent=True,
         )
-        old = client.transport.get(f"/v1/runs/{incumbent}") or {}
+        old = client.transport.get(RUN.format(run_ref=incumbent)) or {}
         if old.get("status") in client._DEAD_RUN_STATUSES:
             tags = sorted({*(old.get("tags") or []), "superseded"})
             client.transport.request(

@@ -15,6 +15,7 @@ from muxtower.sessions.directory import SessionDirectory
 from muxtower.sessions.etag import FRESH, data_tag, names
 from muxtower.sessions.launcher import Launcher
 from muxtower.sessions.login import LoginStart, start_claude_login
+from muxtower.sessions.media import SAFE_HEADERS
 from muxtower.sessions.models import (
     AutoRead,
     Conversation,
@@ -273,7 +274,7 @@ def get_image(session_id: str, path: str, _: CurrentDevice, directory: Directory
     No other file: 404 for a path the conversation does not show, 409 when the session runs elsewhere."""
     image = directory.image(session_id, path)
     tag = data_tag(image.data)
-    headers = {"Cache-Control": FRESH, "ETag": f'"{tag}"', "X-Content-Type-Options": "nosniff"}
+    headers = {**SAFE_HEADERS, "Cache-Control": FRESH, "ETag": f'"{tag}"'}
     if names(request.headers.get("if-none-match"), tag):
         return Response(status_code=304, headers=headers)
     return Response(image.data, media_type=image.media_type, headers=headers)
@@ -339,10 +340,25 @@ def send_held_input(
     directory: Directory,
     audit: Audit,
     box_unseen_ok: UnseenOk = False,
+    skip_question: Annotated[
+        str | None,
+        Query(
+            max_length=200,
+            description="the `request_id` of the question the owner sees, where it says `can_skip`: left first, then "
+            "the message goes. With another prompt up no key is pressed (409); a question left whose message could not "
+            "go is a 409 that says so. The message stays held either way",
+        ),
+    ] = None,
 ) -> None:
     """Send a held message as an ordinary one, once no dialog shows. Never into a dialog: that is `type-now`."""
-    directory.send_held(session_id, input_id, box_unseen_ok=box_unseen_ok)
-    audit.record(device.name, "sent held input", session_id, _anyway(box_unseen_ok))
+    try:
+        directory.send_held(session_id, input_id, box_unseen_ok=box_unseen_ok, skip_question=skip_question)
+    except Exception as error:
+        if skip_question is not None:  # its key may have gone, though the message did not
+            audit.record(device.name, "skip question failed", session_id, f"status={status_of(error)}")
+        raise
+    how = "skipped a question" if skip_question is not None else _anyway(box_unseen_ok)
+    audit.record(device.name, "sent held input", session_id, how)
 
 
 @router.delete("/sessions/{session_id}/held-inputs/{input_id}", status_code=204)

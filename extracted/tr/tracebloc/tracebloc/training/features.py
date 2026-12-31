@@ -31,26 +31,15 @@ from typing import Any, Callable, TypeGuard, cast
 
 from tracebloc.console.logger import say
 from tracebloc.exceptions import APIError
+from tracebloc.raw_mode.schema import EXCLUDED_COLUMNS
 from tracebloc.utils.errors import format_exception
 from tracebloc.utils.feature_dict import (
     DATASET_FEATURE_MAPPING,
     METHOD_EXAMPLES,
     METHOD_LIST,
+    TWO_FEATURE_METHODS,
 )
 
-
-_EXCLUDED_COLUMNS = {
-    "id",
-    "created_at",
-    "updated_at",
-    "status",
-    "data_intent",
-    "data_id",
-    "filename",
-    "extension",
-    "annotation",
-    "ingestor_id",
-}
 
 class FeatureConfig:
     """Feature metadata + interaction-registry for :class:`LinkModelDataset`."""
@@ -63,12 +52,14 @@ class FeatureConfig:
         table_name: str,
         on_valid: Callable[[str], None],
         on_invalid: Callable[[str, str], None],
+        on_unsupported: Callable[[str, str], None],
     ) -> None:
         self._client = client
         self._dataset_id = dataset_id
         self._table_name = table_name
         self._on_valid = on_valid
         self._on_invalid = on_invalid
+        self._on_unsupported = on_unsupported
 
         self._feature_list: list[str] | None = None
         #: ``{method: [feature names, or {"feature1": ..., "feature2": ...}]}``.
@@ -87,7 +78,7 @@ class FeatureConfig:
         - Mapping hit (table in ``DATASET_FEATURE_MAPPING``): use the
           predefined list directly. No API call.
         - Mapping miss: fetch from ``dataset/global_meta_data/``, drop
-          internal columns (``_EXCLUDED_COLUMNS``), and store the result.
+          internal columns (``EXCLUDED_COLUMNS``), and store the result.
           Failure modes (non-200 response, exception) leave
           ``_feature_list`` as ``[]`` so downstream "no features
           available" checks work correctly.
@@ -120,7 +111,7 @@ class FeatureConfig:
                         level=logging.WARNING,
                     )
                 feature_list = [
-                    col for col in feature_list if col not in _EXCLUDED_COLUMNS
+                    col for col in feature_list if col not in EXCLUDED_COLUMNS
                 ]
                 self._feature_list = feature_list
             else:
@@ -147,13 +138,13 @@ class FeatureConfig:
     def get_features(self) -> None:  # pragma: no cover
         if not self._feature_list:
             say(
-                f"Warning: No features available for dataset type '{self._table_name}'",
+                f"Warning: No features available for dataset '{self._dataset_id}'",
                 level=logging.WARNING,
             )
         else:
             say(
                 pprint.pformat(
-                    f"The feature list for {self._table_name} is {self._feature_list}"
+                    f"The feature list for {self._dataset_id} is {self._feature_list}"
                 )
             )
         say(pprint.pformat(f"The method options are: {METHOD_LIST}"))
@@ -183,19 +174,23 @@ class FeatureConfig:
         self._on_valid("feature_interaction")
 
     def _check_spec(self, spec: object) -> TypeGuard[dict[str, Any]]:
-        """Check the spec's shape and method; False once it reported an error."""
+        """Check the spec's shape and method; False once it reported why not."""
+        # First: no spec is valid without a feature list, so an error filed here
+        # could never be cleared. Warn, and leave start() open.
+        if not self._feature_list:
+            self._on_unsupported(
+                "feature_interaction",
+                f"feature_interaction: not supported for dataset '{self._dataset_id}': "
+                "it has no feature list, so this call is ignored\n",
+            )
+            return False
+
         if not isinstance(spec, dict):
             self._on_invalid("feature_interaction", "feature_interaction: Input must be a dictionary\n")
             return False
 
         if not spec:
             self._on_invalid("feature_interaction", "feature_interaction: Input dictionary cannot be empty\n")
-            return False
-
-        if not self._feature_list:
-            self._on_invalid("feature_interaction", 
-                f"feature_interaction: No features available for table name '{self._table_name}'\n"
-            )
             return False
 
         if "method" not in spec:
@@ -285,7 +280,15 @@ class FeatureConfig:
             )
             return False
 
-        if "feature2" in spec:
+        needs_pair = method in TWO_FEATURE_METHODS
+        if needs_pair and "feature2" not in spec:
+            self._on_invalid(
+                "feature_interaction",
+                "feature_interaction: 'feature2' key is required\n",
+            )
+            return False
+
+        if needs_pair or spec.get("feature2") is not None:
             if not isinstance(spec["feature2"], str):
                 self._on_invalid("feature_interaction", 
                     "feature_interaction: 'feature2' must be a string\n"

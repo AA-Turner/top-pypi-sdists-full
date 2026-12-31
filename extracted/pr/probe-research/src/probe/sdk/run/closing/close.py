@@ -97,7 +97,7 @@ class CloseMixin:
             if self._capture is None:
                 self._deregister_with_node_agent()
             # The resume guard's final counts (plan 2.4), queued before the drain.
-            self._close_resume_span()
+            self._close_resume_event()
             # RL samples still held for their step's bundles, and the bundles (never raises).
             self._close_samples()
             # The files this run read (lineage): collected, hashed and journaled as
@@ -521,11 +521,11 @@ class CloseMixin:
         close_summary = _with_finish_accounting(summary, {**accounting, **whose})
         preempted = _preempt.ending()
         if self._is_finish_for_sigterm and preempted is not None and preempted.exit_code is not None:
-            # The exit span `finish()` queued sits behind that same data: sent
+            # The exit event `finish()` queued sits behind that same data: sent
             # directly too (the same row, so a queued copy landing is harmless).
             from ... import fluent
 
-            fluent._write_exit_span(
+            fluent._write_exit_event(
                 self, -preempted.signum, "signal", status, extra=preempted.facts(), direct=True
             )
         self._terminal_in_flight = status

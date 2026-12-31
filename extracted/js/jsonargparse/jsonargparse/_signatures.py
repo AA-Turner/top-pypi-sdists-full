@@ -2,10 +2,10 @@
 
 import dataclasses
 import inspect
-import os
 import re
 from argparse import SUPPRESS, ArgumentParser
 from collections.abc import Callable
+from operator import methodcaller
 from typing import Any, Literal, Optional, Union
 
 from ._actions import _ActionConfigLoad
@@ -13,40 +13,59 @@ from ._common import (
     LoggerProperty,
     Unset,
     get_generic_origin,
-    get_parsing_setting,
     get_unaliased_type,
     is_final_class,
     is_subclass,
     is_subclasses_disabled,
 )
-from ._deprecated import (
-    deprecation_warning,
-    deprecation_warning_unset_in_signature,
-    mark_group_instantiated_in_v5,
-    renamed_parameter_warning,
+from ._instantiation import (
+    CallLayout,
+    bind_call,
+    get_call_arguments,
+    get_call_layout,
+    get_class_instantiator,
 )
-from ._instantiation import get_class_instantiator
 from ._namespace import Namespace, get_value_and_parent
-from ._optionals import attrs_support, get_doc_short_description, is_attrs_class, is_pydantic_model
-from ._parameter_resolvers import ParamData, get_parameter_origins, get_signature_parameters
+from ._optionals import (
+    get_doc_short_description,
+    get_pydantic_extra_fields,
+    is_attrs_class,
+    is_pydantic_model,
+)
+from ._parameter_resolvers import (
+    ParamData,
+    get_accepted_kwargs,
+    get_init_field_names,
+    get_parameter_origins,
+    get_signature_parameters,
+    remove_unresolved_kwargs,
+)
 from ._required import set_required
 from ._typehints import (
     ActionTypeHint,
     Untyped,
     callable_instances,
     get_subclass_names,
-    is_list_pathlike,
     is_optional,
     is_subclass_container_typehint,
     not_required_types,
     replace_type_vars,
     replace_unvalidatable_typehints,
-    sequence_origin_types,
     sort_unions_in_typehint,
     strip_required_typehint,
     type_to_str,
+    unset_not_supported_message,
 )
-from ._util import NoneType, get_import_path, get_private_kwargs, get_typehint_origin, iter_to_set_str
+from ._util import (
+    NoneType,
+    get_import_path,
+    get_module_var_path,
+    get_private_kwargs,
+    get_typehint_origin,
+    iter_to_set_str,
+    object_path_serializer,
+    resolved_import_paths,
+)
 from .typing import _LazyInitBaseClass, register_pydantic_types
 
 kinds = inspect._ParameterKind
@@ -64,7 +83,13 @@ def validate_fail_untyped(fail_untyped) -> None:
 class SignatureArguments(LoggerProperty):
     """Methods to add arguments based on signatures to an :class:`ArgumentParser` instance."""
 
-    @renamed_parameter_warning({"theclass": "class_type"})
+    # Names of the keyword arguments that a signature accepts, keyed by its nested_key. True means
+    # that keyword arguments other than the resolved ones are also accepted, i.e. the signature has
+    # a **kwargs that the parameter resolvers were unable to resolve.
+    _accepted_kwargs: dict[str | None, set[str] | Literal[True]]
+    # How the values of the parameters of a signature are given in a call, keyed by its nested_key.
+    _call_layouts: dict[str | None, CallLayout]
+
     def add_class_arguments(
         self,
         class_type: type,
@@ -80,8 +105,6 @@ class SignatureArguments(LoggerProperty):
     ) -> list[str]:
         """Adds arguments from a class based on its type hints and docstrings.
 
-        Note: Keyword arguments without at least one valid type are ignored.
-
         Args:
             class_type: Class from which to add arguments.
             nested_key: Key for nested namespace.
@@ -93,14 +116,15 @@ class SignatureArguments(LoggerProperty):
                 :meth:`instantiate <.ArgumentParser.instantiate>`.
             fail_untyped: Whether to raise an exception for parameters that don't have a type:
                 True for the required ones, "all" for all of them, False for none.
-            sub_configs: Whether subclass type hints should be loadable from inner config file.
+            sub_configs: Whether parameters with a class type (also within containers or as a callable
+                return) can be given as a path to a config file that holds them.
 
         Returns:
             The list of arguments added.
 
         Raises:
-            ValueError: When not given a class.
-            ValueError: When there are required parameters without at least one valid type.
+            ValueError: When not given a class or given an invalid default.
+            ValueError: When a parameter can't be added, e.g. it has no type and ``fail_untyped`` requires one.
         """
         unaliased_class_type = get_unaliased_type(class_type)
         if not inspect.isclass(get_generic_origin(unaliased_class_type)):
@@ -142,21 +166,24 @@ class SignatureArguments(LoggerProperty):
             skip = skip or set()
             prefix = nested_key + "." if nested_key else ""
             defaults = default
+            extras: dict = {}
             if isinstance(default, _LazyInitBaseClass):
                 defaults = default.lazy_get_init_args().as_dict()
             elif is_convertible_to_dict(default.__class__):
                 defaults = convert_to_dict(default)
+                extras = get_pydantic_extra_fields(default)
                 args = {k[len(prefix) :] for k in added_args}
                 skip_not_added = [k for k in defaults if k not in args]
                 if skip_not_added:
-                    skip.update(skip_not_added)  # skip init=False
+                    skip.update(skip_not_added)  # skip init=False and pydantic extra fields
             if defaults:
                 defaults = {prefix + k: v for k, v in defaults.items() if k not in skip}  # type: ignore[union-attr]
                 self.set_defaults(**defaults)  # type: ignore[attr-defined]
+            if extras:
+                set_group_extra_defaults(self, nested_key, extras)
 
         return added_args
 
-    @renamed_parameter_warning({"theclass": "class_type", "themethod": "method_name"})
     def add_method_arguments(
         self,
         class_type: type,
@@ -165,12 +192,11 @@ class SignatureArguments(LoggerProperty):
         as_group: bool = True,
         as_positional: bool = False,
         skip: set[str | int] | None = None,
+        instantiate: bool = True,
         fail_untyped: FailUntyped = True,
         sub_configs: bool = False,
     ) -> list[str]:
-        """Adds arguments from a class based on its type hints and docstrings.
-
-        Note: Keyword arguments without at least one valid type are ignored.
+        """Adds arguments from a method based on its type hints and docstrings.
 
         Args:
             class_type: Class which includes the method.
@@ -179,16 +205,21 @@ class SignatureArguments(LoggerProperty):
             as_group: Whether arguments should be added to a new argument group.
             as_positional: Whether to add required parameters as positional arguments.
             skip: Names of parameters or number of positionals that should be skipped.
+            instantiate: Whether :meth:`instantiate <.ArgumentParser.instantiate>` should replace
+                the group by a callable with the arguments bound: for a static or class method a
+                :func:`functools.partial`, and for other methods an :func:`operator.methodcaller`
+                which is called with the instance.
             fail_untyped: Whether to raise an exception for parameters that don't have a type:
                 True for the required ones, "all" for all of them, False for none.
-            sub_configs: Whether subclass type hints should be loadable from inner config file.
+            sub_configs: Whether parameters with a class type (also within containers or as a callable
+                return) can be given as a path to a config file that holds them.
 
         Returns:
             The list of arguments added.
 
         Raises:
             ValueError: When not given a class or the name of a method of the class.
-            ValueError: When there are required parameters without at least one valid type.
+            ValueError: When a parameter can't be added, e.g. it has no type and ``fail_untyped`` requires one.
         """
         unaliased_type = get_unaliased_type(class_type)
         if not inspect.isclass(get_generic_origin(unaliased_type)):
@@ -196,7 +227,17 @@ class SignatureArguments(LoggerProperty):
         if not hasattr(unaliased_type, method_name) or not callable(getattr(unaliased_type, method_name)):
             raise ValueError('Expected "method_name" argument to be a callable member of the class.')
 
-        added_args = self._add_signature_arguments(
+        call_target: Callable | str = method_name
+        attr = inspect.getattr_static(get_generic_origin(unaliased_type), method_name)
+        if isinstance(attr, (staticmethod, classmethod)):
+            call_target = getattr(unaliased_type, method_name)
+        elif instantiate and nested_key is not None and any(isinstance(s, int) for s in skip or []):
+            raise ValueError(
+                "Skipping positionals of a method that is called with an instance is not supported when the group "
+                "is instantiated. Use instantiate=False."
+            )
+
+        return self._add_signature_arguments(
             class_type,
             method_name,
             nested_key,
@@ -205,9 +246,9 @@ class SignatureArguments(LoggerProperty):
             skip,
             fail_untyped,
             sub_configs=sub_configs,
+            instantiate=instantiate,
+            call_target=call_target,
         )
-        mark_group_instantiated_in_v5(self, nested_key, as_group, "add_method_arguments")
-        return added_args
 
     def add_function_arguments(
         self,
@@ -216,12 +257,11 @@ class SignatureArguments(LoggerProperty):
         as_group: bool = True,
         as_positional: bool = False,
         skip: set[str | int] | None = None,
+        instantiate: bool = True,
         fail_untyped: FailUntyped = True,
         sub_configs: bool = False,
     ) -> list[str]:
         """Adds arguments from a function based on its type hints and docstrings.
-
-        Note: Keyword arguments without at least one valid type are ignored.
 
         Args:
             function: Function from which to add arguments.
@@ -229,26 +269,30 @@ class SignatureArguments(LoggerProperty):
             as_group: Whether arguments should be added to a new argument group.
             as_positional: Whether to add required parameters as positional arguments.
             skip: Names of parameters or number of positionals that should be skipped.
+            instantiate: Whether :meth:`instantiate <.ArgumentParser.instantiate>` should replace
+                the group by a :func:`functools.partial` of the function with the arguments bound.
             fail_untyped: Whether to raise an exception for parameters that don't have a type:
                 True for the required ones, "all" for all of them, False for none.
-            sub_configs: Whether subclass type hints should be loadable from inner config file.
+            sub_configs: Whether parameters with a class type (also within containers or as a callable
+                return) can be given as a path to a config file that holds them.
 
         Returns:
             The list of arguments added.
 
         Raises:
             ValueError: When not given a callable.
-            ValueError: When there are required parameters without at least one valid type.
+            ValueError: When a parameter can't be added, e.g. it has no type and ``fail_untyped`` requires one.
         """
         if not callable(function):
             raise ValueError('Expected "function" argument to be a callable object.')
 
+        call_target = function
         method_name = None
         if hasattr(function, "__class__") and callable_instances(function.__class__):
             function = function.__class__
             method_name = "__call__"
 
-        added_args = self._add_signature_arguments(
+        return self._add_signature_arguments(
             function,
             method_name,
             nested_key,
@@ -257,9 +301,9 @@ class SignatureArguments(LoggerProperty):
             skip,
             fail_untyped,
             sub_configs=sub_configs,
+            instantiate=instantiate,
+            call_target=call_target,
         )
-        mark_group_instantiated_in_v5(self, nested_key, as_group, "add_function_arguments")
-        return added_args
 
     def _add_signature_arguments(
         self,
@@ -274,6 +318,7 @@ class SignatureArguments(LoggerProperty):
         instantiate: bool = True,
         linked_targets: set[str] | None = None,
         help: str | None = None,
+        call_target: Callable | str | None = None,
     ) -> list[str]:
         """Adds arguments from parameters of objects based on signatures and docstrings.
 
@@ -286,8 +331,11 @@ class SignatureArguments(LoggerProperty):
             skip: Names of parameters or number of positionals that should be skipped.
             fail_untyped: Whether to raise an exception for parameters that don't have a type:
                 True for the required ones, "all" for all of them, False for none.
-            sub_configs: Whether subclass type hints should be loadable from inner config file.
-            instantiate: Whether the class group should be instantiated.
+            sub_configs: Whether parameters with a class type (also within containers or as a callable
+                return) can be given as a path to a config file that holds them.
+            instantiate: Whether the group should be instantiated.
+            call_target: For a function or method, what the group is bound to on instantiation,
+                a callable or the name of a method to call on an instance.
 
         Returns:
             The list of arguments added.
@@ -296,7 +344,16 @@ class SignatureArguments(LoggerProperty):
             ValueError: When there are parameters without a type that fail_untyped requires to have one.
         """
         validate_fail_untyped(fail_untyped)
-        params = get_signature_parameters(function_or_class, method_name, logger=self.logger)
+        params = get_signature_parameters(
+            function_or_class,
+            method_name,
+            logger=self.logger,
+            include_var_keyword=True,
+            include_var_positional=True,
+        )
+        parser = self.parser if hasattr(self, "parser") else self
+        parser._accepted_kwargs[nested_key] = get_accepted_kwargs(params)
+        params = remove_unresolved_kwargs(params)
 
         skip_positionals = [s for s in (skip or []) if isinstance(s, int) and s != 0]
         if skip_positionals:
@@ -307,6 +364,8 @@ class SignatureArguments(LoggerProperty):
             self.logger.debug(
                 f"Skipping parameters {names} because {skip_positionals[0]} positionals requested to be skipped."
             )
+        call_layout = get_call_layout(params, open_positionals=skip_positionals[0] if skip_positionals else 0)
+        parser._call_layouts[nested_key] = call_layout
 
         prefix = "--" + (nested_key + "." if nested_key else "")
         for param in params:
@@ -331,6 +390,8 @@ class SignatureArguments(LoggerProperty):
             doc_group,
             config_load=len(params) > 0,
             instantiate=instantiate,
+            call_layout=call_layout,
+            call_target=call_target,
         )
 
         ## Add parameter arguments ##
@@ -393,36 +454,27 @@ class SignatureArguments(LoggerProperty):
             annotation = unvalidatable_replaced
         if default == inspect_empty:
             default = param.default
-            if default is Unset:
-                deprecation_warning_unset_in_signature()
-            if default == inspect_empty:
-                if is_optional(annotation):
-                    if os.environ.get("JSONARGPARSE_DEPRECATION_WARNINGS", "").lower() == "all":
-                        deprecation_warning(
-                            "signature_optional_parameter_without_default",
-                            "Optional type parameters without a default are currently not required. "
-                            "In v5 they will be required, accepting null only with unset_sentinel=True.",
-                            stacklevel=4,
-                        )
-                    unset_sentinel = get_parsing_setting("unset_sentinel")
-                    default = unset_sentinel if unset_sentinel is not None else None
-                elif get_typehint_origin(annotation) in not_required_types:
-                    default = SUPPRESS
-                    self.logger.debug(
-                        f'Parameter "{name}" from "{src}" is NotRequired and does not have a default, '
-                        "so it is not included in the parsed namespace unless given."
-                    )
+            check_unset_default(default, name, src)
+            remember_sentinel_import_path(default, annotation, param.component)
+            if default == inspect_empty and get_typehint_origin(annotation) in not_required_types:
+                default = SUPPRESS
+                self.logger.debug(
+                    f'Parameter "{name}" from "{src}" is NotRequired and does not have a default, '
+                    "so it is not included in the parsed namespace unless given."
+                )
         # Determine argument characteristics based on parameter kind and default value
-        if kind == kinds.POSITIONAL_ONLY:
-            is_required = True  # Always required
-            is_non_positional = False  # Can be positional
-        elif kind == kinds.KEYWORD_ONLY:
+        if kind == kinds.KEYWORD_ONLY:
             is_required = default == inspect_empty  # Required if no default
             is_non_positional = True  # Must use --flag style
-        elif kind in {kinds.POSITIONAL_OR_KEYWORD, None}:
-            # POSITIONAL_OR_KEYWORD or programmatically created parameters without kind
+        elif kind in {kinds.POSITIONAL_ONLY, kinds.POSITIONAL_OR_KEYWORD, None}:
+            # None is for programmatically created parameters without kind
             is_required = default == inspect_empty  # Required if no default
             is_non_positional = False  # Can be positional
+        elif kind == kinds.VAR_POSITIONAL:
+            is_required = False  # Zero values are accepted
+            is_non_positional = False  # Can be positional
+            if default == inspect_empty:
+                default = []
         else:
             raise RuntimeError(f"The code should never reach here: kind={kind}")  # pragma: no cover
         if annotation != inspect_empty:
@@ -430,20 +482,11 @@ class SignatureArguments(LoggerProperty):
             # are meant to agree with the requiredness that the signature itself defines.
             annotation = strip_required_typehint(annotation, is_required, f'parameter "{name}" from "{src}"')
         if is_required and annotation == inspect_empty and fail_untyped is False:
-            if os.environ.get("JSONARGPARSE_DEPRECATION_WARNINGS", "").lower() == "all":
-                deprecation_warning(
-                    "fail_untyped_false_required_parameter",
-                    "With fail_untyped=False, required parameters without a type annotation are currently "
-                    "set to optional with default None. In v5 the type will be set to Untyped but the "
-                    "parameter will remain required.",
-                    stacklevel=4,
-                )
             annotation = Untyped
-            default = None
-            is_required = False
         is_required_link_target = False
         if is_required and linked_targets is not None and name in linked_targets:
-            default = None
+            # a dataclass-like type is added as a group, which requires a default to expand
+            default = None if is_subclasses_disabled(annotation) else SUPPRESS
             is_required = False
             is_required_link_target = True
             self.logger.debug(
@@ -454,19 +497,26 @@ class SignatureArguments(LoggerProperty):
             self.logger.debug(skip_message + "Name starts with '_' and the parameter is not required.")
             return
         if is_factory_class(default):
-            default = param.parent.__dataclass_fields__[name].default_factory()
-            if default is Unset:
-                deprecation_warning_unset_in_signature()
+            default = get_generic_origin(param.parent).__dataclass_fields__[name].default_factory()
+            check_unset_default(default, name, src)
         if annotation == inspect_empty:
             if fail_untyped == "all":
                 raise ValueError(
                     "With fail_untyped='all', all parameters must have a supported type."
                     f" Parameter '{name}' from '{src}' does not specify a type."
                 )
-            if not is_required:
+            if kind == kinds.VAR_POSITIONAL:
+                annotation = Untyped
+            elif not is_required:
                 # The type of the default is attempted first, so that a value that it accepts is
                 # converted as it would be for a parameter that has the type in its signature.
                 annotation = Union[type(default), Untyped]
+        is_positional = as_positional and not is_non_positional and (is_required or kind == kinds.VAR_POSITIONAL)
+        if kind == kinds.VAR_POSITIONAL:
+            if is_positional:
+                kwargs["nargs"] = "*"  # the type is of each value
+            else:
+                annotation = list[annotation]  # type: ignore[valid-type]
         if "help" not in kwargs:
             kwargs["help"] = param.doc
         if not is_required:
@@ -493,7 +543,7 @@ class SignatureArguments(LoggerProperty):
         nested_skip: set[str] = set()
         subclasses_disabled = is_subclasses_disabled(annotation)
         dest = (nested_key + "." if nested_key else "") + name
-        args = [dest if is_required and as_positional and not is_non_positional else "--" + dest]
+        args = [dest if is_positional else "--" + dest]
         if param.aliases and args[0].startswith("--"):
             args += self._get_alias_args(param, nested_key, container, subclasses_disabled, src)
         if param.origin:
@@ -525,7 +575,6 @@ class SignatureArguments(LoggerProperty):
             enable_path = sub_configs and (
                 ActionTypeHint.is_subclass_typehint(annotation, all_subtypes=False, also_closed=True)
                 or is_return_subclass_typehint
-                or is_list_pathlike(annotation)
                 or is_subclass_container_typehint(annotation, also_closed=True)
             )
             args = ActionTypeHint.prepare_add_argument(
@@ -590,22 +639,22 @@ class SignatureArguments(LoggerProperty):
     ):
         """Adds arguments to allow specifying any subclass of the given base class.
 
-        This adds an argument that requires a dictionary with a ``class_path``
-        entry which must be a import dot notation expression. Optionally any
-        init arguments for the class can be given in the ``init_args`` entry.
-        Since subclasses can have different init arguments, the help does not
-        show the details of the arguments of the base class. Instead a help
-        argument is added that will print the details for a given class path.
+        The value is a dict with the import path of the class in ``class_path``
+        and optionally its init arguments in ``init_args``. Since subclasses can
+        have different init arguments, the help doesn't show them. Instead, a
+        help argument is added that prints them for a given class path.
 
         Args:
             baseclass: Base class or classes to use to check subclasses.
             nested_key: Key for nested namespace.
             as_group: Whether arguments should be added to a new argument group.
             skip: Names of parameters that should be skipped.
-            required: Whether the argument group is required.
+            instantiate: Whether :meth:`instantiate <.ArgumentParser.instantiate>` should instantiate the class.
+            required: Whether a value must be given.
             metavar: Variable string to show in the argument's help.
-            help: Description of argument to show in the help.
-            **kwargs: Additional parameters like in :meth:`add_class_arguments`.
+            help: Description of argument to show in the help, ``%(baseclass_name)s`` is replaced by the base
+                class name.
+            **kwargs: Additional parameters for :meth:`add_argument <.ArgumentParser.add_argument>`, e.g. ``default``.
 
         Raises:
             ValueError: When given an invalid base class.
@@ -656,6 +705,8 @@ class SignatureArguments(LoggerProperty):
         config_load_type=None,
         required=False,
         instantiate=True,
+        call_layout=None,
+        call_target=None,
     ):
         if required:
             if nested_key is None:
@@ -677,22 +728,72 @@ class SignatureArguments(LoggerProperty):
                 group.add_argument("--" + nested_key, action=_ActionConfigLoad(basetype=config_load_type))
             # a subscripted generic is instantiated as its origin class, since the subscript
             # only says what its type parameters stand for
-            if inspect.isclass(get_generic_origin(obj)) and nested_key is not None and instantiate:
-                group.dest = nested_key.replace("-", "_")
-                group.group_class = get_generic_origin(obj)
-                group.instantiate_class = group_instantiate_class
+            if nested_key is not None and instantiate:
+                if inspect.isclass(get_generic_origin(obj)):
+                    group.dest = nested_key.replace("-", "_")
+                    group.group_class = get_generic_origin(obj)
+                    group.instantiate_class = group_instantiate_class
+                elif call_target is not None:
+                    group.dest = nested_key.replace("-", "_")
+                    group.call_target = call_target
+                    group.instantiate_class = group_bind_callable
+                group.call_layout = call_layout
         return group
 
 
-def group_instantiate_class(group, cfg):
+def check_unset_default(default, name: str, src) -> None:
+    """Raises when a signature default is Unset, which is only intended for checking parsed values."""
+    if default is Unset:
+        raise ValueError(f'Unable to add parameter "{name}" from "{src}": {unset_not_supported_message}')
+
+
+def remember_sentinel_import_path(default, annotation, component) -> None:
+    """Remembers the import path of a default that is a sentinel, e.g. ``UNSET`` for ``x: int | UnsetType = UNSET``.
+
+    A sentinel is an instance whose class is part of the type, and that is a variable of a module: either the one
+    of its class, or the one where the default is given. Remembering the import path makes it serializable, and
+    parsing the import path gives back the same instance.
+    """
+    types = annotation.__args__ if get_typehint_origin(annotation) == Union else (annotation,)
+    if type(default) not in types or not ActionTypeHint.is_subclass_typehint(type(default)):
+        return
+    try:
+        import_path = object_path_serializer(default)
+    except ValueError:
+        import_path = get_module_var_path(component.__module__, default)
+    if import_path:
+        resolved_import_paths.add(default, import_path)
+
+
+def set_group_extra_defaults(parser, nested_key, extras: dict) -> None:
+    """Sets the defaults of pydantic extra fields in the config load action of a group."""
+    action = next((a for a in parser._actions if isinstance(a, _ActionConfigLoad) and a.dest == nested_key), None)
+    if action:
+        action.default = Namespace(**extras)
+
+
+def get_group_values(group, cfg) -> tuple[dict, Namespace, str]:
     try:
         value, parent, key = get_value_and_parent(cfg, group.dest)
     except KeyError:
-        value = {}
-        parent = cfg
-        key = group.dest
-    instantiator_fn = get_class_instantiator()
-    parent[key] = instantiator_fn(group.group_class, **value)
+        return {}, cfg, group.dest
+    # only the top level keys, since a value can be a namespace, e.g. a subclass spec kept as is
+    return dict(value.items(branches=True, nested=False)), parent, key
+
+
+def group_instantiate_class(group, cfg):
+    values, parent, key = get_group_values(group, cfg)
+    instantiator = get_class_instantiator(group.group_class)
+    parent[key] = bind_call(instantiator, group.call_layout, values, component=group.group_class)()
+
+
+def group_bind_callable(group, cfg):
+    values, parent, key = get_group_values(group, cfg)
+    if isinstance(group.call_target, str):
+        args, kwargs = get_call_arguments(group.call_layout, values, group.call_target)
+        parent[key] = methodcaller(group.call_target, *args, **kwargs)
+    else:
+        parent[key] = bind_call(group.call_target, group.call_layout, values)
 
 
 def strip_title(value):
@@ -709,26 +810,24 @@ def is_convertible_to_dict(value):
     return dataclasses.is_dataclass(value) or is_attrs_class(value) or is_pydantic_model(value)
 
 
-def convert_to_dict(value) -> dict:
-    if attrs_support:
-        import attrs
-
-        if attrs.has(type(value)):
-            return attrs.asdict(value)
-
+def convert_instances_to_dict(value):
     value_type = type(value)
-    init_args = {}
-    for name, attr in vars(value).items():
-        attr_type = type(attr)
-        if is_convertible_to_dict(attr_type):
-            attr = convert_to_dict(attr)
-        elif attr_type in sequence_origin_types:
-            attr = attr.copy()
-            for num, item in enumerate(attr):
-                if is_convertible_to_dict(type(item)):
-                    attr[num] = convert_to_dict(item)
-        init_args[name] = attr
+    if is_convertible_to_dict(value_type):
+        return convert_to_dict(value)
+    if value_type in {list, tuple}:
+        return value_type(convert_instances_to_dict(v) for v in value)
+    if value_type is dict:
+        return {k: convert_instances_to_dict(v) for k, v in value.items()}
+    return value
 
+
+def convert_to_dict(value) -> dict:
+    value_type = type(value)
+    init_field_names = get_init_field_names(value_type)
+    if init_field_names is None:  # a dataclass
+        init_field_names = {f.name: f.name for f in dataclasses.fields(value) if f.init}
+    values = {init_name: getattr(value, name) for name, init_name in init_field_names.items()}
+    init_args = {k: convert_instances_to_dict(v) for k, v in {**values, **get_pydantic_extra_fields(value)}.items()}
     if is_subclasses_disabled(value_type):
         return init_args
     return {"class_path": get_import_path(value_type), "init_args": init_args}

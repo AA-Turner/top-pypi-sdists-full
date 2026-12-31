@@ -383,6 +383,18 @@ static_assert(NI8_PDOWN == 0 || NI8_PDOWN == 1 || NI8_PDOWN == 2,
 // L_DOWN_FRESH, which the fresh build's dithered int32 O bound (and its
 // FRESH_MAX_KEYS) is derived from.
 static_assert(!(NI8_FRESH && NI8_PDOWN == 2), "a fresh build's down-move is NI8_PDOWN 0 or 1 (L_DOWN_FRESH)");
+// Score-fold the V norm (#3260): fold log2(vn / vref) into the score so
+// P = round(255 * exp2(s + log2(vn / vref) - m)) puts the full u8 grid on each
+// row's largest p * vn instead of squashing it by vn / vref, and weight the
+// row sum by vref / vn. NI8_FRESH always does this through its pre-computed
+// pd_vn / pd_iv; for cached/paged builds (!NI8_FRESH), 1 computes log2(vn) and
+// vref / vn on the fly from vf_sm with no extra scratch or smem, and 0 keeps
+// the older vn / vref inside P (ablation arm).
+#ifndef NI8_VFOLD
+#define NI8_VFOLD 1
+#endif
+static_assert(NI8_VFOLD == 0 || NI8_VFOLD == 1,
+              "NI8_VFOLD is 0 (vnorm in P) or 1 (log2(vnorm / vref) in score)");
 // 1 = Q quantised in the mainloop prologue (no side launch, no scratch;
 // measured -3% at 260k from the changed register allocation), 0 = the
 // standalone quantiser kernel (default).
@@ -483,8 +495,15 @@ constexpr int TNF = 32;
 constexpr int K_STAGE = (NI8_CODEC_ONLY || NI8_SPARSE) ? TN * K8_ROW : (TN * K8_ROW > TNF * BF_ROW ? TN * K8_ROW : TNF * BF_ROW);
 constexpr int V_STAGE = K_STAGE;
 constexpr int KS_STAGE = TN * 4;                // fp32 K scale per key
-constexpr int VF_STAGE = TN * 4;                // fp32 V norm per key (raw); NI8_FRESH: log2 of it
-constexpr int IV_STAGE = NI8_FRESH ? TN * 4 : 0;  // NI8_FRESH: fp32 reciprocal V scale per key
+constexpr int VF_STAGE = TN * 4;                                    // fp32 V norm per key (raw); NI8_FRESH / NI8_VFOLD: log2 of it
+// Keep MT == 2 (PREDEC_WIDE, 2 CTAs/SM on sm_89) under the 50,688-byte half-smem
+// cliff by reading pd_iv directly via __ldg (L1/L2 cached) instead of staging IV_STAGE.
+// The block-sparse three-stage ring at D 256 has no room for it either: with its visibility
+// words it would pass the 101,376-byte opt-in limit by 96. Its rows sit at listed blocks, so it
+// takes vref / vn as exp2(lvref - log2(vn)) from the staged log2 (VFOLD_IV_EXP).
+constexpr bool VFOLD_IV_EXP = NI8_VFOLD && NI8_SPARSE && NI8_PREDEC && NI8_STAGES == 3 && D == 256;
+constexpr bool VFOLD_IV_SMEM = NI8_FRESH || (NI8_VFOLD && MT == 1 && !VFOLD_IV_EXP);
+constexpr int IV_STAGE = VFOLD_IV_SMEM ? TN * 4 : 0;                // NI8_FRESH / NI8_VFOLD (MT==1): fp32 reciprocal V scale per key
 constexpr int TMX_STAGE = 0;
 constexpr int RING_STAGE = K_STAGE + V_STAGE + KS_STAGE + VF_STAGE + TMX_STAGE + IV_STAGE;
 // Ring depth. Two stages for the in-loop decode, whose producer holds the next
@@ -782,7 +801,7 @@ struct Ni8Params {
   // ascending; the walk visits only their keys, and row r sees a listed key when its token's bit
   // (token - the m-block's first token) is set in the block's sp_mw mask words and the causal or
   // window bound admits the key's logical position.
-  const int* __restrict__ sp_cnt;            // (slots,)
+  const int* __restrict__ sp_cnt;            // (slots,): keys that exist in the slot's blocks
   const int* __restrict__ sp_idx;            // (slots, sp_cap)
   // Per walked key, the m-block's tokens that see it: (slots, sp_cap, sp_bs, sp_mw).
   const uint32_t* __restrict__ sp_kmask;
@@ -1423,7 +1442,7 @@ __device__ __forceinline__ int ni8_pool_tiles(const Ni8Init& in, int b) {
 // One warp of the vmax pre-pass writes it as one int4 per pool CTA g = slot * pool + split:
 // {sequence, partial, first tile, end tile}, sequence -1 for an idle CTA and
 // -2 everywhere when a sequence spans two m-blocks (walked unpooled).
-__device__ __noinline__ void ni8_pool_build(const Ni8Init& in) {
+__device__ __forceinline__ void ni8_pool_build(const Ni8Init& in) {
   const int lane = threadIdx.x & 31;
   const int B = in.num_seqs;
   constexpr unsigned ALL = 0xffffffffu;
@@ -1843,7 +1862,11 @@ __global__ void __launch_bounds__(256) ni8_sparse_tiles_kernel(
     }
   }
   for (int i = threadIdx.x; i < total * mw; i += blockDim.x) out_mask[i] = 0u;
-  if (threadIdx.x == 0) cnt[slot] = total;
+  // Counted in keys that exist: a final block chosen by a row may run past the sequence, and the
+  // slots behind its end hold whatever the page held before. The mainloop clamps to this count.
+  const int seq_len = cu_k[b + 1] - cu_k[b];
+  const bool last = nb > 0 && ((bits[(nb - 1) >> 5] >> ((nb - 1) & 31)) & 1u);
+  if (threadIdx.x == 0) cnt[slot] = total * bs - (last ? nb * bs - seq_len : 0);
   __syncthreads();
   for (int i = threadIdx.x; i < n_tok * k; i += blockDim.x) {
     const int id = __ldg(row0 + (long long)(i / k) * ids_stride + i % k);
@@ -1855,7 +1878,6 @@ __global__ void __launch_bounds__(256) ni8_sparse_tiles_kernel(
   __syncthreads();
   // Per walked key: the tokens that see it -- chose its block, the key exists, and (causal) it
   // is at or before the token's own position, seq_len - s_q + token.
-  const int seq_len = cu_k[b + 1] - cu_k[b];
   const int base = seq_len - s_q + t0;
   uint32_t* const out_k = kmask + (long long)slot * cap * bs * mw;
   for (int i = threadIdx.x; i < total * bs * mw; i += blockDim.x) {
@@ -2068,6 +2090,7 @@ __global__ void __launch_bounds__(256) ni8_predecode_kernel(const Ni8Params p) {
         if (part == 0) {
           const_cast<float*>(p.pd_kn)[row] = 0.f;
           const_cast<float*>(p.pd_vn)[row] = 0.f;
+          if (NI8_VFOLD) const_cast<float*>(p.pd_iv)[row] = 0.f;
         }
         return;
       }
@@ -2083,7 +2106,13 @@ __global__ void __launch_bounds__(256) ni8_predecode_kernel(const Ni8Params p) {
         if (part == 0) {
           const float vn = va * (1.f / 127.f) / p.v_unit;
           const_cast<float*>(p.pd_kn)[row] = ka * (1.f / 127.f);
-          const_cast<float*>(p.pd_vn)[row] = vn;
+          if (NI8_VFOLD) {
+            const float vns = fmaxf(vn, 1e-18f);
+            const_cast<float*>(p.pd_vn)[row] = log2f(vns);
+            const_cast<float*>(p.pd_iv)[row] = 1.f / vns;
+          } else {
+            const_cast<float*>(p.pd_vn)[row] = vn;
+          }
           m = fmaxf(m, vn);
         }
         return;
@@ -2116,7 +2145,13 @@ __global__ void __launch_bounds__(256) ni8_predecode_kernel(const Ni8Params p) {
         if (part == 0) {
           const float vn = __ldg(p.ring_s + rv) / p.v_unit;
           const_cast<float*>(p.pd_kn)[row] = __ldg(p.ring_s + rk);
-          const_cast<float*>(p.pd_vn)[row] = vn;
+          if (NI8_VFOLD) {
+            const float vns = fmaxf(vn, 1e-18f);
+            const_cast<float*>(p.pd_vn)[row] = log2f(vns);
+            const_cast<float*>(p.pd_iv)[row] = 1.f / vns;
+          } else {
+            const_cast<float*>(p.pd_vn)[row] = vn;
+          }
           m = fmaxf(m, vn);
         }
         return;
@@ -2146,7 +2181,13 @@ __global__ void __launch_bounds__(256) ni8_predecode_kernel(const Ni8Params p) {
         const float kn = bf16_bits_to_float(__ldg(reinterpret_cast<const uint16_t*>(base + p.k_norm_off + nrel + kvh * 2)));
         const float vn = bf16_bits_to_float(__ldg(reinterpret_cast<const uint16_t*>(base + p.v_norm_off + nrel + kvh * 2))) * vrs;
         const_cast<float*>(p.pd_kn)[row] = kn * p.k_unit * krs;
-        const_cast<float*>(p.pd_vn)[row] = vn;
+        if (NI8_VFOLD) {
+          const float vns = fmaxf(vn, 1e-18f);
+          const_cast<float*>(p.pd_vn)[row] = log2f(vns);
+          const_cast<float*>(p.pd_iv)[row] = 1.f / vns;
+        } else {
+          const_cast<float*>(p.pd_vn)[row] = vn;
+        }
         m = fmaxf(m, vn);
       }
 
@@ -2162,6 +2203,7 @@ __global__ void __launch_bounds__(256) ni8_predecode_kernel(const Ni8Params p) {
       if (part == 0) {
         const_cast<float*>(p.pd_kn)[pd_row] = 0.f;
         const_cast<float*>(p.pd_vn)[pd_row] = 0.f;
+        if (NI8_VFOLD) const_cast<float*>(p.pd_iv)[pd_row] = 0.f;
       }
     }
 #if NI8_VT
@@ -2187,7 +2229,9 @@ __global__ void __launch_bounds__(256) ni8_predecode_kernel(const Ni8Params p) {
     __syncthreads();
 #endif
   }
-  if (p.vmax != nullptr) {
+  // A folded row now has a unit reference. Only the separate pair
+  // implementation and walks scaling P still read this reduction.
+  if ((!NI8_VFOLD || NI8_PAIR) && p.vmax != nullptr) {
 #pragma unroll
     for (int o = 16; o > 0; o >>= 1) m = fmaxf(m, __shfl_xor_sync(0xffffffffu, m, o));
     if ((threadIdx.x & 31) == 0)
@@ -2732,7 +2776,7 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
   const int q_pos0 = seq_len - s_q;
   // NI8_SPARSE: this m-block's list (its first entry, flat) and the keys it walks.
   const long long sp_e0 = SPARSE ? (long long)ni8_sparse_slot(p.cu_q, b, mb, G) * p.sp_cap : 0;
-  const int sp_keys = SPARSE ? __ldg(p.sp_cnt + sp_e0 / p.sp_cap) * p.sp_bs : 0;
+  const int sp_keys = SPARSE ? __ldg(p.sp_cnt + sp_e0 / p.sp_cap) : 0;
   const int sp_tok0 = r0 / G;
 
   const int tid = threadIdx.x;
@@ -2757,18 +2801,41 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
   for (int o = 16; o > 0; o >>= 1) vref = fmaxf(vref, __shfl_xor_sync(0xffffffffu, vref, o));
   vref = fmaxf(vref, 1e-30f);
 #else
-  float vref = NI8_VREF ? 0.f : fmaxf(p.vmax[b * p.num_kv_heads + kvh], 1e-30f);
+  constexpr float VN_FLOOR = 1e-18f;
+  float vref = NI8_VREF ? 0.f : fmaxf(p.vmax[b * p.num_kv_heads + kvh], NI8_VFOLD ? VN_FLOOR : 1e-30f);
 #endif
-  float inv_vref = NI8_VREF ? 0.f : 255.f / vref;
-  // NI8_FRESH: the V scale rides in the SCORE, not in P. Key k's score takes
-  // lv_k = log2(vn_k / vref) <= 0, so the running row max (the exact-max lift,
-  // the flush, the down-move) tracks max(p * vn) and u8 P = round(255 * p'),
-  // p' = exp2(s + lv - m), puts the whole grid on the largest p * vn of the
-  // row instead of on vref. The row sum takes p' * vref / vn = exp2(s - m),
-  // so l and the LSE are the plain softmax's. vref >= every vn keeps
-  // l >= sum p', which is what the flush guard's bound reads. Folded into the
-  // score's FMA addend and the row sum's FMA, it adds no op per element.
-  const float lvref = NI8_FRESH ? log2f(vref) : 0.f;
+  // A sequence-wide or tile-wide V reference can see a causal row's
+  // masked suffix. Even a common score offset changes fp32 rounding.
+  // Fold the norm with a unit reference and track the accumulator mass
+  // separately from the softmax denominator below. Fresh int8 uses its
+  // own dithered bound and precomputed scales.
+  constexpr bool ROW_FOLD = NI8_VFOLD && !NI8_FRESH;
+  constexpr bool TILE_MASS = ROW_FOLD && NI8_PREDEC && D == 256 && !SPARSE;
+  // The extra branch helps the first 2048-token chunk on Ada but
+  // slows that same shape on Ampere. Keep the ordinary lift elsewhere.
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == 890
+  constexpr bool SKIP_ZERO_LIFT = ROW_FOLD && D == 256 && (!NI8_PREDEC || !SPARSE) && NI8_JBOUND == 2;
+#else
+  constexpr bool SKIP_ZERO_LIFT = false;
+#endif
+  // Seeding the initial maximum avoids a lift of the empty accumulator
+  // on Ampere without branching around the full rescale and down-move.
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == 860
+  constexpr bool SEED_FIRST_MAX = TILE_MASS && NI8_RING && NI8_JBOUND == 2;
+#else
+  constexpr bool SEED_FIRST_MAX = false;
+#endif
+  if constexpr (ROW_FOLD) vref = 1.f;
+  float inv_vref = (NI8_VREF || NI8_VFOLD || NI8_FRESH) ? 0.f : 255.f / vref;
+  // NI8_FRESH and NI8_VFOLD: the V scale rides in the SCORE, not in P. Key k's
+  // score takes lv_k = log2(vn_k / vref), so the running row max (the
+  // exact-max lift, the flush, the down-move) tracks max(p * vn) and
+  // u8 P = round(255 * p'), p' = exp2(s + lv - m), puts the whole grid on the
+  // largest p * vn of the row instead of on vref. The row sum takes
+  // p' * vref / vn = exp2(s - m), so l and the LSE are the plain softmax's.
+  // Only the fresh build keeps vref >= every vn and therefore l >= sum p'.
+  // ROW_FOLD instead tracks the guard independently in mass_r.
+  float lvref = (NI8_FRESH || (NI8_VFOLD && !NI8_VREF)) ? log2f(vref) : 0.f;
 
   // ---- Q fragments (register resident) and row bookkeeping --------------
   const int rmax = min(r0 + TM, rows_total) - 1;
@@ -3269,7 +3336,14 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
                    std::integral_constant<int, DEC_V>{});
       if (p_part == 0) {
         kss[key] = bf16_bits_to_float(raw_kn[ps]) * p.k_unit;
-        vfs[key] = bf16_bits_to_float(raw_vn[ps]);
+        const float vn = bf16_bits_to_float(raw_vn[ps]);
+        if constexpr (NI8_VFOLD) {
+          const float vns = fmaxf(vn, 1e-18f);
+          vfs[key] = log2f(vns);
+          iv_sm[stage * TN + key] = 1.f / vns;
+        } else {
+          vfs[key] = vn;
+        }
       }
     }
   };
@@ -3314,7 +3388,14 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
       *reinterpret_cast<uint4*>(vst + key * K8_ROW + (vc ^ 1) * 16) = __ldg(vq + 1);
       if (p_part == 0) {
         ks_sm[stage * TN + key] = __ldg(p.ring_s + rk);
-        vf_sm[stage * TN + key] = __ldg(p.ring_s + rv) / p.v_unit;
+        const float vn = __ldg(p.ring_s + rv) / p.v_unit;
+        if constexpr (NI8_VFOLD) {
+          const float vns = fmaxf(vn, 1e-18f);
+          vf_sm[stage * TN + key] = log2f(vns);
+          iv_sm[stage * TN + key] = 1.f / vns;
+        } else {
+          vf_sm[stage * TN + key] = vn;
+        }
       }
     }
 #else
@@ -3352,6 +3433,7 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
     if (tid_ < TN / 4) {
       cp_async_16(smem_u32(ks_sm + stage * TN + tid_ * 4), p.pd_kn + tile_base + tid_ * 4);
       cp_async_16(smem_u32(vf_sm + stage * TN + tid_ * 4), p.pd_vn + tile_base + tid_ * 4);
+      if (VFOLD_IV_SMEM) cp_async_16(smem_u32(iv_sm + stage * TN + tid_ * 4), p.pd_iv + tile_base + tid_ * 4);
     }
     cp_async_commit();
 #else
@@ -3390,6 +3472,7 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
         if (half_id == 0 && ch == 0) {
           cp_async_16(smem_u32(ks_sm + stage * TN + key0_blk), p.pd_kn + blk_row0);
           cp_async_16(smem_u32(vf_sm + stage * TN + key0_blk), p.pd_vn + blk_row0);
+          if (VFOLD_IV_SMEM) cp_async_16(smem_u32(iv_sm + stage * TN + key0_blk), p.pd_iv + blk_row0);
           if constexpr (SPK_PREDEC) {
             if (p.sp_mw == 1) {
               uint32_t* const slot = spk_sm + stage * SPK_WORDS;
@@ -3443,7 +3526,7 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
       const long long row = key_row(key);
       cp_async_4(smem_u32(ks_sm + stage * TN + key), p.pd_kn + row);
       cp_async_4(smem_u32(vf_sm + stage * TN + key), p.pd_vn + row);
-      if (NI8_FRESH) cp_async_4(smem_u32(iv_sm + stage * TN + key), p.pd_iv + row);
+      if (VFOLD_IV_SMEM) cp_async_4(smem_u32(iv_sm + stage * TN + key), p.pd_iv + row);
     }
     if constexpr (SPK_PREDEC) {
       if (p.sp_mw == 1) {
@@ -3468,7 +3551,8 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
     tma_bulk_1d(smem_u32(v_sm + stage * V_STAGE), p.pd_v + tile_base * D, K_BYTES, bar);
     tma_bulk_1d(smem_u32(ks_sm + stage * TN), p.pd_kn + tile_base, N_BYTES, bar);
     tma_bulk_1d(smem_u32(vf_sm + stage * TN), p.pd_vn + tile_base, N_BYTES, bar);
-    mbar_arrive_expect_tx(bar, 2 * K_BYTES + 2 * N_BYTES);
+    if (VFOLD_IV_SMEM) tma_bulk_1d(smem_u32(iv_sm + stage * TN), p.pd_iv + tile_base, N_BYTES, bar);
+    mbar_arrive_expect_tx(bar, 2 * K_BYTES + (VFOLD_IV_SMEM ? 3 : 2) * N_BYTES);
   };
 
   // Fresh tile (bf16 K and V rows of 2D bytes): cp.async straight into the
@@ -3529,6 +3613,10 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
   // Row state: m_* is the codec phase's P scale -- the exact running row max
   // under NI8_JBOUND 2, on the integer log2 grid under 0, raised a bit by each
   // flush -- and a plain fp32 max afterwards.
+  // For folded rows the codes are rounded from 255 * p', whereas l
+  // adds p' / vn. Only sum(p') bounds the integer product when vn > 1.
+  // Move this sum with the accumulator on every lift, flush and down-move.
+  float mass_r[2 * MT] = {};
   float m_r[2 * MT], l_r[2 * MT];
 #pragma unroll
   for (int h = 0; h < 2 * MT; ++h) {
@@ -3735,6 +3823,72 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
     }
   }
 
+  // Running V-norm bound (NI8_VREF): lift vref to a power of two above this
+  // tile's max norm, shifting O exactly (rare after the first tiles). Keys
+  // behind every row's window do not lift it. Under NI8_VFOLD this runs before
+  // score conversion so lvref = log2(vref) is current when log2(vn / vref) is
+  // folded in; otherwise it runs in the softmax chain.
+  auto update_vref = [&](int stage, int key0) {
+    if constexpr (ROW_FOLD) return;
+    const float* vfs = vf_sm + stage * TN;
+    const bool lo_tile = key0 < lo_warp_min;
+#if NI8_VFOLD && !NI8_FRESH
+    float tv = -1e30f;
+#pragma unroll
+    for (int nt = 0; nt < NT_S; ++nt) {
+      float2 vn2 = *reinterpret_cast<const float2*>(vfs + nt * 8 + 2 * c);
+      if (lo_tile) {
+        if (key0 + nt * 8 + 2 * c < lo_warp_min) vn2.x = -1e30f;
+        if (key0 + nt * 8 + 2 * c + 1 < lo_warp_min) vn2.y = -1e30f;
+      }
+      tv = fmaxf(tv, fmaxf(vn2.x, vn2.y));
+    }
+    if (__any_sync(0xffffffffu, tv > lvref) || vref == 0.f) {
+      tv = fmaxf(tv, __shfl_xor_sync(0xffffffffu, tv, 1));
+      tv = fmaxf(tv, __shfl_xor_sync(0xffffffffu, tv, 2));
+      const float new_lv = ceilf(fmaxf(tv, -59.7947057f));
+      if (vref > 0.f) {
+        const int k = min((int)(new_lv - lvref), 31);
+#pragma unroll
+        for (int mt = 0; mt < MT; ++mt)
+#pragma unroll
+          for (int nt = 0; nt < NT_O; ++nt) {
+            o_acc[mt][nt][0] >>= k; o_acc[mt][nt][1] >>= k; o_acc[mt][nt][2] >>= k; o_acc[mt][nt][3] >>= k;
+          }
+      }
+      lvref = new_lv;
+      vref = exp2f(lvref);
+    }
+#else
+    float tv = 0.f;
+#pragma unroll
+    for (int nt = 0; nt < NT_S; ++nt) {
+      float2 vn2 = *reinterpret_cast<const float2*>(vfs + nt * 8 + 2 * c);
+      if (lo_tile) {
+        if (key0 + nt * 8 + 2 * c < lo_warp_min) vn2.x = 0.f;
+        if (key0 + nt * 8 + 2 * c + 1 < lo_warp_min) vn2.y = 0.f;
+      }
+      tv = fmaxf(tv, fmaxf(vn2.x, vn2.y));
+    }
+    if (__any_sync(0xffffffffu, tv > vref)) {
+      tv = fmaxf(tv, __shfl_xor_sync(0xffffffffu, tv, 1));
+      tv = fmaxf(tv, __shfl_xor_sync(0xffffffffu, tv, 2));
+      const float nref = exp2f(ceilf(log2f(fmaxf(tv, 1e-30f))));
+      if (vref > 0.f) {
+        const int k = min((int)rintf(log2f(nref / vref)), 31);
+#pragma unroll
+        for (int mt = 0; mt < MT; ++mt)
+#pragma unroll
+          for (int nt = 0; nt < NT_O; ++nt) {
+            o_acc[mt][nt][0] >>= k; o_acc[mt][nt][1] >>= k; o_acc[mt][nt][2] >>= k; o_acc[mt][nt][3] >>= k;
+          }
+      }
+      vref = nref;
+      inv_vref = 255.f / vref;
+    }
+#endif
+  };
+
 #if NI8_PREDEC
   // ---- the codec tile's pieces (scores, mask + row max, softmax) ----
   // Q.K^T and P.V share ni8_qk_codec_tile / ni8_pv_codec_tile across both
@@ -3750,7 +3904,7 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
 #pragma unroll
     for (int nt = 0; nt < NT_S; ++nt) {
       const float2 kpair = *reinterpret_cast<const float2*>(kss + nt * 8 + 2 * c);
-#if NI8_FRESH
+#if NI8_FRESH || (NI8_VFOLD && !NI8_SOFTCAP)
       // + log2(vn / vref) per key (see lvref), in the addend the conversion already takes.
       const float2 lvp = *reinterpret_cast<const float2*>(vf_sm + stage * TN + nt * 8 + 2 * c);
       const float lvx = lvp.x - lvref, lvy = lvp.y - lvref;
@@ -3761,7 +3915,7 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
       float (&sc)[NT_S][4] = sc_m[mt];
       const float sx_g = qs_r[2 * mt] * kpair.x, sy_g = qs_r[2 * mt] * kpair.y;
       const float sx_g8 = qs_r[2 * mt + 1] * kpair.x, sy_g8 = qs_r[2 * mt + 1] * kpair.y;
-#if NI8_FRESH
+#if NI8_FRESH || (NI8_VFOLD && !NI8_SOFTCAP)
       sc[nt][0] = fmaf(__int_as_float(s_acc[nt][0]), sx_g, fmaf(-I2F_MAGIC, sx_g, lvx));
       sc[nt][1] = fmaf(__int_as_float(s_acc[nt][1]), sy_g, fmaf(-I2F_MAGIC, sy_g, lvy));
       sc[nt][2] = fmaf(__int_as_float(s_acc[nt][2]), sx_g8, fmaf(-I2F_MAGIC, sx_g8, lvx));
@@ -3779,6 +3933,20 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
       if (RB_MMA) rel_bias_mma(sc_m[mt], tile_key0(j), mt);
       else score_mod(std::integral_constant<int, NT_S>{}, sc_m[mt], tile_key0(j), mt);
     }
+#if NI8_VFOLD && !NI8_FRESH && NI8_SOFTCAP
+#pragma unroll
+    for (int nt = 0; nt < NT_S; ++nt) {
+      const float2 lvp = *reinterpret_cast<const float2*>(vf_sm + stage * TN + nt * 8 + 2 * c);
+      const float lvx = lvp.x - lvref, lvy = lvp.y - lvref;
+#pragma unroll
+      for (int mt = 0; mt < MT; ++mt) {
+        sc_m[mt][nt][0] += lvx;
+        sc_m[mt][nt][1] += lvy;
+        sc_m[mt][nt][2] += lvx;
+        sc_m[mt][nt][3] += lvy;
+      }
+    }
+#endif
   };
   // -- mask (only tiles that touch the diagonal or the codec/fresh seam) and the row max --
   auto mask_max = [&](int j, bool fresh, float (&sc_m)[MT][NT_S][4], float (&mx_r)[2 * MT]) {
@@ -3863,7 +4031,7 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
     }
   };
   // -- codec phase: exact-max or integer-grid lift, exact rescale (lever 9 + 11), u8 P --
-  auto softmax_codec = [&](int stage, int key0, const float (&sc_m)[MT][NT_S][4], const float (&mx_r)[2 * MT],
+  auto softmax_codec = [&](bool first, int stage, int key0, const float (&sc_m)[MT][NT_S][4], const float (&mx_r)[2 * MT],
                            uint32_t (&pa_m)[MT][KSTEPS_PV8][4]) {
     const float* vfs = vf_sm + stage * TN;
     // The flush guard below is a bound on the ROW sum, but each lane of a
@@ -3876,17 +4044,23 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
     // decides the common case and the two shuffles run only when one might
     // fire; the vote and the shuffles are warp-uniform, taken by every lane.
     float lq_r[2 * MT];
-    float l_max = l_r[0];
+    if constexpr (TILE_MASS) {
 #pragma unroll
-    for (int h = 0; h < 2 * MT; ++h) {
-      lq_r[h] = 0.f;
-      if (h > 0) l_max = fmaxf(l_max, l_r[h]);
-    }
-    if (NI8_PDOWN == 2 || __any_sync(0xffffffffu, l_max > 0.25f * (NI8_PDOWN ? L_DOWN_EFF : L_FLUSH))) {
+      for (int h = 0; h < 2 * MT; ++h) lq_r[h] = mass_r[h];
+    } else {
+      const auto& guard_r = ROW_FOLD ? mass_r : l_r;
+      float l_max = guard_r[0];
 #pragma unroll
       for (int h = 0; h < 2 * MT; ++h) {
-        lq_r[h] = l_r[h] + __shfl_xor_sync(0xffffffffu, l_r[h], 1);
-        lq_r[h] += __shfl_xor_sync(0xffffffffu, lq_r[h], 2);
+        lq_r[h] = 0.f;
+        if (h > 0) l_max = fmaxf(l_max, guard_r[h]);
+      }
+      if (NI8_PDOWN == 2 || __any_sync(0xffffffffu, l_max > 0.25f * (NI8_PDOWN ? L_DOWN_EFF : L_FLUSH))) {
+#pragma unroll
+        for (int h = 0; h < 2 * MT; ++h) {
+          lq_r[h] = guard_r[h] + __shfl_xor_sync(0xffffffffu, guard_r[h], 1);
+          lq_r[h] += __shfl_xor_sync(0xffffffffu, lq_r[h], 2);
+        }
       }
     }
     // Each m-tile's rows lift, flush or move down on their own.
@@ -3899,162 +4073,165 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
     float& l_g8 = l_r[2 * mt + 1];
     const float mx_g = mx_r[2 * mt], mx_g8 = mx_r[2 * mt + 1];
     const float lq_g = lq_r[2 * mt], lq_g8 = lq_r[2 * mt + 1];
-    if (NI8_JBOUND == 2 && mx_g > m_g) {
-      // EXACT row max, no integer grid. The ceil exists only to make the
-      // rescale a shift; a Q31 multiply lifts that constraint at an event
-      // that already touches every O register, so it needs no new reduction
-      // and no per-tile state.
-      const float r = exp2f(fmaxf(m_g - mx_g, -126.f));
-      // The clamp is on the INTEGER. A lift small enough that exp2f returns
-      // 1.0f puts the product at exactly 2^31, and no fp32 constant below
-      // that exists nearer than 2^31 - 128: the literal 2147483647.f IS 2^31,
-      // and (int)2^31 is INT_MIN, which would make rescale_q31 negate the
-      // accumulator. min() on the converted value keeps it at INT32_MAX.
-      const uint32_t num = min((uint32_t)fmaf(r, 2147483648.f, 0.5f), 0x7fffffffu);
-#pragma unroll
-      for (int nt = 0; nt < NT_O; ++nt) {
-        o_i[nt][0] = rescale_q31(o_i[nt][0], num);
-        o_i[nt][1] = rescale_q31(o_i[nt][1], num);
-      }
-      l_g *= r;
-      m_g = mx_g;
-    } else if (mx_g > m_g) {
-      const float mq = ceilf(mx_g);
-      // `l` takes the TRUE delta and only the SHIFT is clamped. They are not
-      // the same number: a lift past 31 bits shifts the accumulator to zero,
-      // which is RIGHT -- everything in it is negligible at the new scale --
-      // but scaling `l` by the clamped count would leave the row sum 2^(d-31)
-      // too large and the row silently wrong.
-      const float d = mq - m_g;
-      const int k = min((int)fminf(d, 31.f), 31);
-      l_g *= exp2f(fmaxf(-d, -126.f));
-#pragma unroll
-      for (int nt = 0; nt < NT_O; ++nt) { o_i[nt][0] >>= k; o_i[nt][1] >>= k; }
-      m_g = mq;
-    } else if (lq_g > L_FLUSH) {
-      l_g *= 0.5f;
-#pragma unroll
-      for (int nt = 0; nt < NT_O; ++nt) { o_i[nt][0] >>= 1; o_i[nt][1] >>= 1; }
-      m_g += 1.f;
-    } else if (NI8_PDOWN == 1 && mx_g <= m_g - 1.f && lq_g <= L_DOWN_EFF) {
-      // This tile reaches at most half the grid the row scale offers and the
-      // accumulator has room to be doubled: quantise it one bit finer. The
-      // left shift is exact, and the condition keeps p <= 1 for every key of
-      // the tile at the new scale. The gate reads the QUAD sum for the same
-      // reason the flush does: on a lane's partial the four lanes of a row
-      // move on different tiles and feed P at mixed scales into one MMA.
-      l_g += l_g;
-#pragma unroll
-      for (int nt = 0; nt < NT_O; ++nt) {
-        o_i[nt][0] = shl1(o_i[nt][0]);
-        o_i[nt][1] = shl1(o_i[nt][1]);
-      }
-      m_g -= 1.f;
-    } else if (NI8_PDOWN == 2 && m_g - mx_g >= 2.f && lq_g <= L_DOWN && mx_g > -1e29f) {
-      // The deficit less one bit, in one rewrite. The gate is exactly
-      // pdown_deficit_bits > 0, so it is computed only for a tile that moves.
-      // The shift is exact and 2^kd is an exact fp32 power of two.
-      const int kd_g = pdown_deficit_bits<LOG2_2LDOWN>(m_g, mx_g, lq_g);
-      l_g *= __int_as_float((127 + kd_g) << 23);
-#pragma unroll
-      for (int nt = 0; nt < NT_O; ++nt) {
-        o_i[nt][0] = shlk(o_i[nt][0], kd_g);
-        o_i[nt][1] = shlk(o_i[nt][1], kd_g);
-      }
-      m_g -= (float)kd_g;
+    // At the first tile of each walk both sums and O are still zero.
+    // A Q31 rescale of all O registers would leave them unchanged.
+    if (SEED_FIRST_MAX && first) {
+      m_g = fmaxf(m_g, mx_g);
+      m_g8 = fmaxf(m_g8, mx_g8);
     }
-    if (NI8_JBOUND == 2 && mx_g8 > m_g8) {
-      const float r = exp2f(fmaxf(m_g8 - mx_g8, -126.f));
-      const uint32_t num = min((uint32_t)fmaf(r, 2147483648.f, 0.5f), 0x7fffffffu);
+    if (SKIP_ZERO_LIFT && first) {
+      m_g = fmaxf(m_g, mx_g);
+      m_g8 = fmaxf(m_g8, mx_g8);
+    } else {
+      if (NI8_JBOUND == 2 && mx_g > m_g) {
+        // EXACT row max, no integer grid. The ceil exists only to make the
+        // rescale a shift; a Q31 multiply lifts that constraint at an event
+        // that already touches every O register, so it needs no new reduction
+        // and no per-tile state.
+        const float r = exp2f(fmaxf(m_g - mx_g, -126.f));
+        // The clamp is on the INTEGER. A lift small enough that exp2f returns
+        // 1.0f puts the product at exactly 2^31, and no fp32 constant below
+        // that exists nearer than 2^31 - 128: the literal 2147483647.f IS 2^31,
+        // and (int)2^31 is INT_MIN, which would make rescale_q31 negate the
+        // accumulator. min() on the converted value keeps it at INT32_MAX.
+        const uint32_t num = min((uint32_t)fmaf(r, 2147483648.f, 0.5f), 0x7fffffffu);
 #pragma unroll
-      for (int nt = 0; nt < NT_O; ++nt) {
-        o_i[nt][2] = rescale_q31(o_i[nt][2], num);
-        o_i[nt][3] = rescale_q31(o_i[nt][3], num);
+        for (int nt = 0; nt < NT_O; ++nt) {
+          o_i[nt][0] = rescale_q31(o_i[nt][0], num);
+          o_i[nt][1] = rescale_q31(o_i[nt][1], num);
+        }
+        l_g *= r;
+        if constexpr (ROW_FOLD) mass_r[2 * mt] *= r;
+        m_g = mx_g;
+      } else if (mx_g > m_g) {
+        const float mq = ceilf(mx_g);
+        // `l` takes the TRUE delta and only the SHIFT is clamped. They are not
+        // the same number: a lift past 31 bits shifts the accumulator to zero,
+        // which is RIGHT -- everything in it is negligible at the new scale --
+        // but scaling `l` by the clamped count would leave the row sum 2^(d-31)
+        // too large and the row silently wrong.
+        const float d = mq - m_g;
+        const int k = min((int)fminf(d, 31.f), 31);
+        l_g *= exp2f(fmaxf(-d, -126.f));
+        if constexpr (ROW_FOLD) mass_r[2 * mt] *= exp2f(fmaxf(-d, -126.f));
+#pragma unroll
+        for (int nt = 0; nt < NT_O; ++nt) { o_i[nt][0] >>= k; o_i[nt][1] >>= k; }
+        m_g = mq;
+      } else if (lq_g > L_FLUSH) {
+        l_g *= 0.5f;
+        if constexpr (ROW_FOLD) mass_r[2 * mt] *= 0.5f;
+#pragma unroll
+        for (int nt = 0; nt < NT_O; ++nt) { o_i[nt][0] >>= 1; o_i[nt][1] >>= 1; }
+        m_g += 1.f;
+      } else if (NI8_PDOWN == 1 && mx_g <= m_g - 1.f && lq_g <= L_DOWN_EFF) {
+        // This tile reaches at most half the grid the row scale offers and the
+        // accumulator has room to be doubled: quantise it one bit finer. The
+        // left shift is exact, and the condition keeps p <= 1 for every key of
+        // the tile at the new scale. The gate reads the QUAD sum for the same
+        // reason the flush does: on a lane's partial the four lanes of a row
+        // move on different tiles and feed P at mixed scales into one MMA.
+        l_g += l_g;
+        if constexpr (ROW_FOLD) mass_r[2 * mt] += mass_r[2 * mt];
+#pragma unroll
+        for (int nt = 0; nt < NT_O; ++nt) {
+          o_i[nt][0] = shl1(o_i[nt][0]);
+          o_i[nt][1] = shl1(o_i[nt][1]);
+        }
+        m_g -= 1.f;
+      } else if (NI8_PDOWN == 2 && m_g - mx_g >= 2.f && lq_g <= L_DOWN && mx_g > -1e29f) {
+        // The deficit less one bit, in one rewrite. The gate is exactly
+        // pdown_deficit_bits > 0, so it is computed only for a tile that moves.
+        // The shift is exact and 2^kd is an exact fp32 power of two.
+        const int kd_g = pdown_deficit_bits<LOG2_2LDOWN>(m_g, mx_g, lq_g);
+        l_g *= __int_as_float((127 + kd_g) << 23);
+        if constexpr (ROW_FOLD) mass_r[2 * mt] *= __int_as_float((127 + kd_g) << 23);
+#pragma unroll
+        for (int nt = 0; nt < NT_O; ++nt) {
+          o_i[nt][0] = shlk(o_i[nt][0], kd_g);
+          o_i[nt][1] = shlk(o_i[nt][1], kd_g);
+        }
+        m_g -= (float)kd_g;
       }
-      l_g8 *= r;
-      m_g8 = mx_g8;
-    } else if (mx_g8 > m_g8) {
-      const float mq = ceilf(mx_g8);
-      const float d = mq - m_g8;
-      const int k = min((int)fminf(d, 31.f), 31);
-      l_g8 *= exp2f(fmaxf(-d, -126.f));
+      if (NI8_JBOUND == 2 && mx_g8 > m_g8) {
+        const float r = exp2f(fmaxf(m_g8 - mx_g8, -126.f));
+        const uint32_t num = min((uint32_t)fmaf(r, 2147483648.f, 0.5f), 0x7fffffffu);
 #pragma unroll
-      for (int nt = 0; nt < NT_O; ++nt) { o_i[nt][2] >>= k; o_i[nt][3] >>= k; }
-      m_g8 = mq;
-    } else if (lq_g8 > L_FLUSH) {
-      l_g8 *= 0.5f;
+        for (int nt = 0; nt < NT_O; ++nt) {
+          o_i[nt][2] = rescale_q31(o_i[nt][2], num);
+          o_i[nt][3] = rescale_q31(o_i[nt][3], num);
+        }
+        l_g8 *= r;
+        if constexpr (ROW_FOLD) mass_r[2 * mt + 1] *= r;
+        m_g8 = mx_g8;
+      } else if (mx_g8 > m_g8) {
+        const float mq = ceilf(mx_g8);
+        const float d = mq - m_g8;
+        const int k = min((int)fminf(d, 31.f), 31);
+        l_g8 *= exp2f(fmaxf(-d, -126.f));
+        if constexpr (ROW_FOLD) mass_r[2 * mt + 1] *= exp2f(fmaxf(-d, -126.f));
 #pragma unroll
-      for (int nt = 0; nt < NT_O; ++nt) { o_i[nt][2] >>= 1; o_i[nt][3] >>= 1; }
-      m_g8 += 1.f;
-    } else if (NI8_PDOWN == 1 && mx_g8 <= m_g8 - 1.f && lq_g8 <= L_DOWN_EFF) {
-      l_g8 += l_g8;
+        for (int nt = 0; nt < NT_O; ++nt) { o_i[nt][2] >>= k; o_i[nt][3] >>= k; }
+        m_g8 = mq;
+      } else if (lq_g8 > L_FLUSH) {
+        l_g8 *= 0.5f;
+        if constexpr (ROW_FOLD) mass_r[2 * mt + 1] *= 0.5f;
 #pragma unroll
-      for (int nt = 0; nt < NT_O; ++nt) {
-        o_i[nt][2] = shl1(o_i[nt][2]);
-        o_i[nt][3] = shl1(o_i[nt][3]);
+        for (int nt = 0; nt < NT_O; ++nt) { o_i[nt][2] >>= 1; o_i[nt][3] >>= 1; }
+        m_g8 += 1.f;
+      } else if (NI8_PDOWN == 1 && mx_g8 <= m_g8 - 1.f && lq_g8 <= L_DOWN_EFF) {
+        l_g8 += l_g8;
+        if constexpr (ROW_FOLD) mass_r[2 * mt + 1] += mass_r[2 * mt + 1];
+#pragma unroll
+        for (int nt = 0; nt < NT_O; ++nt) {
+          o_i[nt][2] = shl1(o_i[nt][2]);
+          o_i[nt][3] = shl1(o_i[nt][3]);
+        }
+        m_g8 -= 1.f;
+      } else if (NI8_PDOWN == 2 && m_g8 - mx_g8 >= 2.f && lq_g8 <= L_DOWN && mx_g8 > -1e29f) {
+        // The deficit less one bit, in one rewrite. The gate is exactly
+        // pdown_deficit_bits > 0, so it is computed only for a tile that moves.
+        // The shift is exact and 2^kd is an exact fp32 power of two.
+        const int kd_g8 = pdown_deficit_bits<LOG2_2LDOWN>(m_g8, mx_g8, lq_g8);
+        l_g8 *= __int_as_float((127 + kd_g8) << 23);
+        if constexpr (ROW_FOLD) mass_r[2 * mt + 1] *= __int_as_float((127 + kd_g8) << 23);
+#pragma unroll
+        for (int nt = 0; nt < NT_O; ++nt) {
+          o_i[nt][2] = shlk(o_i[nt][2], kd_g8);
+          o_i[nt][3] = shlk(o_i[nt][3], kd_g8);
+        }
+        m_g8 -= (float)kd_g8;
       }
-      m_g8 -= 1.f;
-    } else if (NI8_PDOWN == 2 && m_g8 - mx_g8 >= 2.f && lq_g8 <= L_DOWN && mx_g8 > -1e29f) {
-      // The deficit less one bit, in one rewrite. The gate is exactly
-      // pdown_deficit_bits > 0, so it is computed only for a tile that moves.
-      // The shift is exact and 2^kd is an exact fp32 power of two.
-      const int kd_g8 = pdown_deficit_bits<LOG2_2LDOWN>(m_g8, mx_g8, lq_g8);
-      l_g8 *= __int_as_float((127 + kd_g8) << 23);
-#pragma unroll
-      for (int nt = 0; nt < NT_O; ++nt) {
-        o_i[nt][2] = shlk(o_i[nt][2], kd_g8);
-        o_i[nt][3] = shlk(o_i[nt][3], kd_g8);
-      }
-      m_g8 -= (float)kd_g8;
+    }
+    if constexpr (TILE_MASS) {
+      // Every visible score s in this tile satisfies s <= mx <= m after
+      // the move. Hence sum(exp2(s - m)) <= TN * exp2(mx - m) <= TN.
+      // Gains on old terms are nonnegative, so rescaling this bound as
+      // above preserves it across lifts, flushes and down-moves. The
+      // maximum is after masking and shared by all four lanes. This can
+      // delay a down-move but never admits one past the integer bound.
+      mass_r[2 * mt] += TN * exp2f(mx_g - m_g);
+      mass_r[2 * mt + 1] += TN * exp2f(mx_g8 - m_g8);
     }
     }  // m-tiles
-    // Running V-norm bound: lift vref to a power of two above this tile's
-    // max norm, shifting O exactly (rare after the first tiles).
-    if (NI8_VREF && !(NI8_ABLATE & 4096)) {
-      // Each lane's 2*NT_S norms are the ones it scales below; the four
-      // lanes of a quad cover the tile, so one warp vote on the lane max
-      // decides the common case and the exact tile max is only reduced
-      // (two quad shuffles) on the rare lift. Reading the norms earlier
-      // (ahead of the QK chain) measured 3.5% slower at 260k: the held
-      // value costs more than the smem latency it hides. A key every row of
-      // the warp has behind its window does not lift the bound (the branch is
-      // warp-uniform and taken only by a window's first tile).
-      float tv = 0.f;
-      const bool lo_tile = key0 < lo_warp_min;
-#pragma unroll
-      for (int nt = 0; nt < NT_S; ++nt) {
-        float2 vn2 = *reinterpret_cast<const float2*>(vfs + nt * 8 + 2 * c);
-        if (lo_tile) {
-          if (key0 + nt * 8 + 2 * c < lo_warp_min) vn2.x = 0.f;
-          if (key0 + nt * 8 + 2 * c + 1 < lo_warp_min) vn2.y = 0.f;
-        }
-        tv = fmaxf(tv, fmaxf(vn2.x, vn2.y));
-      }
-      if (__any_sync(0xffffffffu, tv > vref)) {
-        tv = fmaxf(tv, __shfl_xor_sync(0xffffffffu, tv, 1));
-        tv = fmaxf(tv, __shfl_xor_sync(0xffffffffu, tv, 2));
-        const float nref = exp2f(ceilf(log2f(fmaxf(tv, 1e-30f))));
-        if (vref > 0.f) {
-          const int k = min((int)rintf(log2f(nref / vref)), 31);
-#pragma unroll
-          for (int mt = 0; mt < MT; ++mt)
-#pragma unroll
-            for (int nt = 0; nt < NT_O; ++nt) {
-              o_acc[mt][nt][0] >>= k; o_acc[mt][nt][1] >>= k; o_acc[mt][nt][2] >>= k; o_acc[mt][nt][3] >>= k;
-            }
-        }
-        vref = nref;
-        inv_vref = 255.f / vref;
-      }
-    }
+    // Running V-norm bound (when not score-folded; score-folded lifts before score_codec).
+    if (!NI8_VFOLD && NI8_VREF && !(NI8_ABLATE & 4096)) update_vref(stage, key0);
 #pragma unroll
     for (int nt = 0; nt < NT_S; ++nt) {
-#if NI8_FRESH
+#if NI8_FRESH || NI8_VFOLD
       // The V scale is in the score (lvref): P is 255 p'; the row sum takes vref / vn.
       float2 vf = make_float2(255.f, 255.f);
-      float2 iv = *reinterpret_cast<const float2*>(iv_sm + stage * TN + nt * 8 + 2 * c);
-      iv.x *= vref;
-      iv.y *= vref;
+      float2 iv;
+      if constexpr (VFOLD_IV_EXP) {
+        const float2 lv = *reinterpret_cast<const float2*>(vf_sm + stage * TN + nt * 8 + 2 * c);
+        iv = make_float2(exp2f(lvref - lv.x), exp2f(lvref - lv.y));
+      } else {
+        iv = VFOLD_IV_SMEM
+            ? *reinterpret_cast<const float2*>(iv_sm + stage * TN + nt * 8 + 2 * c)
+            : __ldg(reinterpret_cast<const float2*>(
+                p.pd_iv + ((long long)b * p.num_kv_heads + kvh) * p.pd_vpad + (key0 - p.kv_lo) + nt * 8 + 2 * c));
+        iv.x *= vref;
+        iv.y *= vref;
+      }
 #else
       float2 vf = *reinterpret_cast<const float2*>(vfs + nt * 8 + 2 * c);
       vf.x *= inv_vref;
@@ -4090,9 +4267,11 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
       const uint32_t u2 = __float_as_uint(fmaf(p2, vf.x, MAGIC));
       const uint32_t u3 = __float_as_uint(fmaf(p3, vf.y, MAGIC));
 #endif
-#if NI8_FRESH
+#if NI8_FRESH || NI8_VFOLD
       l_g = fmaf(p0, iv.x, fmaf(p1, iv.y, l_g));
+      if constexpr (ROW_FOLD && !TILE_MASS) mass_r[2 * mt] += p0 + p1;
       l_g8 = fmaf(p2, iv.x, fmaf(p3, iv.y, l_g8));
+      if constexpr (ROW_FOLD && !TILE_MASS) mass_r[2 * mt + 1] += p2 + p3;
 #else
       l_g += p0 + p1;
       l_g8 += p2 + p3;
@@ -4181,12 +4360,14 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
     if (!fresh) {
       int32_t s_acc[MT][NT_S][4];
       ni8_qk_codec_tile<NI8_VT, MT>(k_sm_u32, stage, lane, q_sm_u32, qa_m, s_acc);
+      if (NI8_VFOLD && !NI8_FRESH && NI8_VREF && !(NI8_ABLATE & 4096)) update_vref(stage, tile_key0(j));
       score_codec(j, stage, s_acc, sc_m);
 #else
     if (!fresh) {
       int32_t s_acc_m[MT][NT_S][4];
       int32_t (&s_acc)[NT_S][4] = s_acc_m[0];
       ni8_qk_codec_tile<false, MT>(k_sm_u32, stage, lane, q_sm_u32, qa_m, s_acc_m);
+      if (NI8_VFOLD && NI8_VREF && !(NI8_ABLATE & 4096)) update_vref(stage, tile_key0(j));
       const float* kss = ks_sm + stage * TN;
       // int32 -> fp32: the accumulators are already biased (I2F_BIAS).
 #pragma unroll
@@ -4194,7 +4375,7 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
         const float2 kpair = *reinterpret_cast<const float2*>(kss + nt * 8 + 2 * c);
         const float sx_g = qs_g * kpair.x, sy_g = qs_g * kpair.y;
         const float sx_g8 = qs_g8 * kpair.x, sy_g8 = qs_g8 * kpair.y;
-#if NI8_FRESH
+#if NI8_FRESH || (NI8_VFOLD && !NI8_SOFTCAP)
         // + log2(vn / vref) per key (see lvref), in the addend the conversion already takes.
         const float2 lvp = *reinterpret_cast<const float2*>(vf_sm + stage * TN + nt * 8 + 2 * c);
         const float lvx = lvp.x - lvref, lvy = lvp.y - lvref;
@@ -4210,6 +4391,17 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
 #endif
       }
       score_mod(std::integral_constant<int, NT_S>{}, sc, tile_key0(j), 0);
+#if NI8_VFOLD && !NI8_FRESH && NI8_SOFTCAP
+#pragma unroll
+      for (int nt = 0; nt < NT_S; ++nt) {
+        const float2 lvp = *reinterpret_cast<const float2*>(vf_sm + stage * TN + nt * 8 + 2 * c);
+        const float lvx = lvp.x - lvref, lvy = lvp.y - lvref;
+        sc[nt][0] += lvx;
+        sc[nt][1] += lvy;
+        sc[nt][2] += lvx;
+        sc[nt][3] += lvy;
+      }
+#endif
 #endif
     } else if (!NI8_CODEC_ONLY) {
       float s_f[MT][NT_SF][4];
@@ -4337,7 +4529,7 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
 #if NI8_PREDEC
     if (!fresh) {
       uint32_t pa[MT][KSTEPS_PV8][4];
-      softmax_codec(stage, tile_key0(j), sc_m, mx_r, pa);
+      softmax_codec(j == t_begin, stage, tile_key0(j), sc_m, mx_r, pa);
       prof_mark(3);  // softmax
       ni8_pv_codec_tile<NI8_VT, MT>(v_sm_u32, stage, lane, pa, o_acc);
 #else
@@ -4355,166 +4547,159 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
       // decides the common case and the two shuffles run only when one might
       // fire; the vote and the shuffles are warp-uniform, taken by every lane.
       float lq_g = 0.f, lq_g8 = 0.f;
-      if (NI8_PDOWN == 2 || __any_sync(0xffffffffu, fmaxf(l_g, l_g8) > 0.25f * (NI8_PDOWN ? L_DOWN_EFF : L_FLUSH))) {
-        lq_g = l_g + __shfl_xor_sync(0xffffffffu, l_g, 1);
+      const float guard_g = ROW_FOLD ? mass_r[0] : l_g;
+      const float guard_g8 = ROW_FOLD ? mass_r[1] : l_g8;
+      if (NI8_PDOWN == 2 || __any_sync(0xffffffffu, fmaxf(guard_g, guard_g8) > 0.25f * (NI8_PDOWN ? L_DOWN_EFF : L_FLUSH))) {
+        lq_g = guard_g + __shfl_xor_sync(0xffffffffu, guard_g, 1);
         lq_g += __shfl_xor_sync(0xffffffffu, lq_g, 2);
-        lq_g8 = l_g8 + __shfl_xor_sync(0xffffffffu, l_g8, 1);
+        lq_g8 = guard_g8 + __shfl_xor_sync(0xffffffffu, guard_g8, 1);
         lq_g8 += __shfl_xor_sync(0xffffffffu, lq_g8, 2);
       }
-      if (NI8_JBOUND == 2 && mx_g > m_g) {
-        // EXACT row max, no integer grid. The ceil exists only to make the
-        // rescale a shift; a Q31 multiply lifts that constraint at an event
-        // that already touches every O register, so it needs no new reduction
-        // and no per-tile state.
-        const float r = exp2f(fmaxf(m_g - mx_g, -126.f));
-        // The clamp is on the INTEGER. A lift small enough that exp2f returns
-        // 1.0f puts the product at exactly 2^31, and no fp32 constant below
-        // that exists nearer than 2^31 - 128: the literal 2147483647.f IS 2^31,
-        // and (int)2^31 is INT_MIN, which would make rescale_q31 negate the
-        // accumulator. min() on the converted value keeps it at INT32_MAX.
-        const uint32_t num = min((uint32_t)fmaf(r, 2147483648.f, 0.5f), 0x7fffffffu);
+      const bool first = j == t_begin;
+      if (SKIP_ZERO_LIFT && first) {
+        m_g = fmaxf(m_g, mx_g);
+        m_g8 = fmaxf(m_g8, mx_g8);
+      } else {
+        if (NI8_JBOUND == 2 && mx_g > m_g) {
+          // EXACT row max, no integer grid. The ceil exists only to make the
+          // rescale a shift; a Q31 multiply lifts that constraint at an event
+          // that already touches every O register, so it needs no new reduction
+          // and no per-tile state.
+          const float r = exp2f(fmaxf(m_g - mx_g, -126.f));
+          // The clamp is on the INTEGER. A lift small enough that exp2f returns
+          // 1.0f puts the product at exactly 2^31, and no fp32 constant below
+          // that exists nearer than 2^31 - 128: the literal 2147483647.f IS 2^31,
+          // and (int)2^31 is INT_MIN, which would make rescale_q31 negate the
+          // accumulator. min() on the converted value keeps it at INT32_MAX.
+          const uint32_t num = min((uint32_t)fmaf(r, 2147483648.f, 0.5f), 0x7fffffffu);
 #pragma unroll
-        for (int nt = 0; nt < NT_O; ++nt) {
-          o_i[nt][0] = rescale_q31(o_i[nt][0], num);
-          o_i[nt][1] = rescale_q31(o_i[nt][1], num);
-        }
-        l_g *= r;
-        m_g = mx_g;
-      } else if (mx_g > m_g) {
-        const float mq = ceilf(mx_g);
-        // `l` takes the TRUE delta and only the SHIFT is clamped. They are not
-        // the same number: a lift past 31 bits shifts the accumulator to zero,
-        // which is RIGHT -- everything in it is negligible at the new scale --
-        // but scaling `l` by the clamped count would leave the row sum 2^(d-31)
-        // too large and the row silently wrong.
-        const float d = mq - m_g;
-        const int k = min((int)fminf(d, 31.f), 31);
-        l_g *= exp2f(fmaxf(-d, -126.f));
-#pragma unroll
-        for (int nt = 0; nt < NT_O; ++nt) { o_i[nt][0] >>= k; o_i[nt][1] >>= k; }
-        m_g = mq;
-      } else if (lq_g > L_FLUSH) {
-        l_g *= 0.5f;
-#pragma unroll
-        for (int nt = 0; nt < NT_O; ++nt) { o_i[nt][0] >>= 1; o_i[nt][1] >>= 1; }
-        m_g += 1.f;
-      } else if (NI8_PDOWN == 1 && mx_g <= m_g - 1.f && lq_g <= L_DOWN_EFF) {
-        // This tile reaches at most half the grid the row scale offers and the
-        // accumulator has room to be doubled: quantise it one bit finer. The
-        // left shift is exact, and the condition keeps p <= 1 for every key of
-        // the tile at the new scale. The gate reads the QUAD sum for the same
-        // reason the flush does: on a lane's partial the four lanes of a row
-        // move on different tiles and feed P at mixed scales into one MMA.
-        l_g += l_g;
-#pragma unroll
-        for (int nt = 0; nt < NT_O; ++nt) {
-          o_i[nt][0] = shl1(o_i[nt][0]);
-          o_i[nt][1] = shl1(o_i[nt][1]);
-        }
-        m_g -= 1.f;
-      } else if (NI8_PDOWN == 2 && m_g - mx_g >= 2.f && lq_g <= L_DOWN && mx_g > -1e29f) {
-        // The deficit less one bit, in one rewrite. The gate is exactly
-        // pdown_deficit_bits > 0, so it is computed only for a tile that moves.
-        // The shift is exact and 2^kd is an exact fp32 power of two.
-        const int kd_g = pdown_deficit_bits<LOG2_2LDOWN>(m_g, mx_g, lq_g);
-        l_g *= __int_as_float((127 + kd_g) << 23);
-#pragma unroll
-        for (int nt = 0; nt < NT_O; ++nt) {
-          o_i[nt][0] = shlk(o_i[nt][0], kd_g);
-          o_i[nt][1] = shlk(o_i[nt][1], kd_g);
-        }
-        m_g -= (float)kd_g;
-      }
-      if (NI8_JBOUND == 2 && mx_g8 > m_g8) {
-        const float r = exp2f(fmaxf(m_g8 - mx_g8, -126.f));
-        const uint32_t num = min((uint32_t)fmaf(r, 2147483648.f, 0.5f), 0x7fffffffu);
-#pragma unroll
-        for (int nt = 0; nt < NT_O; ++nt) {
-          o_i[nt][2] = rescale_q31(o_i[nt][2], num);
-          o_i[nt][3] = rescale_q31(o_i[nt][3], num);
-        }
-        l_g8 *= r;
-        m_g8 = mx_g8;
-      } else if (mx_g8 > m_g8) {
-        const float mq = ceilf(mx_g8);
-        const float d = mq - m_g8;
-        const int k = min((int)fminf(d, 31.f), 31);
-        l_g8 *= exp2f(fmaxf(-d, -126.f));
-#pragma unroll
-        for (int nt = 0; nt < NT_O; ++nt) { o_i[nt][2] >>= k; o_i[nt][3] >>= k; }
-        m_g8 = mq;
-      } else if (lq_g8 > L_FLUSH) {
-        l_g8 *= 0.5f;
-#pragma unroll
-        for (int nt = 0; nt < NT_O; ++nt) { o_i[nt][2] >>= 1; o_i[nt][3] >>= 1; }
-        m_g8 += 1.f;
-      } else if (NI8_PDOWN == 1 && mx_g8 <= m_g8 - 1.f && lq_g8 <= L_DOWN_EFF) {
-        l_g8 += l_g8;
-#pragma unroll
-        for (int nt = 0; nt < NT_O; ++nt) {
-          o_i[nt][2] = shl1(o_i[nt][2]);
-          o_i[nt][3] = shl1(o_i[nt][3]);
-        }
-        m_g8 -= 1.f;
-      } else if (NI8_PDOWN == 2 && m_g8 - mx_g8 >= 2.f && lq_g8 <= L_DOWN && mx_g8 > -1e29f) {
-        // The deficit less one bit, in one rewrite. The gate is exactly
-        // pdown_deficit_bits > 0, so it is computed only for a tile that moves.
-        // The shift is exact and 2^kd is an exact fp32 power of two.
-        const int kd_g8 = pdown_deficit_bits<LOG2_2LDOWN>(m_g8, mx_g8, lq_g8);
-        l_g8 *= __int_as_float((127 + kd_g8) << 23);
-#pragma unroll
-        for (int nt = 0; nt < NT_O; ++nt) {
-          o_i[nt][2] = shlk(o_i[nt][2], kd_g8);
-          o_i[nt][3] = shlk(o_i[nt][3], kd_g8);
-        }
-        m_g8 -= (float)kd_g8;
-      }
-      // Running V-norm bound: lift vref to a power of two above this tile's
-      // max norm, shifting O exactly (rare after the first tiles).
-      if (NI8_VREF && !(NI8_ABLATE & 4096)) {
-        // Each lane's 2*NT_S norms are the ones it scales below; the four
-        // lanes of a quad cover the tile, so one warp vote on the lane max
-        // decides the common case and the exact tile max is only reduced
-        // (two quad shuffles) on the rare lift. Reading the norms earlier
-        // (ahead of the QK chain) measured 3.5% slower at 260k: the held
-        // value costs more than the smem latency it hides. Keys behind every
-        // row's window do not lift it (see softmax_codec).
-        float tv = 0.f;
-        const bool lo_tile = key0 < lo_warp_min;
-#pragma unroll
-        for (int nt = 0; nt < NT_S; ++nt) {
-          float2 vn2 = *reinterpret_cast<const float2*>(vfs + nt * 8 + 2 * c);
-          if (lo_tile) {
-            if (key0 + nt * 8 + 2 * c < lo_warp_min) vn2.x = 0.f;
-            if (key0 + nt * 8 + 2 * c + 1 < lo_warp_min) vn2.y = 0.f;
+          for (int nt = 0; nt < NT_O; ++nt) {
+            o_i[nt][0] = rescale_q31(o_i[nt][0], num);
+            o_i[nt][1] = rescale_q31(o_i[nt][1], num);
           }
-          tv = fmaxf(tv, fmaxf(vn2.x, vn2.y));
-        }
-        if (__any_sync(0xffffffffu, tv > vref)) {
-          tv = fmaxf(tv, __shfl_xor_sync(0xffffffffu, tv, 1));
-          tv = fmaxf(tv, __shfl_xor_sync(0xffffffffu, tv, 2));
-          const float nref = exp2f(ceilf(log2f(fmaxf(tv, 1e-30f))));
-          if (vref > 0.f) {
-            const int k = min((int)rintf(log2f(nref / vref)), 31);
+          l_g *= r;
+          if constexpr (ROW_FOLD) mass_r[0] *= r;
+          m_g = mx_g;
+        } else if (mx_g > m_g) {
+          const float mq = ceilf(mx_g);
+          // `l` takes the TRUE delta and only the SHIFT is clamped. They are not
+          // the same number: a lift past 31 bits shifts the accumulator to zero,
+          // which is RIGHT -- everything in it is negligible at the new scale --
+          // but scaling `l` by the clamped count would leave the row sum 2^(d-31)
+          // too large and the row silently wrong.
+          const float d = mq - m_g;
+          const int k = min((int)fminf(d, 31.f), 31);
+          l_g *= exp2f(fmaxf(-d, -126.f));
+          if constexpr (ROW_FOLD) mass_r[0] *= exp2f(fmaxf(-d, -126.f));
 #pragma unroll
-            for (int nt = 0; nt < NT_O; ++nt) {
-              o_i[nt][0] >>= k; o_i[nt][1] >>= k; o_i[nt][2] >>= k; o_i[nt][3] >>= k;
-            }
+          for (int nt = 0; nt < NT_O; ++nt) { o_i[nt][0] >>= k; o_i[nt][1] >>= k; }
+          m_g = mq;
+        } else if (lq_g > L_FLUSH) {
+          l_g *= 0.5f;
+          if constexpr (ROW_FOLD) mass_r[0] *= 0.5f;
+#pragma unroll
+          for (int nt = 0; nt < NT_O; ++nt) { o_i[nt][0] >>= 1; o_i[nt][1] >>= 1; }
+          m_g += 1.f;
+        } else if (NI8_PDOWN == 1 && mx_g <= m_g - 1.f && lq_g <= L_DOWN_EFF) {
+          // This tile reaches at most half the grid the row scale offers and the
+          // accumulator has room to be doubled: quantise it one bit finer. The
+          // left shift is exact, and the condition keeps p <= 1 for every key of
+          // the tile at the new scale. The gate reads the QUAD sum for the same
+          // reason the flush does: on a lane's partial the four lanes of a row
+          // move on different tiles and feed P at mixed scales into one MMA.
+          l_g += l_g;
+          if constexpr (ROW_FOLD) mass_r[0] += mass_r[0];
+#pragma unroll
+          for (int nt = 0; nt < NT_O; ++nt) {
+            o_i[nt][0] = shl1(o_i[nt][0]);
+            o_i[nt][1] = shl1(o_i[nt][1]);
           }
-          vref = nref;
-          inv_vref = 255.f / vref;
+          m_g -= 1.f;
+        } else if (NI8_PDOWN == 2 && m_g - mx_g >= 2.f && lq_g <= L_DOWN && mx_g > -1e29f) {
+          // The deficit less one bit, in one rewrite. The gate is exactly
+          // pdown_deficit_bits > 0, so it is computed only for a tile that moves.
+          // The shift is exact and 2^kd is an exact fp32 power of two.
+          const int kd_g = pdown_deficit_bits<LOG2_2LDOWN>(m_g, mx_g, lq_g);
+          l_g *= __int_as_float((127 + kd_g) << 23);
+          if constexpr (ROW_FOLD) mass_r[0] *= __int_as_float((127 + kd_g) << 23);
+#pragma unroll
+          for (int nt = 0; nt < NT_O; ++nt) {
+            o_i[nt][0] = shlk(o_i[nt][0], kd_g);
+            o_i[nt][1] = shlk(o_i[nt][1], kd_g);
+          }
+          m_g -= (float)kd_g;
+        }
+        if (NI8_JBOUND == 2 && mx_g8 > m_g8) {
+          const float r = exp2f(fmaxf(m_g8 - mx_g8, -126.f));
+          const uint32_t num = min((uint32_t)fmaf(r, 2147483648.f, 0.5f), 0x7fffffffu);
+#pragma unroll
+          for (int nt = 0; nt < NT_O; ++nt) {
+            o_i[nt][2] = rescale_q31(o_i[nt][2], num);
+            o_i[nt][3] = rescale_q31(o_i[nt][3], num);
+          }
+          l_g8 *= r;
+          if constexpr (ROW_FOLD) mass_r[1] *= r;
+          m_g8 = mx_g8;
+        } else if (mx_g8 > m_g8) {
+          const float mq = ceilf(mx_g8);
+          const float d = mq - m_g8;
+          const int k = min((int)fminf(d, 31.f), 31);
+          l_g8 *= exp2f(fmaxf(-d, -126.f));
+          if constexpr (ROW_FOLD) mass_r[1] *= exp2f(fmaxf(-d, -126.f));
+#pragma unroll
+          for (int nt = 0; nt < NT_O; ++nt) { o_i[nt][2] >>= k; o_i[nt][3] >>= k; }
+          m_g8 = mq;
+        } else if (lq_g8 > L_FLUSH) {
+          l_g8 *= 0.5f;
+          if constexpr (ROW_FOLD) mass_r[1] *= 0.5f;
+#pragma unroll
+          for (int nt = 0; nt < NT_O; ++nt) { o_i[nt][2] >>= 1; o_i[nt][3] >>= 1; }
+          m_g8 += 1.f;
+        } else if (NI8_PDOWN == 1 && mx_g8 <= m_g8 - 1.f && lq_g8 <= L_DOWN_EFF) {
+          l_g8 += l_g8;
+          if constexpr (ROW_FOLD) mass_r[1] += mass_r[1];
+#pragma unroll
+          for (int nt = 0; nt < NT_O; ++nt) {
+            o_i[nt][2] = shl1(o_i[nt][2]);
+            o_i[nt][3] = shl1(o_i[nt][3]);
+          }
+          m_g8 -= 1.f;
+        } else if (NI8_PDOWN == 2 && m_g8 - mx_g8 >= 2.f && lq_g8 <= L_DOWN && mx_g8 > -1e29f) {
+          // The deficit less one bit, in one rewrite. The gate is exactly
+          // pdown_deficit_bits > 0, so it is computed only for a tile that moves.
+          // The shift is exact and 2^kd is an exact fp32 power of two.
+          const int kd_g8 = pdown_deficit_bits<LOG2_2LDOWN>(m_g8, mx_g8, lq_g8);
+          l_g8 *= __int_as_float((127 + kd_g8) << 23);
+          if constexpr (ROW_FOLD) mass_r[1] *= __int_as_float((127 + kd_g8) << 23);
+#pragma unroll
+          for (int nt = 0; nt < NT_O; ++nt) {
+            o_i[nt][2] = shlk(o_i[nt][2], kd_g8);
+            o_i[nt][3] = shlk(o_i[nt][3], kd_g8);
+          }
+          m_g8 -= (float)kd_g8;
         }
       }
+      // Running V-norm bound (when not score-folded; score-folded lifts before score conversion).
+      if (!NI8_VFOLD && NI8_VREF && !(NI8_ABLATE & 4096)) update_vref(stage, key0);
       uint32_t pa_m[MT][KSTEPS_PV8][4];
       uint32_t (&pa)[KSTEPS_PV8][4] = pa_m[0];
 #pragma unroll
       for (int nt = 0; nt < NT_S; ++nt) {
-#if NI8_FRESH
+#if NI8_FRESH || NI8_VFOLD
         // The V scale is in the score (lvref): P is 255 p'; the row sum takes vref / vn.
         float2 vf = make_float2(255.f, 255.f);
-        float2 iv = *reinterpret_cast<const float2*>(iv_sm + stage * TN + nt * 8 + 2 * c);
-        iv.x *= vref;
-        iv.y *= vref;
+        float2 iv;
+        if constexpr (VFOLD_IV_EXP) {
+          const float2 lv = *reinterpret_cast<const float2*>(vf_sm + stage * TN + nt * 8 + 2 * c);
+          iv = make_float2(exp2f(lvref - lv.x), exp2f(lvref - lv.y));
+        } else {
+          iv = VFOLD_IV_SMEM
+              ? *reinterpret_cast<const float2*>(iv_sm + stage * TN + nt * 8 + 2 * c)
+              : __ldg(reinterpret_cast<const float2*>(
+                  p.pd_iv + ((long long)b * p.num_kv_heads + kvh) * p.pd_vpad + (key0 - p.kv_lo) + nt * 8 + 2 * c));
+          iv.x *= vref;
+          iv.y *= vref;
+        }
 #else
         float2 vf = *reinterpret_cast<const float2*>(vfs + nt * 8 + 2 * c);
         vf.x *= inv_vref;
@@ -4541,9 +4726,11 @@ __global__ void __launch_bounds__(NTHREADS, NI8_MINB) ni8_prefill_kernel(const N
         const uint32_t u2 = __float_as_uint(fmaf(p2, vf.x, MAGIC));
         const uint32_t u3 = __float_as_uint(fmaf(p3, vf.y, MAGIC));
 #endif
-#if NI8_FRESH
+#if NI8_FRESH || NI8_VFOLD
         l_g = fmaf(p0, iv.x, fmaf(p1, iv.y, l_g));
+        if constexpr (ROW_FOLD) mass_r[0] += p0 + p1;
         l_g8 = fmaf(p2, iv.x, fmaf(p3, iv.y, l_g8));
+        if constexpr (ROW_FOLD) mass_r[1] += p2 + p3;
 #else
         l_g += p0 + p1;
         l_g8 += p2 + p3;

@@ -92,6 +92,19 @@ def _pytorch_state_for_dump(model: UserModel) -> tuple[list[str], list[Array]]:
     return keys, tensors
 
 
+def pickled_model(model: UserModel, framework: str) -> UserModel:
+    """The object a statistical framework's weights file pickles for ``model``.
+
+    For lifelines/scikit_survival: only the inner model if this is a wrapper
+    (has ``_model``). Backend unpickles by importing the class module; wrapper
+    classes come from user files (e.g. 13258_..._CoxPHFitter) and are not
+    importable on the backend, causing "No module named '...'".
+    """
+    if framework in (LIFELINES_FRAMEWORK, SCIKIT_SURVIVAL_FRAMEWORK):
+        return getattr(model, "_model", model)
+    return model
+
+
 def get_model_parameters(**kwargs: Any) -> None:
     model: UserModel = kwargs["model"]
     framework: str = kwargs["framework"]
@@ -147,20 +160,39 @@ def get_model_parameters(**kwargs: Any) -> None:
             optimized_pickle = pickletools.optimize(pickled)
             f.write(optimized_pickle)
     else:
-        # For lifelines/scikit_survival: pickle only the inner model if this is a
-        # wrapper (has _model). Backend unpickles by importing the class module;
-        # wrapper classes come from user files (e.g. 13258_..._CoxPHFitter) and
-        # are not importable on the backend, causing "No module named '...'".
-        to_save: UserModel = model
-        if framework in (LIFELINES_FRAMEWORK, SCIKIT_SURVIVAL_FRAMEWORK):
-            if hasattr(model, "_model"):
-                to_save = model._model
+        to_save = pickled_model(model, framework)
         with open(
             os.path.join(weight_file_path, f"{weights_file_name}.pkl"), "wb"
         ) as f:
             pickle.dump(to_save, f)
 
     del parameters
+
+
+#: The count reported for an estimator that exposes nothing to count.
+_FALLBACK_PARAMS_COUNT = 400
+
+
+def _ensemble_params_count(framework: str, estimators: Any) -> int:
+    """Sum of the counts of an ensemble's fitted members (``estimators_``).
+
+    Boosting models keep a 2-D array, one row per stage and one column per
+    class, so an array is flattened first. A fit that failed on the check's
+    synthetic data can leave it empty or part-filled with ``None``: with no
+    member to count, the answer is the fallback, not a zero that refuses the link.
+    """
+    import numpy as np
+
+    # Only an array is flattened: an ensemble is itself a sequence, so turning a
+    # list of them into an array would unpack them.
+    members: Any = estimators.ravel() if isinstance(estimators, np.ndarray) else estimators  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    fitted = [est for est in members if est is not None]
+    if not fitted:
+        return _FALLBACK_PARAMS_COUNT
+    return sum(
+        get_model_params_count(framework=framework, model=est, check_zero=False)
+        for est in fitted
+    )
 
 
 def _sklearn_params_count(model: UserModel) -> int:
@@ -178,14 +210,9 @@ def _sklearn_params_count(model: UserModel) -> int:
         tree = model.tree_
         params_count = tree.capacity  # Number of nodes in the tree
     elif hasattr(model, "estimators_"):  # For ensemble models
-        # For ensemble models, don't check zero for individual estimators
-        # Only check the final sum
-        params_count = sum(
-            get_model_params_count(framework="sklearn", model=est, check_zero=False)
-            for est in model.estimators_
-        )
+        params_count = _ensemble_params_count("sklearn", model.estimators_)
     else:
-        params_count = 400
+        params_count = _FALLBACK_PARAMS_COUNT
     return params_count
 
 
@@ -216,16 +243,9 @@ def _lifelines_params_count(model: UserModel) -> int:
             else 1
         )
         params_count = lambda_count + rho_count
-        # Add params_ if it exists
-        if hasattr(model, "params_") and model.params_ is not None:
-            params_count += (
-                model.params_.size
-                if hasattr(model.params_, "size")
-                else len(model.params_)
-            )
     else:
         # Default fallback for lifelines models
-        params_count = 400
+        params_count = _FALLBACK_PARAMS_COUNT
     return params_count
 
 
@@ -240,18 +260,14 @@ def _scikit_survival_params_count(model: UserModel) -> int:
             else 0
         )
         params_count = coef_count + intercept_count
+    # tree_ and estimators_ are checked BEFORE feature_importances_ on purpose:
+    # RandomSurvivalForest and its trees raise NotImplementedError on
+    # feature_importances_, so ``hasattr(model, "feature_importances_")`` itself
+    # raises for them. Tree ensembles (RSF / GBS) sum their trees' nodes.
+    elif hasattr(model, "tree_"):
+        params_count = model.tree_.capacity  # Number of nodes in the tree
     elif hasattr(model, "estimators_"):  # For ensemble models
-        # Checked BEFORE feature_importances_ on purpose: scikit-survival
-        # RandomSurvivalForest raises NotImplementedError on
-        # feature_importances_, so ``hasattr(model, "feature_importances_")``
-        # itself raises for it. Tree ensembles (RSF / GBS) sum their
-        # estimators here instead.
-        params_count = sum(
-            get_model_params_count(
-                framework="scikit_survival", model=est, check_zero=False
-            )
-            for est in model.estimators_
-        )
+        params_count = _ensemble_params_count("scikit_survival", model.estimators_)
     elif hasattr(model, "feature_importances_"):  # For tree-based models
         # Count feature importances as a proxy for parameters
         params_count = (
@@ -260,7 +276,7 @@ def _scikit_survival_params_count(model: UserModel) -> int:
             else len(model.feature_importances_)
         )
     else:
-        params_count = 400
+        params_count = _FALLBACK_PARAMS_COUNT
     return params_count
 
 

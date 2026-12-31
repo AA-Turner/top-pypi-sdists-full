@@ -53,7 +53,7 @@ class ShopifyProductsInput(TypedDict, total=False):
     onlyOnSale: NotRequired[bool]
     """Only products with at least one discounted variant. Default: false."""
     page: NotRequired[int]
-    """1-based page of the store's product list. Each page is billed as one request. Shopify serves only a store's first 25,000 products, so page times limit can reach at most 25,000. Minimum: 1. Default: 1."""
+    """1-based page of the store's product list, in the store's own order, the newest published first. Each page is billed as one request. Shopify serves only a store's first 25,000 products, so page times limit can reach at most 25,000. Minimum: 1. Default: 1."""
     preferLatencyUnderMs: NotRequired[int]
     """Optional; omit it and routing is unchanged, with the cheapest source usually serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]

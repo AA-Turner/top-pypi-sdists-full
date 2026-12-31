@@ -22,10 +22,9 @@ How it works (in-band, cross-turn, works on web chat AND channels):
    phrase match (YAML-driven, Rule 12) arms or voids the pending set.
    The LLM is NOT the judge — a prompt-injected model cannot arm the gate.
 3. The LLM re-issues the tool call; ``consume()`` finds the armed record,
-   marks it consumed for this turn, and the call proceeds. Approvals are
-   one-shot per action (valid for all calls of that action within the
-   consuming turn, so multi-step operations don't re-prompt mid-flight)
-   and expire on a TTL.
+   checks its argument digest, marks it spent and lets the call proceed.
+   An approval for an exact tool call is single-use even within one turn.
+   All pending approvals expire on a TTL.
 
 Threat model: docs/threat-model.md §9.1. The classifier refuses any text
 carrying a prompt-guard envelope (external content can never confirm), and
@@ -112,6 +111,7 @@ class PendingAction:
     armed: bool = False
     consumed_turn: str = ""  # correlation id of the turn that consumed it
     always_allowed: bool = False  # A2: may the card offer "Always allow"?
+    payload_digest: str = ""  # Internal only. Never copy raw arguments into activity or notifications.
 
     def as_dict(self) -> dict:
         return {
@@ -352,6 +352,7 @@ class ConfirmationGate:
             "created_at": created.isoformat(),
             "expires_at": (created + timedelta(seconds=self._ttl_seconds())).isoformat(),
             "armed": pending.armed,
+            "payload_digest": pending.payload_digest,
             "consumed_turn": pending.consumed_turn,
         }
 
@@ -412,11 +413,16 @@ class ConfirmationGate:
                     created_mono=time.monotonic(),
                     created_iso=r.get("created_at", "") or self._now().isoformat(),
                     armed=bool(r.get("armed")),
+                    payload_digest=r.get("payload_digest") or "",
                     consumed_turn=r.get("consumed_turn", ""),
                 )
                 pending.always_allowed = self.can_always_allow(pending)
                 bucket[r["contract_action"]] = pending
-            elif r.get("armed") and not existing.armed:
+            elif (
+                r.get("armed") and not existing.armed
+                and existing.payload_digest == (r.get("payload_digest") or "")
+                and existing.created_iso == r.get("created_at")
+            ):
                 existing.armed = True
         if not bucket:
             self._pending.pop(conversation_id, None)
@@ -454,6 +460,8 @@ class ConfirmationGate:
         summary: str,
         reason: str,
         reason_text: str = "",
+        *,
+        payload_digest: str = "",
     ) -> PendingAction | None:
         """Record an action as awaiting confirmation. Returns None when there
         is no conversation to ask in (autonomous scope — caller must refuse)."""
@@ -466,6 +474,11 @@ class ConfirmationGate:
             if contract_action in TARGET_BOUND_ACTIONS and existing.summary != summary:
                 # Do not silently retarget an outstanding card, armed or otherwise.
                 return existing
+            if existing.payload_digest != payload_digest:
+                # The new request must have its own unarmed decision.
+                bucket.pop(contract_action)
+                existing = None
+        if existing is not None and not existing.consumed_turn:
             # Re-request refreshes the ask (new TTL window, latest summary)
             # but never re-arms a not-yet-armed record.
             existing.created_mono = time.monotonic()
@@ -489,6 +502,7 @@ class ConfirmationGate:
             created_mono=time.monotonic(),
             created_iso=self._now().isoformat(),
             agent_key=_asking_agent(),
+            payload_digest=payload_digest,
         )
         pending.always_allowed = self.can_always_allow(pending)
         bucket[contract_action] = pending
@@ -606,13 +620,15 @@ class ConfirmationGate:
             return "voided", self.void_pending(conversation_id, via="chat")
         return None, []
 
-    def consume(self, conversation_id: str, contract_action: str, *, archive_summary: str = "") -> bool:
+    def consume(
+        self, conversation_id: str, contract_action: str, *,
+        archive_summary: str = "", payload_digest: str = "",
+    ) -> bool:
         """One-shot approval check at tool-execution time.
 
-        True when an armed approval exists for this action. The approval
-        stays valid for further calls of the SAME action within the SAME
-        turn (correlation id), so a confirmed multi-write operation doesn't
-        re-prompt mid-flight; any later turn needs a fresh confirmation.
+        Exact tool approvals cover a single execution of the bound call.
+        Legacy unbound direct callers retain their same-turn semantics.
+        A new bound call can never use a legacy unbound approval.
         For a ``TARGET_BOUND_ACTIONS`` action the caller passes the card it
         would show now (``archive_summary``), and only an identical card
         consumes the approval.
@@ -625,6 +641,8 @@ class ConfirmationGate:
             return False
         pending = bucket.get(contract_action)
         if pending is None or not pending.armed:
+            return False
+        if pending.payload_digest != payload_digest or (payload_digest and pending.consumed_turn):
             return False
         if contract_action in TARGET_BOUND_ACTIONS and (
             not archive_summary or pending.summary != archive_summary

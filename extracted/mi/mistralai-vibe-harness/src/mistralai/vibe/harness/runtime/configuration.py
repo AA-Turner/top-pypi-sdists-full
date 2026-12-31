@@ -8,11 +8,11 @@ from typing import cast
 from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter
 
 from ..app_server.session.models.configuration import (
-    AgentConfig,
+    AgentHarnessState,
     HookDefinition,
     MaterializedSkillDefinition,
     SkillInlineContentMigrationError,
-    SubagentConfig,
+    SubagentHarnessState,
     ToolDefinition,
 )
 from ..app_server.session.models.configuration import (
@@ -128,7 +128,7 @@ MAX_CORE_AGENT_TYPES = 128
 MAX_CORE_AGENT_TYPE_DESCRIPTION_CHARS = 400
 
 
-def agent_bash_timeout(agent_config: AgentConfig) -> core_protocol.BashTimeoutSettings | None:
+def agent_bash_timeout(agent_config: AgentHarnessState) -> core_protocol.BashTimeoutSettings | None:
     """The agent's bash timeouts as Core takes them, or ``None`` when the Host's apply.
 
     A Host that runs the agent's timeouts declares their maximum to its sandbox too, so
@@ -144,7 +144,7 @@ def agent_bash_timeout(agent_config: AgentConfig) -> core_protocol.BashTimeoutSe
 
 
 def agent_large_output(
-    agent_config: AgentConfig, host: core_protocol.LargeOutputPolicy | None
+    agent_config: AgentHarnessState, host: core_protocol.LargeOutputPolicy | None
 ) -> core_protocol.LargeOutputPolicy | None:
     """The Host's large-output policy, with the agent's limits when it sets some.
 
@@ -162,7 +162,7 @@ def agent_large_output(
 
 
 def validate_agent_large_output(
-    agent_config: AgentConfig, host: core_protocol.LargeOutputPolicy, *, is_subagent: bool
+    agent_config: AgentHarnessState, host: core_protocol.LargeOutputPolicy, *, is_subagent: bool
 ) -> None:
     """Reject an agent's ``large_output`` on a Host that saves no large result to a file.
 
@@ -183,7 +183,7 @@ def validate_agent_large_output(
 
 
 def agent_sandbox_transport(
-    agent_config: AgentConfig, host: SandboxTransportSettings | None
+    agent_config: AgentHarnessState, host: SandboxTransportSettings | None
 ) -> SandboxTransportSettings | None:
     """The Host's sandbox settings, with the agent's bash output limit when it sets one.
 
@@ -200,7 +200,7 @@ def agent_sandbox_transport(
     )
 
 
-def agent_bash_max_timeout(agent_config: AgentConfig) -> DeclaredBashMaxTimeout:
+def agent_bash_max_timeout(agent_config: AgentHarnessState) -> DeclaredBashMaxTimeout:
     """The bash maximum a Session running ``agent_config`` declares to its sandbox and its Host."""
 
     return declared_bash_max_timeout(
@@ -209,7 +209,7 @@ def agent_bash_max_timeout(agent_config: AgentConfig) -> DeclaredBashMaxTimeout:
 
 
 def agent_type_definitions(
-    subagents: Mapping[str, SubagentConfig],
+    subagents: Mapping[str, SubagentHarnessState],
 ) -> list[core_protocol.AgentTypeDefinition]:
     """The agent types Core lists for ``subagents``: sorted by name, at most Core's limit."""
     return [
@@ -223,7 +223,7 @@ def agent_type_definitions(
     ]
 
 
-def resolve_session_id(agent_config: AgentConfig, session_id: str | None) -> str:
+def resolve_session_id(agent_config: AgentHarnessState, session_id: str | None) -> str:
     """Return the id of the Session a Host opens: the caller's, else the agent's name."""
     return session_id or agent_config.name
 
@@ -264,7 +264,7 @@ def _compile_agent_completion_profile(
 
 
 def build_harness_config_from_agent_config(
-    agent_config: AgentConfig,
+    agent_config: AgentHarnessState,
     *,
     session_id: str | None = None,
     command_environment: core_protocol.CommandEnvironment | None = None,
@@ -272,6 +272,7 @@ def build_harness_config_from_agent_config(
     builtin_policy: BuiltinToolPolicy | None = None,
     bash_timeout: core_protocol.BashTimeoutSettings | None = None,
     bash: core_protocol.BashSettings | None = None,
+    catalogs: core_protocol.CatalogPlacement | None = None,
     warnings: WarningSink | None = None,
     catalogue: CatalogueEntry | None = None,
     compaction_catalogue: CatalogueEntry | None = None,
@@ -294,6 +295,7 @@ def build_harness_config_from_agent_config(
     ``compaction_catalogue``, for the input its model reads and its window.
     ``large_output`` is the Host's, with the agent's limits (see ``agent_large_output``).
     ``bash`` is the Host's bash settings; ``None`` offers no ``description`` on bash.
+    ``catalogs`` is the Host's catalog placement; ``None`` keeps catalogs in the system prompt.
 
     The session tools are on only when the Host ``builtin_policy`` turns them on.
     """
@@ -354,6 +356,7 @@ def build_harness_config_from_agent_config(
             large_output=agent_large_output(agent_config, large_output),
             bash_timeout=agent_bash_timeout(agent_config) or bash_timeout,
             bash=bash,
+            catalogs=catalogs,
             file_system=file_system,
             skills=builtins.skills,
             programmatic=builtins.programmatic_enabled,
@@ -395,7 +398,7 @@ def build_harness_config_from_agent_config(
 
 
 def compaction_model_facts(
-    agent_config: AgentConfig,
+    agent_config: AgentHarnessState,
     *,
     agent_modalities: list[str],
     catalogue: CatalogueEntry | None = None,
@@ -471,7 +474,7 @@ def held_to_image_limit(
 
 
 def agent_program_policy(
-    agent_config: AgentConfig, host_policy: ProgramExecutionPolicy
+    agent_config: AgentHarnessState, host_policy: ProgramExecutionPolicy
 ) -> ProgramExecutionPolicy:
     """Return the Host's program limits with the agent's time budget, when it sets one."""
 
@@ -482,7 +485,7 @@ def agent_program_policy(
 
 
 def resolve_stream_idle_seconds(
-    agent_config: AgentConfig,
+    agent_config: AgentHarnessState,
     policy: CompletionRequestPolicy,
     *,
     call_deadline_seconds: float | None = None,
@@ -512,7 +515,7 @@ def restored_stream_idle_seconds(saved: float | None, policy: CompletionRequestP
 
 
 def check_stream_idle_refresh(
-    agent_config: AgentConfig,
+    agent_config: AgentHarnessState,
     policy: CompletionRequestPolicy,
     *,
     session_seconds: float,
@@ -557,7 +560,7 @@ def _resolve_layer_stream_idle_seconds(
 
 
 def _check_subagent_stream_idle_limits(
-    layers: Mapping[str, SubagentConfig],
+    layers: Mapping[str, SubagentHarnessState],
     policy: CompletionRequestPolicy,
     call_deadline_seconds: float | None,
     prefix: str = "",
@@ -575,7 +578,7 @@ def _check_subagent_stream_idle_limits(
 
 
 def validate_session_input_declarations(
-    agent_config: AgentConfig,
+    agent_config: AgentHarnessState,
     session_inputs: Mapping[str, JsonValue],
 ) -> None:
     """Reject a Session start whose declared session inputs cannot all resolve."""
@@ -596,7 +599,7 @@ def validate_session_input_declarations(
         raise AgentConfigurationError("Missing required session inputs: " + "; ".join(unresolved))
 
 
-def validate_session_input_schema_isolation(agent_config: AgentConfig) -> None:
+def validate_session_input_schema_isolation(agent_config: AgentHarnessState) -> None:
     """Reject a dependency ID that collides with a model-visible input property."""
 
     for tool in agent_config.tools:
@@ -612,7 +615,7 @@ def validate_session_input_schema_isolation(agent_config: AgentConfig) -> None:
             )
 
 
-def validate_permission_policy_tools(agent_config: AgentConfig, *, is_subagent: bool) -> None:
+def validate_permission_policy_tools(agent_config: AgentHarnessState, *, is_subagent: bool) -> None:
     """Reject a permission pattern that names a namespace of the agent's tools but none of them.
 
     The agent's tools are those the agent tree declares, with every subagent's, and the
@@ -677,12 +680,12 @@ _DEFAULT_TOOL_NAMESPACE = "client"
 
 
 def _agent_tree_layers(
-    agent_config: AgentConfig,
+    agent_config: AgentHarnessState,
 ) -> Iterator[tuple[list[ToolDefinition], Mapping[str, AgentMcpSourceConfiguration]]]:
     """Yield the tools and MCP sources that each layer of the tree declares."""
 
     yield agent_config.tools, agent_config.mcps
-    pending: list[SubagentConfig] = list(agent_config.subagents.values())
+    pending: list[SubagentHarnessState] = list(agent_config.subagents.values())
     while pending:
         layer = pending.pop()
         yield layer.tools or [], layer.mcps or {}
@@ -694,9 +697,9 @@ def _tool_id(tool: ToolDefinition) -> str:
 
 
 def build_capability_configuration_from_agent_config(
-    agent_config: AgentConfig,
+    agent_config: AgentHarnessState,
 ) -> CapabilityConfiguration:
-    """Build private capability declarations from one public AgentConfig."""
+    """Build private capability declarations from one public AgentHarnessState."""
 
     return CapabilityConfiguration(
         provided_tools=[
@@ -910,7 +913,7 @@ def _mcp_source_from_agent_mcp(
 
 
 def connector_configuration_from_agent_config(
-    agent_config: AgentConfig,
+    agent_config: AgentHarnessState,
 ) -> MistralConnectorConfiguration | None:
     """The connector part of `build_capability_configuration_from_agent_config`, built alone."""
 

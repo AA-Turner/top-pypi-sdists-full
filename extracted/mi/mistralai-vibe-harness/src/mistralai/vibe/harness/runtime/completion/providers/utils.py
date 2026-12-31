@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import cache
 from http import HTTPStatus
-from typing import Any, Literal, NoReturn
+from typing import Any, Literal, NoReturn, cast
 
 import httpx
 from pydantic import JsonValue, ValidationError
@@ -33,7 +33,7 @@ from ...http import parse_retry_after
 from ...logging import get_logger
 from .._httpx import httpx2
 from ..first_output import active_stream_guard
-from ..image_refusal import classify_image_refusal
+from ..image_refusal import ImageRefusal, classify_image_refusal
 from ..models import (
     ABORTED_REPLY_REASON,
     PROVIDER_STATUS_KINDS,
@@ -56,6 +56,7 @@ from ..models import (
 )
 from ..profile import MissingUsageError, WireFormat, is_context_overflow, read_usage
 from ..profile.stream_guard import StreamStalledError, read_timeout_seconds
+from ..profile.types import MAXIMUM_IMAGE_LIMIT
 from ..retry import (
     RETRY_STOPPED_BY,
     RetryConfig,
@@ -82,13 +83,17 @@ def output_type(response_format: Mapping[str, object] | None) -> str | None:
 # attempt, 500 is often a transient upstream fault, 520 is an edge proxy that could not
 # relay the origin's answer, and 529 is Anthropic's overload.
 RETRYABLE_STATUS_CODES = frozenset({408, 409, 425, 429, 500, 502, 503, 504, 520, 529})
+# The names of a temporary failure in an error event inside a stream. Servers that speak the
+# OpenAI wire name a rate limit `rate_limited` or by its HTTP status, as a number or a string.
 RETRYABLE_PROVIDER_ERROR_CODES = frozenset(
     {
         "overloaded",
         "overloaded_error",
         "rate_limit_error",
         "rate_limit_exceeded",
+        "rate_limited",
         "server_error",
+        "429",
     }
 )
 
@@ -545,8 +550,29 @@ def _rejected_certificate(exc: BaseException) -> bool:
 
 
 def is_retryable_provider_error_code(code: object) -> bool:
-    """Return whether a provider stream error code identifies a transient failure."""
-    return isinstance(code, str) and code in RETRYABLE_PROVIDER_ERROR_CODES
+    """Return whether a provider stream error code identifies a transient failure.
+
+    A code is a name or an HTTP status, as a string or a number.
+    """
+    return code is not None and str(code) in RETRYABLE_PROVIDER_ERROR_CODES
+
+
+def provider_stream_error(stream: str, error: object) -> ProviderStreamError:
+    """The error of an error event inside a provider's stream, read from its body.
+
+    The body names the failure by its `code`, else its `type`. The failure is retryable when
+    `is_retryable_provider_error_code` accepts that name: a rate limit's 429 status is one, other
+    statuses are not. A body that is not an object names none.
+    """
+    body: Mapping[str, object] = (
+        cast(Mapping[str, object], error) if isinstance(error, Mapping) else {"message": error}
+    )
+    name = body.get("code") or body.get("type") or "unknown_error"
+    message = body.get("message") or "Unknown streaming error"
+    return ProviderStreamError(
+        f"{stream} stream error ({name}): {message}",
+        retryable=is_retryable_provider_error_code(name),
+    )
 
 
 def is_retryable_stream_error(exc: BaseException) -> bool:
@@ -633,6 +659,28 @@ def reply_usage(wire: WireFormat, raw_usage: object) -> CompletionUsage:
     )
 
 
+def early_usage(wire: WireFormat, raw_usage: object) -> CompletionUsage | None:
+    """Read the usage a reply reports before it ends; None until it holds both counts.
+
+    Unlike the final usage, an early report without its input or output count is not a
+    provider error: the reply's end may still bring it. The output count and any reported
+    total are left unset: before the reply ends the output count is a placeholder, so a
+    provider total that included it would disagree with the kept counts.
+    """
+    try:
+        usage = reply_usage(wire, raw_usage)
+    except CompletionError as error:
+        if isinstance(error.__cause__, MissingUsageError):
+            return None
+        raise
+    return CompletionUsage(
+        input_tokens=usage.input_tokens,
+        cache_read_tokens=usage.cache_read_tokens,
+        cache_write_tokens=usage.cache_write_tokens,
+        reasoning_tokens=usage.reasoning_tokens,
+    )
+
+
 def _usage_mapping(raw_usage: object) -> Mapping[str, object] | None:
     if raw_usage is None or isinstance(raw_usage, Mapping):
         return raw_usage  # pyright: ignore[reportUnknownVariableType]
@@ -650,6 +698,33 @@ def _reported_total(usage: Mapping[str, object] | None) -> int | None:
     if isinstance(total, bool) or not isinstance(total, int) or total < 0:
         return None
     return total
+
+
+_MISTRAL_INVALID_ARGS_TYPE = "invalid_request_invalid_args"
+
+
+def refused_image_limit(refusal: ImageRefusal | None) -> int | None:
+    """The image limit the Mistral API names when it refuses too many images, else `None`.
+
+    Only the Mistral API's own count refusal gives it: an HTTP 400 with the type
+    `invalid_request_invalid_args` and the sentence "Total number of images exceeds the maximum
+    allowed of {limit}.", which `classify_image_refusal` reads as a `count` refusal. A count
+    refusal from another provider, or from the Mistral API behind a LiteLLM proxy, lowers
+    nothing, and neither does a `count_unparsed` one.
+    """
+    # shortcut: the limit is parsed from the English message; the API has no typed field for it.
+    # A reworded message parses to nothing and lowers no limit.
+    if (
+        refusal is None
+        or refusal.kind != "count"
+        or refusal.http_status != 400
+        or refusal.upstream is not None
+        or refusal.provider_error_type != _MISTRAL_INVALID_ARGS_TYPE
+        or refusal.limit is None
+    ):
+        return None
+    # Core reads the limit as a u32, and a limit of 0 would refuse every image.
+    return refusal.limit if 0 < refusal.limit <= MAXIMUM_IMAGE_LIMIT else None
 
 
 def completion_error_from_provider_error(
@@ -674,6 +749,7 @@ def completion_error_from_provider_error(
         body = str(error)
     kind = failure_kind(status_code, body)
     detail = transport_error_detail(error) if body is None else provider_error_detail(body)
+    refusal = classify_image_refusal(status_code, body, route_origin=route_origin)
     return CompletionError(
         CompletionFailure(
             kind=kind,
@@ -685,7 +761,8 @@ def completion_error_from_provider_error(
                 if isinstance(error, ProviderStreamError) and error.reason is not None
                 else None
             ),
-            image_refusal=classify_image_refusal(status_code, body, route_origin=route_origin),
+            image_limit=refused_image_limit(refusal),
+            image_refusal=refusal,
         ),
         usage=error.usage if isinstance(error, ProviderStreamError) else None,
     )

@@ -1,0 +1,1 @@
+import{r as e}from"./rolldown-runtime-XKyaHtl9.js";import{s as t}from"./vendor-codemirror-DQgAIVpO.js";var n=e(t(),1);function r({interval:e=1e3}={}){let[t,r]=(0,n.useState)(()=>new Date);return(0,n.useEffect)(()=>{let t=setInterval(()=>{r(new Date)},e);return()=>clearInterval(t)},[e]),t}export{r as t};

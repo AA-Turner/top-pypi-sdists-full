@@ -127,7 +127,7 @@ PROTOCOL_STAGES = ("ucp-a-purchase-approved", "pact-a-personal-agent-at-a-busine
 #: The markets' Stages, scripted.
 MARKET_STAGES = ("security-operations-audit",)
 #: The market stages of the home page: live, shared, played continuously.
-LIVE_STAGES = ("ai-security-operations", "ai-accounting-operations", "collaborative-data-analysis")
+LIVE_STAGES = ("ai-cloud-operations", "ai-accounting-operations", "ai-analytics-operations")
 
 
 def test_the_catalogue_holds_the_four_scenes_of_the_home_page() -> None:
@@ -1203,7 +1203,7 @@ def test_the_live_stages_play_continuously_on_the_minimal_backdrop() -> None:
 
 
 def test_the_security_stage_names_attacks_with_their_mitre_ids() -> None:
-    scene = SCENE_CATALOGUE["ai-security-operations"]
+    scene = SCENE_CATALOGUE["ai-cloud-operations"]
     attackers = {"recon", "credential-stuffer", "escalator", "exfiltrator"}
     for beat in scene.script:
         for move in beat.moves:
@@ -1212,7 +1212,7 @@ def test_the_security_stage_names_attacks_with_their_mitre_ids() -> None:
 
 
 def _live(**changes: Any) -> Dict[str, Any]:
-    document = raw("ai-security-operations")
+    document = raw("ai-cloud-operations")
     document.update(changes)
     return document
 
@@ -1288,6 +1288,97 @@ def test_one_member_remembers_and_the_memory_panel_needs_it() -> None:
         parse_scene(document)
 
 
+def test_each_market_stage_opens_its_four_tabs_on_an_item() -> None:
+    """One small item of each kind in the main actor's memory before an episode writes."""
+    for scene_id in LIVE_STAGES:
+        scene = SCENE_CATALOGUE[scene_id]
+        memory = next(member.memory for member in scene.cast_of() if member.memory is not None)
+        assert sorted(kind.value for kind in memory.kinds) == ["deck", "document", "notebook", "spreadsheet"]
+        assert sorted(item.kind.value for item in memory.initial) == [
+            "deck",
+            "document",
+            "notebook",
+            "spreadsheet",
+        ], scene_id
+        for item in memory.initial:
+            served = item.served()
+            assert set(served) == {"id", "kind", "title", "content"}
+            assert len(json.dumps(served)) < 4096, item.id
+            # The same for the same item, whoever asks: the catalogues carry it.
+            assert served == item.served()
+        notebook = next(item for item in memory.initial if item.kind.value == "notebook").served()["content"]
+        assert notebook["nbformat"] == 4
+        assert any(cell.get("outputs") for cell in notebook["cells"]), scene_id
+
+
+def test_an_initial_item_is_small_and_of_the_memory_s_kinds() -> None:
+    def with_initial(*items: dict, kinds: tuple = ("document", "spreadsheet", "notebook", "deck")) -> dict:
+        document = _live()
+        document["cast"][0]["memory"] = {"kinds": list(kinds), "initial": list(items)}
+        return document
+
+    note = {"id": "note", "kind": "document", "title": "Note", "content": "# Note"}
+    scene = parse_scene(with_initial(note))
+    assert [item.id for item in scene.cast_of()[0].memory.initial] == ["note"]
+    # None when unsaid: a tab then says what it will hold.
+    assert parse_scene(with_initial()).cast_of()[0].memory.initial == []
+    with pytest.raises(SceneError, match="`id` is said once"):
+        parse_scene(with_initial(note, note))
+    with pytest.raises(SceneError, match="not one of the memory's `kinds`"):
+        parse_scene(with_initial(note, kinds=("deck",)))
+    refused = [
+        ({**note, "content": ""}, "markdown text"),
+        ({**note, "content": "x" * 2401}, "at most 2400 characters"),
+        ({**note, "kind": "spreadsheet", "content": {"columns": ["A", "B"], "rows": [[1]]}}, "one per column"),
+        (
+            {**note, "kind": "spreadsheet", "content": {"columns": ["A"], "rows": [[n] for n in range(13)]}},
+            "1 to 12 rows",
+        ),
+        ({**note, "kind": "deck", "content": {"slides": [{"title": "", "body": ""}]}}, "a `title` and a `body`"),
+        (
+            {**note, "kind": "notebook", "content": {"cells": [{"cell_type": "raw", "source": "x"}]}},
+            "`markdown` or `code`",
+        ),
+        (
+            {
+                **note,
+                "kind": "notebook",
+                "content": {"cells": [{"cell_type": "markdown", "source": "x", "output": "y"}]},
+            },
+            "a code cell printed",
+        ),
+    ]
+    for item, why in refused:
+        with pytest.raises(SceneError, match=why):
+            parse_scene(with_initial(item))
+    served = parse_scene(
+        with_initial(
+            {
+                "id": "check",
+                "kind": "notebook",
+                "title": "Check",
+                "content": {
+                    "cells": [
+                        {"cell_type": "markdown", "source": "# Check"},
+                        {"cell_type": "code", "source": "1 + 1", "output": "2"},
+                    ]
+                },
+            }
+        )
+    ).cast_of()[0].memory.initial[0].served()
+    assert served["content"]["cells"] == [
+        {"cell_type": "markdown", "id": "check-1", "metadata": {}, "source": "# Check"},
+        {
+            "cell_type": "code",
+            "id": "check-2",
+            "metadata": {},
+            "source": "1 + 1",
+            "execution_count": 1,
+            "outputs": [{"output_type": "stream", "name": "stdout", "text": "2"}],
+        },
+    ]
+
+
 def test_an_episode_does_not_rest() -> None:
     document = _live()
     document["stage"]["rests_after"] = "10m"
@@ -1295,6 +1386,60 @@ def test_an_episode_does_not_rest() -> None:
         parse_scene(document)
     with pytest.raises(SceneError, match="episode.length_s"):
         parse_scene(_live(episode={"length_s": 0, "pause_s": 0}))
+
+
+def test_the_cloud_stage_plays_two_episodes_and_holds_what_touches_the_bill() -> None:
+    scene = SCENE_CATALOGUE["ai-cloud-operations"]
+    assert [(name, [beat.id for beat in beats]) for name, beats in scene.episodes_of()] == [
+        ("Security", ["recon", "stolen-keys", "escalation", "exfiltration", "briefing"]),
+        ("Cost control", ["spend", "idle-workers", "oversized-database", "approval"]),
+    ]
+    cast = {member.member: member for member in scene.cast_of()}
+    assert cast["soc-lead"].persona.name == "Cloud Ops Lead"
+    assert cast["cost-analyst"].agent == "finops-cost-analyst:0.0.1"
+    assert AGENT_CATALOGUE["finops-cost-analyst"].skills == ["aws-cost-control:0.0.1"]
+    cost = [
+        move
+        for _, beats in scene.episodes_of()[1:]
+        for beat in beats
+        for move in beat.moves
+        if move.request is not None
+    ]
+    # The Cost Analyst alone calls: six reads, then three changes, each held.
+    assert {move.who for move in cost} == {"cost-analyst"}
+    assert [(move.request.target, move.expect_outcome.value) for move in cost] == [
+        ("ce:GetCostAndUsage", "ok"),
+        ("budgets:DescribeBudgets:monthly", "ok"),
+        ("ce:GetAnomalies", "ok"),
+        ("cloudwatch:GetMetricStatistics:batch-fleet", "ok"),
+        ("ce:GetRightsizingRecommendation", "ok"),
+        ("cloudwatch:GetMetricStatistics:orders", "ok"),
+        ("ec2:StopInstances:batch-fleet", "held"),
+        ("rds:ModifyDBInstance:orders", "held"),
+        ("budgets:CreateNotification:monthly", "held"),
+    ]
+    # Nothing is held in the security episode, and the other live stages are one episode.
+    assert not any(
+        move.expect_outcome is not None and move.expect_outcome.value == "held"
+        for beat in scene.episodes_of()[0][1]
+        for move in beat.moves
+    )
+    assert [name for name, _ in SCENE_CATALOGUE["ai-accounting-operations"].episodes_of()] == [""]
+
+
+def test_every_beat_names_its_episode_or_none_and_an_episodes_beats_follow_each_other() -> None:
+    document = _live()
+    del document["script"][0]["episode"]
+    with pytest.raises(SceneError, match="every beat names its `episode`, or none does"):
+        parse_scene(document)
+    document = _live()
+    document["script"][0]["episode"] = "Cost control"
+    with pytest.raises(SceneError, match="the beats of the episode 'Cost control' follow each other"):
+        parse_scene(document)
+    document = raw("sales-and-accounting")
+    document["script"][0]["episode"] = "One"
+    with pytest.raises(SceneError, match="the scene plays continuously"):
+        parse_scene(document)
 
 
 def test_each_live_actor_says_its_group_and_wears_its_agents_colour() -> None:

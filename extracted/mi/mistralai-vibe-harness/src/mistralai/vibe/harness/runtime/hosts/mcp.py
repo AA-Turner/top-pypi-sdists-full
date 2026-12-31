@@ -15,7 +15,7 @@ from importlib.metadata import version
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Final, Literal, cast, get_args
 
-from pydantic import AnyUrl
+from pydantic import AnyUrl, JsonValue
 
 from ...session_values import bounded_wait_seconds
 from ..capabilities.models import (
@@ -25,6 +25,7 @@ from ..capabilities.models import (
     McpToolCallSucceeded,
 )
 from ..capabilities.plugins.mcp import McpAnswerRefusal
+from ..model import RuntimeModel
 from .mcp_results import from_mcp_result, log_replaced_content, unreadable_content_note
 
 # OpenTelemetry is optional, as for the Runtime's other counters.
@@ -408,6 +409,22 @@ def build_mcp_tool_call_result(result: mcp_types.CallToolResult) -> McpToolCallR
     return McpToolCallSucceeded.model_validate(fields)
 
 
+class McpReadResourceResult(RuntimeModel):
+    contents: list[dict[str, JsonValue]]
+    meta: dict[str, JsonValue] | None = None
+
+
+def build_mcp_read_resource_result(result: mcp_types.ReadResourceResult) -> McpReadResourceResult:
+    payload = result.model_dump(mode="json", by_alias=True, exclude_none=True)
+    raw_meta = payload.get("_meta")
+    return McpReadResourceResult.model_validate(
+        {
+            "contents": payload.get("contents", []),
+            "meta": raw_meta if isinstance(raw_meta, dict) else None,
+        }
+    )
+
+
 def build_mcp_read_resource_request(uri: str) -> Any:
     """Build an MCP `resources/read` request compatible with both MCP 1 and MCP 2."""
 
@@ -425,8 +442,10 @@ __all__ = [
     "MCP_HTTP",
     "McpAnswerRefusal",
     "McpClientInfo",
+    "McpReadResourceResult",
     "answer_refusal",
     "build_mcp_read_resource_request",
+    "build_mcp_read_resource_result",
     "build_mcp_remote_tool_definition",
     "build_mcp_tool_call_result",
     "capped_mcp_stream_options",

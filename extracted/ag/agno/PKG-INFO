@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: agno
-Version: 3.3.6
+Version: 3.3.7
 Summary: The programming language for agentic software.
 Author-email: Agno Team <hello@agno.com>
 License:                                  Apache License
@@ -461,6 +461,7 @@ Provides-Extra: todoist
 Requires-Dist: todoist-api-python; extra == "todoist"
 Provides-Extra: trafilatura
 Requires-Dist: trafilatura; extra == "trafilatura"
+Requires-Dist: justext<5; extra == "trafilatura"
 Provides-Extra: twelvelabs
 Requires-Dist: twelvelabs>=1.2.8; extra == "twelvelabs"
 Provides-Extra: valyu
@@ -548,7 +549,7 @@ Requires-Dist: upstash-vector; extra == "upstash"
 Provides-Extra: weaviate
 Requires-Dist: weaviate-client; extra == "weaviate"
 Provides-Extra: chonkie
-Requires-Dist: chonkie[code,semantic]>=1.6.7; extra == "chonkie"
+Requires-Dist: chonkie[code,semantic]<2,>=1.6.7; extra == "chonkie"
 Requires-Dist: tree-sitter-language-pack<1.16; extra == "chonkie"
 Provides-Extra: csv
 Requires-Dist: aiofiles; extra == "csv"
@@ -739,6 +740,7 @@ Requires-Dist: agno[msteams]; extra == "tests"
 Requires-Dist: agno[dev]; extra == "tests"
 Requires-Dist: agno[models]; extra == "tests"
 Requires-Dist: agno[tools]; extra == "tests"
+Requires-Dist: crawl4ai<=0.8.5; extra == "tests"
 Requires-Dist: agno[storage]; extra == "tests"
 Requires-Dist: agno[vectordbs]; extra == "tests"
 Requires-Dist: agno[knowledge-full]; extra == "tests"

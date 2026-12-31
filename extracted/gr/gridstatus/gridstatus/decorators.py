@@ -38,6 +38,13 @@ def date_range_maker(
     if isinstance(freq, str):
         freq = pd.tseries.frequencies.to_offset(freq)
 
+    # A frequency of whole days, such as "31D", adds 24 hours per day. Across a clock
+    # change that moves every later chunk off its local time of day by an hour, and
+    # sources that only accept whole days then reject those chunks. Step by calendar
+    # days so that every chunk starts at the same local time as the range.
+    if isinstance(freq, pd.offsets.Day):
+        return _calendar_day_range(start, end, days=freq.n)
+
     # Generate the date range
     current_date = start + freq
 
@@ -47,6 +54,30 @@ def date_range_maker(
         current_date += freq
 
     return dates
+
+
+def _calendar_day_range(
+    start: pd.Timestamp,
+    end: pd.Timestamp,
+    days: int,
+) -> list[pd.Timestamp]:
+    """Timestamps between start and end, every given number of calendar days after
+    start and at the local time of day of start."""
+    dates = []
+    step = 1
+    while True:
+        local_time = start.tz_localize(None) + pd.Timedelta(days=days * step)
+        # A local time skipped by a clock change moves to the first time after it,
+        # and a repeated local time uses its first occurrence
+        current_date = local_time.tz_localize(
+            start.tz,
+            nonexistent="shift_forward",
+            ambiguous=True,
+        )
+        if current_date >= end:
+            return dates
+        dates.append(current_date)
+        step += 1
 
 
 # TODO(kladar): Add support for date or start to be in args OR kwargs dict as well, since some APIs have
@@ -66,6 +97,7 @@ class support_date_range:
             "YEAR_START" (split by year), or None (no splitting, pass date range as-is).
         update_dates: Optional callback to customize date range splitting logic.
         return_raw: If True, return list of results instead of concatenating.
+        default_error: Error mode when the caller does not specify one.
 
     The decorated functions also accept these keyword arguments:
 
@@ -97,10 +129,12 @@ class support_date_range:
             | None
         ) = None,
         return_raw: bool = False,
+        default_error: str = "ignore",
     ) -> None:
         self.frequency = frequency
         self.update_dates = update_dates
         self.return_raw = return_raw
+        self.default_error = default_error
 
     def __call__(self, f: Callable[P, T]) -> Callable[P, T]:
         # Use a loosely-typed reference for internal dynamic argument manipulation
@@ -114,7 +148,7 @@ class support_date_range:
             if "end" in args_dict and not args_dict["end"]:
                 del args_dict["end"]
 
-            error = "ignore"
+            error = self.default_error
             errors = []
             if "error" in args_dict:
                 error = args_dict.pop("error")
@@ -150,7 +184,8 @@ class support_date_range:
                 and args_dict.get("date") == "today"
             ):
                 args_dict["date"] = pd.Timestamp.now(tz=default_timezone).floor("D")
-                args_dict["end"] = args_dict["date"] + pd.Timedelta(days=1)
+                # A calendar day, so DST days span 23 or 25 hours.
+                args_dict["end"] = args_dict["date"] + pd.DateOffset(days=1)
 
             args_dict["date"] = utils._handle_date(
                 args_dict["date"],

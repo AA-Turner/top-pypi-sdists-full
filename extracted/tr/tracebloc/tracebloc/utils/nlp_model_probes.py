@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -54,11 +55,21 @@ def call_model_with_optional_mask(
 # ``_validate_structure`` check #3) so every NLP handler agrees.
 _WORD_EMBEDDING_NAME_HINTS = ("word", "token", "wte", "embed_tokens", "tok_emb")
 
+#: Name parts of the tables ``input_ids`` do not index: positions, segments and
+#: token types. Checked before the hints: ``token_type_embedding`` holds ``token``.
+NOT_WORD_TABLES = ("pos", "type", "tokentype", "segment", "wpe")
+
 
 def _looks_like_word_embedding(name: str) -> bool:
     """True if a submodule name names the word/token embedding table."""
     n = name.lower()
     return any(hint in n for hint in _WORD_EMBEDDING_NAME_HINTS)
+
+
+def is_position_or_segment_table(name: str) -> bool:
+    """Whether a part of the module's name marks a position, segment or token-type table."""
+    parts = re.split(r"[._]", name.lower())
+    return any(part.startswith(word) for part in parts for word in NOT_WORD_TABLES)
 
 
 def find_word_embedding(
@@ -74,6 +85,9 @@ def find_word_embedding(
     "largest embedding" heuristic would mis-identify the position table as the
     word table — falsely rejecting a valid model (bug A) or over-reporting
     capacity and accepting a tokenizer that then crashes on the edge (bug B).
+
+    Position, segment and token-type tables are left out first, unless the model
+    has no other table: ``token_type_embedding`` matches the ``token`` hint.
 
     Identification, in order (same precedence as PR #262's embeddings handler):
 
@@ -91,6 +105,9 @@ def find_word_embedding(
     ]
     if not embeddings:
         return None
+    embeddings = [
+        (n, m) for n, m in embeddings if not is_position_or_segment_table(n)
+    ] or embeddings
     named = [(n, m) for n, m in embeddings if _looks_like_word_embedding(n)]
     if named:
         return max(named, key=lambda x: x[1].num_embeddings)

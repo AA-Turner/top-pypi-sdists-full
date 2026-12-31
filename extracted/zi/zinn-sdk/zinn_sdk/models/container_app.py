@@ -72,6 +72,9 @@ class ContainerApp:
         console_allowed (bool | Unset): getContainer only: whether the caller may open this app's web console. True for
             a signed-in owner, super_admin or manager of the app's org OR of a true reseller ancestor of it; never for an
             API key or a sibling org.
+        signin_open (bool | Unset): getContainer only: whether sign-in for the app's visitors is open to this customer.
+        booking_open (bool | Unset): getContainer only: whether bookings for the app's visitors are open to this
+            customer.
         domain_target (str | Unset): What a custom domain's `CNAME` record points at, `<slug>.edge.<containers domain>`.
             It never changes. Do not point a custom domain at `host`: HTTPS would not work.
         previous_host (None | str | Unset): The old free address, 301-redirecting to `host` until `previous_host_until`.
@@ -114,6 +117,7 @@ class ContainerApp:
             deleted when it closes or merges. We post the link as one pull request comment we keep editing. Default on.
         preview (ContainerAppPreviewType1 | None | Unset): Set on a PREVIEW app only (null on a production app): the
             production app it previews, the pull request number, the `owner/repo` and the commit last built.
+        staging_of (None | Unset | UUID): Set on a STAGING copy only (null otherwise), the app it is a copy of.
         https_domains (list[str] | Unset): The `custom_domains` whose HTTPS certificate is issued (checked every 2
             minutes). Link to one of these, else to `host`: any other domain does not answer over HTTPS yet.
         upgrade_to (ContainerAppUpgradeToType1 | None | Unset): The plan this app's Upgrade button moves it to (the free
@@ -143,6 +147,8 @@ class ContainerApp:
     updated_at: datetime.datetime
     health: ContainerHealthSummary | Unset = UNSET
     console_allowed: bool | Unset = UNSET
+    signin_open: bool | Unset = UNSET
+    booking_open: bool | Unset = UNSET
     domain_target: str | Unset = UNSET
     previous_host: None | str | Unset = UNSET
     previous_host_until: datetime.datetime | None | Unset = UNSET
@@ -161,6 +167,7 @@ class ContainerApp:
     health_email: bool | Unset = UNSET
     pr_previews: bool | Unset = UNSET
     preview: ContainerAppPreviewType1 | None | Unset = UNSET
+    staging_of: None | Unset | UUID = UNSET
     https_domains: list[str] | Unset = UNSET
     upgrade_to: ContainerAppUpgradeToType1 | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -223,6 +230,10 @@ class ContainerApp:
             health = self.health.to_dict()
 
         console_allowed = self.console_allowed
+
+        signin_open = self.signin_open
+
+        booking_open = self.booking_open
 
         domain_target = self.domain_target
 
@@ -311,6 +322,14 @@ class ContainerApp:
         else:
             preview = self.preview
 
+        staging_of: None | str | Unset
+        if isinstance(self.staging_of, Unset):
+            staging_of = UNSET
+        elif isinstance(self.staging_of, UUID):
+            staging_of = str(self.staging_of)
+        else:
+            staging_of = self.staging_of
+
         https_domains: list[str] | Unset = UNSET
         if not isinstance(self.https_domains, Unset):
             https_domains = self.https_domains
@@ -353,6 +372,10 @@ class ContainerApp:
             field_dict["health"] = health
         if console_allowed is not UNSET:
             field_dict["console_allowed"] = console_allowed
+        if signin_open is not UNSET:
+            field_dict["signin_open"] = signin_open
+        if booking_open is not UNSET:
+            field_dict["booking_open"] = booking_open
         if domain_target is not UNSET:
             field_dict["domain_target"] = domain_target
         if previous_host is not UNSET:
@@ -389,6 +412,8 @@ class ContainerApp:
             field_dict["pr_previews"] = pr_previews
         if preview is not UNSET:
             field_dict["preview"] = preview
+        if staging_of is not UNSET:
+            field_dict["staging_of"] = staging_of
         if https_domains is not UNSET:
             field_dict["https_domains"] = https_domains
         if upgrade_to is not UNSET:
@@ -485,6 +510,10 @@ class ContainerApp:
             health = ContainerHealthSummary.from_dict(_health)
 
         console_allowed = d.pop("console_allowed", UNSET)
+
+        signin_open = d.pop("signin_open", UNSET)
+
+        booking_open = d.pop("booking_open", UNSET)
 
         domain_target = d.pop("domain_target", UNSET)
 
@@ -641,6 +670,23 @@ class ContainerApp:
 
         preview = _parse_preview(d.pop("preview", UNSET))
 
+        def _parse_staging_of(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                staging_of_type_1 = UUID(data)
+
+                return staging_of_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | Unset | UUID, data)
+
+        staging_of = _parse_staging_of(d.pop("staging_of", UNSET))
+
         https_domains = cast(list[str], d.pop("https_domains", UNSET))
 
         def _parse_upgrade_to(data: object) -> ContainerAppUpgradeToType1 | None | Unset:
@@ -683,6 +729,8 @@ class ContainerApp:
             updated_at=updated_at,
             health=health,
             console_allowed=console_allowed,
+            signin_open=signin_open,
+            booking_open=booking_open,
             domain_target=domain_target,
             previous_host=previous_host,
             previous_host_until=previous_host_until,
@@ -701,6 +749,7 @@ class ContainerApp:
             health_email=health_email,
             pr_previews=pr_previews,
             preview=preview,
+            staging_of=staging_of,
             https_domains=https_domains,
             upgrade_to=upgrade_to,
         )

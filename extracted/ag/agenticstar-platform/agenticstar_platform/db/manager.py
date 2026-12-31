@@ -224,7 +224,7 @@ class PostgreSQLManager:
             params["ssl"] = ssl_mode
 
         if self.config.use_azure_ad:
-            token = await self._get_azure_ad_token()
+            await self._get_azure_ad_token()  # 認証の設定の誤りを、接続の前に知らせる
 
             # Use configured username if available, otherwise fallback to client_id
             if self.config.azure_ad and self.config.azure_ad.username:
@@ -237,7 +237,8 @@ class PostgreSQLManager:
             params.update(
                 {
                     "user": username,
-                    "password": token,
+                    # 文字列で渡すと、プールが後から張る接続が期限切れのトークンを使う。関数なら接続のたびに呼ばれる
+                    "password": self._get_azure_ad_token,
                 }
             )
         else:

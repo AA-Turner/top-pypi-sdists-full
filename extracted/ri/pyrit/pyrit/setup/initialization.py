@@ -4,7 +4,9 @@ import asyncio
 import logging
 import os
 import pathlib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
+from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from pyrit.common import Singleton, reset_default_values
@@ -15,6 +17,7 @@ from pyrit.setup.environment_loading import (
     load_environment_files,
     validate_env_akv_strict,
 )
+from pyrit.setup.finding_fields import reset_active_finding_fields
 
 if TYPE_CHECKING:
     from pyrit.setup.pyrit_initializer import PyRITInitializer
@@ -69,9 +72,11 @@ def reset_setup_registries() -> None:
         AttackTechniqueRegistry,
         ConverterRegistry,
         InitializerRegistry,
+        ScenarioPresetRegistry,
         ScenarioRegistry,
         ScenarioSuiteRegistry,
         ScorerRegistry,
+        SourceRegistry,
         TargetRegistry,
     )
     from pyrit.scenario.scenarios._dynamic_techniques import reset_dynamic_technique_caches
@@ -83,9 +88,11 @@ def reset_setup_registries() -> None:
         AttackTechniqueRegistry,
         ConverterRegistry,
         InitializerRegistry,
+        ScenarioPresetRegistry,
         ScenarioRegistry,
         ScenarioSuiteRegistry,
         ScorerRegistry,
+        SourceRegistry,
         TargetRegistry,
     ):
         registry.reset_registry_singleton()
@@ -99,7 +106,8 @@ async def _execute_initializers_async(
     """
     Execute PyRITInitializer instances in the order provided.
 
-    Initializers are executed in the order they appear in the sequence.
+    Initializers are executed in the order they appear in the sequence, with two exceptions. Those with ``runs_last``
+    set run after the others, and those with ``background`` set then start together, and nothing waits for them.
 
     Args:
         initializers: Sequence of PyRITInitializer instances to execute.
@@ -111,6 +119,7 @@ async def _execute_initializers_async(
         Exception: If an initializer's validation or initialization fails.
     """
     # Import here to avoid circular imports
+    from pyrit.setup.background_initializers import run_last_async, start_background_initializers
     from pyrit.setup.pyrit_initializer import PyRITInitializer
 
     # Validate all initializers first
@@ -120,23 +129,53 @@ async def _execute_initializers_async(
                 f"All initializers must be PyRITInitializer instances. Got {type(initializer).__name__}: {initializer}"
             )
 
-    for initializer in initializers:
-        logger.info(f"Executing initializer: {type(initializer).__name__}")
-        logger.debug(f"Description: {initializer.description}")
-
+    @contextmanager
+    def handle_error(initializer: PyRITInitializer) -> Generator[None, None, None]:
         try:
-            # Validate first
-            initializer.validate()
-
-            # Then initialize with tracking to capture what was configured
-            await initializer.initialize_with_tracking_async()
-
-            logger.debug(f"Successfully executed initializer: {type(initializer).__name__}")
-
+            yield
         except Exception:
             logger.exception("Error executing initializer %s", type(initializer).__name__)
             if raise_on_initializer_error:
                 raise
+
+    async def run_async(initializer: PyRITInitializer) -> None:
+        logger.info(f"Executing initializer: {type(initializer).__name__}")
+        logger.debug(f"Description: {initializer.description}")
+        # Initialize with tracking to capture what was configured
+        await initializer.initialize_with_tracking_async()
+        logger.debug(f"Successfully executed initializer: {type(initializer).__name__}")
+
+    last: list[PyRITInitializer] = []
+    for initializer in initializers:
+        with handle_error(initializer):
+            initializer.validate()
+            if initializer.background or initializer.runs_last:
+                last.append(initializer)
+            else:
+                await run_async(initializer)
+
+    checked: list[PyRITInitializer] = []
+
+    async def run_foreground_async(initializer: PyRITInitializer) -> None:
+        with handle_error(initializer):
+            await run_async(initializer)
+
+    async def check_background_async(initializer: PyRITInitializer) -> None:
+        with handle_error(initializer):
+            await initializer.check_configuration_async()
+            checked.append(initializer)
+
+    async def start_background_async() -> None:
+        start_background_initializers(checked)
+
+    # These are separate steps so that a backend that is stopping can skip the rest.
+    await run_last_async(
+        [
+            *(partial(run_foreground_async, initializer) for initializer in last if not initializer.background),
+            *(partial(check_background_async, initializer) for initializer in last if initializer.background),
+            start_background_async,
+        ]
+    )
 
 
 async def initialize_pyrit_async(
@@ -202,9 +241,15 @@ async def initialize_pyrit_async(
     )
     configure_random_seed(seed=seed)
 
+    # Imported here because this module loads before the initializers do
+    from pyrit.setup.background_initializers import stop_background_work_async
+
+    await stop_background_work_async()
+
     # Reset all default values before executing initialization scripts
     # This ensures a clean state for each initialization
     reset_default_values()
+    reset_active_finding_fields()
 
     # Set up memory BEFORE executing initialization scripts
     # This is critical because initialization scripts may instantiate objects
@@ -241,6 +286,7 @@ async def initialize_pyrit_async(
     CentralMemory.set_memory_instance(memory)
 
     try:
+        await memory.recover_dataset_cleanup_async()
         # Combine directly provided initializers with those loaded from scripts.
         all_initializers: list[PyRITInitializer] = list(initializers) if initializers else []
 
@@ -280,12 +326,16 @@ async def initialize_pyrit_async(
                 raise_on_initializer_error=raise_on_initializer_error,
             )
     except BaseException:
-        if cached_memory is None:
-            try:
-                await memory.dispose_engine_async()
-            finally:
-                if CentralMemory._memory_instance is memory:
-                    CentralMemory._memory_instance = previous_memory
+        try:
+            # Setup can be cancelled while it waits for work that would otherwise continue without its memory.
+            await stop_background_work_async()
+        finally:
+            if cached_memory is None:
+                try:
+                    await memory.dispose_engine_async()
+                finally:
+                    if CentralMemory._memory_instance is memory:
+                        CentralMemory._memory_instance = previous_memory
         raise
 
 
@@ -300,6 +350,7 @@ async def reinitialize_pyrit_async(
     os.environ.update(environment_values)
     configure_random_seed(seed=seed)
     reset_default_values()
+    reset_active_finding_fields()
     CentralMemory.set_memory_instance(memory)
     initializers = await asyncio.to_thread(initializer_factory)
     await _execute_initializers_async(initializers=initializers, raise_on_initializer_error=True)

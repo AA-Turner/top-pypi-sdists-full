@@ -158,7 +158,7 @@ class OutputQueueMixin:
                 kind=kind_to_send(kind),
                 content_type=None,
                 meta={**self._meta(full, storage), **({VERSION_META_KEY: version} if version else {})},
-                span_id=None,
+                timeline_event_id=None,
                 step_index=None,
                 allow_copy=False,
             )

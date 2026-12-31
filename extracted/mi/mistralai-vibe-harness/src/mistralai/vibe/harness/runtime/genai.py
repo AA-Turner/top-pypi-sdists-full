@@ -375,7 +375,8 @@ class ModelOperationCompleted(RuntimeModel):
 class ModelOperationFailed(RuntimeModel):
     type: Literal["failed"] = "failed"
     failure: CompletionFailure
-    # Set when the provider finished and reported usage, as for an empty reply.
+    # Set when the provider reported usage before the failure: a finished item's, as for an
+    # empty reply, or an early report of a call cut off before its finished item.
     usage: CompletionUsage | None = None
 
 

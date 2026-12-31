@@ -35,6 +35,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+from probe.shared.reads.search_contract import EntityType
+
 from ....generated.metric_vocabulary import ValueSource
 from ....sdk import errors
 from ...delivery.context import source_changed
@@ -103,8 +105,8 @@ class _Refs:
         return ref if slug is not None and len(ref) <= MAX_REF_CHARS else f"experiment:{ident}"
 
     def link(self, row: dict) -> str:
-        kind = row.get("type") or "experiment"
-        if kind == "experiment":
+        kind = row.get("type") or EntityType.EXPERIMENT
+        if kind == EntityType.EXPERIMENT:
             return self.experiment(row.get("id")) or ""
         return f"{kind}:{row.get('id')}"
 

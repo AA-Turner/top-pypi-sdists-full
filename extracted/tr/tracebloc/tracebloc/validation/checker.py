@@ -7,7 +7,8 @@ from typing import TYPE_CHECKING, Any, cast
 from tracebloc.compat.frameworks import missing_extra_hint
 from tracebloc.utils.errors import format_exception
 from tracebloc.utils.model_loading import load_model
-from tracebloc.utils.staging import MAX_STAGING_NAME_LENGTH, model_staging_dir
+from tracebloc.utils.staging import new_staging_dir, remove_staging_dir
+from tracebloc.utils.zip_limit import OVER_ZIP_LIMIT, over_zip_limit
 from tracebloc.validation.header_rules import missing_framework_message
 from tracebloc.validation.rewriter import ModelFileRewriter
 
@@ -34,7 +35,6 @@ class ModelChecker(_RewriterState):
     working against a single copy of the state owned by the rewriter.
     """
 
-    MAX_MODEL_NAME_LENGTH = MAX_STAGING_NAME_LENGTH
     model: Any = None
     notallowed = ["__MACOSX", "__pycache__"]
 
@@ -96,19 +96,20 @@ class ModelChecker(_RewriterState):
         import zipfile
 
         # A checker that loads a file is always given its path.
-        with open(cast(str, self.model_path), "rb") as file:
+        model_path = cast(str, self.model_path)
+        with open(model_path, "rb") as file:
             with zipfile.ZipFile(file, "r") as zip_ref:
+                if over_zip_limit(zip_ref):
+                    raise ValueError(f"{os.path.basename(model_path)} {OVER_ZIP_LIMIT}")
                 zip_ref.extractall(self.tmp_file_path)
         return False
 
     def load_model_file(self) -> None:
-        # A checker that loads a file is always given its path and name.
+        # A checker that loads a file is always given its path.
         model_path = cast(str, self.model_path)
         # ``os.path``, not ``rsplit("/")``: a Windows path has no "/" (#898).
         file = os.path.split(model_path)[1]
-        self.tmp_file_path = model_staging_dir(model_path, cast(str, self.model_name))
-        if not os.path.isdir(self.tmp_file_path):
-            os.mkdir(self.tmp_file_path)
+        self.tmp_file_path = new_staging_dir()
         # check if file contains the MyModel function
         try:
             if os.path.splitext(str(file))[1] == ".zip":
@@ -123,13 +124,11 @@ class ModelChecker(_RewriterState):
                 # Only Python source carries the framework/category/model
                 # metadata this step parses (``prepare_file`` reads the file as
                 # UTF-8 text). Skip directories, ignored entries, and any
-                # non-.py artifact. ``tmpmodel_<name>`` is shared with the
-                # link / custom-loss step, which may leave a binary
-                # ``trained_weights.pkl`` (or a ``loss.py`` / ``tokenizer.json``)
-                # there — opening a binary as text raised a cryptic
-                # "'utf-8' codec can't decode byte 0x80" on a same-session
-                # re-upload. (``isdir`` must use the full path, not the bare
-                # entry name, to actually detect subdirectories.)
+                # non-.py artifact: a zip may carry a binary such as
+                # ``trained_weights.pkl``, and opening it as text raised a
+                # cryptic "'utf-8' codec can't decode byte 0x80". (``isdir``
+                # must use the full path, not the bare entry name, to
+                # actually detect subdirectories.)
                 if os.path.isdir(full_path) or tmp_f in self.notallowed:
                     continue
                 if not tmp_f.endswith(".py"):
@@ -145,9 +144,8 @@ class ModelChecker(_RewriterState):
                 message=self.message,
             )
             self.check_my_model()
-        except Exception as e:  # pragma: no cover
-            if os.path.exists(self.tmp_file_path):
-                shutil.rmtree(self.tmp_file_path)
+        except BaseException as e:  # the user's file may also exit or be interrupted
+            remove_staging_dir(self.tmp_file_path)
             if self.message == "":
                 self.message = f"\nError loading the model file as {format_exception(e)}"
             raise
@@ -190,7 +188,7 @@ for _field in ModelFileRewriter.STATE_FIELDS:
 del _field  # pyright: ignore[reportPossiblyUnboundVariable] - STATE_FIELDS is never empty
 
 
-# --- Deprecated aliases (see _deprecation.py) ---
+# --- Deprecated aliases (see compat/deprecation.py) ---
 from tracebloc.compat.deprecation import deprecated_aliases
 
 __getattr__, __dir__ = deprecated_aliases(

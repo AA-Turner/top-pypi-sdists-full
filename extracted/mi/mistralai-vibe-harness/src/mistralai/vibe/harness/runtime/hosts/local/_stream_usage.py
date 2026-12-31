@@ -22,7 +22,7 @@ class ObservedStreams(DescribedCompletionProvider):
     def __init__(
         self,
         provider: CompletionProvider,
-        on_finished: Callable[[CompletionUsage | None], Awaitable[None]] | None,
+        on_finished: Callable[[CompletionUsage | None, bool], Awaitable[None]] | None,
     ) -> None:
         self._provider = provider
         self._on_finished = on_finished
@@ -38,15 +38,16 @@ class ObservedStreams(DescribedCompletionProvider):
         self._started += 1
         return self._provider.complete(request)
 
-    async def finished(self, usage: CompletionUsage | None) -> None:
-        # Completion execution reports usage before the assembler decides on a retry.
-        if usage is not None and "output_tokens" in usage.model_fields_set:
+    async def finished(self, usage: CompletionUsage | None, final: bool) -> None:
+        # Completion execution reports usage before the assembler decides on a retry. A cut-off
+        # call's usage is not final: it never reported its output count.
+        if final and usage is not None and "output_tokens" in usage.model_fields_set:
             self._reported += 1
             self.tokens = (
                 usage.output_tokens if self.tokens is None else self.tokens + usage.output_tokens
             )
         if self._on_finished is not None:
-            await self._on_finished(usage)
+            await self._on_finished(usage, final)
 
     @property
     def coverage(self) -> _OutputTokenCoverage:

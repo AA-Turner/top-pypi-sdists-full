@@ -53,18 +53,18 @@ def _env_async_uploads(*, default: bool) -> bool:
 #: caller must fall through to the synchronous path. Distinct from None, which
 #: is a legitimate "queued, no row yet" answer.
 _NOT_QUEUED = object()
-#: The server's 422 detail when a presign cites a span it has not stored yet (`app/files/artifacts/uploads/anchors/run.py`).
-SPAN_NOT_FOUND = "span_id not found for this run"
-#: Seconds between the retries of such a presign (7.75 s in all): long enough for a queued span another drain is
+#: The server's 422 detail when a presign cites an event it has not stored yet (`app/files/artifacts/uploads/anchors/run.py`).
+EVENT_NOT_FOUND = "timeline_event_id not found for this run"
+#: Seconds between the retries of such a presign (7.75 s in all): long enough for a queued event another drain is
 #: sending, or a backed-off lane's next try, to land; a file is lost only after the last one.
-SPAN_PRESIGN_RETRY_DELAYS = (0.25, 0.5, 1.0, 2.0, 4.0)
+EVENT_PRESIGN_RETRY_DELAYS = (0.25, 0.5, 1.0, 2.0, 4.0)
 #: The `run.losses` line for a file the team's storage refused (402: over its cap, or locked; D21).
 WAITING_FOR_STORAGE = ("waiting for storage: the team's storage is full or locked; kept in the outbox, which sends "
                        "them once there is room")
 #: `_uploads_warned`'s key for a file whose confirm got no answer and that nothing could queue.
 MAY_BE_STORED = "may be stored"
-#: `_uploads_warned`'s key for a queued file whose span nothing queued will send (U3).
-SPAN_NEVER_SENT = "span never sent"
+#: `_uploads_warned`'s key for a queued file whose event nothing queued will send (U3).
+EVENT_NEVER_SENT = "event never sent"
 #: Names of uploads that ended as a pointer row (neither stored nor queued) while `collect_unstored` listens.
 _UNSTORED: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("probe_unstored_uploads", default=None)
 
@@ -94,7 +94,7 @@ def queue_staged_file(run: Any, name: str, path: str, *, kind: str, content_type
     except OSError:
         return False
     return run._queue_staged_upload(name_with_extension(name, path), path, kind=kind, content_type=content_type,
-                                    span_id=None, step_index=step_index, meta=meta)
+                                    timeline_event_id=None, step_index=step_index, meta=meta)
 
 
 class UploadsMixin:
@@ -107,7 +107,7 @@ class UploadsMixin:
         *,
         kind: str,
         content_type: str | None,
-        span_id: str | None,
+        timeline_event_id: str | None,
         step_index: int | None,
         meta: dict,
         strict: bool,
@@ -157,7 +157,7 @@ class UploadsMixin:
                 return refused(f"Artifact upload refused: Probe did not answer, and this process cannot queue "
                                f"an upload in parts ({exc})")
             return self._queue_multipart(path, fields=self._get_multipart_fields(
-                name, path, kind=kind, content_type=content_type, span_id=span_id, step_index=step_index,
+                name, path, kind=kind, content_type=content_type, timeline_event_id=timeline_event_id, step_index=step_index,
                 meta=meta, coords=coords, labels=labels), refused=refused)
         if not supported:
             # Only a server that ADVERTISES `artifact_multipart` gets one --
@@ -166,7 +166,7 @@ class UploadsMixin:
             # reference row stand.
             return _NOT_QUEUED
         fields = self._get_multipart_fields(
-            name, path, kind=kind, content_type=content_type, span_id=span_id, step_index=step_index, meta=meta,
+            name, path, kind=kind, content_type=content_type, timeline_event_id=timeline_event_id, step_index=step_index, meta=meta,
             coords=coords, labels=labels)
         # A deferred run's own transport sends nothing, so its file always queues, `sync=True` or strict: sending
         # now could only fail, with an offline run's message (#6897 R4).
@@ -193,11 +193,11 @@ class UploadsMixin:
             return refused(f"Artifact upload refused: {exc}")
 
     def _get_multipart_fields(self, name: str, path: str, *, kind: str, content_type: str | None,
-                              span_id: str | None, step_index: int | None, meta: dict,
+                              timeline_event_id: str | None, step_index: int | None, meta: dict,
                               coords: dict[str, Any] | None = None, labels: dict[str, Any] | None = None) -> dict:
         """`_multipart.build_op`'s and `upload_now`'s fields for this run's file (its coordinate too, #35)."""
         return {"run_id": self.id, "name": name, "src": path, "kind": kind_to_send(kind), "content_type": content_type,
-                "meta": meta or None, "span_id": span_id, "step_index": step_index, "coords": coords or None,
+                "meta": meta or None, "timeline_event_id": timeline_event_id, "step_index": step_index, "coords": coords or None,
                 "labels": labels or None}
 
     def _queue_multipart(self, path: str, *, fields: dict, refused: Any):
@@ -259,7 +259,7 @@ class UploadsMixin:
         *,
         kind: str,
         content_type: str | None,
-        span_id: str | None,
+        timeline_event_id: str | None,
         step_index: int | None,
         meta: dict,
         strict: bool | None,
@@ -301,7 +301,7 @@ class UploadsMixin:
         except OSError:
             return _NOT_QUEUED
         is_staged = self._queue_staged_upload(
-            name, path, kind=kind, content_type=content_type, span_id=span_id, step_index=step_index, meta=meta,
+            name, path, kind=kind, content_type=content_type, timeline_event_id=timeline_event_id, step_index=step_index, meta=meta,
             is_verbatim=verbatim, coords=coords, labels=labels,
         )
         # None, deliberately: the SDK-wide "this was journaled" answer. A
@@ -318,7 +318,7 @@ class UploadsMixin:
         *,
         kind: str,
         content_type: str | None,
-        span_id: str | None,
+        timeline_event_id: str | None,
         step_index: int | None,
         meta: dict,
         is_verbatim: bool = False,
@@ -352,7 +352,7 @@ class UploadsMixin:
                 content_type=content_type,
                 kind=kind_to_send(kind),
                 meta=meta or None,
-                span_id=span_id,
+                timeline_event_id=timeline_event_id,
                 step_index=step_index,
                 run_ref=self.id,
                 require_staged=True,
@@ -384,7 +384,7 @@ class UploadsMixin:
         *,
         kind: str,
         content_type: str | None,
-        span_id: str | None,
+        timeline_event_id: str | None,
         step_index: int | None,
         meta: dict,
         coords: dict[str, Any] | None,
@@ -434,7 +434,7 @@ class UploadsMixin:
             size_bytes=fields.get("size_bytes"),
             content_type=content_type,
             is_reference=True,
-            span_id=span_id,
+            timeline_event_id=timeline_event_id,
             step_index=step_index,
             meta={**meta, **fields["meta"], "upload": "failed", "upload_error": reason},
             coords=coords or None,
@@ -483,7 +483,7 @@ class UploadsMixin:
         content_hash: str,
         size_bytes: int,
         content_type: str | None,
-        span_id: str | None,
+        timeline_event_id: str | None,
         step_index: int | None,
         meta: dict,
         coords: dict[str, Any] | None = None,
@@ -497,20 +497,20 @@ class UploadsMixin:
         ride the presign, which stamps them on the row as the pointer row and the
         multipart door do, and the fallback ``ArtifactCreate``."""
         strict_resolved = (not self._client.fail_open) if strict is None else strict
-        # The upload presign goes straight to the network, but `Run.span` is
+        # The upload presign goes straight to the network, but `Run.timeline_event` is
         # journaled -- so under async the artifact can reach the server before
-        # the span it points at, and the server enforces the foreign key
-        # (`span_id not found for this run`, 422). Deliver the queue first so
-        # the reference cannot outrun its referent. Only when a span is actually
+        # the event it points at, and the server enforces the foreign key
+        # (`timeline_event_id not found for this run`, 422). Deliver the queue first so
+        # the reference cannot outrun its referent. Only when an event is actually
         # cited, and only on the direct-post path: the metadata-only branch goes
-        # through the journal, where FIFO already orders it behind the span.
-        self._flush_for_span(span_id)
+        # through the journal, where FIFO already orders it behind the event.
+        self._flush_for_event(timeline_event_id)
         req = UploadRequest(
             name=name,
             content_hash=content_hash,
             size_bytes=size_bytes,
             content_type=content_type,
-            span_id=span_id,
+            timeline_event_id=timeline_event_id,
             step_index=step_index,
             kind=kind_to_send(kind),  # None preserves labels on restage
             meta=meta or None,
@@ -520,7 +520,7 @@ class UploadsMixin:
         presign: Any = None
         try:
             sent = req.model_dump(mode="json", exclude_none=True)
-            presign = self._presign_citing_span(sent, span_id)
+            presign = self._presign_citing_event(sent, timeline_event_id)
             note_kept_coordinates(get_journal_dir(self._client), sent, presign, run=str(self.id))
             if not presign.get("have"):
                 # Stream the file (model weights fit here); never read it whole into
@@ -547,7 +547,7 @@ class UploadsMixin:
             if strict_resolved:
                 raise
             kept = self._keep_failed_upload(
-                exc, presign, name, path, kind=kind, content_type=content_type, span_id=span_id,
+                exc, presign, name, path, kind=kind, content_type=content_type, timeline_event_id=timeline_event_id,
                 step_index=step_index, meta=meta, coords=coords, labels=labels,
             )
             if kept is not _NOT_QUEUED:
@@ -583,7 +583,7 @@ class UploadsMixin:
                 size_bytes=local_size,
                 content_type=content_type,
                 is_reference=True,
-                span_id=span_id,
+                timeline_event_id=timeline_event_id,
                 step_index=step_index,
                 meta={
                     **meta,
@@ -627,7 +627,7 @@ class UploadsMixin:
         *,
         kind: str,
         content_type: str | None,
-        span_id: str | None,
+        timeline_event_id: str | None,
         step_index: int | None,
         meta: dict,
         coords: dict[str, Any] | None = None,
@@ -635,7 +635,7 @@ class UploadsMixin:
     ) -> Any:
         """What a failed upload becomes before any pointer row: the stored row when re-reading finds it (D23), or
         None once the outbox holds a copy -- when its bytes may be stored, the failure is worth waiting out (a 5xx,
-        408, 429 or no answer: outbox T9.10, A2), its span has not landed (U3), or storage refused it (402, D21).
+        408, 429 or no answer: outbox T9.10, A2), its event has not landed (U3), or storage refused it (402, D21).
         `_NOT_QUEUED`: nothing was stored and sending again would not help, so the caller records the pointer.
 
         A pointer POST over a stored row rewrites its `uri` and every read then refuses the row (F-5), so a file
@@ -657,17 +657,17 @@ class UploadsMixin:
                     artifact_id = None  # nothing stored: the queued copy is the only one, so a pointer may follow
             except Exception:  # noqa: BLE001 -- a non-JSON 2xx, a closed client: still unknown, never raised
                 pass
-        is_span_missing = isinstance(exc, errors.ValidationError) and SPAN_NOT_FOUND in str(exc.detail or exc)
-        if not artifact_id and not (is_queueable(exc) or isinstance(exc, errors.LimitReachedError) or is_span_missing):
+        is_event_missing = isinstance(exc, errors.ValidationError) and EVENT_NOT_FOUND in str(exc.detail or exc)
+        if not artifact_id and not (is_queueable(exc) or isinstance(exc, errors.LimitReachedError) or is_event_missing):
             return _NOT_QUEUED
         if self._queue_staged_upload(
-            name, path, kind=kind, content_type=content_type, span_id=span_id, step_index=step_index, meta=meta,
+            name, path, kind=kind, content_type=content_type, timeline_event_id=timeline_event_id, step_index=step_index, meta=meta,
             coords=coords, labels=labels,
         ):
             if isinstance(exc, errors.LimitReachedError):
                 self.losses.add(LossKind.FILES, 1, WAITING_FOR_STORAGE)
-            elif is_span_missing and not self._get_queued_span_ops():
-                self._warn_span_never_sent(name, span_id)
+            elif is_event_missing and not self._get_queued_event_ops():
+                self._warn_event_never_sent(name, timeline_event_id)
             return None
         if not artifact_id:
             return _NOT_QUEUED
@@ -683,39 +683,39 @@ class UploadsMixin:
             )
         return None
 
-    def _warn_span_never_sent(self, name: str, span_id: str | None) -> None:
-        """Once per run: a queued file cites a span the server lacks and nothing queued here sends (it was refused, a
-        dead letter, or never written). The outbox sends the file if the span lands; else the file ends a dead letter,
+    def _warn_event_never_sent(self, name: str, timeline_event_id: str | None) -> None:
+        """Once per run: a queued file cites an event the server lacks and nothing queued here sends (it was refused, a
+        dead letter, or never written). The outbox sends the file if the event lands; else the file ends a dead letter,
         counted with the outbox's, its bytes kept."""
-        if SPAN_NEVER_SENT in self._uploads_warned:
+        if EVENT_NEVER_SENT in self._uploads_warned:
             return
-        self._uploads_warned.add(SPAN_NEVER_SENT)
+        self._uploads_warned.add(EVENT_NEVER_SENT)
         _diagnostics.warn(
-            f"probe: artifact {name!r} cites span {span_id}, which the server does not have and nothing queued here "
-            "will send; the file waits in the outbox and goes up if the span lands, else it stays there as a dead "
-            "letter with its bytes (`probe outbox status --verbose` lists it). Later files citing a missing span are "
+            f"probe: artifact {name!r} cites event {timeline_event_id}, which the server does not have and nothing queued here "
+            "will send; the file waits in the outbox and goes up if the event lands, else it stays there as a dead "
+            "letter with its bytes (`probe outbox status --verbose` lists it). Later files citing a missing event are "
             "not named again.",
             stacklevel=5,
         )
 
-    def _presign_citing_span(self, body: dict, span_id: str | None) -> Any:
-        """The presign POST. When it cites a span the server has not stored yet (422 "span_id not found for this
-        run") while a span write of this run is still queued (another drain is sending it, its lane is backed off),
-        flush the run's spans again and retry after each of `SPAN_PRESIGN_RETRY_DELAYS`. With nothing of the run
-        queued the span just landed or never will: one last try at once, then its 422 stands (the caller queues the
-        file in the outbox, behind the span: U3). Lost rollout files on the 11-13 verl run: 25 of 72."""
+    def _presign_citing_event(self, body: dict, timeline_event_id: str | None) -> Any:
+        """The presign POST. When it cites an event the server has not stored yet (422 "timeline_event_id not found for this
+        run") while an event write of this run is still queued (another drain is sending it, its lane is backed off),
+        flush the run's timeline_events again and retry after each of `EVENT_PRESIGN_RETRY_DELAYS`. With nothing of the run
+        queued the event just landed or never will: one last try at once, then its 422 stands (the caller queues the
+        file in the outbox, behind the event: U3). Lost rollout files on the 11-13 verl run: 25 of 72."""
         path = f"/v1/runs/{self.id}/artifacts/uploads"
         # Idempotent: a re-sent presign re-presigns the same row, so a 429/5xx is retried (U2).
-        for delay in SPAN_PRESIGN_RETRY_DELAYS if span_id and self._client.async_writes else ():
+        for delay in EVENT_PRESIGN_RETRY_DELAYS if timeline_event_id and self._client.async_writes else ():
             try:
                 return self._client.transport.post(path, body, idempotent=True)
             except errors.ValidationError as exc:
-                if SPAN_NOT_FOUND not in str(exc.detail or exc):
+                if EVENT_NOT_FOUND not in str(exc.detail or exc):
                     raise
-            if not self._get_queued_span_ops():
+            if not self._get_queued_event_ops():
                 break
             time.sleep(delay)
-            self._flush_for_span(span_id)
+            self._flush_for_event(timeline_event_id)
         return self._client.transport.post(path, body, idempotent=True)
 
 

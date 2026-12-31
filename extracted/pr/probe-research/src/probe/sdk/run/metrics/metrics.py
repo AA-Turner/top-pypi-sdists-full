@@ -98,7 +98,7 @@ class MetricsMixin:
         wall_clock: str | None = None,
         dimensions: dict[str, Any] | None = None,
         labels: dict[str, Any] | None = None,
-        span_id: str | None = None,
+        timeline_event_id: str | None = None,
         agg: str | None = None,
         strict: bool | None = None,
         commit: bool | None = None,
@@ -136,7 +136,7 @@ class MetricsMixin:
         (<=32 keys, POINT identity only — it does NOT widen the series), and
         per-item detail belongs in an artifact, which is where analysis code reads
         it from anyway. Metrics are for what a human should see; artifacts are for
-        what code reads. ``span_id`` is an optional exemplar pointer to the span
+        what code reads. ``timeline_event_id`` is an optional exemplar pointer to the event
         the value was produced under. Both maps merge over the ambient
         :meth:`unit` context (the explicit call site wins per key); a key in both
         maps raises ``ValueError``. Dimension-less points stay byte-identical.
@@ -241,7 +241,7 @@ class MetricsMixin:
             # Plan (f): `commit=False`, or a row pending for this kind, takes the buffered path.
             if commit is False or kind in self._pending_rows:
                 return self._log_pending(
-                    kind, step, numeric, other, dimensions, labels, span_id, agg,
+                    kind, step, numeric, other, dimensions, labels, timeline_event_id, agg,
                     wall_clock, strict, commit, media,
                 )
 
@@ -261,7 +261,7 @@ class MetricsMixin:
             if numeric and wall_clock is None:
                 # Plan 1.4: stamp when the loop LOGGED the points, frozen into the journaled body (DESIGN.md).
                 wall_clock = _log_stamp()
-            points = [PointGroup(numeric, dims, labs, span_id, agg)] if numeric else []
+            points = [PointGroup(numeric, dims, labs, timeline_event_id, agg)] if numeric else []
             if media:
                 send_media(self, media, step)
             if not numeric and not other:
@@ -388,7 +388,7 @@ class MetricsMixin:
 
     def _add_to_step_record(self, step: int, attributes: dict[str, Any], is_strict: bool | None) -> Any:
         """Write ``attributes`` on top of what this handle already sent to ``step``'s record, by :meth:`log` or
-        :meth:`step`: the server REPLACES a record's name and attributes on upsert (``app/telemetry/spans_router.py``),
+        :meth:`step`: the server REPLACES a record's name and attributes on upsert (``app/telemetry/timeline_router.py``),
         so ``log({"phase": "eval"}, step=3)`` then ``log({"note": "x"}, step=3)`` used to leave only ``note``."""
         record = self._step_records.add(step, attributes)
         for _ in range(MAX_RECORD_SENDS):

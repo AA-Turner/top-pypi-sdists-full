@@ -376,7 +376,9 @@ class M365CalendarSync:
             log.debug("m365 calendar: activity log failed", exc_info=True)
 
 
-def register_outlook_calendar_cron(cron: Any, sync: M365CalendarSync, *, cadence_hours: int = 6) -> None:
+async def register_outlook_calendar_cron(
+    cron: Any, sync: M365CalendarSync, *, cadence_hours: int = 6,
+) -> None:
     """Register the recurring pull, mirroring ``register_google_sync_cron``.
 
     A not-connected vault records a visible skipped line each cadence rather
@@ -387,13 +389,10 @@ def register_outlook_calendar_cron(cron: Any, sync: M365CalendarSync, *, cadence
     async def _action(**_kwargs: Any) -> dict:
         return await sync.sync()
 
-    try:
-        cron.register_handler("outlook_calendar_sync", _action, skip_memory=True)
-        cron.add_job(
-            name="outlook-calendar-sync",
-            schedule=f"every {max(1, int(cadence_hours))}h",
-            action="outlook_calendar_sync",
-            action_args={},
-        )
-    except Exception:  # noqa: BLE001 — a cron wiring failure must not break boot
-        log.warning("Could not register the Outlook calendar cron", exc_info=True)
+    cron.register_handler("outlook_calendar_sync", _action, skip_memory=True)
+    await cron.add_job(
+        name="outlook-calendar-sync",
+        schedule=f"every {max(1, int(cadence_hours))}h",
+        action="outlook_calendar_sync",
+        action_args={},
+    )

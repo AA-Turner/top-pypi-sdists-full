@@ -17,6 +17,45 @@ def ring_builds(ring: bool) -> tuple[int, ...]:
     return (0, 1) if ring else (0,)
 
 
+def cell_ring_builds(
+    ring: int,
+    gqa_ratio: int,
+    vec_size: int,
+    k_bw: int,
+    v_bw: int,
+    *,
+    tile_tokens: int,
+    hpw: int | None,
+    smem_half: int,
+    fuse_q_rot: bool = False,
+    emit_aging_scores: bool = False,
+) -> tuple[int, ...]:
+    """The builds one single-token codec cell launches at a :func:`ring_builds` value: with a
+    ring, the one the comb reads and, where the cell has one, the window ring's own."""
+    from tkv.kernels.turbo_attn_decode import RING_WINDOW, resolve_decode_hpw, window_ring_build
+
+    if not ring:
+        return (0,)
+    body = resolve_decode_hpw(
+        hpw,
+        gqa_ratio,
+        tile_tokens=tile_tokens,
+        use_nsmem=False,
+        emit_aging_scores=emit_aging_scores,
+        loader_kind="codec",
+        vec_size=vec_size,
+        k_bit_width=k_bw,
+        v_bit_width=v_bw,
+        smem_half=smem_half,
+        fuse_q_rot=fuse_q_rot,
+        ring=1,
+    )
+    window = window_ring_build(
+        RING_WINDOW, body, vec_size=vec_size, smem_half=smem_half, loader_kind="codec"
+    )
+    return (1, window) if window == RING_WINDOW else (1,)
+
+
 def decode_pick_axes(
     vec_size: int,
     sliding_window: int = 0,
@@ -138,6 +177,7 @@ def single_token_decode_variants(
     relbias: bool = False,
 ) -> list[dict[str, Any]]:
     "Return module keyword arguments for one served decode configuration."
+    from tkv.kernels._swa_direct_gate import swa_direct_baked
     from tkv.kernels.turbo_attn_decode import (
         _RANGE_FULL,
         _RANGE_SWA,
@@ -157,6 +197,11 @@ def single_token_decode_variants(
     }
     sh, rc, pf = resolve_decode_variant_flags(vec_size)
     out: list[dict[str, Any]] = []
+
+    def builds(rg: int, cell: dict[str, Any]) -> tuple[int, ...]:
+        axes = ("tile_tokens", "hpw", "smem_half", "fuse_q_rot", "emit_aging_scores")
+        return cell_ring_builds(rg, gqa_ratio, vec_size, k_bw, v_bw, **{a: cell[a] for a in axes})
+
     for rg in ring_builds(ring):
         for ag in aging_variants:
             for tt, mb, hpw in decode_pick_axes(
@@ -165,38 +210,46 @@ def single_token_decode_variants(
                 emit_aging_scores=bool(ag),
                 fuse_q_rot=bool(fuse_q_rot),
             ):
-                out.append(
-                    {
-                        **common,
-                        "range_policy": _RANGE_FULL,
-                        "emit_aging_scores": bool(ag),
-                        "tile_tokens": int(tt),
-                        "min_blocks_per_sm": int(mb),
-                        "hpw": int(hpw),
-                        "smem_half": int(sh),
-                        "reduce_nchunk": int(rc),
-                        "prefetch": int(pf),
-                        "ring": int(rg),
-                    }
-                )
+                cell = {
+                    **common,
+                    "range_policy": _RANGE_FULL,
+                    "emit_aging_scores": bool(ag),
+                    "tile_tokens": int(tt),
+                    "min_blocks_per_sm": int(mb),
+                    "hpw": int(hpw),
+                    "smem_half": int(sh),
+                    "reduce_nchunk": int(rc),
+                    "prefetch": int(pf),
+                }
+                out += [{**cell, "ring": b} for b in builds(rg, cell)]
         if not include_swa:
             continue
         swa_sh, swa_rc, swa_pf = swa_decode_variant_flags()
         for tt, mb, hpw in decode_pick_axes(vec_size, sliding_window=1, gqa_ratio=gqa_ratio):
-            out.append(
-                {
-                    **common,
-                    "range_policy": _RANGE_SWA,
-                    "emit_aging_scores": False,
-                    "tile_tokens": int(tt),
-                    "min_blocks_per_sm": int(mb),
-                    "hpw": int(hpw),
-                    "smem_half": int(swa_sh),
-                    "reduce_nchunk": int(swa_rc),
-                    "prefetch": int(swa_pf),
-                    "ring": int(rg),
-                }
-            )
+            cell = {
+                **common,
+                "range_policy": _RANGE_SWA,
+                "emit_aging_scores": False,
+                "tile_tokens": int(tt),
+                "min_blocks_per_sm": int(mb),
+                "hpw": int(hpw),
+                "smem_half": int(swa_sh),
+                "reduce_nchunk": int(swa_rc),
+                "prefetch": int(swa_pf),
+            }
+            out += [{**cell, "ring": b} for b in builds(rg, cell)]
+            # A launch takes one or the other by its window and context, so both are built.
+            if swa_direct_baked(
+                gqa_ratio=gqa_ratio,
+                vec_size=vec_size,
+                k_bit_width=k_bw,
+                v_bit_width=v_bw,
+                ring=int(rg),
+                tile_tokens=int(tt),
+                hpw=int(hpw),
+                **common,
+            ):
+                out += [{**cell, "ring": b, "swa_direct": True} for b in builds(rg, cell)]
     if relbias:
         # The per-distance form is a build of its own (relbias=2): a deployment warms both forms.
         out += [{**v, "relbias": 2} for v in out]
@@ -234,12 +287,14 @@ def single_token_decode_names(
                 softcap=v.get("softcap", 0.0),
                 alibi=v.get("alibi", False),
                 relbias=v.get("relbias", 0),
+                swa_direct=v.get("swa_direct", False),
             )
         )
     return names
 
 
 __all__ = [
+    "cell_ring_builds",
     "decode_pick_axes",
     "ring_builds",
     "single_token_decode_names",

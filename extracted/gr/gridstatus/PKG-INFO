@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: gridstatus
-Version: 0.37.0
+Version: 0.38.0
 Summary: Access electricity grid data (load, fuel mix, prices, forecasts) from North American ISOs through one consistent Python API
 Project-URL: Homepage, https://www.gridstatus.io/
 Project-URL: Documentation, https://opensource.gridstatus.io/
@@ -9,31 +9,24 @@ Project-URL: Hosted API, https://www.gridstatus.io/api
 Project-URL: Source Code, https://github.com/gridstatus/gridstatus/
 Project-URL: Changes, https://github.com/gridstatus/gridstatus/blob/main/CHANGELOG.md
 Project-URL: Issue Tracker, https://github.com/gridstatus/gridstatus/issues
-Author-email: Max Kanter <kmax12@gmail.com>, Will Koehrsen <will@gridstatus.com>, Ryan Kladar <ryan@gridstatus.com>
-License: Copyright 2022 James Max Kanter
-        
-        Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
-        
-        1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
-        
-        2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
-        
-        3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
-        
-        THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+Author-email: Max Kanter <kmax12@gmail.com>, Will Koehrsen <will@gridstatus.io>, Ryan Kladar <ryan@gridstatus.io>
+License-Expression: BSD-3-Clause
 License-File: LICENSE
 Keywords: AESO,CAISO,EIA,ERCOT,IESO,ISO,ISO-NE,LMP,MISO,NYISO,PJM,RTO,SPP,electricity,electricity prices,energy,energy markets,grid data,independent system operator,power grid,time series
 Classifier: Intended Audience :: Developers
 Classifier: Intended Audience :: Financial and Insurance Industry
 Classifier: Intended Audience :: Science/Research
-Classifier: License :: OSI Approved :: BSD License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Scientific/Engineering :: Information Analysis
-Requires-Python: <3.15,>=3.10
+Requires-Python: <3.15,>=3.11
 Requires-Dist: beautifulsoup4~=4.13
 Requires-Dist: certifi>=2025.1
-Requires-Dist: cryptography<51,>=50.0.0
+Requires-Dist: cryptography<52,>=50.0.0
 Requires-Dist: frozendict~=2.4
 Requires-Dist: idna<4,>=3.15
 Requires-Dist: lxml<7,>=6.1.0
@@ -41,26 +34,27 @@ Requires-Dist: openpyxl~=3.1
 Requires-Dist: pandas~=2.2
 Requires-Dist: pdfplumber~=0.11
 Requires-Dist: plotly~=6.0
+Requires-Dist: python-calamine~=0.9
 Requires-Dist: pytz>=2026.3
 Requires-Dist: requests<3,>=2.34.2
 Requires-Dist: rpds-py>=0.30.0; python_version >= '3.14'
 Requires-Dist: tabulate~=0.9
 Requires-Dist: termcolor~=3.0
 Requires-Dist: tqdm~=4.67
+Requires-Dist: tzfpy<3,>=1.0
 Requires-Dist: urllib3<3,>=2.7.0
 Requires-Dist: xlrd~=2.0
 Requires-Dist: xmltodict~=0.14
 Description-Content-Type: text/markdown
 
 <p align="center">
-<img width=75% src="./gridstatus-header.png" alt="gridstatus logo" />
+<img width=75% src="https://raw.githubusercontent.com/gridstatus/gridstatus/main/gridstatus-header.png" alt="gridstatus logo" />
 </p>
 
 <p align="center">
-    <!-- disable until tests more reliable -->
-    <!-- <a href="https://github.com/gridstatus/gridstatus/actions?query=branch%3Amain+workflow%3ATests" target="_blank">
-        <img src="https://github.com/gridstatus/gridstatus/workflows/Tests/badge.svg?branch=main" alt="Tests" />
-    </a> -->
+    <a href="https://github.com/gridstatus/gridstatus/actions/workflows/tests-pr.yaml?query=branch%3Amain" target="_blank">
+        <img src="https://github.com/gridstatus/gridstatus/actions/workflows/tests-pr.yaml/badge.svg?branch=main" alt="Tests" />
+    </a>
     <a href="https://codecov.io/gh/gridstatus/gridstatus" target="_blank">
         <img src="https://codecov.io/gh/gridstatus/gridstatus/branch/main/graph/badge.svg" alt="Code Coverage"/>
     </a>
@@ -69,7 +63,7 @@ Description-Content-Type: text/markdown
     </a>
 </p>
 
-`gridstatus` is an open source Python library, maintained by [Grid Status](https://www.gridstatus.io/), that fetches electricity market data directly from North American independent system operators (ISOs), regional transmission organizations (RTOs), and the U.S. EIA.
+`gridstatus` is an open source Python library, maintained by [Grid Status](https://www.gridstatus.io/), that fetches electricity market data directly from North American independent system operators (ISOs), regional transmission organizations (RTOs), and the U.S. EIA and EPA.
 
 <table>
   <tr>
@@ -86,6 +80,7 @@ Description-Content-Type: text/markdown
 - [Installation](#installation)
 - [Getting started](#getting-started)
 - [What's available](#whats-available)
+- [MCP server for AI assistants](#mcp-server-for-ai-assistants)
 - [Resources and help](#resources--help)
 
 ## Open source `gridstatus` vs. the hosted Grid Status API
@@ -94,7 +89,7 @@ Choose between the open source library and the hosted Grid Status API based on h
 
 | Open source `gridstatus` | Hosted [Grid Status API](https://www.gridstatus.io/api) and [`gridstatusio`](https://github.com/gridstatus/gridstatusio) |
 |--------------------------|-----------------------------------------------------------------------------------------------------------------------|
-| Minimally processed data fetched directly from ISO and EIA sources | Hosted data with consistent column names, timestamp formats, and DST handling |
+| Minimally processed data fetched directly from ISO, EIA, and EPA sources | Hosted data with consistent column names, timestamp formats, and DST handling |
 | Python library with source-specific integrations and fields | Single REST API with a Python client |
 | No Grid Status account; most datasets require no API key | Grid Status API key with free and paid plans |
 | Historical availability depends on each source's retention policy | Historical data queryable immediately |
@@ -102,7 +97,7 @@ Choose between the open source library and the hosted Grid Status API based on h
 
 ## Installation
 
-`gridstatus` supports Python 3.10+. Install with uv or pip:
+`gridstatus` supports Python 3.11+. Install with uv or pip:
 
 ```bash
 uv pip install gridstatus
@@ -110,42 +105,64 @@ uv pip install gridstatus
 pip install gridstatus
 ```
 
-Some sources require credentials, such as an EIA API key or ERCOT API username and password. See [.env.template](.env.template) for the full list and supported environment variables.
+Some sources require credentials, such as an EIA API key or ERCOT API username and password. See [.env.template](https://github.com/gridstatus/gridstatus/blob/main/.env.template) for the full list and supported environment variables.
 
 ## Getting started
 
 ```python
-from gridstatus import CAISO, Ercot, SPP, list_isos
+from gridstatus import CAISO, NYISO, Ercot, list_isos
 
 # See the ISO classes exposed by the discovery helper
 list_isos()
 
-# Pick an ISO and pull a dataset for a fixed date
-iso = Ercot()
-fuel_mix = iso.get_fuel_mix("2024-06-01")
+# Pick an ISO and pull a dataset for the current day
+caiso = CAISO()
+fuel_mix = caiso.get_fuel_mix("today")
+
+# Pass a start and an end to get a range of days
+load = caiso.get_load(start="2024-06-01", end="2024-06-03")
 
 # Source-specific methods expose other datasets and market intervals
-ercot_lmp = Ercot().get_lmp_by_settlement_point("2024-06-01")
-spp_lmp = SPP().get_lmp_real_time_5_min_by_location("2024-06-01")
-real_time_15_min_lmp = CAISO().get_lmp_real_time_15_min("2024-06-01")
-day_ahead_hourly_lmp = CAISO().get_lmp_day_ahead_hourly("2024-06-01")
+day_ahead_hourly_lmp = caiso.get_lmp_day_ahead_hourly("today")
+real_time_5_min_lmp = NYISO().get_lmp_real_time_5_min("today")
+settlement_point_prices = Ercot().get_spp(
+    "today",
+    market="DAY_AHEAD_HOURLY",
+    location_type="Trading Hub",
+)
 
 print(fuel_mix.head())
 ```
 
-Most dataset methods return pandas DataFrames, with timezone-aware columns for time-indexed data; columns vary by method and source. Date arguments accept `"today"`, `"latest"`, `"historical"`, an ISO-8601 string (`"2024-06-01"`), a `pd.Timestamp`, or a `(start, end)` range — **interpreted in the ISO's own local timezone**. Use fixed dates for reproducible results.
+Most dataset methods return pandas DataFrames, with timezone-aware columns for time-indexed data; columns vary by method and source. Date arguments accept `"today"`, an ISO-8601 string (`"2024-06-01"`), a `pd.Timestamp`, or a `(start, end)` range — **interpreted in the ISO's own local timezone**. A few methods that return the current state also accept `"latest"`. How far back a method goes depends on how long its source keeps the data.
 
 ## What's available
 
 Available data includes load, fuel mix, forecasts, locational marginal prices (LMPs), storage, ancillary services, interconnection queues, and more. Coverage and historical availability vary by source.
 
-- **ISOs / RTOs / grids:** CAISO, ERCOT, PJM, MISO, SPP, NYISO, ISO-NE, IESO, and AESO, plus the U.S. EIA.
+- **ISOs / RTOs / grids:** CAISO, ERCOT, PJM, MISO, SPP, NYISO, ISO-NE, IESO, and AESO, plus the U.S. EIA and EPA.
 - **Datasets (vary by ISO):** fuel mix, load (demand), load forecasts, locational marginal prices (LMP, day-ahead & real-time), storage, ancillary-service prices, interconnection queues, and more.
 
 The exact dataset coverage per ISO is documented in the [API reference](https://opensource.gridstatus.io/).
 
+## MCP server for AI assistants
+
+Grid Status hosts an [MCP](https://modelcontextprotocol.io) server that gives AI assistants and coding agents, such as Claude, Codex, Cursor, and VS Code, access to the hosted Grid Status data. It serves the [hosted API](https://www.gridstatus.io/api) data, not this library. There's nothing to install and no API key: your client signs in with a Grid Status account, free or paid.
+
+```text
+https://api.gridstatus.io/mcp
+```
+
+In Claude Code, for example, add it and then run `/mcp` to sign in:
+
+```bash
+claude mcp add --transport http --scope user gridstatus https://api.gridstatus.io/mcp
+```
+
+Setup steps for each client are in the [MCP server docs](https://docs.gridstatus.io/developers/ai-agents/mcp-server).
+
 ## Resources & help
 
-- **Open source:** [API reference and examples](https://opensource.gridstatus.io/) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+- **Open source:** [API reference and examples](https://opensource.gridstatus.io/) · [Changelog](https://github.com/gridstatus/gridstatus/blob/main/CHANGELOG.md) · [Contributing](https://github.com/gridstatus/gridstatus/blob/main/CONTRIBUTING.md)
 - **Hosted API:** [data catalog](https://www.gridstatus.io/datasets) · [OpenAPI spec](https://api.gridstatus.io/openapi.json) · [docs assistant](https://docs.gridstatus.io/)
 - **Support:** Open a [GitHub issue](https://github.com/gridstatus/gridstatus/issues) for questions or bugs. Grid Status support is primarily focused on hosted API users, but we'll do our best to help with open source issues.

@@ -1,8 +1,17 @@
-"""RunViewsMixin, Client's methods: expression views and spans over a run's series (twin:
+"""RunViewsMixin, Client's methods: expression views and timeline_events over a run's series (twin:
 app/runs/metrics/expressions)."""
 
 from __future__ import annotations
 from typing import Any
+
+from probe.generated.api_paths import (
+    RUN_TIMELINE_EVENTS,
+    RUN_VIEWS,
+    RUN_VIEWS_PREVIEW,
+    RUN_VIEW_DATA,
+    TIMELINE_EVENT,
+    VIEW,
+)
 from .....models import (
     MetricViewCreate,
     MetricViewPatch,
@@ -40,12 +49,12 @@ class RunViewsMixin:
         ``can_queue``: as `update_run`'s (outbox T9.12)."""
         body = MetricViewCreate(name=name, spec=_view_spec(spec)).model_dump(mode="json", exclude_none=True)
         if can_queue:
-            return self.write("POST", f"/v1/runs/{run_id}/views", body)
-        return self.transport.post(f"/v1/runs/{run_id}/views", body)
+            return self.write("POST", RUN_VIEWS.format(run_ref=run_id), body)
+        return self.transport.post(RUN_VIEWS.format(run_ref=run_id), body)
 
     def list_views(self, run_id: str) -> list[dict]:
         """Every live view on a run, with its spec and provenance."""
-        return self.transport.get(f"/v1/runs/{run_id}/views")
+        return self.transport.get(RUN_VIEWS.format(run_ref=run_id))
 
     def update_view(
         self,
@@ -75,12 +84,12 @@ class RunViewsMixin:
             body["expected_updated_at"] = expected_updated_at
         patch = MetricViewPatch(**body).model_dump(mode="json", exclude_none=True)
         if can_queue:
-            return self.write("PATCH", f"/v1/views/{view_id}", patch)
-        return self.transport.patch(f"/v1/views/{view_id}", patch)
+            return self.write("PATCH", VIEW.format(view_id=view_id), patch)
+        return self.transport.patch(VIEW.format(view_id=view_id), patch)
 
     def delete_view(self, view_id: str) -> None:
         """Soft-delete a view. The series it read are untouched."""
-        self.transport.delete(f"/v1/views/{view_id}")
+        self.transport.delete(VIEW.format(view_id=view_id))
 
     def view_data(
         self,
@@ -108,7 +117,7 @@ class RunViewsMixin:
             }.items()
             if value is not None
         }
-        return self.transport.get(f"/v1/runs/{run_id}/views/{view_id}/data", params=params or None)
+        return self.transport.get(RUN_VIEW_DATA.format(run_ref=run_id, view_id=view_id), params=params or None)
 
     def preview_view(
         self,
@@ -131,28 +140,28 @@ class RunViewsMixin:
             **({"max_points": max_points} if max_points is not None else {}),
         )
         return self.transport.post(
-            f"/v1/runs/{run_id}/views/preview",
+            RUN_VIEWS_PREVIEW.format(run_ref=run_id),
             body.model_dump(mode="json", exclude_none=True),
         )
 
-    def run_spans(
+    def run_timeline_events(
         self,
         run_id: str,
         *,
-        span_type: str | None = None,
-        parent_span_id: str | None = None,
+        event_type: str | None = None,
+        parent_event_id: str | None = None,
         step_from: int | None = None,
         step_to: int | None = None,
         rollout: str | None = None,
         limit: int | None = None,
     ) -> list[dict]:
-        """Read a run's trajectory spans back (the write path is ``Run.span``). `rollout` (a rollout
-        span id) answers that rollout's whole tree and takes no other filter."""
+        """Read a run's timeline events back (the write path is ``Run.timeline_event``). `rollout` (a rollout
+        event id) answers that rollout's whole tree and takes no other filter."""
         params = {
             k: v
             for k, v in {
-                "span_type": span_type,
-                "parent_span_id": parent_span_id,
+                "event_type": event_type,
+                "parent_event_id": parent_event_id,
                 "step_from": step_from,
                 "step_to": step_to,
                 "rollout": rollout,
@@ -160,7 +169,7 @@ class RunViewsMixin:
             }.items()
             if v is not None
         }
-        return self.transport.get(f"/v1/runs/{run_id}/spans", params=params or None)
+        return self.transport.get(RUN_TIMELINE_EVENTS.format(run_ref=run_id), params=params or None)
 
-    def get_span(self, span_id: str) -> dict:
-        return self.transport.get(f"/v1/spans/{span_id}")
+    def get_timeline_event(self, event_id: str) -> dict:
+        return self.transport.get(TIMELINE_EVENT.format(event_id=event_id))

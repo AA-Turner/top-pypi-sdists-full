@@ -403,6 +403,31 @@ def cache_is_fresh(fetched_at: float, ok: bool, now: float | None = None) -> boo
 # ---------------------------------------------------------------------------
 
 
+#: What `/v1/client-version` calls itself on a customer's own server (the contract's `deployment.Operator`).
+SELF_HOSTED = "self_hosted"
+
+
+class PinnedVersion(str):
+    """The version a self-hosted server's people run exactly, also when it is older than theirs. A plain string to
+    every reader; the comparisons (`plugin_update.is_newer`, the hook's `_remote_gt_local`) take any other version as
+    one to move from."""
+
+    __slots__ = ()
+
+
+def get_target(manifest: object, kind: str) -> str | None:
+    """The version of `kind` (`cli`, `plugin`, `tap`) to be on: the manifest's `latest`, or its `pinned` when the server
+    says it is self-hosted. From any other server a pin counts for nothing: one in our own list by mistake would take every
+    computer to it, and no later release could take it back."""
+    entry = manifest.get(kind) if isinstance(manifest, dict) else None
+    if not isinstance(entry, dict):
+        return None
+    pinned, latest = entry.get("pinned"), entry.get("latest")
+    if manifest.get("operator") == SELF_HOSTED and isinstance(pinned, str) and pinned:
+        return PinnedVersion(pinned)
+    return latest if isinstance(latest, str) and latest else None
+
+
 def valid_base(candidate: object) -> str | None:
     """Accept only an http(s) origin; reject file://, ftp://, etc."""
     if isinstance(candidate, str) and (
@@ -428,8 +453,20 @@ def config_path() -> str:
     )
 
 
+def _load_waiting_server(context: dict) -> str | None:
+    """With no key here, the self-hosted server the last sign-in was for (`machine_slot.load_waiting_server`)."""
+    try:
+        try:
+            import _machine_slot as slots  # the hooks' copy, beside theirs of this file
+        except ImportError:
+            from probe.foundation.machine_slot import machine_slot as slots
+        return None if slots.has_any_key(context, os.environ) else valid_base(slots.load_waiting_server(has_account=False))
+    except Exception:  # noqa: BLE001 -- as every read here: the default then
+        return None
+
+
 def base_url() -> str:
-    """`PROBE_BASE_URL`, then the CLI config, then the hosted API.
+    """`PROBE_BASE_URL`, then the CLI config, then (no key here) the server the last sign-in was for, then the hosted API.
 
     Reads BOTH `PROBE_CONFIG_PATH` and `XDG_CONFIG_HOME` (via `config_path`).
     Every reader now agrees on that order -- `sdk.config.config_path` was the
@@ -439,21 +476,19 @@ def base_url() -> str:
     found = valid_base(os.environ.get("PROBE_BASE_URL"))
     if found:
         return found
-    config = config_path()
+    config, active = config_path(), {}
     try:
         with open(config) as handle:
             data = json.load(handle)
         contexts = data.get("contexts")
-        if isinstance(contexts, dict):  # v2 named contexts
-            active = contexts.get(data.get("current_context") or "default") or {}
-            found = valid_base(active.get("base_url"))
-        else:  # flat v1
-            found = valid_base(data.get("base_url"))
+        # v2 named contexts, else flat v1
+        active = (contexts.get(data.get("current_context") or "default") or {}) if isinstance(contexts, dict) else data
+        found = valid_base(active.get("base_url"))
         if found:
             return found
     except Exception:
         pass
-    return DEFAULT_BASE
+    return _load_waiting_server(active) or DEFAULT_BASE
 
 
 def fetch(

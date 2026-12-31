@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from robot.api import Token
+from robot.variables.search import search_variable
 
 from robocop.linter import sonar_qube
 from robocop.linter.fix import Fix, FixApplicability, FixAvailability, TextEdit
@@ -11,7 +13,8 @@ from robocop.linter.utils import misc as utils
 from robocop.version_handling import TYPE_SUPPORTED
 
 if TYPE_CHECKING:
-    from robot.parsing.model.statements import Node, Statement, Var, Variable
+    from robot.parsing.model.blocks import For
+    from robot.parsing.model.statements import KeywordCall, Node, Statement, Var, Variable
     from robot.variables.search import SearchResult
 
     from robocop.linter.diagnostics import Diagnostic
@@ -792,3 +795,194 @@ class AutomaticVariableNotAvailableRule(Rule):
             col=col,
             end_col=col + len(variable),
         )
+
+
+@dataclass(frozen=True)
+class IteratedVariable:
+    """Iterated variable extracted from a FOR loop header."""
+
+    raw_name: str
+    normalized_base: str
+    normalized_items: tuple[str, ...]
+
+    def is_overridden_by(self, normalized_base: str, normalized_items: tuple[str, ...]) -> bool:
+        """Return whether assigning to ``(normalized_base, normalized_items)`` overrides this variable."""
+        if normalized_base != self.normalized_base:
+            return False
+        if not normalized_items:
+            return True
+        return (
+            len(normalized_items) <= len(self.normalized_items)
+            and self.normalized_items[: len(normalized_items)] == normalized_items
+        )
+
+
+def _normalize_variable_base(base: str) -> str:
+    """Normalize a Robot Framework variable base name while preserving literal nested index keys."""
+    parts: list[str] = []
+    remaining = base
+    while remaining:
+        match = search_variable(remaining, identifiers="$@&", ignore_errors=True)
+        if not match or match.base is None or match.identifier is None:
+            parts.append(utils.normalize_robot_name(remaining))
+            break
+        parts.append(utils.normalize_robot_name(match.before))
+        nested_base = _normalize_variable_base(match.base)
+        nested_items = "".join(f"[{_normalize_index_item(item)}]" for item in match.items)
+        parts.append(f"{match.identifier}{{{nested_base}}}{nested_items}")
+        remaining = match.after
+    return "".join(parts)
+
+
+def _normalize_index_item(item: str) -> str:
+    """Normalize variable references inside an index segment while preserving case-sensitive literal keys."""
+    parts: list[str] = []
+    remaining = item
+    while remaining:
+        match = search_variable(remaining, identifiers="$@&", ignore_errors=True)
+        if not match or match.base is None or match.identifier is None:
+            parts.append(remaining)
+            break
+        parts.append(match.before)
+        normalized_base = _normalize_variable_base(match.base)
+        normalized_items = "".join(f"[{_normalize_index_item(sub)}]" for sub in match.items)
+        parts.append(f"{match.identifier}{{{normalized_base}}}{normalized_items}")
+        remaining = match.after
+    return "".join(parts)
+
+
+def _parse_for_variable(
+    value: str,
+    *,
+    allow_escaped: bool = False,
+    strip_equals: bool = False,
+    strip_type: bool = False,
+) -> tuple[str, tuple[str, ...]] | None:
+    """Parse a standalone Robot Framework variable into ``(normalized_base, normalized_items)``."""
+    raw = value
+    if allow_escaped:
+        raw = raw.removeprefix("\\")
+        if len(raw) >= 2 and raw[0] in "$@&" and raw[1] != "{":
+            raw = f"{raw[0]}{{{raw[1:]}}}"
+    elif strip_equals:
+        raw = utils.strip_equals_from_assignment(raw)
+    match = search_variable(raw, identifiers="$@&", ignore_errors=True)
+    if not match.base or match.before or match.after:
+        return None
+    base = utils.remove_variable_type_conversion(match.base) if strip_type and TYPE_SUPPORTED else match.base
+    normalized = _normalize_variable_base(base)
+    if not normalized:
+        return None
+    normalized_items = tuple(_normalize_index_item(item) for item in match.items)
+    return normalized, normalized_items
+
+
+class OverriddenIteratedVariableRule(Rule):
+    """
+    Variable is overridden inside the ``FOR`` loop that iterates over it.
+
+    Overwriting a variable that is being iterated over in a ``FOR`` loop can lead to confusing behavior
+    and subtle bugs. Robot Framework evaluates the loop values once before the loop starts, so reassigning
+    the iterated variable inside the loop body does not change the remaining iterations and replaces the
+    original value in the current scope.
+
+    Incorrect code example:
+
+        *** Test Cases ***
+        Override iterated variable
+            FOR    ${item}    IN    @{list}
+                @{list}    Set Variable    stuff
+            END
+
+    Correct code:
+
+        *** Test Cases ***
+        Use separate variable
+            FOR    ${item}    IN    @{list}
+                @{updated_list}    Set Variable    stuff
+            END
+
+    The rule detects overriding through variable assignments, ``VAR`` statements,
+    ``Set Local/Test/Task/Suite/Global Variable`` keywords, inline ``IF`` assignments,
+    ``EXCEPT ... AS`` clauses, and loop variables of the same or nested ``FOR`` loops.
+    Item assignments such as ``${list}[0] =    Set Variable    value`` are allowed unless they
+    directly overwrite the indexed container being iterated over.
+
+    """
+
+    name = "overridden-iterated-variable"
+    rule_id = "VAR14"
+    message = "Variable '{variable}' is overridden inside the FOR loop that iterates over it"
+    severity = RuleSeverity.WARNING
+    added_in_version = "9.6.0"
+    sonar_qube_attrs = sonar_qube.SonarQubeAttributes(
+        clean_code=sonar_qube.CleanCodeAttribute.LOGICAL, issue_type=sonar_qube.SonarQubeIssueType.CODE_SMELL
+    )
+
+    @staticmethod
+    def extract_iterated_variables(node: For) -> list[IteratedVariable]:
+        """Extract iterated variables from a FOR loop header."""
+        iterated_variables: list[IteratedVariable] = []
+        for token in node.header.get_tokens(Token.ARGUMENT):
+            parsed = _parse_for_variable(token.value)
+            if parsed is None:
+                continue
+            normalized_base, normalized_items = parsed
+            iterated_variables.append(
+                IteratedVariable(
+                    raw_name=token.value, normalized_base=normalized_base, normalized_items=normalized_items
+                )
+            )
+        return iterated_variables
+
+    def check(
+        self,
+        token: Token,
+        active_variables: list[list[IteratedVariable]],
+        *,
+        allow_escaped: bool = False,
+        strip_type: bool = False,
+    ) -> None:
+        """Report if ``token`` assigns to a variable that is iterated over by an active FOR loop."""
+        if not self.enabled or not active_variables:
+            return
+        parsed = _parse_for_variable(
+            token.value,
+            allow_escaped=allow_escaped,
+            strip_equals=not allow_escaped,
+            strip_type=strip_type,
+        )
+        if parsed is None:
+            return
+        normalized_base, normalized_items = parsed
+        for loop_variables in reversed(active_variables):
+            for variable in loop_variables:
+                if variable.is_overridden_by(normalized_base, normalized_items):
+                    display = token.value if allow_escaped else utils.strip_equals_from_assignment(token.value)
+                    self.report(
+                        variable=variable.raw_name,
+                        node=token,
+                        lineno=token.lineno,
+                        col=token.col_offset + 1,
+                        end_col=token.col_offset + len(display) + 1,
+                    )
+                    return
+
+    def check_set_variable_keyword(
+        self,
+        node: KeywordCall,
+        keyword_name: str,
+        active_variables: list[list[IteratedVariable]],
+    ) -> None:
+        """Report if a ``Set * Variable`` keyword call overrides a variable iterated over by an active FOR loop."""
+        if not self.enabled or not active_variables:
+            return
+        arguments = node.get_tokens(Token.ARGUMENT)
+        if len(arguments) < 2:
+            return
+        values = arguments[1:]
+        if keyword_name == "setsuitevariable" and values[-1].value.startswith("children="):
+            values = values[:-1]
+        if not values:
+            return
+        self.check(arguments[0], active_variables, allow_escaped=True)

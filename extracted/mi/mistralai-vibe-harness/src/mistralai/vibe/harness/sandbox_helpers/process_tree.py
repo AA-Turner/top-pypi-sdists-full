@@ -17,6 +17,7 @@ import sys
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING
 
+from .shell import merge_env_case_insensitive as merge_env_case_insensitive
 from .shell import windows_process_tree_kill_args
 
 if TYPE_CHECKING:
@@ -35,19 +36,6 @@ A stop of a command terminates its job, which holds every process that the comma
 process server is the Session's, not the command's: the host names a process outside the job,
 its own, so that the server and the Session's background processes outlive the command.
 """
-
-
-def merge_env_case_insensitive(
-    base: Mapping[str, str], overrides: Mapping[str, str]
-) -> dict[str, str]:
-    """Merge overrides into base as Windows does: names fold case, so an override wins by case."""
-    return dict(
-        {
-            key.casefold(): (key, value)
-            for source in (base, overrides)
-            for key, value in source.items()
-        }.values()
-    )
 
 
 def windows_command_env(env: Mapping[str, str] | None) -> dict[str, str]:

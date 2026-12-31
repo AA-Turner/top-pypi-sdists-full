@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
+use crate::model::DefinedNameEntry;
 use crate::test::util::new_empty_model;
 
 #[test]
@@ -42,6 +43,44 @@ fn errors() {
     assert_eq!(model._get_text("A5"), *"#ERROR!");
     assert_eq!(model._get_text("A6"), *"#ERROR!");
     assert_eq!(model._get_text("A7"), *"#DIV/0!");
+}
+
+// A result too big for a float is #NUM! in Excel. It is #DIV/0! only when the
+// power is negative, like 0^-1: 0.5^-2000 is 1/0.5^2000 and 0.5^2000 is 0.
+#[test]
+fn overflow() {
+    let mut model = new_empty_model();
+    model._set("A1", "=POWER(10, 400)");
+    model._set("A2", "=POWER(-10, 401)");
+    model._set("A3", "=POWER(2, 1024)");
+    model._set("A4", "=POWER(0.5, -2000)");
+    model._set("A5", "=POWER(-1E-200, -3)");
+    model._set("A6", "=ISNUMBER(POWER(2, 1023.9999))");
+    model._set("A7", "=10^400");
+    model._set("A8", "=(-10)^400");
+    model._set("A9", "=0.1^(-400)");
+    model._set("D1", "0.1");
+    model._set("E1", "10");
+    model._set("A10", "=D1:E1^400");
+    model._set("A11", "=D1:E1^(-400)");
+    model._set("A12", "=POWER(D1:E1, 400)");
+    model.evaluate();
+
+    assert_eq!(model._get_text("A1"), *"#NUM!");
+    assert_eq!(model._get_text("A2"), *"#NUM!");
+    assert_eq!(model._get_text("A3"), *"#NUM!");
+    assert_eq!(model._get_text("A4"), *"#DIV/0!");
+    assert_eq!(model._get_text("A5"), *"#DIV/0!");
+    assert_eq!(model._get_text("A6"), *"TRUE");
+    assert_eq!(model._get_text("A7"), *"#NUM!");
+    assert_eq!(model._get_text("A8"), *"#NUM!");
+    assert_eq!(model._get_text("A9"), *"#DIV/0!");
+    assert_eq!(model._get_text("A10"), *"0");
+    assert_eq!(model._get_text("B10"), *"#NUM!");
+    assert_eq!(model._get_text("A11"), *"#DIV/0!");
+    assert_eq!(model._get_text("B11"), *"0");
+    assert_eq!(model._get_text("A12"), *"0");
+    assert_eq!(model._get_text("B12"), *"#NUM!");
 }
 
 #[test]
@@ -215,11 +254,10 @@ fn implicit_intersection() {
 fn inside_a_lambda() {
     let mut model = new_empty_model();
     model
-        .new_defined_name(
+        .new_defined_name(DefinedNameEntry::new(
             "gelu",
-            None,
             "=LAMBDA(x, 0.5*x*(1 + TANH(SQRT(2/PI()) * (x + 0.044715 * POWER(x,3)))))",
-        )
+        ))
         .unwrap();
     model._set("A1", "1");
     model._set("B1", "-1");

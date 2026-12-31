@@ -32,6 +32,8 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Mapping
 
+from probe.generated.api_paths import RUN_USES
+
 from .. import errors
 from .pointers import drop_credential
 from .uri_credentials import strip_credential
@@ -270,7 +272,7 @@ def record_use(
         if isinstance(target, SourceRef) and not target.ref and target.uri:
             wire = source_body(target.uri, kind=target.kind, revision=target.revision, client=run._client, run=run.id)
             body: dict[str, Any] = {"source": wire, "roles": [_role(role)], **extra}
-            return _post_use(run._client, f"/v1/runs/{run.id}/uses", body, should_queue=True)
+            return _post_use(run._client, RUN_USES.format(run_ref=run.id), body, should_queue=True)
         if isinstance(target, DatasetRef) and target.pending and not target.ref:
             # Registered moments ago, still landing: wait briefly.
             target.wait(REQUEST_SECONDS)
@@ -283,7 +285,7 @@ def record_use(
         if not ref:
             raise CatalogRefused("no ref to record (a source or dataset that was never registered?)")
         body = set_event_at({"target": ref, "roles": [_role(role)], **extra}, [ref])
-        return _post_use(run._client, f"/v1/runs/{run.id}/uses", body, should_queue=can_queue_ref(ref))
+        return _post_use(run._client, RUN_USES.format(run_ref=run.id), body, should_queue=can_queue_ref(ref))
     except Exception as exc:  # noqa: BLE001
         return UseResult(error=exc)
 
@@ -319,7 +321,7 @@ def use_mixture(run: "Run", parts: Mapping[Any, Any], *, role: str = Role.TRAIN.
         targets = [p["target"] for p in wire]
         body = set_event_at({"mixture": wire, "role": _role(role), "provenance": OBSERVED}, targets)
         queue = all(can_queue_ref(target) for target in targets)
-        return _send(run._client, f"/v1/runs/{run.id}/uses", body, what=label, queue=queue)
+        return _send(run._client, RUN_USES.format(run_ref=run.id), body, what=label, queue=queue)
     except Exception as exc:  # noqa: BLE001
         _warn_failure(exc, label)
         return None

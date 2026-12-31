@@ -413,16 +413,7 @@ class OpenAICompletionProvider(HttpStreamProvider):
 
                 error = chunk_data.get("error")
                 if error is not None:
-                    if isinstance(error, dict):
-                        error_code = error.get("code", "unknown_error")
-                        error_message = error.get("message", "Unknown streaming error")
-                    else:
-                        error_code = "unknown_error"
-                        error_message = str(error)
-                    raise utils.ProviderStreamError(
-                        f"OpenAI Chat stream error ({error_code}): {error_message}",
-                        retryable=utils.is_retryable_provider_error_code(error_code),
-                    )
+                    raise utils.provider_stream_error("OpenAI Chat", error)
 
                 raw_usage = chunk_data.get("usage")
                 usage = (

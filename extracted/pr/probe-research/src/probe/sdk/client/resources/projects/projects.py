@@ -5,7 +5,14 @@ from __future__ import annotations
 import builtins
 from typing import Any
 
-from .....generated.models import (
+from probe.generated.api_paths import (
+    PROJECTS,
+    PROJECT_CONTRIBUTOR,
+    PROJECT_OVERVIEW,
+    PROJECT_SESSIONS,
+)
+
+from .....generated.sdk_models import (
     ArtifactOut,
     BestPickOut,
     HeadlineMetricOut,
@@ -154,12 +161,12 @@ class ProjectsMixin:
             body["metadata"] = metadata
         try:
             if can_queue and "workspace_id" in body:
-                row = self.write("POST", "/v1/projects", body)
+                row = self.write("POST", PROJECTS, body)
                 if row is None:
                     return None
             else:
                 row = post_keyed(
-                    self, "/v1/projects", lambda idempotent: self.transport.post("/v1/projects", body, idempotent=idempotent)
+                    self, PROJECTS, lambda idempotent: self.transport.post(PROJECTS, body, idempotent=idempotent)
                 )
         except errors.WorkspaceRequired:
             # No workspace on this computer: pin the person's home here, then send
@@ -169,7 +176,7 @@ class ProjectsMixin:
                 raise
             body["workspace_id"] = home
             row = post_keyed(
-                self, "/v1/projects", lambda idempotent: self.transport.post("/v1/projects", body, idempotent=idempotent)
+                self, PROJECTS, lambda idempotent: self.transport.post(PROJECTS, body, idempotent=idempotent)
             )
         except errors.ValidationError as exc:
             # This computer's pin (or this session's, D68) names a deleted workspace (A6):
@@ -188,7 +195,7 @@ class ProjectsMixin:
             else:
                 body["workspace_id"] = home
             row = post_keyed(
-                self, "/v1/projects", lambda idempotent: self.transport.post("/v1/projects", body, idempotent=idempotent)
+                self, PROJECTS, lambda idempotent: self.transport.post(PROJECTS, body, idempotent=idempotent)
             )
         if tags is not None:
             self._verify_tags_written(tags, row, "POST /v1/projects")
@@ -204,7 +211,7 @@ class ProjectsMixin:
         from ....delivery.ops.awaited import PROJECT, refuse_held_slug
 
         refuse_held_slug(self, slug, PROJECT)
-        rows = self.transport.get("/v1/projects", params={"slug": slug})
+        rows = self.transport.get(PROJECTS, params={"slug": slug})
         return _exactly(rows, slug, strict=strict)
 
     def ensure_project(
@@ -315,7 +322,7 @@ class ProjectsMixin:
 
     def get_project_overview(self, project_id: str) -> dict:
         """Read the complete saved unified Overview; never queue generation."""
-        return self.transport.get(f"/v1/projects/{project_id}/overview")
+        return self.transport.get(PROJECT_OVERVIEW.format(project_id=project_id))
 
     def list_project_sessions(
         self,
@@ -335,7 +342,7 @@ class ProjectsMixin:
         ``next_after`` back as ``after``; ``limit`` is at most 50. An
         experiment id here is a 404: use :meth:`list_experiment_sessions`."""
         return self.transport.get(
-            f"/v1/projects/{project_id}/sessions",
+            PROJECT_SESSIONS.format(project_ref=project_id),
             params=_session_page_params(order, after, limit),
         )
 
@@ -353,7 +360,7 @@ class ProjectsMixin:
     def remove_project_contributor(self, project_id: str, user_id: str) -> None:
         """Drop someone's credit on this project; 404 if they have none here.
         Not a ban: contributing again re-adds them."""
-        self.transport.delete(f"/v1/projects/{project_id}/contributors/{user_id}")
+        self.transport.delete(PROJECT_CONTRIBUTOR.format(project_id=project_id, user_id=user_id))
 
 
 class ProjectsResource(ProjectDetailsReads, Resource):

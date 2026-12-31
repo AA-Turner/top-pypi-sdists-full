@@ -47,6 +47,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
+from probe.generated.units import BYTES_PER_KIB
+
 #: The file's name, at the git toplevel (or the working directory).
 IGNORE_FILE = ".probeignore"
 #: Extra patterns, one per line or comma-separated.
@@ -60,7 +62,7 @@ ENV_EXPORTED = "PROBE_IGNORE_EXPORTED"
 REASON = "probeignore"
 
 #: Bounds (see the module docstring, "Bounded").
-MAX_FILE_BYTES = 64 * 1024
+MAX_FILE_BYTES = 64 * BYTES_PER_KIB
 MAX_PATTERNS = 1_000
 MAX_PATTERN_CHARS = 1_024
 MAX_STARS = 3
@@ -398,8 +400,8 @@ def _file_lines(path: str) -> list[str]:
     if truncated:
         if lines and not text.endswith(("\n", "\r")):
             lines.pop()  # cut mid-line: never apply half a pattern
-        _warn(f"probe: {path} is over {MAX_FILE_BYTES // 1024} KB; only its first "
-              f"{MAX_FILE_BYTES // 1024} KB of patterns are used")
+        _warn(f"probe: {path} is over {MAX_FILE_BYTES // BYTES_PER_KIB} KB; only its first "
+              f"{MAX_FILE_BYTES // BYTES_PER_KIB} KB of patterns are used")
     return lines
 
 

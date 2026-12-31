@@ -6,7 +6,7 @@ Importing `fasttransport.errors` (done automatically by `fasttransport.core`) pa
 - `httpx2.HTTPStatusError.api_error(provider=, model=, endpoint=)`: convert an HTTP status exception into an `APIError` carrying `response` and `request_id`.
 - `httpx2.RequestError.api_error(provider=, model=, endpoint=)`: convert a transport exception (timeout, network, protocol, proxy) into an `APIError`.
 
-Use `api_error_from_event` to normalize mid-stream SSE error events into the same `APIError` type.
+Use `api_error_from_event` to normalize mid-stream SSE error events into the same `APIError` type. Both paths prefer a provider's string code. A named status replaces a numeric code, and the error type fills a missing code.
 
 ```{python}
 err = api_error_from_event({"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}, provider="anthropic")
@@ -173,13 +173,8 @@ def api_error_from_event(
     endpoint:str="", # Endpoint path
 ) -> APIError:       # Normalized `APIError` with inferred `retryable`
     "Build an `APIError` from a provider SSE error event payload."
-    err = event if isinstance(event, dict) else {"message": _to_text(event)}
-    if isinstance(err.get("error"), dict): err = err["error"]
-    message = str(err.get("message") or err.get("detail") or _to_text(err))
-    typ = str(err.get("type") or err.get("status") or "")
-    code = err.get("code")
-    if typ and (code is None or isinstance(code, int)): code = typ
-    return APIError(message, provider=provider, model=model, endpoint=endpoint, error_type=typ, code=code, raw=event)
+    err = _parse_error(event)
+    return APIError(err.message, provider=provider, model=model, endpoint=endpoint, error_type=err.type, code=err.code, raw=err.raw)
 
 
 @patch
@@ -187,12 +182,16 @@ def error(self:httpx2.Response) -> AttrDict:
     "Parse common HTTP API error shapes into `AttrDict(message, type, code, raw)`."
     try: raw = self.json()
     except Exception: raw = self.text
+    return _parse_error(raw)
+
+
+def _parse_error(raw):
     data = raw if isinstance(raw, dict) else {}
     err = data.get("error")
     msg = data.get("message") or data.get("detail")
     status,code = data.get("status"),data.get("code")
     if isinstance(err, dict):
-        msg = err.get("message") or msg
+        msg = err.get("message") or msg or err.get("detail")
         status,code = err.get("status", status),err.get("code", code)
         et = str(err.get("type") or status or data.get("type") or "")
     else:

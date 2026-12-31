@@ -9,6 +9,10 @@ source and the checkpoint do not settle stops conversion; nothing is tried.
 from __future__ import annotations
 
 import ast
+import functools
+import importlib
+import inspect
+import sys
 from dataclasses import dataclass
 
 from tracebloc.convert.interfaces import ConversionRefusedError, RefusalCause
@@ -26,6 +30,13 @@ MODULE_BASE_PREFIXES = ("torch.nn.",)
 LIGHTNING_SUFFIX = "LightningModule"
 #: Bases that add no attribute a class could be sized by.
 PLAIN_BASES = {"torch.nn.Module", "torch.nn.modules.module.Module"}
+
+#: Where the libraries define their models, by module prefix. The layers and
+#: blocks defined beside them are not models: :func:`_is_whole_model`.
+LIBRARY_MODEL_MODULES = ("torchvision.models.", "timm.models.", "transformers.models.")
+
+#: torchvision's whole models that their module's ``__all__`` leaves out.
+UNLISTED_TORCHVISION_MODELS = ("SSD", "GeneralizedRCNN")
 
 #: Calls that make the model class at train time from a registry config.
 REGISTRY_CALLS = ("build_detector", "build_model", "build_backbone", "build_segmentor")
@@ -45,10 +56,50 @@ class ModelClass:
         return f"{self.module.name}.{self.node.name}"
 
 
-def _is_module_base(name: str | None) -> bool:
+def _is_whole_model(cls: type) -> bool:
+    """Whether a class of :data:`LIBRARY_MODEL_MODULES` is a model, by the mark
+    its library gives one: timm's ``reset_classifier``, torchvision's
+    ``__all__``, transformers' ``PreTrainedModel``."""
+    if cls.__module__.startswith("timm."):
+        return hasattr(cls, "reset_classifier")
+    if cls.__module__.startswith("torchvision."):
+        listed = getattr(sys.modules[cls.__module__], "__all__", ())
+        return cls.__name__ in (*listed, *UNLISTED_TORCHVISION_MODELS)
+    return any(base.__name__ == "PreTrainedModel" for base in cls.__mro__)
+
+
+@functools.cache
+def is_library_model(name: str | None) -> bool:
+    """Whether the dotted ``name`` is a model class of torchvision, timm or
+    transformers. The library is imported to tell; the peer's code is not."""
     if not name:
         return False
     if name.startswith("transformers.") and name.endswith("PreTrainedModel"):
+        return True
+    top, *rest = name.split(".")
+    if not any(prefix.startswith(f"{top}.") for prefix in LIBRARY_MODEL_MODULES):
+        return False
+    try:
+        found: object = importlib.import_module(top)
+        for depth, part in enumerate(rest, start=2):
+            if inspect.ismodule(found) and not hasattr(found, part):
+                importlib.import_module(".".join([top, *rest][:depth]))
+            found = getattr(found, part)
+        from torch import nn
+    except (ImportError, AttributeError):
+        return False
+    return (
+        isinstance(found, type)
+        and issubclass(found, nn.Module)
+        and found.__module__.startswith(LIBRARY_MODEL_MODULES)
+        and _is_whole_model(found)
+    )
+
+
+def _is_module_base(name: str | None) -> bool:
+    if not name:
+        return False
+    if is_library_model(name):
         return True
     return name.startswith(MODULE_BASE_PREFIXES) and not name.endswith(LIGHTNING_SUFFIX)
 
@@ -80,16 +131,10 @@ class ClassIndex:
         changed = True
         while changed:
             changed = False
-            for key, cls in self.classes.items():
+            for key in self.classes:
                 if key in self.models or key in self.lightning:
                     continue
-                bases = [tree.qualify(cls.module, b) for b in cls.node.bases]
-                bases += [
-                    f"{star}.{b.id}"
-                    for b in cls.node.bases
-                    if isinstance(b, ast.Name) and tree.qualify(cls.module, b) is None
-                    for star in tree.library_stars(cls.module)
-                ]
+                bases = self.base_names(key)
                 local = [_local_class(tree, b) for b in bases]
                 if any(b and b.endswith(LIGHTNING_SUFFIX) for b in bases) or any(
                     b in self.lightning for b in local
@@ -101,6 +146,17 @@ class ClassIndex:
                 ):
                     self.models.add(key)
                     changed = True
+
+    def base_names(self, key: str) -> list[str | None]:
+        """What each base of ``key`` can mean, as a dotted name: one that only a
+        library's star import can bind is read as each such library's."""
+        cls = self.classes[key]
+        return [self.tree.qualify(cls.module, b) for b in cls.node.bases] + [
+            f"{star}.{b.id}"
+            for b in cls.node.bases
+            if isinstance(b, ast.Name) and self.tree.qualify(cls.module, b) is None
+            for star in self.tree.library_stars(cls.module)
+        ]
 
     def local_bases(self, key: str) -> list[str]:
         cls = self.classes[key]

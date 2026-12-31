@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from ..run.run import Run
 
 
-def _write_exit_span(
+def _write_exit_event(
     run: "Run",
     code: int,
     via: str | None,
@@ -40,11 +40,11 @@ def _write_exit_span(
         if rank is not None:
             attributes["rank"] = rank
         now = _now()
-        run.span(
+        run.timeline_event(
             "process",
             name="exit",
             external_key=key,
-            parent_span_id=None,
+            parent_event_id=None,
             status=status,
             started_at=now,
             ended_at=now,

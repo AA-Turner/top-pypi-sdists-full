@@ -1,13 +1,18 @@
+use crate::db_cache::CacheKind;
 use std::collections::VecDeque;
 use std::ops::{Range, RangeBounds};
 use std::sync::Arc;
 
 use bytes::Bytes;
 use fail_parallel::{fail_point, FailPointRegistry};
-use futures::{future::join_all, StreamExt};
+use futures::{
+    future::{join_all, try_join_all},
+    StreamExt,
+};
 use log::{debug, warn};
 use object_store::buffered::BufWriter;
 use object_store::path::Path;
+use object_store::{coalesce_ranges, OBJECT_STORE_COALESCE_DEFAULT};
 use object_store::{GetOptions, ObjectStore, ObjectStoreExt};
 use slatedb_common::object_metadata::IdentifiedObjectMetadata;
 use slatedb_common::ObjectMetadata;
@@ -15,16 +20,17 @@ use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 use ulid::Ulid;
 
+use crate::blob::ReadOnlyBlob;
 use crate::block_cache_policy::{should_cache_data_block, BlockCachePolicy};
 use crate::bytes_range::BytesRange;
 use crate::db_cache::{CacheFetch, CacheLookup, CacheTarget};
 use crate::db_cache::{CacheLoader, CachedEntry, CachedKey, DbCache, EncodedCachedFilter};
-use crate::db_state::{SsTableHandle, SsTableId, SstType};
+use crate::db_state::{SsTableHandle, SsTableId, SstEpoch, SstType};
 use crate::error::SlateDBError;
 use crate::filter_policy::NamedFilter;
-use crate::flatbuffer_types::SsTableIndexOwned;
 use crate::format::block::Block;
 use crate::format::sst::{EncodedSsTable, EncodedSsTableBlock, SsTableFormat};
+use crate::format::sst_index::SsTableIndexOwned;
 use crate::iter::IterationOrder;
 use crate::object_store_tag::ObjectStoreCallTag;
 pub(crate) use crate::object_store_tag::TableStoreKind;
@@ -123,13 +129,14 @@ impl TableStore {
         self: &Arc<Self>,
         id: SsTableId,
         segment: Option<Bytes>,
+        epoch: SstEpoch,
     ) -> EncodedSsTableWriter {
         let object_store = self.object_store.clone();
         let (object_store, upload_guard) = SstUploadGuard::new(object_store);
         let path = self.path(&id);
         EncodedSsTableWriter {
             id,
-            builder: self.sst_format.table_builder(),
+            builder: Some(self.sst_format.table_builder(epoch)),
             writer: Some(tagged_buf_writer(
                 object_store,
                 path,
@@ -143,8 +150,9 @@ impl TableStore {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn table_builder(&self) -> EncodedSsTableBuilder {
-        self.sst_format.table_builder()
+        self.sst_format.table_builder(SstEpoch::Writer(0))
     }
 
     /// Writes an SST. `segment` is a hint attached to the
@@ -221,7 +229,7 @@ impl TableStore {
             cache
                 .insert(
                     (sst_table_id, encoded_sst.info.index_offset).into(),
-                    CachedEntry::with_sst_index(&encoded_sst.index),
+                    CachedEntry::with_sst_index(Arc::clone(&encoded_sst.index)),
                 )
                 .await;
         }
@@ -439,12 +447,13 @@ impl TableStore {
             // cache_blocks=true: dedup-aware fetch; concurrent callers collapse onto
             // one loader. cache_blocks=false: read-only lookup that won't pollute the
             // cache on miss. Cache errors fall through to a best-effort direct load;
-            // we intentionally don't re-insert there — `fetch_X` errors are almost
+            // we intentionally don't re-insert there — `fetch` errors are almost
             // always the smuggled loader error (so the direct retry will also fail),
             // and on the rare foyer-machinery error an insert would likely fail too.
             let fetch = if cache_blocks {
                 cache
-                    .fetch_filter(
+                    .fetch(
+                        CacheKind::Filter,
                         cache_key.clone(),
                         self.read_loader(handle, CacheTarget::Filters, segment.clone()),
                     )
@@ -452,7 +461,7 @@ impl TableStore {
                     .ok()
             } else {
                 cache
-                    .get_filter(&cache_key)
+                    .get(CacheKind::Filter, &cache_key)
                     .await
                     .unwrap_or(None)
                     .map(CacheFetch::hit)
@@ -504,7 +513,8 @@ impl TableStore {
             // See `read_filters` for the rationale on the fall-through path.
             let entry = if cache_blocks {
                 cache
-                    .fetch_stats(
+                    .fetch(
+                        CacheKind::Stats,
                         cache_key,
                         self.read_loader(handle, CacheTarget::Stats, segment.clone()),
                     )
@@ -512,7 +522,10 @@ impl TableStore {
                     .ok()
                     .map(|fetch| fetch.entry)
             } else {
-                cache.get_stats(&cache_key).await.unwrap_or(None)
+                cache
+                    .get(CacheKind::Stats, &cache_key)
+                    .await
+                    .unwrap_or(None)
             };
             if let Some(stats) = entry.and_then(|e| e.sst_stats()) {
                 return Ok(Some(stats.as_ref().clone()));
@@ -561,7 +574,8 @@ impl TableStore {
             // See `read_filters` for the rationale on the fall-through path.
             let fetch = if cache_blocks {
                 cache
-                    .fetch_index(
+                    .fetch(
+                        CacheKind::Index,
                         cache_key,
                         self.read_loader(handle, CacheTarget::Index, segment.clone()),
                     )
@@ -569,7 +583,7 @@ impl TableStore {
                     .ok()
             } else {
                 cache
-                    .get_index(&cache_key)
+                    .get(CacheKind::Index, &cache_key)
                     .await
                     .unwrap_or(None)
                     .map(CacheFetch::hit)
@@ -643,7 +657,7 @@ impl TableStore {
                                 .read_index(&info, &obj)
                                 .await
                                 .map_err(|e| e.with_path(&obj.path))?;
-                            Ok(Some(CachedEntry::with_sst_index(&index)))
+                            Ok(Some(CachedEntry::with_sst_index(Arc::new(index))))
                         }
                         CacheTarget::Data(_) => {
                             unreachable!("data blocks use block_loader, not read_loader")
@@ -744,9 +758,7 @@ impl TableStore {
     ) -> Range<usize> {
         assert!(target_bytes > 0);
 
-        let index = index.borrow();
-        let block_meta = index.block_meta();
-        let num_blocks = block_meta.len();
+        let num_blocks = index.len();
         assert!(first_block < num_blocks);
 
         let target_bytes = u64::try_from(target_bytes).unwrap_or(u64::MAX);
@@ -756,7 +768,7 @@ impl TableStore {
                 loop {
                     let byte_range =
                         self.sst_format
-                            .block_range(blocks.clone(), &handle.info, &index);
+                            .block_range(blocks.clone(), &handle.info, index);
                     if byte_range.end.saturating_sub(byte_range.start) >= target_bytes
                         || blocks.end == num_blocks
                     {
@@ -770,7 +782,7 @@ impl TableStore {
                 loop {
                     let byte_range =
                         self.sst_format
-                            .block_range(blocks.clone(), &handle.info, &index);
+                            .block_range(blocks.clone(), &handle.info, index);
                     if byte_range.end.saturating_sub(byte_range.start) >= target_bytes
                         || blocks.start == 0
                     {
@@ -784,10 +796,10 @@ impl TableStore {
 
     /// Reads specified blocks from an SSTable using the provided index.
     ///
-    /// This function attempts to read blocks from the cache if available
-    /// and falls back to reading from storage for uncached blocks
-    /// using an async fetch for each contiguous range that blocks are not cached.
-    /// It can optionally cache newly read blocks.
+    /// This function reads blocks from the cache if one is available. It reads
+    /// the uncached blocks from storage, merging blocks at most
+    /// `OBJECT_STORE_COALESCE_DEFAULT` bytes apart into one GET. It can
+    /// optionally cache newly read blocks.
     /// `segment` is a hint attached to the [`ObjectStoreCallTag`] for
     /// object-store routing.
     /// `trace` owns the span for the block read.
@@ -826,141 +838,116 @@ impl TableStore {
         // Single-block reads (point-gets via SstIterator::for_key, SstFile::read_block,
         // etc.) take a dedup-aware fast-path: concurrent callers for the same block
         // collapse onto one loader. Multi-block reads fall through to the range-
-        // coalesced path below, which issues one object-store GET per contiguous
-        // run of uncached blocks. Cache errors fall through to the direct load,
-        // which produces the authoritative error if any.
+        // coalesced path below. Cache errors fall through to the
+        // direct load, which produces the authoritative error if any.
         if cache_blocks && blocks.len() == 1 {
             if let Some(cache) = self.cache_for_reads() {
                 let block_num = blocks.start;
-                let offset = index.borrow().block_meta().get(block_num).offset();
+                let offset = index.offset(block_num);
                 let cache_key: CachedKey = (handle.id, offset).into();
                 let loader = self.block_loader(handle, index.clone(), block_num, segment.clone());
-                if let Ok(fetch) = cache.fetch_block(cache_key, loader).await {
+                if let Ok(fetch) = cache.fetch(CacheKind::Block, cache_key, loader).await {
                     if let Some(block) = fetch.entry.block() {
                         let (cache_hits, cache_misses) = match fetch.lookup {
                             CacheLookup::Hit => (1, 0),
                             CacheLookup::Miss => (0, 1),
                         };
                         record_read_block_cache_counts(&span, cache_hits, cache_misses);
-                        let mut result = VecDeque::with_capacity(1);
-                        result.push_back(block);
-                        return Ok(result);
+                        return Ok(VecDeque::from([block]));
                     }
                 }
             }
         }
 
-        let object_store = self.object_store.clone();
-        let path = self.path(&handle.id);
-        // Initialize the result vector and a vector to track uncached ranges
-        let mut blocks_read = VecDeque::with_capacity(blocks.end - blocks.start);
-        let mut uncached_ranges = Vec::new();
-        let mut cache_hits = 0;
-        let mut cache_misses = 0;
-
-        // If block cache is available, try to retrieve cached blocks
-        if let Some(cache) = self.cache_for_reads() {
-            let index_borrow = index.borrow();
-            // Attempt to get all requested blocks from cache concurrently
-            let cached_blocks = join_all(blocks.clone().map(|block_num| async move {
-                let block_meta = index_borrow.block_meta().get(block_num);
-                let offset = block_meta.offset();
-                cache
-                    .get_block(&(handle.id, offset).into())
-                    .await
-                    .unwrap_or(None)
-                    .and_then(|entry| entry.block())
-            }))
-            .await;
-
-            let mut last_uncached_start = None;
-
-            // Process cached block results
-            for (index, block_result) in cached_blocks.into_iter().enumerate() {
-                match block_result {
-                    Some(cached_block) => {
-                        cache_hits += 1;
-                        // If a cached block is found, add it to blocks_read
-                        if let Some(start) = last_uncached_start.take() {
-                            uncached_ranges.push((blocks.start + start)..(blocks.start + index));
-                        }
-                        blocks_read.push_back(cached_block);
-                    }
-                    None => {
-                        cache_misses += 1;
-                        // If a block is not in cache, mark the start of an uncached range
-                        last_uncached_start.get_or_insert(index);
-                    }
-                }
-            }
-            // Add the last uncached range if it exists
-            if let Some(start) = last_uncached_start {
-                uncached_ranges.push((blocks.start + start)..blocks.end);
-            }
-        } else {
-            // If no cache is available, treat all blocks as uncached
-            cache_misses = blocks.len();
-            uncached_ranges.push(blocks.clone());
-        }
-        record_read_block_cache_counts(&span, cache_hits, cache_misses);
-        // Read uncached blocks concurrently
-        let uncached_blocks = join_all(uncached_ranges.iter().map(|range| {
-            let object_store = &object_store;
-            let path = &path;
-            let index_ref = &index;
-            let segment = segment.clone();
-            async move {
-                read_with_validation_retry(
-                    ObjectStoreCallTag::new_with_segment(
-                        self.kind,
-                        SstType::from(&handle.id),
-                        segment,
-                    ),
-                    |tag| {
-                        let obj = ReadOnlyObject {
-                            object_store: object_store.clone(),
-                            path: path.clone(),
-                            tag,
-                        };
-                        async move {
-                            self.sst_format
-                                .read_blocks(&handle.info, index_ref, range.clone(), &obj)
-                                .await
-                                .map_err(|e| e.with_path(&obj.path))
-                        }
-                    },
-                )
+        // Each slot holds a cached block, or None if the block must be fetched.
+        let mut slots: Vec<Option<Arc<Block>>> = match self.cache_for_reads() {
+            Some(cache) => {
+                let index = index.as_ref();
+                join_all(blocks.clone().map(|block_num| async move {
+                    let offset = index.offset(block_num);
+                    cache
+                        .get(CacheKind::Block, &(handle.id, offset).into())
+                        .await
+                        .unwrap_or(None)
+                        .and_then(|entry| entry.block())
+                }))
                 .await
             }
-        }))
-        .await;
+            None => vec![None; blocks.len()],
+        };
+        let cache_hits = slots.iter().filter(|slot| slot.is_some()).count();
+        let cache_misses = slots.len() - cache_hits;
+        record_read_block_cache_counts(&span, cache_hits, cache_misses);
 
-        // Merge uncached blocks with blocks_read and prepare blocks for caching
-        let mut blocks_to_cache = vec![];
-        for (range, range_blocks) in uncached_ranges.into_iter().zip(uncached_blocks) {
-            let index_borrow = index.borrow();
-            for (block_num, block_read) in range.zip(range_blocks?) {
-                let block = Arc::new(block_read);
-                if cache_blocks {
-                    let block_meta = index_borrow.block_meta().get(block_num);
-                    let offset = block_meta.offset();
-                    blocks_to_cache.push((handle.id, offset, block.clone()));
-                }
-                blocks_read.insert(block_num - blocks.start, block);
+        // Fetch the uncached blocks. Ranges at most OBJECT_STORE_COALESCE_DEFAULT
+        // bytes apart share one GET, so a cache that holds scattered blocks of the
+        // range does not split the read into one GET per gap, and a large cached
+        // gap is not read again. Only the uncached blocks are decoded.
+        let missing: Vec<usize> = (0..slots.len()).filter(|&i| slots[i].is_none()).collect();
+        if !missing.is_empty() {
+            let ranges: Vec<Range<u64>> = missing
+                .iter()
+                .map(|&i| {
+                    self.sst_format
+                        .block_byte_range(&handle.info, &index, blocks.start + i)
+                })
+                .collect();
+            let object_store = &self.object_store;
+            let path = &self.path(&handle.id);
+            let ranges = &ranges;
+            let fetched = read_with_validation_retry(
+                ObjectStoreCallTag::new_with_segment(self.kind, SstType::from(&handle.id), segment),
+                |tag| {
+                    let obj = ReadOnlyObject {
+                        object_store: object_store.clone(),
+                        path: path.clone(),
+                        tag,
+                    };
+                    async move {
+                        let bytes = coalesce_ranges(
+                            ranges,
+                            |range| obj.read_range(range),
+                            OBJECT_STORE_COALESCE_DEFAULT,
+                        )
+                        .await?;
+                        try_join_all(bytes.into_iter().map(|bytes| {
+                            self.sst_format
+                                .decode_block(bytes, handle.info.compression_codec)
+                        }))
+                        .await
+                        .map_err(|e| e.with_path(&obj.path))
+                    }
+                },
+            )
+            .await?;
+
+            let cache = if cache_blocks {
+                self.cache_for_reads()
+            } else {
+                None
+            };
+            let mut inserts = Vec::new();
+            for ((i, range), block) in missing.into_iter().zip(ranges).zip(fetched) {
+                // Reuse the cache entry's clamped copy so the returned block
+                // does not pin the coalesced GET buffer.
+                let block = match cache {
+                    Some(cache) => {
+                        let entry = CachedEntry::with_block(&block);
+                        let cached = entry.block().expect("entry holds a block");
+                        inserts.push(cache.insert((handle.id, range.start).into(), entry));
+                        cached
+                    }
+                    None => Arc::new(block),
+                };
+                slots[i] = Some(block);
             }
+            join_all(inserts).await;
         }
 
-        // Cache the newly read blocks if caching is enabled
-        if let Some(cache) = self.cache_for_reads() {
-            if !blocks_to_cache.is_empty() {
-                join_all(blocks_to_cache.into_iter().map(|(id, offset, block)| {
-                    cache.insert((id, offset).into(), CachedEntry::with_block(&block))
-                }))
-                .await;
-            }
-        }
-
-        Ok(blocks_read)
+        Ok(slots
+            .into_iter()
+            .map(|slot| slot.expect("every block is cached or fetched"))
+            .collect())
     }
 
     #[allow(dead_code)]
@@ -1104,16 +1091,14 @@ impl TableStore {
                 return;
             }
         };
-        let index_borrow = index.borrow();
-        let meta = index_borrow.block_meta();
         for range in ranges {
             let blocks = partitions_covering_range(
-                &index_borrow,
+                index.as_ref(),
                 range.start_bound().map(|b| b.as_ref()),
                 range.end_bound().map(|b| b.as_ref()),
             );
             for block_num in blocks {
-                let offset = meta.get(block_num).offset();
+                let offset = index.offset(block_num);
                 cache.remove(&(handle.id, offset).into()).await;
             }
         }
@@ -1150,7 +1135,7 @@ async fn write_sst_streaming_in_object_store(
 
 pub(crate) struct EncodedSsTableWriter {
     id: SsTableId,
-    builder: EncodedSsTableBuilder,
+    builder: Option<EncodedSsTableBuilder>,
     writer: Option<BufWriter>,
     table_store: Arc<TableStore>,
     bytes_written: usize,
@@ -1164,7 +1149,12 @@ impl EncodedSsTableWriter {
     /// The block size is calculated after applying any compression if enabled.
     /// The block size is None if the builder has not finished compacting a block yet.
     pub(crate) async fn add(&mut self, entry: RowEntry) -> Result<Option<usize>, SlateDBError> {
-        let block_size = self.builder.add(entry).await?;
+        let block_size = self
+            .builder
+            .as_mut()
+            .expect("SST builder is active")
+            .add(entry)
+            .await?;
         self.drain_blocks().await?;
         Ok(block_size)
     }
@@ -1234,7 +1224,7 @@ impl EncodedSsTableWriter {
             "write-compacted-sst-io-error",
             |_| Err(slatedb_io_error())
         );
-        let builder = std::mem::replace(&mut self.builder, self.table_store.table_builder());
+        let builder = self.builder.take().expect("SST builder is active");
         let encoded_sst = builder.build().await?;
         for block in &encoded_sst.unconsumed_blocks {
             self.writer
@@ -1268,7 +1258,12 @@ impl EncodedSsTableWriter {
     }
 
     async fn drain_blocks(&mut self) -> Result<(), SlateDBError> {
-        while let Some(block) = self.builder.next_block() {
+        while let Some(block) = self
+            .builder
+            .as_mut()
+            .expect("SST builder is active")
+            .next_block()
+        {
             self.write_block(block).await?;
             #[cfg(test)]
             {
@@ -1305,7 +1300,10 @@ impl EncodedSsTableWriter {
     }
 
     pub(crate) fn is_drained(&self) -> bool {
-        self.builder.is_drained()
+        self.builder
+            .as_ref()
+            .expect("SST builder is active")
+            .is_drained()
     }
 
     pub(crate) fn id(&self) -> SsTableId {
@@ -1326,6 +1324,7 @@ fn slatedb_io_error() -> SlateDBError {
 #[cfg(test)]
 mod tests {
     use crate::config::TracingOptions;
+    use crate::db_cache::CacheKind;
     use crate::read_trace::{ReadTrace, SstTraceLevel};
     use crate::types::KeyValue;
     use bytes::Bytes;
@@ -1343,14 +1342,14 @@ mod tests {
     use crate::db_cache::test_utils::TestCache;
     use crate::db_cache::CacheTarget;
     use crate::db_cache::SplitCache;
-    use crate::db_cache::{CachedKey, DbCache, DbCacheWrapper};
+    use crate::db_cache::{CacheOwner, CachedKey, DbCache, DbCacheWrapper};
+    use crate::db_state::SstEpoch;
     use crate::db_state::{SsTableHandle, SsTableInfo};
     use crate::error;
-    use crate::flatbuffer_types::{
-        BlockMeta, BlockMetaArgs, SsTableIndex, SsTableIndexArgs, SsTableIndexOwned,
-    };
+    use crate::flatbuffer_types::{BlockMeta, BlockMetaArgs, SsTableIndex, SsTableIndexArgs};
     use crate::format::block::Block;
     use crate::format::sst::{SsTableFormat, SST_FORMAT_VERSION_LATEST};
+    use crate::format::sst_index::SsTableIndexOwned;
     use crate::iter::IterationOrder;
     use crate::manifest::SsTableView;
     use crate::retrying_object_store::RetryingObjectStore;
@@ -1522,7 +1521,7 @@ mod tests {
         let id = SsTableId::from(ulid::Ulid::new());
 
         // when:
-        let mut writer = ts.table_writer(id, Some(Bytes::new()));
+        let mut writer = ts.table_writer(id, Some(Bytes::new()), SstEpoch::Writer(0));
         writer
             .add(RowEntry::new_value(&[b'a'; 16], &[1u8; 16], 0))
             .await
@@ -1635,7 +1634,7 @@ mod tests {
         ));
         let id = SsTableId::from(ulid::Ulid::new());
 
-        let mut writer = ts.table_writer(id, Some(Bytes::new()));
+        let mut writer = ts.table_writer(id, Some(Bytes::new()), SstEpoch::Writer(0));
         writer
             .add(RowEntry::new_value(&[b'a'; 16], &[1u8; 16], 0))
             .await
@@ -1646,7 +1645,7 @@ mod tests {
             "a failed shutdown must surface as an error, not a panic"
         );
 
-        let mut writer = ts.table_writer(id, Some(Bytes::new()));
+        let mut writer = ts.table_writer(id, Some(Bytes::new()), SstEpoch::Writer(0));
         writer
             .add(RowEntry::new_value(&[b'a'; 16], &[1u8; 16], 0))
             .await
@@ -1674,7 +1673,7 @@ mod tests {
     async fn should_abort_multipart_upload_when_close_is_cancelled() {
         let (ts, os) = gated_table_store();
         let id = SsTableId::from(ulid::Ulid::new());
-        let mut writer = ts.table_writer(id, Some(Bytes::new()));
+        let mut writer = ts.table_writer(id, Some(Bytes::new()), SstEpoch::Writer(0));
         let value = vec![7u8; 1024];
         let mut i = 0u64;
         while writer.bytes_written <= super::BUF_WRITER_CAPACITY {
@@ -1706,7 +1705,7 @@ mod tests {
         let (ts, os) = gated_table_store();
         os.put_opts_gate.close();
         let id = SsTableId::from(ulid::Ulid::new());
-        let mut writer = ts.table_writer(id, Some(Bytes::new()));
+        let mut writer = ts.table_writer(id, Some(Bytes::new()), SstEpoch::Writer(0));
         writer
             .add(RowEntry::new_value(b"key", b"value", 0))
             .await
@@ -1734,7 +1733,11 @@ mod tests {
     }
 
     async fn large_tail_writer(ts: &Arc<TableStore>) -> super::EncodedSsTableWriter {
-        let mut writer = ts.table_writer(SsTableId::from(ulid::Ulid::new()), Some(Bytes::new()));
+        let mut writer = ts.table_writer(
+            SsTableId::from(ulid::Ulid::new()),
+            Some(Bytes::new()),
+            SstEpoch::Writer(0),
+        );
         writer
             .add(RowEntry::new_value(
                 b"key",
@@ -1889,7 +1892,7 @@ mod tests {
         ));
         let id = SsTableId::from(ulid::Ulid::new());
 
-        let mut writer = ts.table_writer(id, Some(Bytes::new()));
+        let mut writer = ts.table_writer(id, Some(Bytes::new()), SstEpoch::Writer(0));
         writer
             .add(RowEntry::new_value(&[b'a'; 16], &[1u8; 16], 0))
             .await
@@ -1948,6 +1951,7 @@ mod tests {
             &recorder,
             Arc::new(DefaultSystemClock::default()),
             1,
+            CacheOwner::Db,
         ));
         let ts = Arc::new(TableStore::new(
             os.clone(),
@@ -1960,7 +1964,7 @@ mod tests {
 
         // Create and write SST
         let id = SsTableId::from(ulid::Ulid::new());
-        let mut writer = ts.table_writer(id, Some(Bytes::new()));
+        let mut writer = ts.table_writer(id, Some(Bytes::new()), SstEpoch::Writer(0));
         let mut expected_data = Vec::with_capacity(20);
         for i in 0..20 {
             let key = [i as u8; 16];
@@ -2000,9 +2004,9 @@ mod tests {
 
         // Check that all blocks are now in cache
         for i in 0..20 {
-            let offset = index.borrow().block_meta().get(i).offset();
+            let offset = index.offset(i);
             let cached = wrapper
-                .get_block(&(handle.id, offset).into())
+                .get(CacheKind::Block, &(handle.id, offset).into())
                 .await
                 .unwrap_or(None);
             assert!(
@@ -2014,11 +2018,11 @@ mod tests {
 
         // Partially clear the cache (remove blocks 5..10 and 15..20)
         for i in 5..10 {
-            let offset = index.borrow().block_meta().get(i).offset();
+            let offset = index.offset(i);
             wrapper.remove(&(handle.id, offset).into()).await;
         }
         for i in 15..20 {
-            let offset = index.borrow().block_meta().get(i).offset();
+            let offset = index.offset(i);
             wrapper.remove(&(handle.id, offset).into()).await;
         }
 
@@ -2039,9 +2043,9 @@ mod tests {
 
         // Check that all blocks are again in cache
         for i in 0..20 {
-            let offset = index.borrow().block_meta().get(i).offset();
+            let offset = index.offset(i);
             let cached = wrapper
-                .get_block(&(handle.id, offset).into())
+                .get(CacheKind::Block, &(handle.id, offset).into())
                 .await
                 .unwrap_or(None);
             assert!(
@@ -2072,10 +2076,10 @@ mod tests {
 
         // Check that all blocks are still in cache
         for i in 0..20 {
-            let offset = index.borrow().block_meta().get(i).offset();
+            let offset = index.offset(i);
             assert!(
                 wrapper
-                    .get_block(&(handle.id, offset).into())
+                    .get(CacheKind::Block, &(handle.id, offset).into())
                     .await
                     .unwrap_or(None)
                     .is_some(),
@@ -2166,7 +2170,10 @@ mod tests {
             .await
             .unwrap();
         assert!(meta_cache
-            .get_index(&(handle.id, handle.info.index_offset).into())
+            .get(
+                CacheKind::Index,
+                &(handle.id, handle.info.index_offset).into()
+            )
             .await
             .unwrap()
             .is_none());
@@ -2176,7 +2183,10 @@ mod tests {
             .await
             .unwrap();
         assert!(meta_cache
-            .get_index(&(handle.id, handle.info.index_offset).into())
+            .get(
+                CacheKind::Index,
+                &(handle.id, handle.info.index_offset).into()
+            )
             .await
             .unwrap()
             .is_some());
@@ -2313,7 +2323,7 @@ mod tests {
                             )
                             .await
                             .unwrap();
-                        assert!(!index.borrow().block_meta().is_empty());
+                        assert!(!index.is_empty());
                     }
                 }
                 id
@@ -2371,7 +2381,7 @@ mod tests {
 
         fn evict_block(&self, block: usize) {
             tokio_test::block_on(async {
-                let offset = self.index.borrow().block_meta().get(block).offset();
+                let offset = self.index.offset(block);
                 self.block_cache
                     .remove(&(self.handle.id, offset).into())
                     .await;
@@ -2428,7 +2438,7 @@ mod tests {
                 .read_index(&handle, false, Some(Bytes::new()), &ReadTrace::none(), None)
                 .await
                 .unwrap();
-            let num_blocks = index.borrow().block_meta().len();
+            let num_blocks = index.len();
             assert!(num_blocks > 1);
 
             ReadBlocksSpanTest {
@@ -2660,7 +2670,10 @@ mod tests {
             .unwrap();
         assert!(!filters.is_empty());
         assert!(meta_cache
-            .get_filter(&(handle.id, handle.info.filter_offset).into())
+            .get(
+                CacheKind::Filter,
+                &(handle.id, handle.info.filter_offset).into()
+            )
             .await
             .unwrap()
             .is_none());
@@ -2670,7 +2683,10 @@ mod tests {
             .await
             .unwrap();
         assert!(meta_cache
-            .get_filter(&(handle.id, handle.info.filter_offset).into())
+            .get(
+                CacheKind::Filter,
+                &(handle.id, handle.info.filter_offset).into()
+            )
             .await
             .unwrap()
             .is_some());
@@ -2727,7 +2743,10 @@ mod tests {
             .unwrap();
         assert!(stats.is_some());
         assert!(meta_cache
-            .get_stats(&(handle.id, handle.info.stats_offset).into())
+            .get(
+                CacheKind::Stats,
+                &(handle.id, handle.info.stats_offset).into()
+            )
             .await
             .unwrap()
             .is_none());
@@ -2737,7 +2756,10 @@ mod tests {
             .await
             .unwrap();
         assert!(meta_cache
-            .get_stats(&(handle.id, handle.info.stats_offset).into())
+            .get(
+                CacheKind::Stats,
+                &(handle.id, handle.info.stats_offset).into()
+            )
             .await
             .unwrap()
             .is_some());
@@ -2762,6 +2784,7 @@ mod tests {
             &recorder,
             Arc::new(DefaultSystemClock::default()),
             1,
+            CacheOwner::Db,
         ));
         let ts = Arc::new(TableStore::new(
             os.clone(),
@@ -2783,16 +2806,14 @@ mod tests {
             .read_index_raw(&sst_info, &sst_bytes)
             .await
             .unwrap();
-        let block_metas = index.borrow().block_meta();
-        for i in 0..block_metas.len() {
-            let block_meta = block_metas.get(i);
+        for i in 0..index.len() {
             let block = ts
                 .sst_format
                 .read_block_raw(&sst_info, &index, i, &sst_bytes)
                 .await
                 .unwrap();
             let cached_block = wrapper
-                .get_block(&(id, block_meta.offset()).into())
+                .get(CacheKind::Block, &(id, index.offset(i)).into())
                 .await
                 .unwrap();
             assert!(cached_block.is_some());
@@ -2810,6 +2831,7 @@ mod tests {
             &recorder,
             Arc::new(DefaultSystemClock::default()),
             1,
+            CacheOwner::Db,
         ));
         let ts = Arc::new(TableStore::new(
             os.clone(),
@@ -2831,11 +2853,9 @@ mod tests {
             .read_index_raw(&sst_info, &sst_bytes)
             .await
             .unwrap();
-        let block_metas = index.borrow().block_meta();
-        for i in 0..block_metas.len() {
-            let block_meta = block_metas.get(i);
+        for i in 0..index.len() {
             let cached_block = cache
-                .get_block(&(id, block_meta.offset()).into())
+                .get(CacheKind::Block, &(id, index.offset(i)).into())
                 .await
                 .unwrap();
             assert!(cached_block.is_none());
@@ -2872,19 +2892,35 @@ mod tests {
         ts.write_sst(&id, &sst, Some(Bytes::new())).await.unwrap();
 
         assert_eq!(
-            cache.get_block(&data_key).await.unwrap().is_some(),
+            cache
+                .get(CacheKind::Block, &data_key)
+                .await
+                .unwrap()
+                .is_some(),
             selected.iter().any(|c| matches!(c, CacheTarget::Data(_)))
         );
         assert_eq!(
-            cache.get_index(&index_key).await.unwrap().is_some(),
+            cache
+                .get(CacheKind::Index, &index_key)
+                .await
+                .unwrap()
+                .is_some(),
             selected.contains(&CacheTarget::Index)
         );
         assert_eq!(
-            cache.get_filter(&filter_key).await.unwrap().is_some(),
+            cache
+                .get(CacheKind::Filter, &filter_key)
+                .await
+                .unwrap()
+                .is_some(),
             selected.contains(&CacheTarget::Filters)
         );
         assert_eq!(
-            cache.get_stats(&stats_key).await.unwrap().is_some(),
+            cache
+                .get(CacheKind::Stats, &stats_key)
+                .await
+                .unwrap()
+                .is_some(),
             selected.contains(&CacheTarget::Stats)
         );
     }
@@ -2914,7 +2950,7 @@ mod tests {
         let start = [first.as_ref(), &[0u8]].concat();
         let handle = ts.write_sst(&id, &sst, Some(Bytes::new())).await.unwrap();
         for key in &block_keys {
-            assert!(cache.get_block(key).await.unwrap().is_some());
+            assert!(cache.get(CacheKind::Block, key).await.unwrap().is_some());
         }
 
         ts.evict_sst_targets_from_cache(
@@ -2927,7 +2963,7 @@ mod tests {
         let cached: Vec<bool> = future::join_all(
             block_keys
                 .iter()
-                .map(|key| async { cache.get_block(key).await.unwrap().is_some() }),
+                .map(|key| async { cache.get(CacheKind::Block, key).await.unwrap().is_some() }),
         )
         .await;
         let expected: Vec<bool> = (0..block_keys.len()).map(|i| i != 1).collect();
@@ -2966,7 +3002,7 @@ mod tests {
         .await;
 
         for key in &block_keys {
-            assert!(cache.get_block(key).await.unwrap().is_some());
+            assert!(cache.get(CacheKind::Block, key).await.unwrap().is_some());
         }
     }
 
@@ -3012,19 +3048,35 @@ mod tests {
             .await;
 
         assert_eq!(
-            cache.get_block(&data_key).await.unwrap().is_none(),
+            cache
+                .get(CacheKind::Block, &data_key)
+                .await
+                .unwrap()
+                .is_none(),
             selected.iter().any(|c| matches!(c, CacheTarget::Data(_)))
         );
         assert_eq!(
-            cache.get_index(&index_key).await.unwrap().is_none(),
+            cache
+                .get(CacheKind::Index, &index_key)
+                .await
+                .unwrap()
+                .is_none(),
             selected.contains(&CacheTarget::Index)
         );
         assert_eq!(
-            cache.get_filter(&filter_key).await.unwrap().is_none(),
+            cache
+                .get(CacheKind::Filter, &filter_key)
+                .await
+                .unwrap()
+                .is_none(),
             selected.contains(&CacheTarget::Filters)
         );
         assert_eq!(
-            cache.get_stats(&stats_key).await.unwrap().is_none(),
+            cache
+                .get(CacheKind::Stats, &stats_key)
+                .await
+                .unwrap()
+                .is_none(),
             selected.contains(&CacheTarget::Stats)
         );
     }
@@ -3051,7 +3103,7 @@ mod tests {
             ]),
         ));
         let id = SsTableId::from(ulid::Ulid::new());
-        let mut writer = ts.table_writer(id, Some(Bytes::new()));
+        let mut writer = ts.table_writer(id, Some(Bytes::new()), SstEpoch::Writer(0));
         for i in 0..4 {
             writer
                 .add(RowEntry::new_value(&[b'a' + i; 16], &[i; 16], 0))
@@ -3064,7 +3116,7 @@ mod tests {
         let filter_key: CachedKey = (id, handle.info.filter_offset).into();
         let stats_key: CachedKey = (id, handle.info.stats_offset).into();
         let index = cache
-            .get_index(&index_key)
+            .get(CacheKind::Index, &index_key)
             .await
             .unwrap()
             .unwrap()
@@ -3072,11 +3124,23 @@ mod tests {
             .unwrap();
 
         assert!(ts.cache().is_some());
-        assert!(cache.get_filter(&filter_key).await.unwrap().is_none());
-        assert!(cache.get_stats(&stats_key).await.unwrap().is_some());
-        for block_meta in index.borrow().block_meta().iter() {
-            let data_key: CachedKey = (id, block_meta.offset()).into();
-            assert!(cache.get_block(&data_key).await.unwrap().is_some());
+        assert!(cache
+            .get(CacheKind::Filter, &filter_key)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(cache
+            .get(CacheKind::Stats, &stats_key)
+            .await
+            .unwrap()
+            .is_some());
+        for block in 0..index.len() {
+            let data_key: CachedKey = (id, index.offset(block)).into();
+            assert!(cache
+                .get(CacheKind::Block, &data_key)
+                .await
+                .unwrap()
+                .is_some());
         }
 
         // Delete the SST from the object store and verify that the cache won't
@@ -3123,7 +3187,11 @@ mod tests {
         for (block, expected) in sst.unconsumed_blocks.iter().zip([false, true, true, false]) {
             let data_key: CachedKey = (id, block.offset).into();
             assert_eq!(
-                cache.get_block(&data_key).await.unwrap().is_some(),
+                cache
+                    .get(CacheKind::Block, &data_key)
+                    .await
+                    .unwrap()
+                    .is_some(),
                 expected
             );
         }
@@ -3150,7 +3218,7 @@ mod tests {
         ));
         let id = SsTableId::from(ulid::Ulid::new());
         // single-entry blocks for keys aa.., bb.., cc.., dd..
-        let mut writer = ts.table_writer(id, Some(Bytes::new()));
+        let mut writer = ts.table_writer(id, Some(Bytes::new()), SstEpoch::Writer(0));
         for i in 0..4 {
             writer
                 .add(RowEntry::new_value(&[b'a' + i; 16], &[i; 16], 0))
@@ -3162,18 +3230,21 @@ mod tests {
 
         let index_key: CachedKey = (id, handle.info.index_offset).into();
         let index = cache
-            .get_index(&index_key)
+            .get(CacheKind::Index, &index_key)
             .await
             .unwrap()
             .unwrap()
             .sst_index()
             .unwrap();
-        let block_metas = index.borrow().block_meta();
-        assert_eq!(block_metas.len(), 4);
+        assert_eq!(index.len(), 4);
         for (i, expected) in [false, true, true, false].into_iter().enumerate() {
-            let data_key: CachedKey = (id, block_metas.get(i).offset()).into();
+            let data_key: CachedKey = (id, index.offset(i)).into();
             assert_eq!(
-                cache.get_block(&data_key).await.unwrap().is_some(),
+                cache
+                    .get(CacheKind::Block, &data_key)
+                    .await
+                    .unwrap()
+                    .is_some(),
                 expected
             );
         }
@@ -3194,7 +3265,7 @@ mod tests {
             BlockCachePolicy::default(),
         ));
         let id = SsTableId::from(ulid::Ulid::new());
-        let mut writer = ts.table_writer(id, Some(Bytes::new()));
+        let mut writer = ts.table_writer(id, Some(Bytes::new()), SstEpoch::Writer(0));
         writer
             .add(RowEntry::new_value(b"key", b"value", 0))
             .await
@@ -3204,17 +3275,17 @@ mod tests {
 
         assert_eq!(cache.entry_count(), 2);
         assert!(cache
-            .get_index(&(id, handle.info.index_offset).into())
+            .get(CacheKind::Index, &(id, handle.info.index_offset).into())
             .await
             .unwrap()
             .is_some());
         assert!(cache
-            .get_filter(&(id, handle.info.filter_offset).into())
+            .get(CacheKind::Filter, &(id, handle.info.filter_offset).into())
             .await
             .unwrap()
             .is_some());
         assert!(cache
-            .get_stats(&(id, handle.info.stats_offset).into())
+            .get(CacheKind::Stats, &(id, handle.info.stats_offset).into())
             .await
             .unwrap()
             .is_none());
@@ -3485,6 +3556,156 @@ mod tests {
         assert_eq!(actual, 2..4);
     }
 
+    /// Uncached blocks at most `OBJECT_STORE_COALESCE_DEFAULT` bytes apart
+    /// are fetched in one GET, not one per gap, and every block reads back in
+    /// order. `cached` is `None` for a reader without a cache. Each block holds
+    /// one row with a `value_len`-byte value. `read` is the block range to read,
+    /// and `expected_gets` lists the blocks each GET spans, so cached blocks at
+    /// the edges of a GET are trimmed from it. Ranges that start after block 0
+    /// check the offset between the read range and the SST's block numbers.
+    #[cfg(feature = "foyer")]
+    #[rstest]
+    #[case::no_cache(None, 16, 0..20, vec![0..20])]
+    #[case::nothing_cached(Some(vec![]), 16, 0..20, vec![0..20])]
+    #[case::odd_blocks_cached(Some((1..20).step_by(2).collect()), 16, 0..20, vec![0..19])]
+    #[case::edges_cached(Some(vec![0, 19]), 16, 0..20, vec![1..19])]
+    #[case::only_edges_uncached(Some((1..19).collect()), 16, 0..20, vec![0..20])]
+    #[case::all_cached(Some((0..20).collect()), 16, 0..20, vec![])]
+    #[case::small_gaps_in_large_blocks(
+        Some((1..20).step_by(2).collect()),
+        128 * 1024,
+        0..20,
+        vec![0..19]
+    )]
+    #[case::large_gap_in_large_blocks(
+        Some((1..19).collect()),
+        128 * 1024,
+        0..20,
+        vec![0..1, 19..20]
+    )]
+    #[case::subrange_nothing_cached(Some(vec![]), 16, 4..16, vec![4..16])]
+    #[case::subrange_edges_cached(Some(vec![4, 15]), 16, 4..16, vec![5..15])]
+    #[case::subrange_odd_blocks_cached(Some((5..16).step_by(2).collect()), 16, 4..16, vec![4..15])]
+    #[case::subrange_large_gap_in_large_blocks(
+        Some((5..15).collect()),
+        128 * 1024,
+        4..16,
+        vec![4..5, 15..16]
+    )]
+    #[tokio::test]
+    async fn should_coalesce_uncached_blocks_into_few_gets(
+        #[case] cached: Option<Vec<usize>>,
+        #[case] value_len: usize,
+        #[case] read: Range<usize>,
+        #[case] expected_gets: Vec<Range<usize>>,
+    ) {
+        use crate::db_cache::foyer::FoyerCache;
+        use crate::test_utils::RecordingObjectStore;
+        use object_store::GetRange;
+
+        // given: an SST of 20 blocks
+        let inner: Arc<dyn ObjectStore> = Arc::new(InMemory::new());
+        let format = SsTableFormat {
+            block_size: 32,
+            ..SsTableFormat::default()
+        };
+        let writer = TableStore::new(
+            inner.clone(),
+            format.clone(),
+            Path::from(ROOT),
+            None,
+            TableStoreKind::Main,
+            BlockCachePolicy::default(),
+        );
+        let id = SsTableId::from(ulid::Ulid::new());
+        let mut table = writer.table_builder();
+        let mut expected_data = Vec::with_capacity(20);
+        for i in 0..20 {
+            let key = [i as u8; 16];
+            let value = vec![(i + 1) as u8; value_len];
+            expected_data.push((
+                Vec::from(key.as_slice()),
+                ValueDeletable::Value(Bytes::copy_from_slice(&value)),
+            ));
+            table
+                .add(RowEntry::new_value(key.as_ref(), value.as_ref(), 0))
+                .await
+                .unwrap();
+        }
+        let handle = writer
+            .write_sst(&id, &table.build().await.unwrap(), Some(Bytes::new()))
+            .await
+            .unwrap();
+
+        // given: a reader whose cache holds the `cached` blocks
+        let recording = Arc::new(RecordingObjectStore::new(inner.clone()));
+        let cache = cached
+            .is_some()
+            .then(|| Arc::new(FoyerCache::new()) as Arc<dyn DbCache>);
+        let reader = TableStore::new(
+            recording.clone(),
+            format,
+            Path::from(ROOT),
+            cache,
+            TableStoreKind::Main,
+            BlockCachePolicy::default(),
+        );
+        let index = reader
+            .read_index(&handle, true, Some(Bytes::new()), &ReadTrace::none(), None)
+            .await
+            .unwrap();
+        assert_eq!(index.len(), 20);
+        for block in cached.into_iter().flatten() {
+            reader
+                .read_blocks_using_index(
+                    &handle,
+                    index.clone(),
+                    block..block + 1,
+                    true,
+                    Some(Bytes::new()),
+                    &ReadTrace::none(),
+                    None,
+                )
+                .await
+                .unwrap();
+        }
+
+        // when: the range is read
+        recording.clear();
+        let blocks = reader
+            .read_blocks_using_index(
+                &handle,
+                index.clone(),
+                read.clone(),
+                true,
+                Some(Bytes::new()),
+                &ReadTrace::none(),
+                None,
+            )
+            .await
+            .unwrap();
+
+        // then: each GET spans exactly the expected blocks, and every block
+        // reads back in order
+        let expected_ranges: Vec<Option<GetRange>> = {
+            let byte_range = |block| {
+                reader
+                    .sst_format
+                    .block_byte_range(&handle.info, &index, block)
+            };
+            expected_gets
+                .iter()
+                .map(|blocks| {
+                    let start = byte_range(blocks.start).start;
+                    let end = byte_range(blocks.end - 1).end;
+                    Some(GetRange::Bounded(start..end))
+                })
+                .collect()
+        };
+        assert_eq!(recording.recorded_get_ranges(false), expected_ranges);
+        assert_blocks(&blocks, &expected_data[read]).await;
+    }
+
     /// End-to-end test: concurrent index reads through `TableStore` issue a single
     /// object-store request to load the index, even when the underlying object store
     /// is slow.
@@ -3575,7 +3796,7 @@ mod tests {
         );
 
         // when: task B races A for the same index. join! polls B first, so B's
-        // fetch_index reaches foyer's dedup map before release_task fires.
+        // fetch(CacheKind::Index, ..) reaches foyer's dedup map before release_task fires.
         let task_b = {
             let reader = reader.clone();
             let handle = handle.clone();
@@ -3609,7 +3830,7 @@ mod tests {
     /// single object-store request, even when the underlying object store is slow.
     /// Same determinism strategy as the index test above. Exercises the fast-path
     /// in `read_blocks_using_index` that routes 1-block reads (e.g. point-gets via
-    /// `SstIterator::for_key`) through `cache.fetch_block`.
+    /// `SstIterator::for_key`) through `cache.fetch(CacheKind::Block, ..)`.
     #[cfg(feature = "foyer")]
     #[tokio::test]
     async fn dedups_concurrent_block_reads_through_object_store() {
@@ -3704,7 +3925,7 @@ mod tests {
         );
 
         // when: task B races A for the same block. join! polls B first, so B's
-        // fetch_block reaches foyer's dedup map before release_task fires.
+        // fetch(CacheKind::Block, ..) reaches foyer's dedup map before release_task fires.
         let task_b = {
             let reader = reader.clone();
             let handle = handle.clone();

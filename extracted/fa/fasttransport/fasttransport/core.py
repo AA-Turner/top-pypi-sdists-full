@@ -8,11 +8,11 @@ Each request opens a fresh `httpx2` client by default so pooled connections are 
 import httpx2
 
 mock = httpx2.MockTransport(lambda req: httpx2.Response(200, json={"ok": True, "path": req.url.path}))
-cli = HttpCli("https://api.example.com", client=httpx2.Client(transport=mock))
+cli = HttpCli("https://api.example.com", client=httpx2.AsyncClient(transport=mock))
 assert cli.get("items/1") == {"ok": True, "path": "/items/1"}
 ```
 
-`AsyncTransport.stream` yields parsed JSON objects from Server-Sent Events streams until `[DONE]` and raises `ProtocolError` on malformed or non-object JSON payloads. `SyncTransport.stream` raises `TypeError` (drive `AsyncTransport.stream` from sync code with `fastcore.aio.iter_sync`).
+`AsyncTransport.stream` yields parsed JSON objects from Server-Sent Events streams until `[DONE]` and raises `ProtocolError` on malformed or non-object JSON payloads. `SyncTransport` wraps `AsyncTransport` with `fastcore.aio.run_sync` and `iter_sync`, so `SyncTransport.stream` yields the same events synchronously.
 """
 # - order: 1
 # - title: Transports and REST clients
@@ -20,9 +20,9 @@ assert cli.get("items/1") == {"ok": True, "path": "/items/1"}
 from contextlib import aclosing, contextmanager, nullcontext
 from functools import partial
 from itertools import count
-import asyncio, httpx2, json as jsonlib, time
+import asyncio, httpx2, json as jsonlib
 
-from fastcore.aio import then
+from fastcore.aio import run_sync, iter_sync
 from fastcore.basics import store_attr
 from fastcore.meta import delegates
 from fastcore.net import norm_uds_url, split_uds_url, http_media_type
@@ -50,15 +50,15 @@ class AsyncTransport:
         verify:bool=True,           # Verify TLS certificates when creating a fresh client
         retries:int=2,              # Connection-error retry attempts with exponential backoff
     ):
+        if isinstance(client, httpx2.Client): raise TypeError("Transport requires an `httpx2.AsyncClient`, not `httpx2.Client`")
         store_attr('timeout,client,follow_redirects,verify,retries', base_headers=base_headers or {})
-
-    _ccls, _tcls = httpx2.AsyncClient, httpx2.AsyncHTTPTransport
 
     def _client(self, uds=None):
         if self.client:
             if uds: raise ValueError("UDS URLs cannot be used with a custom `client`")
             return nullcontext(self.client)
-        return self._ccls(timeout=self.timeout, follow_redirects=self.follow_redirects, verify=self.verify, transport=self._tcls(uds=uds, verify=self.verify) if uds else None)
+        transport = httpx2.AsyncHTTPTransport(uds=uds, verify=self.verify) if uds else None
+        return httpx2.AsyncClient(timeout=self.timeout, follow_redirects=self.follow_redirects, verify=self.verify, transport=transport)
 
     def _request_headers(self, headers=None, *, files=None):
         h = httpx2.Headers(self.base_headers)
@@ -90,7 +90,7 @@ class AsyncTransport:
                 if i >= self.retries or _no_retry(e): raise
                 await asyncio.sleep(0.5 * 2**i)
 
-    def _request(
+    async def request(
         self,
         method:str,         # HTTP method (e.g. `'GET'`, `'POST'`)
         url:str,            # Target request URL
@@ -103,17 +103,13 @@ class AsyncTransport:
         content=None,       # Raw bytes/str request body
         raw:bool=False,     # Return the `httpx2.Response` instead of decoding the body
     ): # Decoded JSON, `str`, `bytes`, `None`, or `httpx2.Response` when `raw=True`
-        url, uds = split_uds_url(url)
-        resp = self._send(method, url, uds, headers=self._request_headers(headers, files=files),
-            params=params, json=json, data=data, files=files, content=content)
-        return then(resp, partial(self._result, raw=raw))
-
-    @delegates(_request)
-    async def request(self, method:str, url:str, **kwargs):
         "Send an async HTTP request, retrying connection errors, and decode the response body."
-        return await self._request(method, url, **kwargs)
+        url, uds = split_uds_url(url)
+        resp = await self._send(method, url, uds, headers=self._request_headers(headers, files=files),
+            params=params, json=json, data=data, files=files, content=content)
+        return self._result(resp, raw)
 
-    @delegates(_request, but=['raw','content'])
+    @delegates(request, but=['raw','content'])
     async def stream(self, method:str, url:str, *, headers:dict=None, **kwargs): # Async iterator yielding parsed `dict` SSE payloads until `[DONE]`
         "Stream Server-Sent Events and yield each non-empty JSON object payload until `[DONE]`."
         url, uds = split_uds_url(url)
@@ -138,29 +134,20 @@ class AsyncTransport:
 
 
 class SyncTransport(AsyncTransport):
-    "Synchronous twin of `AsyncTransport` over `httpx2.Client` (SSE `stream` raises `TypeError`)."
-    _ccls, _tcls = httpx2.Client, httpx2.HTTPTransport
-
-    def _send(self, method, url, uds, **kw):
-        for i in count():
-            try:
-                with self._client(uds) as client: return client.request(method, url, **kw)
-            except (httpx2.ConnectTimeout, httpx2.ConnectError) as e:
-                if i >= self.retries or _no_retry(e): raise
-                time.sleep(0.5 * 2**i)
-
+    "Synchronous wrapper over `AsyncTransport` using `fastcore.aio.run_sync` and `iter_sync`."
     @delegates(AsyncTransport.request)
     def request(self, method:str, url:str, **kwargs):
         "Send a synchronous HTTP request, retrying connection errors, and decode the response body."
-        return self._request(method, url, **kwargs)
+        return run_sync(super().request(method, url, **kwargs))
 
-    def stream(self, *args, **kwargs):
-        "Raise `TypeError`; SSE streaming requires `AsyncTransport` (or `fastcore.aio.iter_sync`)."
-        raise TypeError("SSE streaming needs `AsyncTransport`; drive it from sync code with `fastcore.aio.iter_sync`")
+    @delegates(AsyncTransport.stream)
+    def stream(self, method:str, url:str, **kwargs):
+        "Stream Server-Sent Events synchronously, yielding each non-empty JSON object payload until `[DONE]`."
+        return iter_sync(super().stream(method, url, **kwargs))
 
     def close(self) -> None:
         "Close the persistent `client` if one was supplied."
-        if self.client: self.client.close()
+        run_sync(self.aclose())
 
 
 class HttpCli:

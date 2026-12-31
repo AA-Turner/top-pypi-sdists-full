@@ -7,6 +7,18 @@ from collections.abc import Callable, Sequence
 from typing import Any
 from urllib.parse import quote
 
+from probe.generated.api_paths import (
+    RUN_EPISODE,
+    RUN_EPISODES,
+    RUN_EPISODES_FIND,
+    RUN_EPISODE_DATASET_SCORES,
+    RUN_EPISODE_REWARDS,
+    RUN_EPISODE_TASKS,
+    RUN_EPISODE_TASK_COVERAGE,
+    RUN_EPISODE_TASK_HISTORY,
+    RUN_EPISODE_TASK_TOTALS,
+)
+
 from .... import errors
 
 
@@ -43,7 +55,7 @@ class EpisodesMixin:
                   ("filter_id", filter_id), ("search", search), ("sort", sort), ("direction", direction),
                   ("then_by", then_by), ("dataset", dataset))
         query = {name: value for name, value in values if value is not None}
-        answer = self.transport.get(f"/v1/runs/{_quote(run_id)}/episodes", params=query or None)
+        answer = self.transport.get(RUN_EPISODES.format(run_ref=_quote(run_id)), params=query or None)
         return _check_was_read(answer, "episodes", lambda row: row.get("dataset_name") == dataset, dataset=dataset or None)
 
     def list_all_episodes(self, run_id: str, *, split: str | None = None, filter_id: str | None = None,
@@ -55,7 +67,7 @@ class EpisodesMixin:
         values = (("split", split), ("filter_id", filter_id), ("task_key", task_key), ("cursor", cursor),
                   ("limit", limit), ("evidence_snapshot", evidence_snapshot), ("dataset", dataset))
         query = {"step": "all", "order": "recent", **{name: value for name, value in values if value is not None}}
-        answer = self.transport.get(f"/v1/runs/{_quote(run_id)}/episodes", params=query)
+        answer = self.transport.get(RUN_EPISODES.format(run_ref=_quote(run_id)), params=query)
         return _check_was_read(answer, "episodes", lambda row: row.get("dataset_name") == dataset, dataset=dataset or None)
 
     def list_episode_tasks(self, run_id: str, *, step: int | None = None, split: str | None = None,
@@ -73,7 +85,7 @@ class EpisodesMixin:
                   ("name_search", name_search), ("selected_task_key", selected_task_key), ("evidence_snapshot", evidence_snapshot),
                   ("coverage_source", coverage_source))
         query = {key: value for key, value in values if value is not None}
-        return self.transport.get(f"/v1/runs/{_quote(run_id)}/episode-tasks", params=query or None)
+        return self.transport.get(RUN_EPISODE_TASKS.format(run_ref=_quote(run_id)), params=query or None)
 
     def get_episode_rewards(self, run_id: str, *, split: str | None = None, evidence_snapshot: str | None = None,
                             step_from: int | None = None, step_to: int | None = None) -> dict:
@@ -82,7 +94,7 @@ class EpisodesMixin:
         pairs = (("split", split), ("evidence_snapshot", evidence_snapshot), ("step_from", step_from),
                  ("step_to", step_to))
         query = {k: v for k, v in pairs if v is not None}
-        return self.transport.get(f"/v1/runs/{_quote(run_id)}/episode-rewards", params=query or None)
+        return self.transport.get(RUN_EPISODE_REWARDS.format(run_ref=_quote(run_id)), params=query or None)
 
     def get_episode_task_history(self, run_id: str, task_key: str, *, evidence_snapshot: str | None = None,
                                  part: str | None = None, dataset: str | None = None) -> dict:
@@ -97,7 +109,7 @@ class EpisodesMixin:
             query["part"] = part
         if dataset is not None:
             query["dataset"] = dataset
-        answer = self.transport.get(f"/v1/runs/{_quote(run_id)}/episode-task-history", params=query)
+        answer = self.transport.get(RUN_EPISODE_TASK_HISTORY.format(run_ref=_quote(run_id)), params=query)
         return _check_was_read(answer, "rows", lambda row: "breaks" in row, dataset=dataset)
 
     def list_episode_task_totals(self, run_id: str, *, part: str | None = None, sort: str | None = None,
@@ -117,7 +129,7 @@ class EpisodesMixin:
                   ("cursor", cursor), ("limit", limit), ("evidence_snapshot", evidence_snapshot), ("dataset", dataset),
                   ("broke", broke), ("stable_id", list(stable_ids) or None), ("facts", has_facts))
         query = {name: value for name, value in values if value is not None}
-        answer = self.transport.get(f"/v1/runs/{_quote(run_id)}/episode-task-totals", params=query or None)
+        answer = self.transport.get(RUN_EPISODE_TASK_TOTALS.format(run_ref=_quote(run_id)), params=query or None)
         return _check_was_read(answer, "tasks", lambda row: "stable_id" in row, dataset=dataset, broke=broke, stable_ids=stable_ids or None)
 
     def get_episode_dataset_scores(self, run_id: str, *, part: str | None = None,
@@ -127,12 +139,12 @@ class EpisodesMixin:
         where the run was resumed."""
         values = (("part", part), ("evidence_snapshot", evidence_snapshot))
         query = {name: value for name, value in values if value is not None}
-        return self.transport.get(f"/v1/runs/{_quote(run_id)}/episode-dataset-scores", params=query or None)
+        return self.transport.get(RUN_EPISODE_DATASET_SCORES.format(run_ref=_quote(run_id)), params=query or None)
 
     def get_episode_task_coverage(self, run_id: str, *, evidence_snapshot: str | None = None) -> dict:
         """The recorded steps and the steps where each task received a grade."""
         query = {"evidence_snapshot": evidence_snapshot} if evidence_snapshot is not None else None
-        return self.transport.get(f"/v1/runs/{_quote(run_id)}/episode-task-coverage", params=query)
+        return self.transport.get(RUN_EPISODE_TASK_COVERAGE.format(run_ref=_quote(run_id)), params=query)
 
     def get_episode(self, run_id: str, episode_key: str, *, step: int | None = None,
                     evidence_snapshot: str | None = None, text: int | None = None,
@@ -147,7 +159,7 @@ class EpisodesMixin:
         values = (("step", step), ("evidence_snapshot", evidence_snapshot or None), ("text", text),
                   ("epoch_of", epoch_of), ("dataset", dataset))
         query: dict[str, Any] = {name: value for name, value in values if value is not None}
-        return self.transport.get(f"/v1/runs/{_quote(run_id)}/episodes/{_quote(episode_key)}", params=query or None)
+        return self.transport.get(RUN_EPISODE.format(run_ref=_quote(run_id), episode_key=_quote(episode_key)), params=query or None)
 
     def get_sample_episode(self, run_id: str, sample_id: str, *, step: int | None = None,
                            text: int | None = None, evidence_snapshot: str | None = None) -> dict:  # fmt: skip
@@ -161,9 +173,9 @@ class EpisodesMixin:
                                 evidence_snapshot=evidence_snapshot, text=text, epoch_of=sample_id)  # fmt: skip
 
     def find_episode(self, run_id: str, *, sample_id: str | None = None, key: str | None = None,
-                     span_id: str | None = None) -> dict:  # fmt: skip
+                     timeline_event_id: str | None = None) -> dict:  # fmt: skip
         """`GET /v1/runs/{id}/episodes/find`: the episode a sample id, a producer/attempt key or an old trial link's
-        rollout span belongs to (`EpisodeLink`)."""
-        values = (("sample", sample_id), ("key", key), ("span", span_id))
+        rollout event belongs to (`EpisodeLink`)."""
+        values = (("sample", sample_id), ("key", key), ("timeline_event_id", timeline_event_id))
         query = {name: value for name, value in values if value is not None}
-        return self.transport.get(f"/v1/runs/{_quote(run_id)}/episodes/find", params=query)
+        return self.transport.get(RUN_EPISODES_FIND.format(run_ref=_quote(run_id)), params=query)

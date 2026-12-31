@@ -105,16 +105,17 @@ def sync_detailed(
 ) -> Response[EmailMarketingColdImport | Error]:
     """Import business leads for Cold Outreach (checked in the background).
 
-     Gated on `email_marketing.manage`. `attested` must be `true`: the caller confirms the statement in
-    `attestation` on `GET /v1/email-marketing/cold` (business contacts, a legitimate interest, published
-    or provided business addresses); it is stored word for word with who confirmed it. Answers `202` at
-    once; a durable workflow then checks every row (syntax, duplicates, the country rule from the
-    `country` column or else the country-code domain, business addresses, the organisation's suppression
-    list and the platform complaint list, then MX). Read `GET imports/{id}` for progress and the verdict
-    of every refused row. At most `max_import_rows` rows per request: send a bigger file as several
-    imports. Callable from the public API with a per-organisation API key that holds
-    `email_marketing.manage`; the attestation is then recorded as `api_key:<prefix>`. `404`
-    (`refusal.campaigns.gone`) when the caller has no acting organisation.
+     Gated on `email_marketing.manage`. `attested` must be `true` (except with `source` `gmail_addon`,
+    see `receiver_agreed`): the caller confirms the statement in `attestation` on `GET /v1/email-
+    marketing/cold` (business contacts, a legitimate interest, published or provided business
+    addresses); it is stored word for word with who confirmed it. Answers `202` at once; a durable
+    workflow then checks every row (syntax, duplicates, the country rule from the `country` column or
+    else the country-code domain, business addresses, the organisation's suppression list and the
+    platform complaint list, then MX). Read `GET imports/{id}` for progress and the verdict of every
+    refused row. At most `max_import_rows` rows per request: send a bigger file as several imports.
+    Callable from the public API with a per-organisation API key that holds `email_marketing.manage`;
+    the attestation is then recorded as `api_key:<prefix>`. `404` (`refusal.campaigns.gone`) when the
+    caller has no acting organisation.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -149,16 +150,17 @@ def sync(
 ) -> EmailMarketingColdImport | Error | None:
     """Import business leads for Cold Outreach (checked in the background).
 
-     Gated on `email_marketing.manage`. `attested` must be `true`: the caller confirms the statement in
-    `attestation` on `GET /v1/email-marketing/cold` (business contacts, a legitimate interest, published
-    or provided business addresses); it is stored word for word with who confirmed it. Answers `202` at
-    once; a durable workflow then checks every row (syntax, duplicates, the country rule from the
-    `country` column or else the country-code domain, business addresses, the organisation's suppression
-    list and the platform complaint list, then MX). Read `GET imports/{id}` for progress and the verdict
-    of every refused row. At most `max_import_rows` rows per request: send a bigger file as several
-    imports. Callable from the public API with a per-organisation API key that holds
-    `email_marketing.manage`; the attestation is then recorded as `api_key:<prefix>`. `404`
-    (`refusal.campaigns.gone`) when the caller has no acting organisation.
+     Gated on `email_marketing.manage`. `attested` must be `true` (except with `source` `gmail_addon`,
+    see `receiver_agreed`): the caller confirms the statement in `attestation` on `GET /v1/email-
+    marketing/cold` (business contacts, a legitimate interest, published or provided business
+    addresses); it is stored word for word with who confirmed it. Answers `202` at once; a durable
+    workflow then checks every row (syntax, duplicates, the country rule from the `country` column or
+    else the country-code domain, business addresses, the organisation's suppression list and the
+    platform complaint list, then MX). Read `GET imports/{id}` for progress and the verdict of every
+    refused row. At most `max_import_rows` rows per request: send a bigger file as several imports.
+    Callable from the public API with a per-organisation API key that holds `email_marketing.manage`;
+    the attestation is then recorded as `api_key:<prefix>`. `404` (`refusal.campaigns.gone`) when the
+    caller has no acting organisation.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -188,16 +190,17 @@ async def asyncio_detailed(
 ) -> Response[EmailMarketingColdImport | Error]:
     """Import business leads for Cold Outreach (checked in the background).
 
-     Gated on `email_marketing.manage`. `attested` must be `true`: the caller confirms the statement in
-    `attestation` on `GET /v1/email-marketing/cold` (business contacts, a legitimate interest, published
-    or provided business addresses); it is stored word for word with who confirmed it. Answers `202` at
-    once; a durable workflow then checks every row (syntax, duplicates, the country rule from the
-    `country` column or else the country-code domain, business addresses, the organisation's suppression
-    list and the platform complaint list, then MX). Read `GET imports/{id}` for progress and the verdict
-    of every refused row. At most `max_import_rows` rows per request: send a bigger file as several
-    imports. Callable from the public API with a per-organisation API key that holds
-    `email_marketing.manage`; the attestation is then recorded as `api_key:<prefix>`. `404`
-    (`refusal.campaigns.gone`) when the caller has no acting organisation.
+     Gated on `email_marketing.manage`. `attested` must be `true` (except with `source` `gmail_addon`,
+    see `receiver_agreed`): the caller confirms the statement in `attestation` on `GET /v1/email-
+    marketing/cold` (business contacts, a legitimate interest, published or provided business
+    addresses); it is stored word for word with who confirmed it. Answers `202` at once; a durable
+    workflow then checks every row (syntax, duplicates, the country rule from the `country` column or
+    else the country-code domain, business addresses, the organisation's suppression list and the
+    platform complaint list, then MX). Read `GET imports/{id}` for progress and the verdict of every
+    refused row. At most `max_import_rows` rows per request: send a bigger file as several imports.
+    Callable from the public API with a per-organisation API key that holds `email_marketing.manage`;
+    the attestation is then recorded as `api_key:<prefix>`. `404` (`refusal.campaigns.gone`) when the
+    caller has no acting organisation.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -230,16 +233,17 @@ async def asyncio(
 ) -> EmailMarketingColdImport | Error | None:
     """Import business leads for Cold Outreach (checked in the background).
 
-     Gated on `email_marketing.manage`. `attested` must be `true`: the caller confirms the statement in
-    `attestation` on `GET /v1/email-marketing/cold` (business contacts, a legitimate interest, published
-    or provided business addresses); it is stored word for word with who confirmed it. Answers `202` at
-    once; a durable workflow then checks every row (syntax, duplicates, the country rule from the
-    `country` column or else the country-code domain, business addresses, the organisation's suppression
-    list and the platform complaint list, then MX). Read `GET imports/{id}` for progress and the verdict
-    of every refused row. At most `max_import_rows` rows per request: send a bigger file as several
-    imports. Callable from the public API with a per-organisation API key that holds
-    `email_marketing.manage`; the attestation is then recorded as `api_key:<prefix>`. `404`
-    (`refusal.campaigns.gone`) when the caller has no acting organisation.
+     Gated on `email_marketing.manage`. `attested` must be `true` (except with `source` `gmail_addon`,
+    see `receiver_agreed`): the caller confirms the statement in `attestation` on `GET /v1/email-
+    marketing/cold` (business contacts, a legitimate interest, published or provided business
+    addresses); it is stored word for word with who confirmed it. Answers `202` at once; a durable
+    workflow then checks every row (syntax, duplicates, the country rule from the `country` column or
+    else the country-code domain, business addresses, the organisation's suppression list and the
+    platform complaint list, then MX). Read `GET imports/{id}` for progress and the verdict of every
+    refused row. At most `max_import_rows` rows per request: send a bigger file as several imports.
+    Callable from the public API with a per-organisation API key that holds `email_marketing.manage`;
+    the attestation is then recorded as `api_key:<prefix>`. `404` (`refusal.campaigns.gone`) when the
+    caller has no acting organisation.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:

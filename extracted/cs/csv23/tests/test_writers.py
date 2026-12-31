@@ -1,5 +1,4 @@
 import csv
-import io
 
 import pytest
 
@@ -8,9 +7,9 @@ from csv23.writers import writer, UnicodeBytesWriter
 
 EXCEL = {}
 
-QSLASH = {'quoting': csv.QUOTE_MINIMAL, 'escapechar': u'\\'}
+QSLASH = {'quoting': csv.QUOTE_MINIMAL, 'escapechar': '\\'}
 
-SLASH = {'quoting': csv.QUOTE_NONE, 'escapechar': u'\\'}
+SLASH = {'quoting': csv.QUOTE_NONE, 'escapechar': '\\'}
 
 ASCII = {'dialect': 'ascii'}
 
@@ -41,15 +40,11 @@ def test_open_writer(filepath, encoding, row, fmtparams, expected, n=12):
 
     write_n = len(expected)
 
-    filename = str(filepath)
-
-    with open_writer(filename, encoding=encoding, **fmtparams) as w:
+    with open_writer(filepath, encoding=encoding, **fmtparams) as w:
         written = w.writerow(row)
         w.writerows([row] * (n - 1))
 
-    with io.open(filename, encoding=encoding, newline='') as f:
-        line = f.read()
-
+    line = filepath.read_bytes().decode(encoding)
     assert line == expected * n
     assert written == write_n
 
@@ -61,8 +56,7 @@ def test_open_writer(filepath, encoding, row, fmtparams, expected, n=12):
      (['spam', 'spam spam', 'eggs\x1e eggs'], ASCII,
       csv.Error, r'need to escape')])
 def test_open_writer_fail(filepath, encoding, row, fmtparams, expected, match):
-    filename = str(filepath)
-    with open_writer(filename, encoding=encoding, **fmtparams) as w:
+    with open_writer(filepath, encoding=encoding, **fmtparams) as w:
         with pytest.raises(expected, match=match):
             w.writerow(row)
 
@@ -85,16 +79,12 @@ def test_writer(mocker, filepath, inner_encoding,
         file_encoding = encoding
         open_kwargs = {'mode': 'wb'}
 
-    filename = str(filepath)
-
-    with io.open(filename, **open_kwargs) as f:
+    with open(filepath, **open_kwargs) as f:
         w = writer(f, encoding=encoding, **fmtparams)
         assert isinstance(w, expected_type)
         written = w.writerow(row)
         w.writerows([row] * (n - 1))
 
-    with io.open(filename, encoding=file_encoding, newline='') as f:
-        line = f.read()
-
+    line = filepath.read_bytes().decode(file_encoding)
     assert line == expected * n
     assert written == write_n

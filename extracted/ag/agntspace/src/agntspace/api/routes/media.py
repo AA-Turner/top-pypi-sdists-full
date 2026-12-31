@@ -1,6 +1,6 @@
 """Media transcription routes — queue a video/audio URL, watch its jobs.
 
-POST /api/media/transcribe   {url, kb?, polish?, keep_media?} → {job_id, status_url}
+POST /api/media/transcribe   {url, kb?, polish?, keep_media?, keep_video?} → {job_id, status_url}
 GET  /api/media/jobs         {items, total, has_more, available}
 
 The POST only validates + enqueues (fast, resilient — the probe happens in
@@ -30,6 +30,7 @@ class TranscribeRequest(BaseModel):
     kb: str = Field("", max_length=128)
     polish: bool | None = None       # None = skill-config default
     keep_media: bool | None = None   # None = skill-config default
+    keep_video: bool = False
     overwrite: bool = False          # Back-compat alias for on_conflict="replace"
     # The standard conflict answers: "" = detect-and-ask (409 with options),
     # "skip" = queue anyway (the job records the skip), "replace", "duplicate".
@@ -97,6 +98,8 @@ async def queue_transcription(request: Request, body: TranscribeRequest) -> dict
         payload["polish"] = body.polish
     if body.keep_media is not None:
         payload["keep_media"] = body.keep_media
+    if body.keep_video:
+        payload["keep_video"] = True
     if on_conflict and on_conflict != "skip":
         payload["on_conflict"] = on_conflict
 
@@ -159,6 +162,7 @@ async def list_media_jobs(request: Request, limit: int = 50) -> dict:
             row["duration_seconds"] = int(result.get("duration_seconds") or 0)
             row["media_kept"] = bool(result.get("media_kept", False))
             row["media_path"] = str(result.get("media_path", ""))
+            row["video_failed"] = bool(result.get("video_failed"))
             if result.get("status") == "skipped":
                 # Lift the terminal reason so the shared catalog can annotate.
                 row["reason_code"] = str(result.get("reason_kind", ""))
@@ -295,7 +299,7 @@ async def _detect_conflict(service, url: str, kb: str | None, cfg: dict) -> dict
 _TRANSCRIPT_NAME_RE = None
 
 
-def _transcript_document(path: Path) -> dict:
+def _transcript_document(path: Path, service, kb: str) -> dict:
     from agntspace.vault.reader import load_frontmatter
 
     content = path.read_text(encoding="utf-8", errors="replace")
@@ -304,6 +308,8 @@ def _transcript_document(path: Path) -> dict:
         key: meta[key] for key in ("source_url", "media_path")
         if isinstance(meta.get(key), str)
     }
+    if path.name.startswith("transcript-tiktok-"):
+        playback.update(service.video_attachment(kb, path.name))
     return {"path": str(path), "content": content, "playback": playback}
 
 
@@ -329,7 +335,7 @@ async def get_transcript_by_name(request: Request, kb: str, filename: str) -> di
     return {
         "kb": kb,
         "filename": filename,
-        **_transcript_document(path),
+        **_transcript_document(path, service, kb),
     }
 
 
@@ -494,7 +500,7 @@ async def get_job_transcript(request: Request, job_id: int) -> dict:
         )
     return {
         "job_id": job_id,
-        **_transcript_document(path),
+        **_transcript_document(path, request.app.state.media_service, row["result"]["kb"]),
     }
 
 

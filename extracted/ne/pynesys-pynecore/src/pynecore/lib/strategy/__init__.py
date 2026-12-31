@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, TypeAlias
 from typing import TypeAlias as _TypeAlias  # underscore-aliased: kept out of the module-property registry
 from collections.abc import (  # underscore-aliased, as above
     Callable as _Callable, Iterable as _Iterable, Iterator as _Iterator)
@@ -6,7 +6,6 @@ from collections.abc import (  # underscore-aliased, as above
 import logging as _logging  # underscore-aliased: kept out of the module-property registry
 import sys as _sys  # underscore-aliased: kept out of the module-property registry
 import math
-import struct
 from abc import ABC, abstractmethod
 from datetime import datetime, UTC
 from decimal import Decimal, Context, ROUND_FLOOR, ROUND_HALF_UP
@@ -224,6 +223,12 @@ _order_type_normal = _OrderType()
 _order_type_entry = _OrderType()
 _order_type_close = _OrderType()
 
+# The level of an order the price has reached
+_Trigger: TypeAlias = Literal['stop', 'limit', 'trailing']
+# What ``Order.filled_by_type`` records for each of them
+_fill_kinds: dict[_Trigger, Literal['profit', 'loss', 'trailing']] = {
+    'stop': 'loss', 'limit': 'profit', 'trailing': 'trailing'}
+
 # Trailing-stop walk results (see ``SimPosition._process_trailing_stop``)
 _trail_filled = 0
 _trail_deferred = 1
@@ -347,10 +352,10 @@ def _trail_walk_order(orders: list['Order'], *, rising: bool) -> list['Order']:
     slot order.
     """
     def _key(order_: 'Order') -> tuple[float, int]:
-        level = order_.trail_stop if (order_.trail_triggered and order_.trail_stop is not None) \
-            else order_.trail_price
-        level = 0.0 if level is None else level
-        return (level if rising else -level), order_.act_seq
+        level = order_.trail_stop
+        if not order_.trail_triggered or level is None:
+            level = order_.trail_price or 0.0
+        return (level if rising else -level), order_.trail_seq
 
     return sorted(orders, key=_key)
 
@@ -374,8 +379,11 @@ class Order:
         "trail_price", "trail_offset",
         "trail_price_issued",  # ``trail_price`` exactly as the script passed it, before tick rounding
         "trail_triggered", "trail_stop",
+        "trail_hit",  # Level the running leg of the bar fills the trail at (see _reach_trail)
+        "trail_moved",  # (bar, node) of the bar walk whose path last moved ``trail_stop``
         "profit_ticks", "loss_ticks", "trail_points_ticks",  # Store tick values for later calculation
         "ticks_resolved",  # Tick offsets already turned into levels off the entry fill price
+        "issued_levels",  # (limit, stop, trail_price) as issued, once tick offsets resolved over them
         "is_market_order",  # Flag to check if this is a market order
         "cancelled",  # Flag to mark order as cancelled by OCA
         "gap_committed",  # Exit leg locked into the current bar-open gap batch
@@ -388,29 +396,36 @@ class Order:
         "filled_qty",  # Live: quantity of this entry order already reflected in open_trades
         #               (its full size once the venue completed it, net of a base-coin fee)
         "flip_extra",  # Reversal flip magnitude frozen at creation (added back on deferred re-size)
-        "skip_flip",  # Entry re-placed on the same bar: it keeps its raw qty, no flip augmentation
+        "skip_flip",  # Market entry re-placed on the same bar: it keeps its raw qty, no flip augmentation
         "bar_index",  # Bar index when the order was placed
         "filled_by_type",  # Type of execution: 'profit', 'loss', 'trailing', or None
         "from_entry_na",  # True if exit was created without explicit from_entry (applies to any position)
         "named_entry",  # True if the strategy.exit call named its entry (explicit from_entry)
-        "reserved_size",  # Exit-leg slice of the entry's original size (frozen at creation)
-        "bound_size",  # Size of everything bound to the entry when this leg reserved its slice
+        "reserved_size",  # Exit-leg slice of the entry this leg's call holds
+        "bound_size",  # Live: size of everything bound to the entry when this leg reserved its slice
         "rest_leg",  # Exit leg with no explicit qty/qty_percent: closes the WHOLE bound entry
         "consumed",  # True once an exit leg fired its slice while its entry is still open
         "entry_seq",  # The single filled entry this sticky exit leg is bound to (_EntryBinding)
         "book_seq",  # Call site of the strategy.close()/close_all() statement that placed this
                      # (backtest only); None for non-stacking sticky-exit / risk / live orders
         "comm_booking",  # Commission pool shared by the two legs of a reversal (see _fill_order)
-        "reversal_leg",  # Closing leg an entry order was split into when it flipped the position
-        "placed_fill_seq",  # Fills processed before this order was booked (see _fill_order)
+        "placed_fill_seq",  # Fills processed before this order was booked
+        "placed_rank",  # Place of the order among everything the script stated (see _place_no)
         "act_seq",  # Activation slot: the order's place in a simultaneous-trigger batch
-        "issue_spec",  # strategy.exit arguments as issued, for the legs later adds inherit
+        "stop_seq",  # The same for its stop side, kept apart: each side holds its own place
+        "trail_seq",  # The same for its trailing side
+        "call_no",  # Place of this leg's strategy.exit call among the calls for LATER entries
+        "issue_seq",  # When the script last stated the order, on the scale of ``act_seq``
+        "base_seq",  # Slot the order got when it was placed, whatever cut or moved it since
+        "issue_args",  # strategy.exit arguments as stated, for the legs later adds inherit
+        "call_rank",  # Place of this leg's strategy.exit call among the calls on its entry
         "mirror_levels",  # Exit levels to mirror around the entry fill, once it fills (_EntryFlip)
-        "spawn_spent",  # A leg of this strategy.exit call fired: later adds inherit nothing
+        "spawn_spent",  # An entry of this strategy.exit call is closed: later adds inherit nothing
         "placed_funds",  # Pyramid add: (equity, held margin, held size) at placement, for the fill check
         "target_trade",  # The one open trade this close fills against (margin call under ANY)
         "close_group",  # Bindings a strategy.close() of 2+ live entries was sized from (seqs)
         "outlived_position",  # Market close whose position a same-batch fill already closed
+        "settled",  # Market order whose quantity its batch has settled (see _settle_market_orders)
     )
 
     def __init__(
@@ -452,11 +467,10 @@ class Order:
 
         self.exit_id = exit_id
 
-        self.reversal_leg = False
-        self.placed_fill_seq = -1
         self.target_trade: Trade | None = None
         self.close_group: tuple[int, ...] | None = None
         self.outlived_position = False
+        self.settled = False
         # Where this order stands among the orders triggering at one instant. A
         # fresh order takes the next slot when it reaches the book; a re-issue
         # that leaves the resting order's levels and quantity alone keeps that
@@ -465,6 +479,12 @@ class Order:
         # entry fills, because it did not exist as an order before (see
         # ``SimPosition._add_order`` / ``_bind_entry``).
         self.act_seq = 0
+        self.trail_seq = 0
+        self.call_no = 0
+        self.stop_seq = 0
+        self.placed_rank = 0
+        self.issue_seq = 0
+        self.base_seq = 0
 
         # A na string is the empty string, and a typeless na is falsy too: either
         # one leaves the name or text unset -- an empty oca name groups nothing
@@ -487,11 +507,14 @@ class Order:
         self.trail_price_issued: float | None = None
         self.trail_triggered = False
         self.trail_stop: float | None = None  # active trailing-stop level once triggered
+        self.trail_hit: float | None = None
+        self.trail_moved: tuple[int, int] | None = None
 
         self.profit_ticks = profit_ticks
         self.loss_ticks = loss_ticks
         self.trail_points_ticks = trail_points_ticks
         self.ticks_resolved = False
+        self.issued_levels: tuple[float | None, float | None, float | None] | None = None
 
         # Check if this is a market order (no limit, stop, trail, or tick-based prices)
         self.is_market_order = (self.limit is None and self.stop is None
@@ -544,14 +567,17 @@ class Order:
         # ``[Decimal qty_total, booked, leg_qtys, order_qty]`` commission pool, set only
         # where one TradingView order is executed as two PyneCore fills (the
         # reversal split in _process_order).
+        self.placed_fill_seq = -1
         self.comm_booking: list | None = None
         # ``(limit, stop, trail_price, qty, qty_percent, oca_name)`` exactly as
         # ``strategy.exit`` issued them, before the tick offsets resolved into
         # levels. A pyramid add that fills while the call is still live inherits
-        # a leg built from this (see ``SimPosition._spawn_legs_for_add``); it
+        # a leg built from this (see ``SimPosition._cover_entry``); it
         # stays empty on every other order, which is what keeps a broker-restored
         # or non-exit order from spawning anything.
-        self.issue_spec: tuple = ()
+        self.issue_args: tuple = ()
+        # The calls on one entry are served in this order (see ``SimPosition._deal_exit_legs``)
+        self.call_rank = 0
         # ``(limit, stop, trail_price)`` of an exit bound to a flipped entry that
         # had not filled yet: the levels the entry's fill price mirrors (see
         # ``SimPosition._resolve_tick_exit``). None on every other order.
@@ -601,9 +627,8 @@ class Trade:
         self.entry_price: PyneFloat = entry_price
         self.entry_equity: PyneFloat = entry_equity
         self.entry_comment: PyneStr | None = entry_comment
-        # Which point of the intrabar walk this trade's entry filled at. Two fills
-        # sharing a bar AND a node happened at the same moment, which is what the
-        # same-instant reversal booking below keys on.
+        # Which point of the intrabar walk this trade's entry filled at, and how many
+        # fills the run had processed before it.
         self.entry_fill_node: int = entry_fill_node
         self.entry_fill_seq: int = entry_fill_seq
 
@@ -674,23 +699,19 @@ class _EntryBinding:
     entry's ORIGINAL quantity, not off what is left of it.
     """
 
-    __slots__ = ('seq', 'entry_id', 'init_size', 'bound', 'sign', 'entry_price', 'exit_opened',
-                 'fill_seq')
+    __slots__ = ('seq', 'entry_id', 'init_size', 'bound', 'sign', 'entry_price', 'fill_seq', 'stated')
 
     def __init__(self, seq: int, entry_id: str | None, size: PyneFloat, entry_price: PyneFloat,
-                 exit_opened: bool = False, fill_seq: int = -1):
+                 fill_seq: int = -1):
         self.seq: int = seq
         self.entry_id: str | None = entry_id
         self.init_size: float = abs(size)
         self.bound: float = abs(size)
         self.sign: float = 0.0 if size == 0.0 else 1.0 if size > 0.0 else -1.0
         self.entry_price: PyneFloat = entry_price
-        # Opened by a gap-committed exit leg rather than by an entry order, which
-        # moves it to the FRONT of the leg order a later strategy.exit issues
-        # (see _filled_targets).
-        self.exit_opened: bool = exit_opened
         # The fill that opened it, the same as its trade's ``Trade.entry_fill_seq``.
         self.fill_seq: int = fill_seq
+        self.stated = 0
 
     @property
     def size(self) -> float:
@@ -702,23 +723,243 @@ class _EntryBinding:
                 f"init_size={self.init_size}; bound={self.bound})")
 
 
-# noinspection DuplicatedCode
-def _same_order_slot(resting: Order, issued: Order) -> bool:
-    """True if re-issuing ``issued`` over ``resting`` only modifies it in place.
+class _IdleExit:
+    """A live ``strategy.exit`` call that has no order on an entry it covers.
 
-    The price levels and the quantity decide (see ``SimPosition._add_order``);
-    the comment, alert text and OCA settings ride along without re-slotting.
+    The calls before it hold the whole entry, an OCA fill took its order away, or a partial
+    close of another entry of the id withdrew it. The call keeps its place and its slice,
+    and gets an order as soon as its slice changes or the entry is dealt again (see
+    :meth:`~SimPosition._deal_exit_legs`). A withdrawn trailing leg is kept whole, so it
+    comes back with the trail it has followed since (see
+    :meth:`~SimPosition._return_moved_trails`).
     """
-    return (resting.size == issued.size
-            and resting.limit == issued.limit
-            and resting.stop == issued.stop
-            and resting.stop_limit == issued.stop_limit
-            and resting.trail_price == issued.trail_price
-            and resting.trail_offset == issued.trail_offset
-            and resting.profit_ticks == issued.profit_ticks
-            and resting.loss_ticks == issued.loss_ticks
-            and resting.trail_points_ticks == issued.trail_points_ticks
-            and resting.mirror_levels == issued.mirror_levels)
+
+    __slots__ = ('exit_id', 'order_id', 'entry_seq', 'named_entry', 'call_rank', 'reserved_size',
+                 'issue_args', 'spawn_spent', 'withdrawn', 'trail', 'call_no')
+
+    def __init__(self, exit_id: str | None, order_id: str | None, entry_seq: int | None,
+                 named_entry: bool, call_rank: int, reserved_size: float, issue_args: tuple,
+                 spawn_spent: bool = False, withdrawn: bool = False, call_no: int = 0):
+        self.exit_id = exit_id
+        self.order_id = order_id
+        self.entry_seq = entry_seq
+        self.named_entry = named_entry
+        self.call_rank = call_rank
+        # The slice of the entry the call holds without an order: 0.0 when none was left
+        self.reserved_size = reserved_size
+        self.issue_args = issue_args
+        self.spawn_spent = spawn_spent
+        # A partial close of another entry took the order away: the next deal brings it back
+        self.withdrawn = withdrawn
+        # Place of the call among the calls for LATER entries (see ``Order.call_no``)
+        self.call_no = call_no
+        # The trailing leg itself, kept while its order is withdrawn
+        self.trail: Order | None = None
+
+
+# noinspection PyProtectedMember,PyShadowingNames
+class _StatedPosition:
+    """The position the market orders of one instant leave, taken in the order they were stated.
+
+    Quantities and refusals are decided on it, whatever order the fills then come in (see
+    :meth:`~SimPosition._fill_instant`).
+    """
+
+    __slots__ = ('size', 'equity', 'entries', 'start_size', 'start_equity', 'closed', 'entry_sign',
+                 '_gone', '_was_flat', '_marked')
+
+    def __init__(self, position: 'SimPosition'):
+        self.size: float = position.size
+        self.equity: float = float(position.equity)
+        # Sequence number, id and quantity of every open entry, oldest first
+        self.entries: list[tuple[int | None, str | None, float]] = [
+            (binding.seq, binding.entry_id, binding.bound) for binding in position._entry_book]
+        self.start_size: float = self.size
+        self.start_equity: float = self.equity
+        # A close has filled at this instant
+        self.closed: bool = False
+        # Side a market entry of this instant put the position on, 0.0 without one
+        self.entry_sign: float = 0.0
+        # Ids that had an entry before and have none left
+        self._gone: set[str | None] = set()
+        self._was_flat: bool = self.size == 0.0
+        self._marked: bool = False
+
+    def follow(self, position: 'SimPosition') -> None:
+        """Take over what the fills have left so far."""
+        self.size = position.size
+        self.equity = float(position.equity)
+        self.entries = [(binding.seq, binding.entry_id, binding.bound)
+                        for binding in position._entry_book]
+
+    def _take(self, qty: float, reached: _Callable[[int | None, str | None], bool]) -> None:
+        """Take a quantity off the entries a closing order reaches, oldest first."""
+        entries = []
+        for seq, entry_id, bound in self.entries:
+            if qty > 0.0 and reached(seq, entry_id):
+                taken = min(bound, qty)
+                qty -= taken
+                bound -= taken
+            if _size_round(bound) > 0.0:
+                entries.append((seq, entry_id, bound))
+            else:
+                self._gone.add(entry_id)
+        self.entries = entries
+        self._gone.difference_update(entry_id for _seq, entry_id, _bound in entries)
+
+    def meet(self, order: Order) -> bool:
+        """Settle a market close against the position it meets.
+
+        A close whose own entries an order stated before it closed lives on: it closes
+        whatever it meets, of any id, oldest first, and at most that. It dies against a flat
+        position or one on its own side. MEASURED on CAPITALCOM:EURUSD 60 (v5 and v6 alike,
+        short 3 open, one bar of market orders): long 1 + short 5 + close -> short 2; the
+        same with the re-entry under another id, with ``close(qty=2)`` (short 3 left), with
+        ``close_all()``, and against a ``strategy.order`` short 2 (flat); a re-entry of 1
+        against the close of 3 ends flat, not long 2; the close placed before the re-entry,
+        or with no re-entry, dies (long 1 left). The mirror (long 3, short 1 + long 5 under
+        another id + close) leaves long 2. The wild `PPO Bull/Bear Divergence to High/Low
+        Strategy` reference (BINANCE:BTCUSDT 30m, 2026-09-17 15:00) hits it.
+
+        A close sized from two or more entries, all of them gone, lives on only against at
+        least as many entries as it was sized from. MEASURED on CAPITALCOM:BTCUSD 30m
+        (pyramiding=5, 1000 cycles per probe): with the id's entries closed by a reversal or
+        by a ``strategy.order`` and the id re-entered ahead of the close in the same body,
+        the close sheds the new entry when it was sized from ONE entry (one qty=2 entry
+        included), and leaves it open when it was sized from TWO (a binding whose trade row
+        an earlier FIFO close consumed counts as one); with only one of two spent, it sheds
+        its full quantity, the new entry included. On CAPITALCOM:EURUSD 60 (2026-12-16)
+        ``slowS`` entered 2, 3 or 4 times, then one body of long ``fastL`` 1 (the reversal
+        spends them all), 0-3 short entries under other ids and short ``slowS`` 30, then
+        ``close("slowS")``: sized from 2 it closes against 2 and against 3 open entries,
+        sized from 3 against 3, from 4 against 4, and dies against fewer. The wild `20 years
+        old Turtles strategy` reference (CAPITALCOM:EURUSD 30m) closes on 2026-05-20 14:30
+        (2 entries, 2 open) and not on 2026-01-09 14:00 (3 entries, 2 open).
+
+        :param order: The close; its quantity is cut to the position
+        :return: False when it dies
+        """
+        group, entry_seq, order_id = order.close_group, order.entry_seq, order.order_id
+        seqs = {seq for seq, _entry_id, _bound in self.entries}
+        if group is not None and seqs.isdisjoint(group):
+            if len(self.entries) < len(group):
+                return False
+            outlived = True
+        elif entry_seq is not None:
+            outlived = entry_seq not in seqs
+        elif order_id is not None:
+            outlived = order_id in self._gone
+        else:
+            outlived = self._was_flat
+        if self.size * order.size >= 0.0:
+            return False
+        if abs(order.size) > abs(self.size):
+            order.size = -self.size
+        order.outlived_position = outlived
+        if outlived or order_id is None:
+            self._take(abs(order.size), lambda _seq, _entry_id: True)
+        elif entry_seq is not None:
+            self._take(abs(order.size), lambda seq, _entry_id: seq == entry_seq)
+        else:
+            self._take(abs(order.size), lambda _seq, entry_id: entry_id == order_id)
+        return True
+
+    def fill(self, order: Order, price: float, position: 'SimPosition', base: float) -> None:
+        """Move the position on by an order that fills.
+
+        :param order: The order, its quantity settled
+        :param price: Its fill price
+        :param position: The position the instant started from
+        :param base: The price of the instant
+        """
+        script = lib._script
+        pv = _account_point_value()
+        if not self._marked:
+            self._marked = True
+            if self.size:
+                self.equity += self.size * (base - position.avg_price) * pv - position.openprofit
+        qty = abs(order.size)
+        self.equity -= qty * abs(price - base) * pv
+        if script.commission_value:
+            kind = script.commission_type
+            self.equity -= script.commission_value * (
+                1.0 if kind == _commission.cash_per_order
+                else qty * price * pv * 0.01 if kind == _commission.percent else qty)
+        held = self.size
+        size = _size_add(held, order.size)
+        if _size_round(size) == 0.0:
+            size = 0.0
+        self.size = size
+        if order.order_type is _order_type_close:
+            self.closed = True
+        else:
+            if order.order_type is _order_type_entry:
+                self.entry_sign = order.sign
+            if held * order.size < 0.0:
+                self._take(qty, lambda _seq, _entry_id: True)
+            if size * order.size > 0.0:
+                self.entries.append((None, order.order_id,
+                                     abs(size) if held * order.size < 0.0 else qty))
+                self._gone.discard(order.order_id)
+        if held * size <= 0.0:
+            self._was_flat = True
+
+
+def _move_trail(trail: Order, stop: float | None, node: int = -1) -> None:
+    """Set the trailing stop of an armed leg.
+
+    :param trail: The armed trailing leg
+    :param stop: Its stop from here on
+    :param node: Node of the bar walk whose path set the stop, -1 off the walk
+    """
+    if stop != trail.trail_stop:
+        trail.trail_stop = stop
+        trail.trail_moved = (int(lib.bar_index), node)
+
+
+def _fill_comment(order_: Order) -> PyneStr | None:
+    """The comment a fill leaves on the trade it closes or opens.
+
+    :param order_: The filling order
+    :return: The comment of the level that filled it, else its general comment
+    """
+    kind = order_.filled_by_type
+    if kind is not None:
+        comment = (order_.comment_profit if kind == 'profit' else order_.comment_loss
+                   if kind == 'loss' else order_.comment_trailing)
+        if comment:
+            return comment
+    return order_.comment
+
+
+def _keep_places(resting: Order, issued: Order) -> None:
+    """Hand the queue places of a resting order on to the order re-issued over it.
+
+    The limit side, the stop side and the trailing side of an order each hold their own
+    place among the orders resting on one level. A re-issue with the same quantity keeps
+    the place of every side whose own level it leaves alone; another quantity queues the
+    whole order anew. MEASURED on CAPITALCOM:EURUSD 30m, 2026-12-30: an exit re-issued
+    with its limit moved and its stop unchanged still fills its stop before a stop order
+    placed in between, and one whose trail level moved keeps the place of its fixed stop.
+
+    :param resting: The order in the book
+    :param issued: The order the script states over it
+    """
+    if resting.size != issued.size or resting.mirror_levels != issued.mirror_levels:
+        return
+    limit, stop, trail_price = (resting.issued_levels
+                                or (resting.limit, resting.stop, resting.trail_price))
+    if resting.stop_limit != issued.stop_limit:
+        return
+    if (limit == issued.limit and resting.profit_ticks == issued.profit_ticks
+            and (issued.stop_limit is None or stop == issued.stop)):
+        issued.act_seq = resting.act_seq
+    if stop == issued.stop and resting.loss_ticks == issued.loss_ticks:
+        issued.stop_seq = resting.stop_seq
+    if (trail_price == issued.trail_price and resting.trail_offset == issued.trail_offset
+            and resting.trail_points_ticks == issued.trail_points_ticks):
+        issued.trail_seq = resting.trail_seq
+        issued.base_seq = resting.base_seq
 
 
 class PriceOrderBook:
@@ -727,10 +968,11 @@ class PriceOrderBook:
     An order can appear multiple times at different prices.
     """
 
-    __slots__ = ('price_levels', 'orders_at_price', 'order_prices')
+    __slots__ = ('price_levels', 'orders_at_price', 'order_prices', 'levels_added')
 
     def __init__(self):
         self.price_levels: list[float] = []  # Sorted list of prices
+        self.levels_added = 0  # Counts the levels ever inserted
         # Plain dict, NOT defaultdict: a stray read must never auto-create an
         # empty bucket. ``price_levels`` (what the intrabar walk iterates) and
         # the keys of ``orders_at_price`` must stay in lock-step; an orphan
@@ -750,6 +992,7 @@ class PriceOrderBook:
             return
         if price not in self.price_levels:
             insort(self.price_levels, price)
+            self.levels_added += 1
         self.orders_at_price.setdefault(price, []).append(order_)
         existing.add(price)
 
@@ -770,6 +1013,15 @@ class PriceOrderBook:
             self._index_price(order_, order_.limit, existing)
         if order_.trail_price is not None:
             self._index_price(order_, order_.trail_price, existing)
+
+    def add_trail_hit(self, order_: Order, price: float):
+        """Rest a trailing leg at the level the running leg of the bar fills it at."""
+        self._index_price(order_, price, self.order_prices[order_])
+
+    def drop_trail_hit(self, order_: Order):
+        """Take the level of :meth:`add_trail_hit` off the book again."""
+        self.remove_order(order_)
+        self.add_order(order_)
 
     def remove_order(self, order_: Order):
         """Remove order from all price levels"""
@@ -1080,12 +1332,13 @@ class PositionBase(ABC):
         return self.risk_intraday_filled_orders >= cap
 
     def _adjust_for_max_position_size(
-            self, intent_size: float, intent_sign: float,
+            self, intent_size: float, intent_sign: float, held: float | None = None,
     ) -> float | None:
         """Honor ``risk_max_position_size``; trim the order or reject it.
 
         :param intent_size: Signed order size requested by the caller.
         :param intent_sign: ``+1.0`` for buy intents, ``-1.0`` for sell.
+        :param held: The signed position the order meets; the current one by default.
         :return: Possibly trimmed signed size (caller proceeds with this),
                  the original ``intent_size`` if no cap is set or no trim
                  needed, or ``None`` if the cap is already met and the order
@@ -1094,10 +1347,12 @@ class PositionBase(ABC):
         cap = self.risk_max_position_size
         if cap is None:
             return intent_size
-        new_position_size = abs(self.size + intent_size)
+        if held is None:
+            held = self.size
+        new_position_size = abs(held + intent_size)
         if new_position_size <= cap:
             return intent_size
-        max_allowed_size = cap - abs(self.size)
+        max_allowed_size = cap - abs(held)
         if max_allowed_size <= 0:
             return None
         return max_allowed_size * intent_sign
@@ -1207,13 +1462,14 @@ class SimPosition(PositionBase):
         'risk_max_position_size',
         'risk_cons_loss_days', 'risk_last_trading_day', 'risk_last_day_equity', '_dd_halt_price',
         'risk_intraday_filled_orders', 'risk_intraday_start_equity',
-        '_deferred_margin_call', '_mc_stage2', '_mc_ghosts', '_bar_start_size', '_bar_start_equity',
-        '_fill_counter', '_last_fill_price', '_partial_close_bar', '_batch_waiting',
-        '_open_batch_carried',
-        '_entry_book', '_entry_seq', '_act_counter', '_deferred_immediate_closes', '_coof_cursor', '_market_fill_price',
-        '_walk_node', '_path_node', '_leg_start', '_spawned_trail_legs', '_triggered_stop_limits',
+        '_deferred_margin_call', '_mc_follow_up', '_mc_refused', '_mc_ghosts', '_bar_start_size', '_bar_start_equity',
+        '_fill_counter', '_last_fill_price', '_stops_waiting', '_instant_seq', '_tick_seq',
+        '_open_exits', '_idle_exits', '_call_rank',
+        '_entry_book', '_entry_seq', '_act_counter', '_walk_price', '_trail_span', '_trail_hits',
+        '_deferred_immediate_closes', '_coof_cursor', '_market_fill_price',
+        '_walk_node', '_path_node', '_leg_start', '_place_no', '_spawned_trail_legs', '_triggered_stop_limits',
         '_spread_nodes', '_spread_at_close', '_spread_opposite',
-        'exit_listener'
+        'exit_listener', 'entry_listener'
     )
 
     def __init__(self):
@@ -1222,6 +1478,10 @@ class SimPosition(PositionBase):
         # sees this way the stops a calc_on_order_fills re-execution places and
         # fills within one bar. None in every other run.
         self.exit_listener: _Callable[[Order], None] | None = None
+        # Called with the binding of every entry that fills, once the entry has the exit
+        # legs standing on it: the same recording reads the trade's first stop off them.
+        # None in every other run.
+        self.entry_listener: _Callable[['_EntryBinding'], None] | None = None
 
         # OHLC values
         self.h: float = 0.0
@@ -1258,13 +1518,20 @@ class SimPosition(PositionBase):
         self._entry_seq: int = 0
         # Trailing legs a pyramid add inherited mid-walk: they were not in the
         # bar's awaiting set, so the fill that created them hands them over (see
-        # _spawn_legs_for_add / _activate_trails_on_fill).
+        # _cover_entry / _activate_trails_on_fill).
+        self._place_no = 0
         self._spawned_trail_legs: list[Order] = []
         # Stop-limit orders whose stop triggered during this bar's walk without
         # filling: the first leg's ones still get the stretch back to the open
         # (see _walk_triggered_stop_limits).
         self._triggered_stop_limits: list[Order] = []
         self._act_counter: int = 0
+        # Bid-side price of the level the running leg walk stands at, None off it
+        self._walk_price: float | None = None
+        # Bid-side range of the leg walk that follows the running trail walk, None when
+        # none does, and the trailing legs that wait for their level in it
+        self._trail_span: tuple[float, float] | None = None
+        self._trail_hits: list[Order] = []
 
         # Trade statistics
         self.closed_trades_count: int = 0
@@ -1319,12 +1586,13 @@ class SimPosition(PositionBase):
 
         # Deferred margin call (mc_size==1 and AF@C<0: fire after script runs)
         self._deferred_margin_call: tuple[float, bool] | None = None
-        # Second margin-call stage — armed by a fired liquidation, consumed at the
-        # bar's next margin checkpoint (see _margin_call_stage2). Holds
-        # (bar_index, deficit, stage-1 check price, for_short, ((qty, entry_price), ...))
-        # with the legs snapshotted FIFO BEFORE the stage-1 fill.
-        self._mc_stage2: tuple[int, float, float, bool,
-                               tuple[tuple[float, float], ...]] | None = None
+        # Follow-up order of a fired margin call: (bar_index, for_short, quantity), filled
+        # at the bar's next margin checkpoint (see _arm_follow_up_call).
+        self._mc_follow_up: tuple[int, bool, float] | None = None
+        # Margin call of a short refused at the last checkpoint: (bar_index, quantity,
+        # quantity it leaves, equity). One the bar close refused is tried once more at
+        # the next open (see _fill_refused_margin_call).
+        self._mc_refused: tuple[int, float, float, float] | None = None
         # Live margin-call orders under close_entries_rule='ANY': (size, trades
         # already cut) per fired margin call, cleared when the position goes flat
         # (see _apply_mc_ghosts).
@@ -1362,18 +1630,22 @@ class SimPosition(PositionBase):
         # Price the leg being walked starts at: a limit or stop already on the
         # wrong side of it fills there (see _walk_leg).
         self._leg_start: float = 0.0
-        # Monotonic stamp source for same-bar stacking of partial closes.
-        # bar_index of the most recent filled partial strategy.close() (a stamped
-        # close with an entry id); lets a same-bar close_all clamp to flat instead
-        # of overshooting when the partial already shed part of the position.
-        self._partial_close_bar: int = -1
-        # ``id()`` of every market order of the running market-order batch that has
-        # not had its turn yet; empty outside the batch (see _close_outlives_position).
-        self._batch_waiting: set[int] = set()
-        # Exit legs ``_drop_binding`` carried over to a pending same-id entry while
-        # the bar-open batch runs; ``None`` outside that batch (see
-        # :meth:`~SimPosition._process_at_bar_open`).
-        self._open_batch_carried: list[Order] | None = None
+        # ``id()`` of every stop triggered at the instant being filled that has not had
+        # its turn yet (see _reduce_oca_group).
+        self._stops_waiting: set[int] = set()
+        # Sequence number the first entry of the running bar open or close pass gets;
+        # past every entry outside of them (see _fill_instant).
+        self._instant_seq: float = math.inf
+        self._tick_seq: int = 1
+        # Arguments of every live ``strategy.exit`` call without a ``from_entry``, by
+        # exit id: each entry filling while the call lives gets a leg off it (see
+        # :meth:`~SimPosition._cover_entry`).
+        self._open_exits: dict[str, tuple] = {}
+        # Live ``strategy.exit`` calls without an order on an entry they cover, under the
+        # key their order would have in ``exit_orders``.
+        self._idle_exits: dict[_ExitOrderKey, _IdleExit] = {}
+        # Last ``Order.call_rank`` given out.
+        self._call_rank: int = 0
         # FIFO buffer of strategy.close/close_all(immediately=True) orders enqueued
         # during the body; drained by settle_immediate_closes() right after the body
         # so position series stay constant for the rest of the bar (TV semantics).
@@ -1452,7 +1724,7 @@ class SimPosition(PositionBase):
             if order.order_type is _order_type_close:
                 # A close only ever shrinks the position, an over-close lands flat,
                 # and one meeting a flat position or one on its own side dies (see
-                # _close_outlives_position).
+                # _StatedPosition.meet).
                 if size * order.size < 0.0:
                     remaining = size + order.size
                     size = remaining if remaining * size > 0.0 else 0.0
@@ -1494,7 +1766,8 @@ class SimPosition(PositionBase):
         the "slow L" entry at the very open the close fills at.
         """
         closes = [order for order in self.market_orders.values()
-                  if not order.cancelled and order.order_type is _order_type_close]
+                  if not order.cancelled and (order.order_type is _order_type_close or (
+                      order.order_type is _order_type_normal and order.sign == -self.sign))]
         if not closes:
             return len(self._entry_book)
         bound = {binding.seq: binding.bound for binding in self._entry_book}
@@ -1504,7 +1777,7 @@ class SimPosition(PositionBase):
             if binding is not None:
                 candidates = [binding]
             else:
-                bound_id = order.order_id
+                bound_id = order.order_id if order.order_type is _order_type_close else None
                 if order.target_trade is not None:
                     bound_id = order.target_trade.entry_id
                 candidates = [b for b in self._target_first(order)
@@ -1517,97 +1790,15 @@ class SimPosition(PositionBase):
                 qty -= take
         return sum(1 for left in bound.values() if _size_round(left) > 0.0)
 
-    def _close_group_spent(self, order: Order) -> bool:
-        """True if a ``strategy.close()`` sized from two or more entries dies with them.
-
-        Such a close, once every entry it was sized from is spent before it fills,
-        dies unless the position it meets holds at least as many entries as it was
-        sized from; a close sized from a single entry closes whatever is open under
-        its id. MEASURED on CAPITALCOM:BTCUSD 30m (pyramiding=5, 1000 cycles per
-        probe): with the id's entries closed by a reversal or by a ``strategy.order``
-        and the id re-entered ahead of the close in the same body, the close sheds
-        the new entry when it was sized from ONE entry (one qty=2 entry included),
-        and leaves it open when it was sized from TWO (a binding whose trade row an
-        earlier FIFO close consumed counts as one); with only one of two spent, it
-        sheds its full quantity, the new entry included.
-
-        A spent close that meets at least as many open entries as it was sized from
-        lives on like a close that outlived its position (see
-        :meth:`_close_outlives_position`): it closes its sized quantity of whatever is
-        open, oldest first, at most the position. MEASURED on CAPITALCOM:EURUSD 60
-        (2026-12-16): ``slowS`` entered 2, 3 or 4 times, then one body of long
-        ``fastL`` 1 (the reversal spends them all), 0-3 short entries under other ids
-        and short ``slowS`` 30, then ``close("slowS")``: sized from 2 it closes against
-        2 and against 3 open entries, sized from 3 against 3, from 4 against 4, and
-        dies against fewer; an earlier FIFO close eating the bound rows and the pyramiding
-        limit change nothing. The wild `20 years old Turtles strategy` reference
-        (CAPITALCOM:EURUSD 30m) closes on 2026-05-20 14:30 (2 entries, 2 open) and
-        not on 2026-01-09 14:00 (3 entries, 2 open), and BINANCE:BTCUSDT 30m hits
-        the dying case on two bars.
-        """
-        group = order.close_group
-        if group is None:
-            return False
-        for seq in group:
-            if self._binding(seq) is not None:
-                return False
-        if len(self._entry_book) >= len(group):
-            order.outlived_position = True
-            return False
-        return True
-
-    def _close_outlives_position(self, order: Order) -> bool:
-        """Keep a waiting market close alive when the position it was sized from goes.
-
-        A ``strategy.close()`` / ``strategy.close_all()`` market order whose
-        position an EARLIER order of the same market batch closes (a reversal
-        entry, a ``strategy.order``) does not die with it: at its own turn it
-        closes whatever position it meets, of any id, oldest-first, and at most
-        that position; it dies only when it meets a flat position or one on its
-        own side. MEASURED on CAPITALCOM:EURUSD 60 (v5 and v6 alike, short 3 open,
-        one bar of market orders): long 1 + short 5 + close -> short 2, the close
-        booked as a long round trip against the new short; the same with the
-        re-entry under another id, with ``close(qty=2)`` (short 3 left), with
-        ``close_all()``, and against a ``strategy.order`` short 2 (flat); a
-        re-entry of 1 against the close of 3 ends flat, not long 2; the close
-        placed before the re-entry, or with no re-entry, dies (long 1 left). The
-        mirror (long 3, short 1 + long 5 under another id + close) leaves long 2.
-        The wild `PPO Bull/Bear Divergence to High/Low Strategy` reference
-        (BINANCE:BTCUSDT 30m, 2026-09-17 15:00) hits it.
-
-        A close sized from two or more entries is kept the same way, but at its turn
-        it still dies when the position it meets holds fewer entries than it was
-        sized from (see :meth:`_close_group_spent`).
-
-        :return: True if ``order`` is such a close; it is then marked
-            :attr:`~Order.outlived_position` and must not be cancelled.
-        """
-        if (id(order) not in self._batch_waiting or order.order_type is not _order_type_close
-                or not order.is_market_order or order.book_seq is None
-                or order.consumed or order.cancelled):
-            return False
-        order.outlived_position = True
-        return True
-
-    def _outlived_close_meets_position(self, order: Order) -> bool:
-        """Size a close kept by :meth:`_close_outlives_position` to the position it meets.
-
-        :return: False if it dies: the position is flat or on the close's own side.
-        """
-        if self.sign == 0.0 or self.sign == order.sign:
-            return False
-        if abs(order.size) > abs(self.size):
-            order.size = -self.size
-        return True
-
     def _add_order(self, order: Order):
         """ Add an order to the strategy """
         # Set the bar_index when the order is placed
         order.bar_index = int(lib.bar_index)
-        # How many fills the run had processed when this order reached the book.
-        # It separates an order that waited in the book ALONGSIDE another from one
-        # a fill itself produced (a calc_on_order_fills re-execution) -- see the
-        # same-instant reversal booking in ``_fill_order``.
+        if order.placed_rank == 0:
+            self._place_no += 1
+            order.placed_rank = self._place_no
+        # How many fills the run had processed when this order reached the book: the
+        # trade analysis tells by it which script execution booked an exit.
         order.placed_fill_seq = self._fill_counter
         if self.exit_listener is not None and order.order_type is _order_type_close:
             self.exit_listener(order)
@@ -1620,7 +1811,8 @@ class SimPosition(PositionBase):
         if order.is_market_order:
             market_key = _market_order_key(order)
             previous = self.market_orders.get(market_key)
-            if previous is not None and previous.bar_index != order.bar_index:
+            if previous is not None and (previous.bar_index != order.bar_index
+                                         or previous.size != order.size):
                 # The key is reused (same close call site, same entry id) but the
                 # order sitting on it is a leftover from an earlier bar. Plain
                 # assignment would hand the fresh order that stale INSERTION SLOT,
@@ -1673,11 +1865,15 @@ class SimPosition(PositionBase):
                 order.limit = order.stop_limit
                 order.stop = None
                 order.stop_limit = None
-            if _same_order_slot(existing_order, order):
-                order.act_seq = existing_order.act_seq
+            _keep_places(existing_order, order)
+        self._act_counter += 1
+        order.issue_seq = self._act_counter
         if order.act_seq == 0:
-            self._act_counter += 1
             order.act_seq = self._act_counter
+        if order.stop_seq == 0:
+            order.stop_seq = self._act_counter
+        if order.trail_seq == 0:
+            order.trail_seq = order.base_seq = self._act_counter
 
         # Add order to order book (automatically adds to all relevant prices)
         self.orderbook.add_order(order)
@@ -1701,9 +1897,24 @@ class SimPosition(PositionBase):
         # TV-verified semantics (FX:EURUSD 60min, 2026-05-04): cancel matches an exit
         # by its exit_id only, and an entry by its entry id. NO cross-matching —
         # cancel(entry_id) does not cascade to exits that referenced it via from_entry.
+        # What the cancelled exit held goes to the other calls on the entry.
+        freed: list[int | None] = []
         for exit_order in list(self.exit_orders.values()):
-            if exit_order.exit_id == order_id:
+            if exit_order.exit_id == order_id and exit_order.consumed:
+                exit_order.spawn_spent = True
+                freed.append(exit_order.entry_seq)
+            elif exit_order.exit_id == order_id:
                 self._remove_order(exit_order)
+                freed.append(exit_order.entry_seq)
+        for key, idle in list(self._idle_exits.items()):
+            if idle.exit_id == order_id:
+                del self._idle_exits[key]
+                freed.append(idle.entry_seq)
+        self._open_exits.pop(order_id, None)
+        if freed:
+            for entry_seq, *_ in _exit_filled_targets(self, None):
+                if entry_seq in freed:
+                    self._deal_exit_legs(entry_seq)
 
         order = self.entry_orders.get(order_id)
         if order:
@@ -1726,6 +1937,8 @@ class SimPosition(PositionBase):
         self.entry_orders.clear()
         self.exit_orders.clear()
         self.orderbook.clear()
+        self._open_exits.clear()
+        self._idle_exits.clear()
 
     # TV-verified (BINANCE:ETHUSDT.P 15min, 2026-12-04): an OCA group is the pair
     # of name and type. Orders that share the name but not the type are separate
@@ -1748,13 +1961,32 @@ class SimPosition(PositionBase):
                     and order != executed_order and not order.consumed):
                 self._remove_order(order)
 
-    def _reduce_oca_group(self, oca_name: str, filled_size: PyneFloat):
-        """Reduce the size of all orders of the oca.reduce group"""
+    def _reduce_oca_group(self, oca_name: str, filled_size: PyneFloat, executed_order: Order):
+        """Reduce the size of all orders of the oca.reduce group except the executed one.
+
+        A reduced order moves behind everything already resting, as one re-issued with
+        a new quantity does (see :meth:`~SimPosition._add_order`). MEASURED on
+        CAPITALCOM:EURUSD 30m: orders A (2) and B (1) on one level, A issued first; once
+        a 0.5 stop or limit order of A's group has filled, B fills before A's 1.5.
+
+        STOPS that trigger at the instant of the fill keep their quantity, limits are
+        reduced as usual: two ``strategy.exit`` legs of 1 and 2 with one ``oca_name``
+        close 1 and 2 on a shared stop level, 1 and 1 on a shared limit level, and 2
+        then 1 close 2 and 1 against 2 and nothing (same feed, 2980 stop and 3116 limit
+        events, bar-open gaps included; ``strategy.order`` the same, 2748 and 2641).
+
+        The reduction takes nothing off the slice an exit call holds, also when it leaves
+        the call no order: MEASURED on the same feed, exits X (3000), Y (3000) and Z (the
+        rest) of an entry of 10000 in one group: once X has filled, Z issued again closes
+        4000 and Y issued again 3000, in either order (138 of 138 cycles each).
+        """
         reduction = abs(filled_size)
 
         # Reduce entry orders
         for order in list(self.entry_orders.values()):
-            if order.oca_name == oca_name and order.oca_type == _oca.reduce and not order.cancelled:
+            if (order.oca_name == oca_name and order.oca_type == _oca.reduce
+                    and order is not executed_order
+                    and not order.cancelled and id(order) not in self._stops_waiting):
                 new_size = abs(order.size) - reduction
                 if new_size <= 0:
                     # Mark order as cancelled if size would be 0 or negative
@@ -1762,6 +1994,8 @@ class SimPosition(PositionBase):
                 else:
                     # Keep original sign
                     order.size = new_size * order.sign
+                    self._act_counter += 1
+                    order.act_seq = order.stop_seq = order.trail_seq = self._act_counter
                     # A default-sized entry re-resolves its quantity at the
                     # fill, so the reduction is also kept to come off that.
                     if order.deferred_qty:
@@ -1771,12 +2005,18 @@ class SimPosition(PositionBase):
         # slice is retired and keeps its reservation until the entry closes)
         for order in list(self.exit_orders.values()):
             if (order.oca_name == oca_name and order.oca_type == _oca.reduce
-                    and not order.cancelled and not order.consumed):
+                    and order is not executed_order
+                    and not order.cancelled and not order.consumed
+                    and id(order) not in self._stops_waiting):
                 new_size = abs(order.size) - reduction
                 if new_size <= 0:
-                    self._remove_order(order)
+                    if order.entry_seq is None:
+                        self._remove_order(order)
+                    else:
+                        self._idle_leg(order, order.reserved_size)
                 else:
                     order.size = new_size * order.sign
+                    self._requeue_leg(order)
 
     def _rebind_exit(self, exit_order: Order, entry_seq: int | None) -> None:
         """Move an exit leg to another binding, re-keying it in every book it sits in.
@@ -1796,52 +2036,29 @@ class SimPosition(PositionBase):
             self.market_orders.update(queued)
 
     def _bind_entry(self, entry_id: str | None, size: PyneFloat,
-                    entry_price: PyneFloat, exit_opened: bool = False) -> None:
-        """Open a binding for a just-filled entry and hand it any waiting exit legs.
+                    entry_price: PyneFloat) -> None:
+        """Open a binding for a just-filled entry and give it its exit legs.
 
-        A leg issued while the entry order was still pending carries no
-        ``entry_seq`` yet; it belongs to the fill that order just produced, so it
-        is re-keyed onto the new binding. Without the hand-over the script's next
-        ``strategy.exit`` call would find the binding uncovered and add a SECOND
-        leg beside the pending-bound one, and the pair would over-close.
-
-        The leg comes to life with this fill: it takes its activation slot here
-        (a batch it shares with an order placed while it was still waiting runs
-        that order first), and a no-qty "rest" leg is sized to the WHOLE fill.
-        Its reservation was taken off the pending order's openable estimate, and
-        a price-based reversal opens more than that when part of its frozen flip
-        finds nothing left to close (an exit leg of the old position got there
-        first): the unspent flip opens under the entry's id, and the leg covers
-        it too. MEASURED on TradingView (BINANCE:BTCUSDT 30m, probe 8): long 1 +
-        long 2, a stop leg on the second long and a reversing short stop of 2 on
-        ONE level -- the leg closes 2, the short closes 1 and opens 4, and its
-        pending-bound no-qty leg then closes all 4.
+        :param entry_id: Id the entry is held under
+        :param size: Signed quantity the fill opened
+        :param entry_price: The fill price
         """
         self._entry_seq += 1
-        binding = _EntryBinding(self._entry_seq, entry_id, size, entry_price, exit_opened,
-                                self._fill_counter)
+        binding = _EntryBinding(self._entry_seq, entry_id, size, entry_price, self._fill_counter)
         self._entry_book.append(binding)
         if _entry_flip is not None:
             _entry_flip.filled(entry_id, binding.seq, self._fill_counter)
-        if entry_id is None:
-            return
-        for exit_order in list(self.exit_orders.values()):
-            if (exit_order.entry_seq is None and exit_order.book_seq is None
-                    and exit_order.order_id == entry_id):
-                self._rebind_exit(exit_order, binding.seq)
-                self._act_counter += 1
-                exit_order.act_seq = self._act_counter
-                if exit_order.rest_leg:
-                    extra = _size_round(binding.init_size - exit_order.bound_size)
-                    if extra != 0.0:
-                        grown = max(_size_round(exit_order.reserved_size + extra), 0.0)
-                        exit_order.reserved_size = grown
-                        exit_order.bound_size = binding.init_size
-                        exit_order.size = math.copysign(grown, exit_order.size)
-        self._spawn_legs_for_add(binding)
+        if entry_id is not None and (self.exit_orders or self._open_exits or self._idle_exits):
+            self._cover_entry(binding)
+        if self.entry_listener is not None:
+            self.entry_listener(binding)
 
-    def _spawn_legs_for_add(self, binding: '_EntryBinding') -> None:
-        """Hand a pyramid add the legs a LIVE ``strategy.exit`` call already holds.
+    def _cover_entry(self, binding: '_EntryBinding') -> None:
+        """Give a new entry the legs of the live ``strategy.exit`` calls that cover it.
+
+        A leg issued while the entry order was still pending carries no ``entry_seq``
+        yet; it belongs to the fill that order just produced and is re-keyed onto the
+        new binding. Every other call that covers the entry issues a leg here.
 
         A ``strategy.exit`` order stands on its ``from_entry`` id, not on the one
         entry that was open when the script issued it: an entry filling LATER
@@ -1853,72 +2070,276 @@ class SimPosition(PositionBase):
         1.05276, each exactly 1000 ticks above its own entry price. A call whose
         leg is already spent spawns nothing (probe ``pyr3``: the same add placed
         after the exit had filled and flattened the position stayed open to the
-        end of the data), which falls out of :meth:`_drop_binding` retiring the
-        legs with their binding.
+        end of the data), which falls out of :meth:`~SimPosition._drop_binding`
+        retiring the legs with their binding.
 
-        The inherited leg is built from the call as ISSUED (``Order.issue_spec``),
-        not from the source leg's resolved state: its tick offsets have to
-        re-resolve against the new entry's fill price.
+        A call WITHOUT ``from_entry`` covers every entry that fills while it lives,
+        whatever its id and side, also one ordered after the call, and also once legs
+        of the call have fired. It ends when the position is flat (see
+        :meth:`~SimPosition._end_open_exits`); before the first entry it waits, also
+        when the order it was issued for is cancelled or rejected. MEASURED on
+        CAPITALCOM:EURUSD 30m, 2026-12-29, on over 30 probe variants (``qty``,
+        ``qty_percent``, tick distances, a trail, several calls, adds of the same and
+        of another id, market and stop entries).
+
+        The calls with a ``from_entry`` are served first and the others after them, each
+        kind in the order the calls were first issued, and the entry's legs keep that
+        order from here on. Each call takes its quantity off what the ones before it
+        left of the entry's ACTUAL size, whatever its order was issued for, and the legs
+        queue in that order too. MEASURED on CAPITALCOM:EURUSD 30m, 2026-12-30, 138
+        cycles per variant: X (4000), Y with ``from_entry`` (3000) and Z (the rest),
+        issued in that order beside the pending entry of 10000, close Y 3000, X 4000 and
+        Z 3000 on one level; a pending order of 6000 or 15000 that fills as 10000 gives
+        the same legs; a call that waited since an earlier entry order was cancelled is
+        served before one issued on the entry's own bar.
         """
         entry_id = binding.entry_id
-        if entry_id is None or not self.exit_orders:
-            return
-        sources: dict[str | None, Order] = {}
-        for exit_order in self.exit_orders.values():
-            if (exit_order.order_id != entry_id
-                    or not exit_order.issue_spec
-                    or exit_order.entry_seq is None
-                    or exit_order.entry_seq == binding.seq
-                    or exit_order.book_seq is not None
-                    or exit_order.cancelled
-                    or exit_order.consumed
-                    or exit_order.spawn_spent
-                    or exit_order.filled_by_type is not None):
+        waiting: dict[str | None, Order] = {}
+        named: dict[str | None, tuple[int, tuple]] = {}
+        for call in (*self.exit_orders.values(), *self._idle_exits.values()):
+            if call.order_id != entry_id or not call.issue_args:
                 continue
-            sources.setdefault(exit_order.exit_id, exit_order)
-        for source in sources.values():
-            # A leg the script issued against the still-pending entry order was
-            # handed over above; a second one beside it would over-close.
-            if _exit_key(source.exit_id, entry_id, binding.seq) in self.exit_orders:
+            if call.entry_seq is None:
+                assert isinstance(call, Order)
+                waiting[call.exit_id] = call
+                if not call.named_entry:
+                    continue
+            elif not call.named_entry or call.spawn_spent:
                 continue
-            limit, stop, trail_price, qty, qty_percent, oca_name = source.issue_spec
-            bound = binding.init_size
-            if qty is not None:
-                reserved = min(abs(qty), bound)
-                reserved = _explicit_qty_round(abs(qty)) if abs(qty) < bound else _size_round(reserved)
-            elif qty_percent is not None:
-                reserved = _qty_percent_round(min(bound * (qty_percent * 0.01), bound), bound)
             else:
-                reserved = _size_round(bound)
-            if reserved <= 0.0:
+                # A leg locked into the batch of a reversal outlives its entry; it covers
+                # no add, and the position the reversal opened under the same id gets no
+                # leg before the script's next call (CAPITALCOM:EURUSD 30m, 2026-12-29).
+                held = self._binding(call.entry_seq)
+                if held is None or held.sign != binding.sign:
+                    continue
+            first = named.get(call.exit_id)
+            if first is None or call.call_no < first[0]:
+                named[call.exit_id] = call.call_no, call.issue_args
+        calls = [(exit_id, args, True) for exit_id, (_, args)
+                 in sorted(named.items(), key=lambda item: item[1][0])]
+        calls.extend((exit_id, args, False) for exit_id, args in self._open_exits.items()
+                     if exit_id not in named)
+        for exit_id, args, is_named in calls:
+            leg = waiting.get(exit_id)
+            if leg is not None:
+                self._hand_over_leg(leg, binding)
                 continue
-            leg = Order(
-                entry_id, -binding.sign * reserved,
-                exit_id=source.exit_id, order_type=_order_type_close,
-                limit=limit, stop=stop,
-                trail_price=trail_price, trail_offset=source.trail_offset,
-                profit_ticks=source.profit_ticks, loss_ticks=source.loss_ticks,
-                trail_points_ticks=source.trail_points_ticks,
-                oca_name=oca_name if oca_name is not None
-                else f"__exit_{source.exit_id}_{entry_id}_{binding.seq}_oca__",
-                oca_type=_oca.reduce,
-                comment=source.comment, alert_message=source.alert_message,
-                comment_profit=source.comment_profit, comment_loss=source.comment_loss,
-                comment_trailing=source.comment_trailing,
-                alert_profit=source.alert_profit, alert_loss=source.alert_loss,
-                alert_trailing=source.alert_trailing
-            )
-            leg.issue_spec = source.issue_spec
-            leg.trail_price_issued = source.trail_price_issued
-            leg.rest_leg = source.rest_leg
-            leg.bound_size = bound
-            leg.entry_seq = binding.seq
-            leg.from_entry_na = source.from_entry_na
-            leg.mirror_levels = source.mirror_levels
-            leg.named_entry = source.named_entry
-            self._add_order(leg)
-            if leg.trail_price is not None or leg.trail_points_ticks is not None:
-                self._spawned_trail_legs.append(leg)
+            _exit_leg(self, exit_id or "", entry_id or "", binding.seq, binding.sign,
+                      binding.init_size, *args, named=is_named, at_fill=True)
+            key = _exit_key(exit_id, entry_id, binding.seq)
+            leg = self.exit_orders.get(key)
+            if is_named and exit_id in named:
+                (leg if leg is not None else self._idle_exits[key]).call_no = named[exit_id][0]
+            if leg is not None:
+                leg.from_entry_na = not is_named
+                if leg.trail_price is not None or leg.trail_points_ticks is not None:
+                    self._spawned_trail_legs.append(leg)
+
+    def _hand_over_leg(self, leg: Order, binding: '_EntryBinding') -> None:
+        """Bind a leg issued for a pending entry order to the entry that order opened.
+
+        The leg comes to life with this fill: it takes its activation slot here (a batch
+        it shares with an order placed while it was still waiting runs that order first)
+        and its quantity off the actual fill. The order it was issued for may have been
+        of another size, and a price-based reversal opens more than its own quantity when
+        part of its frozen flip finds nothing left to close (an exit leg of the old
+        position got there first). MEASURED on TradingView (BINANCE:BTCUSDT 30m, probe
+        8): long 1 + long 2, a stop leg on the second long and a reversing short stop of
+        2 on ONE level -- the leg closes 2, the short closes 1 and opens 4, and its
+        pending-bound no-qty leg then closes all 4.
+        """
+        self._rebind_exit(leg, binding.seq)
+        self._call_rank += 1
+        leg.call_rank = self._call_rank
+        leg.bar_index = int(lib.bar_index)
+        self._act_counter += 1
+        leg.act_seq = leg.stop_seq = leg.trail_seq = leg.base_seq = self._act_counter
+        share = _exit_share(leg.issue_args[0], leg.issue_args[1], binding.init_size,
+                            self._left_for_call(binding.seq, leg.call_rank, binding.bound))
+        leg.reserved_size = share
+        leg.sign = -binding.sign
+        leg.size = share * leg.sign
+        if share <= 0.0:
+            self._idle_leg(leg, 0.0)
+
+    def _left_for_call(self, entry_seq: int | None, rank: int, held: float) -> float:
+        """What the calls before a ``strategy.exit`` call leave it of an entry.
+
+        :param entry_seq: The entry the call covers
+        :param rank: Place of the call among the calls on the entry
+        :param held: Quantity the entry still holds
+        :return: The quantity left, never negative
+        """
+        for order in self.exit_orders.values():
+            if (order.entry_seq == entry_seq and order.call_rank < rank
+                    and order.issue_args and not order.consumed):
+                held -= order.reserved_size
+        if self._idle_exits:
+            for idle in self._idle_exits.values():
+                if idle.entry_seq == entry_seq and idle.call_rank < rank:
+                    held -= idle.reserved_size
+        return max(held, 0.0)
+
+    def _deal_exit_legs(self, entry_seq: int | None, anew: bool = False) -> None:
+        """Deal what an entry still holds out to the ``strategy.exit`` calls covering it.
+
+        The calls are served in the order of their :attr:`~Order.call_rank`: each takes
+        its ``qty``, its ``qty_percent`` of the entry's ORIGINAL size, or, stating
+        neither, everything the ones before it left. A leg that has filled takes no part:
+        its quantity is gone from the entry. The entry is dealt anew whenever its
+        quantity or one of the calls changes: a partial close, a margin call, a
+        ``strategy.order``, an exit issued with another quantity or cancelled. A leg
+        whose slice changes gets the whole new slice and moves behind everything resting,
+        as a re-issue with a new quantity does (see :meth:`~SimPosition._add_order`), an
+        unchanged one is left alone with what an OCA fill took off it, and a call left
+        with nothing keeps its place and comes back when quantity frees up.
+
+        MEASURED on CAPITALCOM:EURUSD 30m, 2026-12-30, an entry of 10000 in 130 probe
+        variants of 88 to 138 cycles each, every cycle reproduced. With X (4000) issued
+        before Y (the rest): X issued again with 7000 cuts Y to 3000 and with 2000 grows
+        it to 8000, though the script never issues Y again; 3000 or 5000 sold by
+        ``strategy.order`` or ``strategy.close`` come off Y; X with 9000 after Y has
+        closed 3000 gets the 7000 left. With X (the rest) first, Y gets no order until X
+        is cancelled or issued with a smaller quantity. A leg of 6000 an OCA fill cut to
+        3000 closes 5000 once the entry holds only that.
+
+        A close that walks the book is felt on the bar it happens: How to use Leverage
+        and Margin in PineScript (CAPITALCOM:EURUSD 30m, 2025-01-29 07:00 UTC) -- a
+        margin call at the bar's high cuts 668.4 off the oldest short, whose take-profit
+        leg fills later on the same bar for the 780952.5 left. A leg locked into the
+        running batch keeps its batch-start quantity (see
+        :meth:`~SimPosition._commit_leg`): the reduction comes from inside the batch, too
+        late to shrink it. On one level the cut leg fills last: long 3 + long 1.5 under
+        one id and 0.5 shed off the first, the 1.5 leg goes first and the 2.5 left of the
+        other after it (CAPITALCOM:EURUSD 30m).
+
+        A call whose order was withdrawn gets it back here, a trailing one with the stop
+        it has followed since.
+
+        :param entry_seq: The entry to deal out; one that is not open is ignored
+        :param anew: A fill cut the entry: every leg queues behind everything resting, in
+                     the order of the calls, the unchanged ones too
+        """
+        binding = self._binding(entry_seq)
+        if binding is None:
+            return
+        calls: list[Order | _IdleExit] = [
+            order for order in self.exit_orders.values()
+            if order.entry_seq == entry_seq and order.issue_args and not order.consumed]
+        if self._idle_exits:
+            calls.extend(idle for idle in self._idle_exits.values() if idle.entry_seq == entry_seq)
+        if len(calls) > 1:
+            calls.sort(key=lambda call_: call_.call_rank)
+        left = binding.bound
+        for call in calls:
+            args = call.issue_args
+            share = _exit_share(args[0], args[1], binding.init_size, left)
+            left = max(left - share, 0.0)
+            if share == call.reserved_size and not (isinstance(call, _IdleExit) and call.withdrawn):
+                if anew and not isinstance(call, _IdleExit) and not call.gap_committed:
+                    self._requeue_leg(call)
+                continue
+            if isinstance(call, _IdleExit):
+                if share <= 0.0:
+                    call.reserved_size = 0.0
+                    continue
+                kept = call.trail
+                if kept is not None:
+                    key = _exit_order_key(kept)
+                    del self._idle_exits[key]
+                    kept.cancelled = False
+                    kept.reserved_size = share
+                    kept.size = math.copysign(share, kept.size)
+                    self.exit_orders[key] = kept
+                    self.orderbook.add_order(kept)
+                    self._requeue_leg(kept)
+                    continue
+                _exit_leg(self, call.exit_id or "", call.order_id or "", entry_seq, binding.sign,
+                          binding.init_size, *args, named=call.named_entry)
+                leg = self.exit_orders.get(_exit_key(call.exit_id, call.order_id, entry_seq))
+                if leg is not None:
+                    leg.spawn_spent = call.spawn_spent
+                    leg.call_no = call.call_no
+            elif call.gap_committed:
+                continue
+            elif share <= 0.0:
+                self._idle_leg(call, 0.0)
+            else:
+                call.reserved_size = share
+                if abs(call.size) != share:
+                    call.size = math.copysign(share, call.size)
+                    self._requeue_leg(call)
+
+    def _idle_leg(self, leg: Order, reserved: float, withdrawn: bool = False) -> None:
+        """Take the order of a ``strategy.exit`` call off its entry and keep the call live.
+
+        :param leg: The bound exit leg to remove
+        :param reserved: The slice of the entry the call goes on holding
+        :param withdrawn: The call keeps its slice and only its order is gone, until the
+                          entry is dealt again (see :meth:`~SimPosition._drop_untouched_legs`)
+        """
+        self._remove_order(leg)
+        idle = _IdleExit(leg.exit_id, leg.order_id, leg.entry_seq, leg.named_entry, leg.call_rank,
+                         reserved, leg.issue_args, leg.spawn_spent, withdrawn, leg.call_no)
+        if withdrawn and leg.trail_price is not None:
+            idle.trail = leg
+        self._idle_exits[_exit_order_key(leg)] = idle
+
+    def _return_moved_trails(self, price: float, node: int) -> list[Order]:
+        """Bring back the withdrawn trailing legs whose trail arms or moves at this price.
+
+        A trailing leg whose order was withdrawn goes on following the price, and the
+        moment its trail arms or its stop moves it has an order again, in the place it
+        held among the trails. MEASURED on CAPITALCOM:EURUSD 30m, 2026-12-30: with the
+        legs of an older entry withdrawn, a later low that arms the trail closes that
+        entry first and the newer entries after it, all on the one moved stop, and a
+        fixed-level leg withdrawn with it stays out until the script's next exit call.
+
+        :param price: The price the walk stands at
+        :param node: The node of the bar walk it belongs to
+        :return: The legs that are back in the book
+        """
+        back: list[Order] = []
+        for key, idle in list(self._idle_exits.items()):
+            leg = idle.trail
+            if leg is None or (activation := leg.trail_price) is None:
+                continue
+            tick = price + self._trail_shifts(leg)[0][node]
+            offset = syminfo.mintick * leg.trail_offset
+            stop = leg.trail_stop
+            moved = lib.math._round_to_tick_grid(tick - offset if leg.sign < 0 else tick + offset)
+            if not leg.trail_triggered or stop is None:
+                if (tick < activation) if leg.sign < 0 else (tick > activation):
+                    continue
+            elif (moved <= stop) if leg.sign < 0 else (moved >= stop):
+                continue
+            del self._idle_exits[key]
+            leg.cancelled = False
+            self.exit_orders[key] = leg
+            self.orderbook.add_order(leg)
+            back.append(leg)
+        return back
+
+    def _end_open_exits(self) -> None:
+        """End the ``strategy.exit`` calls without ``from_entry``: the position is flat.
+
+        Their legs for entries that have not filled yet go with them. MEASURED on
+        CAPITALCOM:EURUSD 30m, 2026-12-29: once the call's own leg, a ``from_entry``
+        exit of another call, a ``strategy.order`` or ``close_all`` has taken the
+        position to flat, an entry filling later has no exit until the script issues
+        the call again, whether its order was pending at the call or not. An entry
+        filling at the very instant the position went flat, on the bar open or on one
+        price level, is still covered.
+        """
+        if not self._open_exits:
+            return
+        for exit_order in list(self.exit_orders.values()):
+            if (exit_order.entry_seq is None and exit_order.book_seq is None
+                    and not exit_order.named_entry
+                    and exit_order.exit_id in self._open_exits):
+                self._remove_order(exit_order)
+        self._open_exits.clear()
 
     def _binding(self, seq: int | None) -> '_EntryBinding | None':
         """The live binding with this sequence number, or None once it is spent."""
@@ -1940,101 +2361,39 @@ class SimPosition(PositionBase):
                 return True
         return False
 
-    def _exit_has_target(self, order: Order) -> bool:
-        """True while an exit leg has open quantity it can close.
-
-        A leg without an id is a ``strategy.exit`` re-aimed at the position that
-        opened after its entry was rejected: it covers that whole position, not
-        one entry's binding.
-        """
-        if order.order_id is None:
-            return bool(self.open_trades)
-        return self._has_bound(order.order_id)
-
-    def _drop_binding(self, binding: '_EntryBinding', carry_pending: bool = False,
-                      reversing_id: str | None = None) -> None:
+    def _drop_binding(self, binding: '_EntryBinding') -> None:
         """Retire a spent binding and cancel the exit legs that were bound to it.
 
-        :param carry_pending: The binding was spent by a closer that is not one of
-            its own exit legs, so a leg whose id still has a LONG order waiting to
-            fill survives (see the block below). A leg settling its own binding
-            fired, and dies with it however the id is re-entered.
-        :param reversing_id: Id of the entry order whose closing leg spent the
-            binding. That order is the one about to fill, not one still waiting,
-            so it carries nothing over.
+        The ``strategy.exit`` calls naming the entry's id are spent with it: issued again,
+        they count as new calls for the entries that fill later (see
+        :meth:`~SimPosition._cover_entry`).
         """
         try:
             self._entry_book.remove(binding)
         except ValueError:
             return
         for exit_order in list(self.exit_orders.values()):
-            if exit_order.gap_committed or exit_order.cancelled:
+            if exit_order.order_id == binding.entry_id:
+                exit_order.spawn_spent = True
+            if exit_order.gap_committed or exit_order.settled or exit_order.cancelled:
                 continue
-            bound_here = exit_order.entry_seq == binding.seq
-            if not (bound_here
+            if (exit_order.entry_seq == binding.seq
                     or (exit_order.entry_seq is None
                         and exit_order.order_id == binding.entry_id
                         and not self._has_bound(binding.entry_id))):
-                continue
-            # A leg whose ``from_entry`` id has a LONG order still waiting to fill
-            # carries over to that order's fill instead of dying with the binding
-            # ``close_all`` just spent, and is walked on the entry bar itself. It is
-            # re-keyed off the retired binding so ``_bind_entry`` hands it to the new
-            # fill, and ``_exit_awaits_entry`` keeps it inert until then. The carry
-            # lasts only for an order that fills in the same bar-open batch: the end
-            # of that batch drops a carried leg still unbound (see
-            # ``_process_at_bar_open``).
-            #
-            # The long-only restriction is TradingView's, not a simplification.
-            # Measured on `Gap Filling Strategy` (NASDAQ:AAPL 30m, 906 trades), where
-            # a session bar flattens with ``close_all`` and re-enters the same id in
-            # the same body: prev long -> new long carried 15/15, prev short -> new
-            # short carried 0/19. Reproduced on synthetic BINANCE:BTCUSDT 30m probes
-            # for both limit legs (long 338/338, short 0/359) and stop legs (long
-            # 192/192, short 0/725). A leg belonging to an id that was NOT open
-            # before is a fresh leg, not a carried one, and fills on either side.
-            # The asymmetry has the shape of a TradingView bookkeeping BUG -- a
-            # ``position_size > 0`` guard where ``!= 0`` was meant -- but a bug in
-            # the reference engine is still the reference: what TradingView prints
-            # is what a backtest has to reproduce.
-            #
-            # A reversal is not such a re-entry: the pending order of the leg's id is
-            # the reversing entry itself, and its opening half gets no leg from the
-            # position it just closed. MEASURED on `3 EMA + Stochastic RSI + ATR`
-            # (BINANCE:BTCUSDT 30m, process_orders_on_close): short "3ESRA" reversed
-            # by long "3ESRA", with the reversal bar's `strategy.exit` bracket reached
-            # on the very next bar -- TradingView fills nothing there in 5/5 events,
-            # the long is first covered by the next bar's re-issued call.
-            if self._close_outlives_position(exit_order):
-                continue
-            pending = self.entry_orders.get(exit_order.order_id) if carry_pending else None
-            if (pending is not None and pending.sign > 0.0
-                    and exit_order.order_id != reversing_id):
-                if bound_here:
-                    # The pending order's own leg, issued by the same call while
-                    # this binding was still open, sits on the key the carried leg
-                    # moves to. TradingView keeps one leg there, the carried one:
-                    # the pending order gets no leg of its own while its id is open
-                    # (MEASURED, CAPITALCOM:EURUSD 60, 2026-12-06; `Babypips:
-                    # Inside Bar Momentum Strategy` would otherwise keep the rival
-                    # as an orphan that sells into a flat position at the open).
-                    rival = self.exit_orders.get(_exit_key(
-                        exit_order.exit_id, exit_order.order_id, None, exit_order.book_seq))
-                    if rival is not None and rival is not exit_order:
-                        self._remove_order(rival)
-                    self._rebind_exit(exit_order, None)
-                if self._open_batch_carried is not None:
-                    self._open_batch_carried.append(exit_order)
-                continue
-            self._remove_order(exit_order)
+                self._remove_order(exit_order)
+        for key, idle in list(self._idle_exits.items()):
+            if idle.order_id == binding.entry_id:
+                idle.spawn_spent = True
+            if idle.entry_seq == binding.seq:
+                del self._idle_exits[key]
 
-    def _reduce_binding(self, binding: '_EntryBinding', qty: float,
-                        carry_pending: bool = False, reversing_id: str | None = None) -> float:
+    def _reduce_binding(self, binding: '_EntryBinding', qty: float) -> float:
         """Take up to ``qty`` off one binding; return what it could not absorb."""
         take = min(binding.bound, qty)
         binding.bound -= take
         if _size_round(binding.bound) <= 0.0:
-            self._drop_binding(binding, carry_pending, reversing_id)
+            self._drop_binding(binding)
         return qty - take
 
     def _settle_entry_book(self, order: Order, qty: float) -> None:
@@ -2059,16 +2418,25 @@ class SimPosition(PositionBase):
                     and not order.outlived_position else None)
         if order.target_trade is not None:
             bound_id = order.target_trade.entry_id
-        reversing_id = order.exit_id if order.reversal_leg else None
+        bound_before = {b.seq: b.bound for b in self._entry_book}
         for candidate in self._target_first(order):
             if qty <= 0.0:
                 break
             if bound_id is not None and candidate.entry_id != bound_id:
                 continue
-            qty = self._reduce_binding(candidate, qty, carry_pending=True,
-                                       reversing_id=reversing_id)
+            qty = self._reduce_binding(candidate, qty)
             if candidate in self._entry_book:
-                self._cap_rest_legs(candidate)
+                self._deal_exit_legs(candidate.seq, not (order.is_market_order
+                                                         and candidate.stated > order.placed_rank))
+        # A ``strategy.close`` of part of an id withdraws the exit orders of the entries
+        # it did not reach, as a margin call does (see _fill_margin_call and
+        # _drop_untouched_legs for what brings them back). Legs of other ids
+        # stay. MEASURED on CAPITALCOM:EURUSD 30m, two or three entries of one id with
+        # their legs on one level: long 1 + long 4 less 0.5, 1 or 10%, long 3 + long 1.5
+        # less 0.5 or 1 and long 1 + 2 + 3 less 1.5 keep only the leg of the entry the
+        # close stopped in; long 1 + long 4 less 1.2 keeps the second entry's leg.
+        if order.book_seq is not None and bound_id is not None and order.target_trade is None:
+            self._drop_untouched_legs(bound_before, bound_id, order.placed_rank)
 
     def _target_first(self, order: Order) -> list['_EntryBinding']:
         """The entry book in settling order for a close: oldest first, except that
@@ -2093,27 +2461,41 @@ class SimPosition(PositionBase):
                 break
         return book
 
-    def _cap_rest_legs(self, binding: '_EntryBinding') -> None:
-        """Shrink the binding's resting no-qty exit legs to what the entry still holds.
+    def _requeue_leg(self, leg: Order) -> None:
+        """Move a cut exit leg behind everything resting (see :meth:`_deal_exit_legs`).
 
-        A close that walks the book (a margin call, ``strategy.order``, an id-bound
-        ``strategy.close``) takes quantity off an entry whose full-close leg was
-        sized before it; on TradingView that leg then closes only the remainder,
-        also on the bar the reduction happened (see :func:`_exit_leg`, which caps
-        a re-issued leg the same way). MEASURED: How to use Leverage and Margin in
-        PineScript (CAPITALCOM:EURUSD 30m, 2025-01-29 07:00 UTC) -- a margin call
-        at the bar's high cuts 668.4 off the oldest short, whose take-profit leg
-        fills later on the same bar for the 780952.5 left, not the 781620.9 it
-        was issued for. A leg locked into the running batch keeps its batch-start
-        quantity (see :meth:`~SimPosition._commit_leg`): the reduction comes from
-        inside the batch, too late to shrink it.
+        A trailing leg whose stop the running leg of the bar moves stays where it is: the
+        trails walk each leg ahead of the price levels, and the price is still to move the
+        stop from here, which queues it anew. MEASURED on CAPITALCOM:EURUSD 30m, a sell
+        limit that cuts the first of two armed trailing exits: that one still fills first
+        on 1632 of 1632 cycles where the bar moves the stops, and second on 68 of 68 where
+        an earlier bar had been higher.
         """
-        bound = _size_round(binding.bound)
-        for o in self.exit_orders.values():
-            if (o.rest_leg and o.entry_seq == binding.seq and not o.consumed
-                    and not o.gap_committed and o.book_seq is None and abs(o.size) > bound):
-                o.size = math.copysign(bound, o.size)
-                o.reserved_size = min(o.reserved_size, bound)
+        if (self._walk_price is not None
+                and leg.trail_moved == (int(lib.bar_index), self._walk_node)):
+            return
+        self._act_counter += 1
+        leg.act_seq = leg.stop_seq = leg.trail_seq = self._act_counter
+
+    def _queue_moved_trails(self, orders: list[Order], node: int) -> None:
+        """Move the trailing legs whose stop one stretch of the path moved behind all others.
+
+        They keep the order they were placed in, whatever cut one of them had taken before.
+        MEASURED on CAPITALCOM:EURUSD 30m: of two trailing exits on one stop the first
+        placed fills first, also where a sell order cut it before the trails armed or moved
+        (13 of 13 variants), and an exit with a fixed stop placed after a trailing one fills
+        before it once the trail has moved onto that stop (48 of 48 cycles).
+
+        :param orders: The trailing legs just walked
+        :param node: The node of the bar walk they were walked to
+        """
+        here = int(lib.bar_index), node
+        moved = [order for order in orders if order.trail_moved == here]
+        if len(moved) > 1:
+            moved.sort(key=lambda order_: order_.base_seq)
+        for order in moved:
+            self._act_counter += 1
+            order.trail_seq = self._act_counter
 
     def _fill_order(self, order: Order, price: PyneFloat,
                     counts_as_filled_order: bool = True):
@@ -2141,23 +2523,30 @@ class SimPosition(PositionBase):
                 and not (order.gap_committed and order.exit_id is not None)):
             return
 
-        # Record same-bar partial strategy.close() fills (stamped close carrying an
-        # entry id) so a later same-bar close_all clamps to flat instead of
-        # overshooting on the size it captured before this partial shed part of it.
-        # Only a fill that actually sheds size arms the marker: a zero-size fill
-        # must NOT re-arm it, or it would wrongly clamp an unrelated
-        # deferred-margin-call close_all overshoot.
-        if (order.order_type == _order_type_close and order.order_id is not None
-                and order.book_seq is not None
-                and not order.consumed and _size_round(order.size) != 0.0):
-            self._partial_close_bar = int(lib.bar_index)
-
         self._fill_counter += 1
         self._last_fill_price = price
         self._path_node = self._walk_node
 
         # Save the original order size before any modifications
         filled_size = abs(order.size)
+
+        # The fill of a MARKET order leaves its group alone. MEASURED on
+        # CAPITALCOM:EURUSD 30m: strategy.order and strategy.entry market orders sharing
+        # an oca.cancel or oca.reduce group with a resting stop, limit or strategy.exit
+        # leg cancel and reduce nothing, on the bar the resting order was issued as well
+        # as a bar later; the same order stated with a stop or limit does both, also
+        # where the bar open gaps through its level (``is_market_order`` is set there).
+        oca_type = (order.oca_type if order.oca_name and not (
+            order.limit is None and order.stop is None and order.trail_price is None) else None)
+        # A closing fill reduces its group before the exit legs are cut to what their
+        # entries still hold, so a leg both would shrink shrinks once. MEASURED on
+        # CAPITALCOM:EURUSD 30m, a sell order of 1 in the group of the exit that closes
+        # an entry of 4: 3 are left for the exit, 1261 of 1261 cycles with a stop, 926 of
+        # 926 and 1700 of 1700 with a trailing exit.
+        group_reduced = (oca_type == _oca.reduce and self.size != 0.0
+                         and order.sign != self.sign)
+        if group_reduced and order.oca_name:
+            self._reduce_oca_group(order.oca_name, filled_size, order)
 
         script = lib._script
         commission_type = script.commission_type
@@ -2234,52 +2623,7 @@ class SimPosition(PositionBase):
                     self.closed_trades.append(closed_trade)
                     self.closed_trades_count += 1
 
-                    # Select appropriate comment based on filled_by_type
-                    if order.filled_by_type == 'profit' and order.comment_profit:
-                        closed_trade.exit_comment = order.comment_profit
-                    elif order.filled_by_type == 'loss' and order.comment_loss:
-                        closed_trade.exit_comment = order.comment_loss
-                    elif order.filled_by_type == 'trailing' and order.comment_trailing:
-                        closed_trade.exit_comment = order.comment_trailing
-                    elif order.comment:
-                        closed_trade.exit_comment = order.comment
-
-                    # MEASURED (BINANCE:BTCUSDT 30m, five probe shapes) — when two
-                    # opposite ENTRY orders WAITED IN THE BOOK TOGETHER and then fill
-                    # at the SAME moment, the lots they annihilate are booked LONG
-                    # side first, whichever order came first: the long order is the
-                    # record's entry and the short one its exit. `strategy.entry`
-                    # placed short-then-long, long-then-short, three orders in one bar
-                    # and unequal sizes all report the long leg as the entry, and
-                    # `strategy.order` behaves the same. So does a buying close that
-                    # outlived its own position (see _close_outlives_position) and
-                    # meets a short opened in the same batch (CAPITALCOM:EURUSD 60:
-                    # the close is the entry of a +3 record, the short entry its exit).
-                    # Two things break the tie back into chronological order:
-                    # * a different fill MOMENT — a reversal whose legs land on
-                    #   different bars or different points of the bar walk keeps its
-                    #   order even when both legs price identically (a buy-limit
-                    #   sitting exactly on the short's entry price stays a short round
-                    #   trip);
-                    # * a reversal order the FILL ITSELF produced — under
-                    #   `calc_on_order_fills` the re-execution that a short's fill
-                    #   runs can place the opposing entry, and TradingView then books
-                    #   a SHORT round trip (probe "coof reversal labeling probe": the
-                    #   coof-issued leg reports size -1, the same-bar pair +1). Only
-                    #   an order already in the book when the trade opened ties.
-                    # Prices are equal here by construction, so only the labels and
-                    # the direction move — the P&L is invariant.
-                    if ((order.reversal_leg or order.outlived_position) and trade.size < 0.0
-                            and trade.entry_bar_index == closed_trade.exit_bar_index
-                            and trade.entry_fill_node == self._walk_node
-                            and order.placed_fill_seq < trade.entry_fill_seq
-                            and trade.entry_price == price):
-                        closed_trade.entry_id, closed_trade.exit_id = \
-                            closed_trade.exit_id, closed_trade.entry_id
-                        closed_trade.entry_comment, closed_trade.exit_comment = \
-                            closed_trade.exit_comment, closed_trade.entry_comment or ''
-                        closed_trade.size = -closed_trade.size
-                        closed_trade.sign = -closed_trade.sign
+                    closed_trade.exit_comment = _fill_comment(order) or ''
 
                     # Commission summ
                     self.open_commission -= closed_trade.commission
@@ -2420,15 +2764,8 @@ class SimPosition(PositionBase):
             if closed_qty > 0.0:
                 self._settle_entry_book(order, closed_qty)
 
-            # A ``strategy.exit`` call stops covering LATER pyramid adds once one
-            # of its legs has fired; the script re-arms it by issuing it again
-            # (see _spawn_legs_for_add).
-            if order.order_type == _order_type_close and order.exit_id is not None \
-                    and order.book_seq is None:
-                order.spawn_spent = True
-                for sibling in self.exit_orders.values():
-                    if sibling.exit_id == order.exit_id and sibling.order_id == order.order_id:
-                        sibling.spawn_spent = True
+            if new_closed_trades and self.size == 0.0:
+                self._end_open_exits()
 
             if delete:
                 # A partial-exit leg that fired its whole slice while its entry's
@@ -2512,7 +2849,7 @@ class SimPosition(PositionBase):
                     size=order.size,
                     entry_id=entry_id, entry_bar_index=int(lib.bar_index),
                     entry_time=lib._time, entry_price=price,
-                    commission=0.0, entry_comment=order.comment,
+                    commission=0.0, entry_comment=_fill_comment(order),
                     entry_equity=self.equity, entry_fill_node=self._walk_node,
                     entry_fill_seq=self._fill_counter
                 )
@@ -2586,13 +2923,13 @@ class SimPosition(PositionBase):
                 size=order.size,
                 entry_id=entry_id, entry_bar_index=int(lib.bar_index),
                 entry_time=lib._time, entry_price=price,
-                commission=commission, entry_comment=order.comment,
+                commission=commission, entry_comment=_fill_comment(order),
                 entry_equity=before_equity, entry_fill_node=self._walk_node,
                 entry_fill_seq=self._fill_counter
             )
 
             self.open_trades.append(trade)
-            self._bind_entry(entry_id, order.size, price, order.gap_committed)
+            self._bind_entry(entry_id, order.size, price)
             self.size = _size_add(self.size, trade.size)
             self.sign = 0.0 if self.size == 0.0 else 1.0 if self.size > 0.0 else -1.0
             # ``max_contracts_held_*`` peaks on the POSITION, not on a single
@@ -2631,18 +2968,18 @@ class SimPosition(PositionBase):
             self.avg_price = na_float
             self.openprofit = 0.0
             self._entry_book.clear()
+            self._idle_exits.clear()
 
             # Cancel all exit orders when position is closed (TradingView behavior)
             # Skip exits that have a pending entry (needed during position flips)
             exit_orders_to_remove = list(self.exit_orders.values())
             for exit_order in exit_orders_to_remove:
-                if exit_order.order_id in self.entry_orders:
+                if exit_order.order_id in self.entry_orders or (
+                        exit_order.entry_seq is None and exit_order.named_entry):
                     continue
                 # A leg already committed to this bar-open gap batch survives the
                 # flat moment between a reversal's two legs (see gap_committed).
-                if exit_order.gap_committed:
-                    continue
-                if self._close_outlives_position(exit_order):
+                if exit_order.gap_committed or exit_order.settled:
                     continue
                 self._remove_order(exit_order)
 
@@ -2655,13 +2992,13 @@ class SimPosition(PositionBase):
             self.risk_intraday_filled_orders += 1
 
         # Handle OCA groups after order execution
-        # This is done here to avoid code duplication in fill_order()
-        if order.oca_name and order.oca_type:
-            if order.oca_type == _oca.cancel:
+        # This is done here to avoid code duplication in fill_order().
+        if oca_type and order.oca_name and not group_reduced:
+            if oca_type == _oca.cancel:
                 self._cancel_oca_group(order.oca_name, order)
-            elif order.oca_type == _oca.reduce:
+            elif oca_type == _oca.reduce:
                 # Use the saved original filled_size from the beginning of this method
-                self._reduce_oca_group(order.oca_name, filled_size)
+                self._reduce_oca_group(order.oca_name, filled_size, order)
 
     def fill_order(self, order: Order, price: float) -> bool:
         """
@@ -2716,39 +3053,10 @@ class SimPosition(PositionBase):
             if self._is_intraday_filled_cap_reached():
                 self._remove_order(order)
                 return False
-            adjusted = self._adjust_for_max_position_size(float(order.size), order.sign)
-            if adjusted is None:
+            if not order.settled and not self._admit_exposure(
+                    order, price, self.size, None, self._bar_start_size, self._bar_start_equity):
                 self._remove_order(order)
                 return False
-            order.size = adjusted
-            if self.size == 0.0 and not self._is_direction_allowed(order.sign):
-                self._remove_order(order)
-                return False
-
-            # A ``strategy.order`` knows no pyramiding limit, but it is margined
-            # like any other order: TV rejects it whole when the position it would
-            # leave behind cannot be margined -- from flat, stacked on a position,
-            # and as a net flip alike, with no closing leg carried out (unlike a
-            # ``strategy.entry`` reversal). MEASURED (BINANCE:BTCUSDT 30m, 512
-            # cycles each): a 5x-equity buy from flat never fills, a 0.7x buy on
-            # a 0.5x long never fills, a 1.2x sell against a 0.5x long flips to
-            # 0.7x short every time while a 1.6x sell leaves the long untouched,
-            # market and limit alike. An order that only reduces is not judged.
-            # Nor is one that fits against the bar-start position: a stop sell
-            # filling right after a same-bar exit flattened a 0.99x long fills at
-            # 1.02x and 1.8x of equity (246/246 each) and the margin call trims
-            # it, while 2.5x never fills (275/275), nor 1.8x from a flat bar start
-            # (MEASURED, BINANCE:BTCUSDT 30m, 2026-10-02, mc8 probes).
-            if order.order_type == _order_type_normal and \
-                    self._order_opens_exposure(order) and \
-                    self._entry_exceeds_margin_after_fill(order, price) and \
-                    (self.size == self._bar_start_size
-                     or self._entry_exceeds_margin_after_fill(
-                         order, price, base_size=self._bar_start_size,
-                         base_equity=self._bar_start_equity)):
-                self._remove_order(order)
-                return False
-
 
         # If position direction is about to change, we split it into two separate orders
         # This is necessary to create a new average entry price
@@ -2763,20 +3071,12 @@ class SimPosition(PositionBase):
         new_size = _size_round(self.size + order.size)
         new_sign = 0.0 if new_size == 0.0 else 1.0 if new_size > 0.0 else -1.0
         if self.size != 0.0 and new_sign != self.sign and new_size != 0.0:
-            # Exit orders should never reverse position direction; only entry
-            # orders open or reverse. A close_all (order_id None) is normally
-            # allowed to overshoot — a deferred margin call can shrink the
-            # position after close_all captured its size, and TV opens the
-            # overshoot as an opposite trade. But when the shrink came from a
-            # same-bar partial strategy.close() (which stamps book_seq), TV
-            # closes only what remains, so clamp to flat instead of reversing.
-            # A priced leg without an id is a ``strategy.exit`` re-aimed at the
-            # position (see the adoption pass in _process_at_bar_open): its size
-            # was frozen when it was re-aimed, so it too closes only what remains.
-            if (order.order_type == _order_type_close or close_only) and (
-                    order.order_id is not None
-                    or order.stop is not None or order.limit is not None
-                    or self._partial_close_bar == int(lib.bar_index)):
+            # Exit orders never reverse the position direction, only entry orders open
+            # or reverse: an exit larger than what an earlier fill of its bar left
+            # closes just the rest. TV opens the overshoot of a close whose position a
+            # margin call cut at the close of the bar that placed it; that is a
+            # TradingView bug and is not copied.
+            if order.order_type == _order_type_close or close_only:
                 if order.gap_committed and order.exit_id is not None:
                     # A leg locked into a simultaneous-trigger batch runs its
                     # batch-start quantity out (see _commit_leg): the closing
@@ -2797,7 +3097,7 @@ class SimPosition(PositionBase):
             # Check if new direction is allowed by risk management
             # According to Pine Script docs: "long exit trades will be made instead of reverse trades"
             new_direction_sign = 1.0 if new_size > 0.0 else -1.0
-            direction_allowed = self._is_direction_allowed(new_direction_sign)
+            direction_allowed = order.settled or self._is_direction_allowed(new_direction_sign)
 
             # Both legs are one TradingView order, so they share one commission
             # booking and its single rounding (see _book_commission). The whole
@@ -2812,7 +3112,6 @@ class SimPosition(PositionBase):
             # Create a copy for closing existing position
             order1 = copy(order)
             order1.order_type = _order_type_close
-            order1.reversal_leg = True
             order1.size = -self.size
             # Set order_id to None so it will close any open trades
             order1.order_id = None
@@ -2829,9 +3128,6 @@ class SimPosition(PositionBase):
 
             # Modify the original order to open a position in the new direction
             order.size = new_size
-            # close_all overshoot: change type to allow opening new trade
-            if order.order_type == _order_type_close:
-                order.order_type = _order_type_normal
             # Fill the entry order. The close half above already counted this
             # reversal toward the intraday filled-orders cap, so the open half
             # must not count it a second time.
@@ -2855,6 +3151,45 @@ class SimPosition(PositionBase):
                 self._close_position_at_intraday_cap(order, price)
 
             return False
+
+    def _admit_exposure(self, order: Order, price: float, held: float, equity: float | None,
+                        start_size: float, start_equity: float) -> bool:
+        """Apply the risk rules, and the margin rule of ``strategy.order``, to an order.
+
+        A ``strategy.order`` knows no pyramiding limit, but it is margined
+        like any other order: TV rejects it whole when the position it would
+        leave behind cannot be margined -- from flat, stacked on a position,
+        and as a net flip alike, with no closing leg carried out (unlike a
+        ``strategy.entry`` reversal). MEASURED (BINANCE:BTCUSDT 30m, 512
+        cycles each): a 5x-equity buy from flat never fills, a 0.7x buy on
+        a 0.5x long never fills, a 1.2x sell against a 0.5x long flips to
+        0.7x short every time while a 1.6x sell leaves the long untouched,
+        market and limit alike. An order that only reduces is not judged.
+        Nor is one that fits against the bar-start position: a stop sell
+        filling right after a same-bar exit flattened a 0.99x long fills at
+        1.02x and 1.8x of equity (246/246 each) and the margin call trims
+        it, while 2.5x never fills (275/275), nor 1.8x from a flat bar start
+        (MEASURED, BINANCE:BTCUSDT 30m, 2026-10-02, mc8 probes).
+
+        :param order: The entry or ``strategy.order`` order; ``max_position_size`` trims it
+        :param price: Its fill price
+        :param held: The signed position it meets
+        :param equity: The equity it is margined against; the current one by default
+        :param start_size: The signed position at the bar start
+        :param start_equity: The equity at the bar start
+        :return: False when the order must not fill
+        """
+        adjusted = self._adjust_for_max_position_size(float(order.size), order.sign, held)
+        if adjusted is None:
+            return False
+        order.size = adjusted
+        if held == 0.0 and not self._is_direction_allowed(order.sign):
+            return False
+        return (order.order_type != _order_type_normal
+                or not self._order_opens_exposure(order, held)
+                or not self._entry_exceeds_margin_after_fill(order, price, held, equity)
+                or (held != start_size and not self._entry_exceeds_margin_after_fill(
+                    order, price, base_size=start_size, base_equity=start_equity)))
 
     def _max_drawdown_reference(self) -> float:
         """Peak equity for ``max_drawdown``: the realized (closed-equity) high-water mark.
@@ -2973,6 +3308,7 @@ class SimPosition(PositionBase):
         self.entry_orders.clear()
         self.exit_orders.clear()
         self.orderbook.clear()
+        self._idle_exits.clear()
         if self.size != 0.0:
             close_order = Order(
                 None, -self.size,
@@ -3007,6 +3343,7 @@ class SimPosition(PositionBase):
         self.entry_orders.clear()
         self.exit_orders.clear()
         self.orderbook.clear()
+        self._idle_exits.clear()
         if self.size != 0.0:
             # ``self.h`` / ``self.l`` are the full current-bar extremes; the ``h`` / ``l``
             # arguments threaded through :meth:`fill_order` are truncated to the stop
@@ -3088,6 +3425,14 @@ class SimPosition(PositionBase):
 
         return None
 
+    def _trail_gapped(self, order: Order) -> bool:
+        """True if the bar opens at or beyond the stop an armed trailing leg carries."""
+        stop = order.trail_stop
+        if stop is None or self._coof_cursor > 0 or self._exit_awaits_entry(order):
+            return False
+        price = self.o + self._trail_shifts(order)[0][0]
+        return price <= stop if order.size < 0 else price >= stop
+
     def _trigger_stop_limit(self, order: Order, price: float) -> bool:
         """Trigger the stop of a stop-limit order: from here on it is a plain limit order.
 
@@ -3155,7 +3500,7 @@ class SimPosition(PositionBase):
             self.fill_order(order, self._limit_level(order))
             activated: list[Order] = []
             self._resolve_filled_entry_exits()
-            self._activate_brackets_on_fill(order.order_id, activated)
+            self._activate_brackets_on_fill(self._entry_seq, activated)
             if activated:
                 self._walk_activated_brackets(activated, trigger, end)
 
@@ -3180,6 +3525,65 @@ class SimPosition(PositionBase):
         if abs(leg.size) > cap:
             leg.size = math.copysign(cap, leg.size)
 
+    def _fill_ahead_of_stops(self, order: Order, fill: _Callable[[], object],
+                             stops: list[Order], outlasting: set[int]) -> None:
+        """Fill a market order without touching the triggered stop legs stated after it.
+
+        The orders of a bar take effect in the order the script stated them, so such a
+        leg is there only once the market order has filled: it is neither cut nor
+        dropped with its entry, and closes what is left of the position when its own
+        turn comes (see :meth:`~SimPosition._lock_stops`). A leg last stated before the
+        market order is cut as usual, and one that merely repeats a resting leg loses
+        its place to the cut all the same. MEASURED on CAPITALCOM:EURUSD 30m,
+        2026-12-29: a market ``strategy.order`` or ``strategy.close`` before or after
+        the ``strategy.exit`` stops of two entries, triggered at the next open or at the
+        closing pass, 28 variants of 2204 to 2444 cycles; the repeated legs 7 of 7
+        cycles in each of 6 variants.
+
+        :param order: The market order about to fill
+        :param fill: Fills it
+        :param stops: The exit legs a stop level triggered at this instant
+        :param outlasting: Collects the ids of the legs the fill was kept from touching
+        """
+        shielded = [leg for leg in stops
+                    if leg.issue_seq > order.issue_seq
+                    and not leg.cancelled and not leg.gap_committed]
+        for leg in shielded:
+            leg.gap_committed = True
+        fills = self._fill_counter
+        fill()
+        for leg in shielded:
+            leg.gap_committed = False
+        if self._fill_counter == fills:
+            return
+        shielded.sort(key=lambda leg_: leg_.issue_seq)
+        for leg in shielded:
+            outlasting.add(id(leg))
+            if leg.stop_seq < order.issue_seq:
+                binding = self._binding(leg.entry_seq)
+                if binding is None or abs(leg.size) > _size_round(binding.bound):
+                    self._requeue_leg(leg)
+
+    def _lock_stops(self, stops: list[Order], outlasting: set[int]) -> None:
+        """Lock the triggered stop legs into the batch once its market orders are done.
+
+        :param stops: The exit legs a stop level triggered at this instant
+        :param outlasting: Ids of the legs a market order's fill was kept from touching
+        """
+        for leg in stops:
+            if leg.cancelled:
+                continue
+            if id(leg) not in outlasting:
+                self._commit_leg(leg)
+                continue
+            left = -leg.sign * self.size
+            if left <= 0.0:
+                self._remove_order(leg)
+                continue
+            leg.gap_committed = True
+            if abs(leg.size) > left:
+                leg.size = math.copysign(left, leg.size)
+
     def _leg_locked_into_batch(self, order: Order) -> bool:
         """True if this exit leg may be locked into the current level batch.
 
@@ -3189,14 +3593,12 @@ class SimPosition(PositionBase):
         arming it would let it open a position of its own once the batch's reversal
         flattens what the OTHER leg was bound to.
 
-        A ``from_entry``-less leg never qualifies. The batch rule was measured on
-        bound brackets only, and such legs close the position as a group: on the
-        wild `Two Take Profit Strategy` reference (CAPITALCOM:EURUSD 30m) an
-        `Exit1` half-size leg and a full-size `Exit2` share one stop level, and
-        locking them into the batch stops the half-close from splitting the trade
-        — 1229 reference trades against 1200, whole-trade agreement 1.0 -> 0.80.
+        A leg of an exit without ``from_entry`` stands on the entry it was dealt and
+        qualifies like a named one. The wild `Two Take Profit Strategy` reference
+        (CAPITALCOM:EURUSD 30m), where a half-size `Exit1` leg and a full-size
+        `Exit2` share one stop level, keeps its 1229 trades with it.
         """
-        if order.order_id is None or order.from_entry_na:
+        if order.order_id is None:
             return False
         return order.entry_seq is not None and self._binding(order.entry_seq) is not None
 
@@ -3210,7 +3612,7 @@ class SimPosition(PositionBase):
         """
         if order.detached:
             return True
-        if order.order_type != _order_type_close or order.order_id is None or order.from_entry_na:
+        if order.order_type != _order_type_close or order.order_id is None:
             return False
         # A leg locked into the current simultaneous-trigger batch was active when
         # that batch started (the arming point checks it here). A fill from INSIDE
@@ -3219,7 +3621,12 @@ class SimPosition(PositionBase):
         # ``Order.gap_committed`` and the level batch in :meth:`_walk_leg`).
         if order.gap_committed:
             return False
-        return not self._has_bound(order.order_id)
+        # A leg issued for a pending entry waits for THAT fill, which re-keys it
+        # (see _bind_entry); older entries of the id have legs of their own, and one
+        # whose entry was cancelled never acts on them. MEASURED on CAPITALCOM:EURUSD
+        # 30m: two filled entries and a pending one under one id, the pending one
+        # cancelled by an OCA fill -- each filled entry's quantity closes once.
+        return order.entry_seq is None or not self._has_bound(order.order_id)
 
     def _entry_fill_price(self, entry_id: str | None,
                           entry_seq: int | None = None) -> float | None:
@@ -3304,6 +3711,10 @@ class SimPosition(PositionBase):
                 order.trail_price = _price_round(2.0 * entry_price - mirror_trail, -direction)
                 changed = True
 
+        if (order.profit_ticks is not None or order.loss_ticks is not None
+                or order.trail_points_ticks is not None):
+            order.issued_levels = (order.limit, order.stop, order.trail_price)
+
         if order.profit_ticks is not None:
             level = _price_round(
                 entry_price + direction * syminfo.mintick * order.profit_ticks, direction)
@@ -3350,13 +3761,16 @@ class SimPosition(PositionBase):
             return False
         resolved = False
         for order in self.exit_orders.values():
+            # A leg of an unfilled entry has no entry price (see _exit_awaits_entry)
+            if order.entry_seq is None and order.order_id is not None:
+                continue
             entry_price = self._entry_fill_price(order.order_id, order.entry_seq)
             if entry_price is not None and self._resolve_tick_exit(order, entry_price):
                 resolved = True
         return resolved
 
-    def _activate_trails_on_fill(self, entry_id: str | None, ohlc: bool, rising: bool,
-                                 awaiting: set[Order], close_leg_queue: list[Order]) -> None:
+    def _activate_trails_on_fill(self, ohlc: bool, rising: bool,
+                                 awaiting: set[Order], next_leg: list[Order]) -> None:
         """Start the trailing legs an entry fill just activated, at the fill price.
 
         A trailing leg bound to a ``from_entry`` cannot act before that entry
@@ -3365,58 +3779,53 @@ class SimPosition(PositionBase):
         the bar, and TradingView runs it from there over the rest of the assumed
         path — including the same-bar fill that usually follows.
 
-        :param entry_id: ``from_entry`` id of the entry that just filled
         :param ohlc: The bar's intra-bar leg order (see :meth:`process_orders`)
         :param rising: True when the entry filled on an open -> high leg
         :param awaiting: Trailing legs still waiting for their entry; one started
             here is dropped, so a later fill of the same entry cannot restart it
-        :param close_leg_queue: Legs left pending join the closing-leg pass
+        :param next_leg: Collects the legs left pending, for the next leg of the bar
         """
-        # A leg this very fill created for a pyramid add (see _spawn_legs_for_add)
+        # A leg this very fill created for a pyramid add (see _cover_entry)
         # never reached the bar's awaiting set, and starts here like any other.
         if self._spawned_trail_legs:
             awaiting.update(self._spawned_trail_legs)
             self._spawned_trail_legs.clear()
         if not awaiting:
             return
-        entry_price = self._latest_entry_fill_price(entry_id)
-        if entry_price is None:
+        binding = self._binding(self._entry_seq)
+        if binding is None:
             return
+        entry_price = _snap_to_tick(float(binding.entry_price))
         # With a spread charged, each trail starts at the node of the activating
         # fill, and the leg walk carries on from there after them
         fill_node = self._walk_node if self._spread_nodes is not None else None
-        for order in [o for o in awaiting if o.order_id == entry_id]:
-            awaiting.discard(order)
-            if order.cancelled or order.filled_by_type is not None or order.trail_price is None:
+        legs = [o for o in awaiting if o.entry_seq == self._entry_seq]
+        awaiting.difference_update(legs)
+        legs = [o for o in legs if not o.cancelled and o.filled_by_type is None
+                and o.trail_price is not None]
+        if not legs:
+            return
+        node = self._walk_node if 0 <= self._walk_node <= 3 else 0
+        self._tick_seq = self._entry_seq
+        self._tick_trails(
+            legs, entry_price - (self._node_spread() if legs[0].sign < 0 else 0.0), node)
+        for order in _trail_walk_order(legs, rising=rising):
+            if order.cancelled or order.filled_by_type is not None:
                 continue
             if fill_node is not None:
                 self._walk_node = fill_node
+            # An entry on the first leg leaves the rest of it here and the second to the
+            # walk of all trails; one on the second leg has the closing leg ahead only
             if self._process_trailing_stop(
-                    order, ohlc, start=entry_price, rising=rising) == _trail_pending:
-                close_leg_queue.append(order)
+                    order, ohlc, start=entry_price, rising=rising,
+                    phase=0 if rising == ohlc else None) == _trail_pending:
+                next_leg.append(order)
+        self._queue_moved_trails(legs, node)
         if fill_node is not None:
             self._walk_node = fill_node
 
-    def _latest_entry_fill_price(self, entry_id: str | None) -> float | None:
-        """Fill price of the entry that JUST filled under this id.
-
-        :meth:`_entry_fill_price` answers for a leg's OWN binding and falls back to
-        the FIRST open trade of the id. The activation path needs the opposite end:
-        the binding this very fill created. A pyramid add — or a position a
-        gap-committed exit leg opened earlier on this same level — leaves older
-        trades under the id, and pricing the fresh bracket off one of those fires
-        it immediately at a stale price that is nowhere near the bar.
-
-        :param entry_id: ``from_entry`` id of the entry that just filled
-        :return: The newest binding's entry price, or None when there is none
-        """
-        for binding in reversed(self._entry_book):
-            if binding.entry_id == entry_id:
-                return binding.entry_price
-        return self._entry_fill_price(entry_id)
-
     def _activate_brackets_on_fill(self, entry_id: str | None,
-                                   activated: list['Order']) -> None:
+                                   activated: list['Order'] | None) -> None:
         """Start the exit legs an entry fill just bound, at the fill price.
 
         ``strategy.exit`` re-states its levels every bar, so the leg an intrabar
@@ -3439,36 +3848,101 @@ class SimPosition(PositionBase):
         """
         if not self.exit_orders:
             return
-        entry_price = self._latest_entry_fill_price(entry_id)
-        if entry_price is None:
+        binding = self._binding(entry_id)
+        if binding is None:
             return
+        entry_price = _snap_to_tick(float(binding.entry_price))
+        first_seq = entry_id
+        # The bid at the entry fill: a long's entry paid the spread on top of it
+        legs = [(order, entry_price - self._node_spread() if order.size < 0 else entry_price)
+                for order in self.exit_orders.values()
+                if not (order.is_market_order or order.cancelled
+                        or order.filled_by_type is not None
+                        or order.entry_seq != entry_id)]
+        if activated is None:
+            self._fill_triggered_legs(legs, first_seq, stops_only=True)
+            return
+        activated.extend(order for order in self._fill_triggered_legs(legs, first_seq)
+                         if order.stop is not None or order.limit is not None)
+
+    def _fill_triggered_legs(self, legs: list[tuple[Order, float]],
+                             first_seq: int, stops_only: bool = False) -> list[Order]:
+        """Fill the exit legs whose level the price they start at is already beyond.
+
+        They fill at that price in the order of the bar-open gap batch (see
+        :meth:`~SimPosition._process_at_bar_open`): stops first, then limits, each kind
+        from the level nearest the price outwards, one level in activation order.
+        MEASURED on CAPITALCOM:EURUSD 30m, 2026-12-29, two exits of one entry whose fill
+        is beyond both levels, issued in either order: 17720 of 17720 market entries at
+        the bar open and 17740 of 17740 stop entries inside the bar.
+
+        A leg with several levels beyond the price fills by its stop, then by its trail,
+        then by its limit. A trail with no offset the entry's fill price activates has its
+        stop on that very price, so it fills there too, ahead of every farther stop.
+        MEASURED on CAPITALCOM:EURUSD 30m, 2026-12-30, 14 variants of 67 to 138 cycles,
+        market entries at the bar open and stop entries inside the bar: stop + limit,
+        stop + trail and all three fill by the stop, trail + limit by the trail, and a
+        trailing exit fills before the stop or the limit of another exit, issued before or
+        after it.
+
+        :param legs: Exit legs with the price each starts at
+        :param first_seq: The oldest entry this instant opened: the price is the first tick
+            the trails of it and of the later ones see
+        :return: The legs that price does not trigger
+        """
+        triggered, waiting = self._triggered_legs(legs, first_seq)
+        if stops_only:
+            triggered = [hit for hit in triggered if hit[2] != 'limit']
+        if not triggered:
+            return waiting
         slippage = lib._script.slippage
-        for order in list(self.exit_orders.values()):
-            if (order.is_market_order or order.cancelled
-                    or order.filled_by_type is not None
-                    or order.order_id != entry_id):
+        self._stops_waiting |= {id(order) for order, _, kind in triggered if kind != 'limit'}
+        for order, price, kind in triggered:
+            self._stops_waiting.discard(id(order))
+            if order.cancelled:
                 continue
-            if not self._has_bound(order.order_id):
+            if kind != 'limit' and slippage > 0:
+                price += syminfo.mintick * slippage * order.sign
+            order.filled_by_type = _fill_kinds[kind]
+            self.fill_order(order, price)
+        return waiting
+
+    def _triggered_legs(self, legs: list[tuple[Order, float]], first_seq: int
+                        ) -> tuple[list[tuple[Order, float, _Trigger]], list[Order]]:
+        """Split exit legs by whether the price they start at is already beyond a level.
+
+        :param legs: Exit legs with the price each starts at
+        :param first_seq: The oldest entry this instant opened
+        :return: The triggered legs in filling order, each with its price and the level that
+            triggered it, and the legs that wait
+        """
+        waiting: list[Order] = []
+        triggered: list[tuple[tuple[bool, float, float, int], Order, float, _Trigger]] = []
+        node = self._walk_node if 0 <= self._walk_node <= 3 else 0
+        for order, price in legs:
+            limit, stop, trail = order.limit, order.stop, order.trail_price
+            if stop is not None and (
+                    (order.size > 0 and price >= self._stop_trigger(order))
+                    or (order.size < 0 and price <= self._stop_trigger(order))):
+                triggered.append(((False, abs(price - stop), stop, order.stop_seq),
+                                  order, price, 'stop'))
                 continue
-            # The bid at the entry fill: a long's entry paid the spread on top of it
-            fill_price = entry_price - self._node_spread() if order.size < 0 else entry_price
-            if order.limit is not None and (
-                    (order.size > 0 and fill_price <= self._limit_trigger(order))
-                    or (order.size < 0 and fill_price >= self._limit_trigger(order))):
-                order.filled_by_type = 'profit'
-                self.fill_order(order, fill_price)
+            if (trail is not None and order.trail_offset <= 0
+                    and order.entry_seq is not None and order.entry_seq >= first_seq):
+                tick = price + self._trail_shifts(order)[0][node]
+                if (tick <= trail) if order.size > 0 else (tick >= trail):
+                    triggered.append(((False, 0.0, price, order.trail_seq),
+                                      order, price, 'trailing'))
+                    continue
+            if limit is not None and (
+                    (order.size > 0 and price <= self._limit_trigger(order))
+                    or (order.size < 0 and price >= self._limit_trigger(order))):
+                triggered.append(((True, abs(price - limit), limit, order.act_seq),
+                                  order, price, 'limit'))
                 continue
-            if order.stop is not None and (
-                    (order.size > 0 and fill_price >= self._stop_trigger(order))
-                    or (order.size < 0 and fill_price <= self._stop_trigger(order))):
-                p = fill_price
-                if slippage > 0:
-                    p += syminfo.mintick * slippage * order.sign
-                order.filled_by_type = 'loss'
-                self.fill_order(order, p)
-                continue
-            if order.stop is not None or order.limit is not None:
-                activated.append(order)
+            waiting.append(order)
+        triggered.sort(key=lambda t: t[0])
+        return [(order, price, kind) for _, order, price, kind in triggered], waiting
 
     def _walk_activated_brackets(self, activated: list['Order'], start: float,
                                  end: float) -> None:
@@ -3568,7 +4042,7 @@ class SimPosition(PositionBase):
         for price, orders in book.iter_levels(min_price=low - verify,
                                               max_price=high + widest + verify):
             for order in orders:
-                is_stop = price == order.stop
+                is_stop = price == order.stop or price == order.trail_hit
                 shift = self._trigger_shift(order, is_stop)
                 trigger = price - shift
                 if shift > 0.0:
@@ -3593,7 +4067,7 @@ class SimPosition(PositionBase):
                 yield trigger, orders
 
     def _walk_leg(self, start: float, leg_end: float, rising: bool, ohlc: bool,
-                  trail_awaiting: set[Order], trail_close_leg: list[Order],
+                  trail_awaiting: set[Order], trail_next: list[Order],
                   activated: list[Order]) -> None:
         """Walk one leg of the assumed intrabar path, level by level.
 
@@ -3617,17 +4091,33 @@ class SimPosition(PositionBase):
         :param rising: True for an open -> high leg, False for an open -> low leg
         :param ohlc: The bar's intra-bar leg order (see :meth:`process_orders`)
         :param trail_awaiting: Trailing legs whose entry has not filled yet
-        :param trail_close_leg: Collects trailing legs left for the closing-leg pass
+        :param trail_next: Collects trailing legs left for the next leg of the bar
         :param activated: Collects the exit legs an entry fill activated here
         """
         self._leg_start = start
+        self._trail_span = None
         close_any = lib._script.close_entries_rule == 'ANY'
         resume = start
         # Orders of the resume level already offered before the walk stopped there
         offered: tuple[Order, ...] = ()
+        # Ids of the entries the running level filled ahead of other orders: a leg such
+        # a fill triggers at once queues behind them. MEASURED on CAPITALCOM:EURUSD 30m
+        # (2250/2250 cycles, 2026-12-29): the target of an open entry on the level of a
+        # stop entry placed before it fills before the target of the entry just filled.
+        late: list[int] = []
+        late_price = start
         while True:
             resumed = False
             for price, orders in self._walk_levels(resume, leg_end, rising):
+                if late and price != late_price:
+                    self._walk_price = late_price
+                    if len(late) > 1:
+                        for entry_id in late:
+                            self._activate_brackets_on_fill(entry_id, None)
+                    for entry_id in late:
+                        self._activate_brackets_on_fill(entry_id, activated)
+                    late.clear()
+                self._walk_price = price
                 # Everything resting at ONE price triggers at the same instant, so a
                 # level is a batch just like the bar-open gap batch: it runs in
                 # ACTIVATION order (``Order.act_seq``) -- the order that reached the
@@ -3653,11 +4143,27 @@ class SimPosition(PositionBase):
                 #   re-issuing either order unchanged every bar changes nothing
                 #     (probes 11 and 12); a re-issue that moves a level or the
                 #     quantity re-slots the order (see ``_add_order``).
+                # The stops of the level go before its limits, whichever was placed
+                # first, and only a stop is locked in. A limit runs at its own turn: a
+                # fill ahead of it cuts a leg to what its entry still holds and queues
+                # it behind the others, and a leg whose entry is gone dies. MEASURED on
+                # CAPITALCOM:EURUSD 30m, 2026-12-29: a sell limit placed before a buy
+                # stop of one cancel group (2274 of 2296 cycles tell them apart, the
+                # stop fills), a sell limit order ahead of the limit exits of two
+                # entries (1928 of 2444) and a reversing limit entry ahead of the limit
+                # exit of the position it closed (2010 of 4454).
                 if len(orders) > 1:
-                    orders = sorted(orders, key=lambda o: o.act_seq)
+                    orders = sorted(orders, key=lambda o: (
+                        (o.size > 0) != rising,
+                        o.trail_seq if o.trail_hit is not None
+                        else o.stop_seq if (o.size > 0) == rising else o.act_seq))
                     committed = []
                     behind_entry = False
                     for o in orders:
+                        if (o.size > 0) != rising:
+                            break
+                        if not self._stop_reached(o, price, rising):
+                            continue
                         if o.order_type != _order_type_close:
                             behind_entry = True
                         elif behind_entry and o.exit_id is not None \
@@ -3675,45 +4181,73 @@ class SimPosition(PositionBase):
                 # the rest of the add and opens the part the order took, then the
                 # spent entry's leg opens its whole quantity.
                 spent = []
+                self._stops_waiting = ({id(o) for o in orders
+                                        if self._stop_reached(o, price, rising)}
+                                       if len(orders) > 1 else set())
+                born = 0
                 for i, order in enumerate(orders):
-                    if order in offered:
+                    if born < len(late) and not self._stop_reached(order, price, rising):
+                        for entry_id in late[born:]:
+                            self._activate_brackets_on_fill(entry_id, None)
+                        born = len(late)
+                    self._stops_waiting.discard(id(order))
+                    if order in offered or order.cancelled:
                         continue
                     if close_any and order.gap_committed and not any(
                             t.entry_id == order.order_id for t in self.open_trades):
                         spent.append(order)
                         continue
-                    if rising:
-                        filled = self._check_high_stop(order) or self._check_high(order)
-                    else:
-                        filled = self._check_low_stop(order) or self._check_low(order)
+                    levels_added = self.orderbook.levels_added
+                    seq = self._entry_seq
+                    filled = self._fill_at_level(order, price, rising)
+                    if filled and i + 2 < len(orders):
+                        orders[i + 1:] = sorted(
+                            orders[i + 1:], key=lambda o: (
+                                (o.size > 0) != rising,
+                                o.trail_seq if o.trail_hit is not None
+                                else o.stop_seq if (o.size > 0) == rising else o.act_seq))
                     # An entry fill can activate a bracket bound to it: resolving
                     # indexes it at a level this generator cannot reach, and its
                     # trailing leg starts here, at the fill price. A closing fill
                     # never opens a trade, so it can activate nothing.
                     if filled and order.order_type != _order_type_close:
-                        materialized = self._resolve_filled_entry_exits()
-                        self._activate_brackets_on_fill(order.order_id, activated)
-                        self._activate_trails_on_fill(order.order_id, ohlc, rising,
-                                                      trail_awaiting, trail_close_leg)
-                        if materialized:
-                            resume, offered = price, tuple(o for o in orders[:i + 1]
-                                                           if o not in spent)
-                            resumed = True
-                            break
+                        self._resolve_filled_entry_exits()
+                        if self._entry_seq == seq:
+                            pass
+                        elif late or i + 1 < len(orders):
+                            late.append(self._entry_seq)
+                            late_price = price
+                        else:
+                            self._activate_brackets_on_fill(self._entry_seq, activated)
+                        self._trail_span = (price, leg_end) if rising else (leg_end, price)
+                        self._activate_trails_on_fill(ohlc, rising, trail_awaiting, trail_next)
+                        self._trail_span = None
+                    if filled and self.orderbook.levels_added != levels_added:
+                        resume, offered = price, tuple(o for o in orders[:i + 1]
+                                                       if o not in spent)
+                        resumed = True
+                        break
                 if not resumed:
                     for order in spent:
-                        if rising:
-                            if not self._check_high_stop(order):
-                                self._check_high(order)
-                        elif not self._check_low_stop(order):
-                            self._check_low(order)
+                        self._fill_at_level(order, price, rising)
+                    if len(late) > 1:
+                        for entry_id in late:
+                            self._activate_brackets_on_fill(entry_id, None)
+                    for entry_id in late:
+                        self._activate_brackets_on_fill(entry_id, activated)
+                    late.clear()
+                self._stops_waiting = set()
                 for leg in committed:
                     leg.gap_committed = False
                 if resumed:
                     break
+            self._walk_price = None
             # Every resume consumes at least one still-unresolved tick offset, so
             # the loop is bounded by the number of pending bracket legs.
             if not resumed:
+                for entry_id in late:
+                    self._activate_brackets_on_fill(entry_id, activated)
+                self._end_trail_hits()
                 return
 
     def _check_high_stop(self, order: Order) -> bool:
@@ -3850,7 +4384,8 @@ class SimPosition(PositionBase):
             bar fill in the order the path reaches their stops, so the caller
             walks the whole book through phase 0 before phase 1 instead of
             running each leg over both segments in turn. None walks both.
-        :return: ``_trail_filled`` if the order filled, ``_trail_deferred`` if
+        :return: ``_trail_filled`` if the order filled or waits for its level in the leg
+            walk that follows (see :meth:`_reach_trail`), ``_trail_deferred`` if
             the walk defers to the price walk (or cannot act this bar),
             ``_trail_pending`` if the closing leg is still outstanding.
         """
@@ -3950,7 +4485,7 @@ class SimPosition(PositionBase):
                     if order.limit is not None and nxt >= (
                             limit_at + shift[nxt_node] - limit_shift[nxt_node]) and not (
                             not armed and offset_price <= 0
-                            and order.trail_price <= order.limit
+                            and order.trail_price < order.limit
                             and nxt >= order.trail_price):
                         # The take-profit limit leg is reached on this rising
                         # segment, earlier in intrabar time than any trailing
@@ -3960,7 +4495,7 @@ class SimPosition(PositionBase):
                         # activation level precedes it.
                         order.trail_triggered = armed
                         if armed:
-                            order.trail_stop = stop
+                            _move_trail(order, stop, self._walk_node)
                         return _trail_deferred
                     if not armed and nxt >= order.trail_price:
                         armed = True
@@ -3968,11 +4503,9 @@ class SimPosition(PositionBase):
                         if order.trail_price <= stop:
                             # trail_offset == 0: the stop sits on the activation
                             # level and the arming tick itself fills it.
-                            p = stop
-                            if slippage > 0:
-                                p -= syminfo.mintick * slippage
-                            order.filled_by_type = 'trailing'
-                            self.fill_order(order, p - shift[nxt_node])
+                            order.trail_triggered = True
+                            _move_trail(order, stop, nxt_node)
+                            self._reach_trail(order, stop, shift[nxt_node])
                             return _trail_filled
                     if armed:
                         new_stop = round_to_tick(nxt - offset_price)
@@ -3986,23 +4519,21 @@ class SimPosition(PositionBase):
                         # segment): defer to the price walk so the limit wins.
                         order.trail_triggered = armed
                         if armed:
-                            order.trail_stop = stop
+                            _move_trail(order, stop, self._walk_node)
                         return _trail_deferred
                     if order.stop is not None and nxt <= order.stop and (
-                            not armed or stop is None or order.stop >= stop):
+                            not armed or stop is None or order.stop > stop):
                         # The hard stop leg is reached earlier in intrabar time:
                         # defer to the price walk, carrying the trail state
                         # ratcheted so far.
                         order.trail_triggered = armed
                         if armed:
-                            order.trail_stop = stop
+                            _move_trail(order, stop, self._walk_node)
                         return _trail_deferred
                     if armed and stop is not None and nxt <= stop:
-                        p = stop
-                        if slippage > 0:
-                            p -= syminfo.mintick * slippage
-                        order.filled_by_type = 'trailing'
-                        self.fill_order(order, p - shift[nxt_node])
+                        order.trail_triggered = True
+                        _move_trail(order, stop, nxt_node)
+                        self._reach_trail(order, stop, shift[nxt_node])
                         return _trail_filled
                 prev, prev_node = nxt, nxt_node
 
@@ -4010,7 +4541,7 @@ class SimPosition(PositionBase):
             # to the closing-leg call, which in turn carries it into the next bar.
             if armed:
                 order.trail_triggered = True
-                order.trail_stop = stop
+                _move_trail(order, stop, self._walk_node)
             return _trail_pending
 
         if order.sign > 0:
@@ -4077,7 +4608,7 @@ class SimPosition(PositionBase):
                     if order.limit is not None and nxt <= (
                             limit_at + shift[nxt_node] - limit_shift[nxt_node]) and not (
                             not armed and offset_price <= 0
-                            and order.trail_price >= order.limit
+                            and order.trail_price > order.limit
                             and nxt <= order.trail_price):
                         # The take-profit limit leg is reached on this falling
                         # segment, earlier in intrabar time than any trailing
@@ -4087,7 +4618,7 @@ class SimPosition(PositionBase):
                         # activation level precedes it.
                         order.trail_triggered = armed
                         if armed:
-                            order.trail_stop = stop
+                            _move_trail(order, stop, self._walk_node)
                         return _trail_deferred
                     if not armed and nxt <= order.trail_price:
                         armed = True
@@ -4095,11 +4626,9 @@ class SimPosition(PositionBase):
                         if order.trail_price >= stop:
                             # trail_offset == 0: the stop sits on the activation
                             # level and the arming tick itself fills it.
-                            p = stop
-                            if slippage > 0:
-                                p += syminfo.mintick * slippage
-                            order.filled_by_type = 'trailing'
-                            self.fill_order(order, p - shift[nxt_node])
+                            order.trail_triggered = True
+                            _move_trail(order, stop, nxt_node)
+                            self._reach_trail(order, stop, shift[nxt_node])
                             return _trail_filled
                     if armed:
                         new_stop = round_to_tick(nxt + offset_price)
@@ -4113,23 +4642,21 @@ class SimPosition(PositionBase):
                         # segment): defer to the price walk so the limit wins.
                         order.trail_triggered = armed
                         if armed:
-                            order.trail_stop = stop
+                            _move_trail(order, stop, self._walk_node)
                         return _trail_deferred
                     if order.stop is not None and nxt >= order.stop and (
-                            not armed or stop is None or order.stop <= stop):
+                            not armed or stop is None or order.stop < stop):
                         # The hard stop leg is reached earlier in intrabar time:
                         # defer to the price walk, carrying the trail state
                         # ratcheted so far.
                         order.trail_triggered = armed
                         if armed:
-                            order.trail_stop = stop
+                            _move_trail(order, stop, self._walk_node)
                         return _trail_deferred
                     if armed and stop is not None and nxt >= stop:
-                        p = stop
-                        if slippage > 0:
-                            p += syminfo.mintick * slippage
-                        order.filled_by_type = 'trailing'
-                        self.fill_order(order, p - shift[nxt_node])
+                        order.trail_triggered = True
+                        _move_trail(order, stop, nxt_node)
+                        self._reach_trail(order, stop, shift[nxt_node])
                         return _trail_filled
                 prev, prev_node = nxt, nxt_node
 
@@ -4137,10 +4664,121 @@ class SimPosition(PositionBase):
             # to the closing-leg call, which in turn carries it into the next bar.
             if armed:
                 order.trail_triggered = True
-                order.trail_stop = stop
+                _move_trail(order, stop, self._walk_node)
             return _trail_pending
 
         return _trail_deferred
+
+    def _reach_trail(self, order: Order, level: float, shift: float) -> None:
+        """Fill a trailing leg at the level its path reaches, in turn with the price levels.
+
+        The stop of a trail stands still while the price runs towards it, so the leg rests
+        there among the fixed levels of the leg walk that follows, which reaches them all
+        in path order and runs one level as one batch. MEASURED on CAPITALCOM:EURUSD 30m,
+        2026-12-29: a sell stop, or the fixed stop of another exit, above the stop of a
+        trailing exit fills before it (1107 of 1107 cycles each), and a sell stop on that
+        level runs in queue order with it (557 of 557). A level outside the walk, on the
+        way back to the open, fills right away.
+
+        :param order: The armed trailing leg
+        :param level: Its stop, or the activation level that is its stop
+        :param shift: The spread the leg triggers below its level
+        """
+        span = self._trail_span
+        if span is not None and span[0] <= level - shift <= span[1]:
+            order.trail_hit = level
+            self.orderbook.add_trail_hit(order, level)
+            self._trail_hits.append(order)
+            return
+        self._fill_trail(order, level - shift)
+
+    def _fill_trail(self, order: Order, price: float) -> None:
+        """Fill a trailing leg at a bid-side price, slipped against it."""
+        slippage = lib._script.slippage
+        if slippage > 0:
+            price += syminfo.mintick * slippage * order.sign
+        order.filled_by_type = 'trailing'
+        self.fill_order(order, price)
+
+    def _end_trail_hits(self) -> None:
+        """Close the wait of the trailing legs for their level once the leg walk is over."""
+        self._trail_span = None
+        if not self._trail_hits:
+            return
+        hits, self._trail_hits = self._trail_hits, []
+        for order in hits:
+            level, order.trail_hit = order.trail_hit, None
+            if level is None or order.cancelled or order.filled_by_type is not None:
+                continue
+            self.orderbook.drop_trail_hit(order)
+            self._fill_trail(order, level - self._trigger_shift(order, True))
+
+    def _stop_reached(self, order: Order, price: float, rising: bool) -> bool:
+        """True if a stop of the order, trailing or fixed, triggers at or before ``price``."""
+        if (order.size > 0) != rising:
+            return False
+        for level in (order.stop, order.trail_hit):
+            if level is not None:
+                trigger = level - self._trigger_shift(order, True)
+                if (trigger <= price) if rising else (trigger >= price):
+                    return True
+        return False
+
+    def _fill_at_level(self, order: Order, price: float, rising: bool) -> bool:
+        """Fill an order at the level the leg walk stands at.
+
+        A trailing leg is in the book at its activation level too, where it has nothing
+        to fill.
+        """
+        if order.trail_hit is not None:
+            trigger = order.trail_hit - self._trigger_shift(order, True)
+            if (trigger > price) if rising else (trigger < price):
+                return False
+            order.trail_hit = None
+            self._fill_trail(order, trigger)
+            return True
+        if (order.trail_price is not None and not self._stop_reached(order, price, rising)
+                and (order.limit is None or (
+                    (self._limit_trigger(order) > price) if rising
+                    else (self._limit_trigger(order) < price)))):
+            return False
+        if rising:
+            return self._check_high_stop(order) or self._check_high(order)
+        return self._check_low_stop(order) or self._check_low(order)
+
+    def _tick_trails(self, orders: list[Order], price: float, node: int) -> None:
+        """Arm and move the trailing legs by the first tick they see together.
+
+        The tick moves every trail before one of them fills on it, so their stops and
+        places are the moved ones when it comes to their order. MEASURED on
+        CAPITALCOM:EURUSD 30m: two trailing exits with ``trail_offset=0`` and a sell order
+        that cut the first, where a higher open fills the first one first (1197 of 1197
+        cycles) and an open through both stops the second one (1247 of 1247); two exits
+        the open arms with offsets of 5 and 8 ticks fill the nearer stop first (16 of 16).
+
+        :param orders: The trailing legs about to be walked
+        :param price: The bar open, or the entry fill that activated them, on the bid side
+        :param node: The node of the bar walk the price stands at
+        """
+        round_to_tick = lib.math._round_to_tick_grid
+        for order in orders:
+            if order.trail_price is None or self._exit_awaits_entry(order):
+                continue
+            tick = price + self._trail_shifts(order)[0][node]
+            offset = syminfo.mintick * order.trail_offset
+            moved = round_to_tick(tick - offset if order.sign < 0 else tick + offset)
+            stop = order.trail_stop
+            if not order.trail_triggered or stop is None:
+                if (tick < order.trail_price) if order.sign < 0 else (tick > order.trail_price):
+                    continue
+            elif (moved <= stop) if order.sign < 0 else (moved >= stop):
+                continue
+            order.trail_triggered = True
+            if order.entry_seq is not None and order.entry_seq >= self._tick_seq:
+                order.trail_stop = moved
+            else:
+                _move_trail(order, moved, node)
+        self._queue_moved_trails(orders, node)
 
     def _trail_shifts(self, order: Order) -> tuple[tuple[float, float, float, float],
                                                     tuple[float, float, float, float]]:
@@ -4244,20 +4882,20 @@ class SimPosition(PositionBase):
                 if close < trail_price:
                     return
                 order.trail_triggered = True
-                order.trail_stop = round_to_tick(trail_price - offset_price)
+                _move_trail(order, round_to_tick(trail_price - offset_price))
             new_stop = round_to_tick((high if fold_extreme else close) - offset_price)
             if order.trail_stop is None or new_stop > order.trail_stop:
-                order.trail_stop = new_stop
+                _move_trail(order, new_stop)
         elif order.sign > 0:
             # Short position: trailing buy-stop riding above the low-water mark.
             if not order.trail_triggered:
                 if close > trail_price:
                     return
                 order.trail_triggered = True
-                order.trail_stop = round_to_tick(trail_price + offset_price)
+                _move_trail(order, round_to_tick(trail_price + offset_price))
             new_stop = round_to_tick((low if fold_extreme else close) + offset_price)
             if order.trail_stop is None or new_stop < order.trail_stop:
-                order.trail_stop = new_stop
+                _move_trail(order, new_stop)
 
     def _check_intraday_loss(self, check_price: float) -> bool:
         """Enforce ``max_intraday_loss`` at one price node of the bar walk.
@@ -4385,17 +5023,14 @@ class SimPosition(PositionBase):
         if margin_percent <= 0:
             return False
 
-        # A liquidation earlier this bar armed the second margin-call stage: the
-        # bar's next checkpoint runs TV's stale-credit walk instead of the real
-        # account state (which the stage-1 proceeds usually push back above
-        # water). If the walk fires, this checkpoint is done; if it credits the
-        # whole deficit (k == 0), fall through to the normal check.
-        st2 = self._mc_stage2
-        if st2 is not None:
-            self._mc_stage2 = None
-            if st2[0] == int(lib.bar_index) and st2[3] == for_short:
-                if self._margin_call_stage2(st2, check_price, for_short):
-                    return False
+        follow_up = self._mc_follow_up
+        if follow_up is not None:
+            self._mc_follow_up = None
+            if follow_up[0] == int(lib.bar_index) and follow_up[1] == for_short:
+                self._fill_margin_call(min(follow_up[2], abs(self.size)),
+                                       _margin_fill_price(check_price, for_short))
+                self._reattach_exits(check_price)
+                return False
 
         quantity = abs(self.size)
         # Convert price * quantity to account-currency for margin/equity comparisons.
@@ -4415,42 +5050,11 @@ class SimPosition(PositionBase):
         equity = script.initial_capital + self.netprofit + open_profit
         margin_ratio = margin_percent / 100.0
         margin = mvs * margin_ratio
-        available_funds = equity - margin
-
-        # From 1e9 equity ticks upward (see _in_tick_regime) the margin-call
-        # trigger is an integer-tick comparison on the STRICT side: it fires
-        # once the truncated equity tick-count no longer covers the required
-        # margin rounded half-up to a tick, even while the float difference
-        # is still a positive surplus. Measured on BINANCE:BTCUSDT 30m,
-        # Hybrid 2025-10-02 16:00: available funds +0.0047 USD at every bar
-        # price, yet TV liquidated one whole contract at H=120300 — exactly
-        # the first walk point where this comparison fails (open and low
-        # both pass it). From 1e10 margin ticks upward the margin rounds to
-        # the nearest multiple of 10 ticks instead (Hybrid 2026-02-28 20:30:
-        # available funds +0.0132 USD at the bar low, yet TV liquidated one
-        # whole contract — the margin rounded up to the next multiple of 10
-        # ticks while the equity truncated 4 ticks below it; the open and
-        # high of the same bar stayed on grid and passed). The cover is sized
-        # from the same tick shadow on CAPITALCOM:EURUSD 30m, where 1e5 USD is
-        # already 1e10 ticks: Trailing Take Profit Trailing Stop Loss
-        # 2025-12-22 08:00 UTC liquidated 13 x 4 lots (1.64204 USD tick shortfall
-        # / 1.17289), where the float shortfall gives 14.00025 lots.
-        mintick = syminfo.mintick
-        big_equity = _in_tick_regime(equity, mintick)
-        big_margin = False
-        equity_ticks = 0.0
-        margin_ticks = 0.0
-        if big_equity:
-            equity_ticks = math.floor(equity / mintick)
-            margin_ticks = margin / mintick
-            big_margin = margin_ticks >= 1e10
-            if big_margin:
-                margin_ticks = 10.0 * round(margin_ticks / 10.0)
-            else:
-                margin_ticks = math.floor(margin_ticks + 0.5)
-            if equity_ticks >= margin_ticks:
-                return False
-        elif available_funds >= 0:
+        # The money grid moves the margin by at most 5e-10 of itself
+        if equity - margin > margin * 1e-9:
+            return False
+        shortfall = _margin_shortfall(equity, margin)
+        if shortfall is None:
             return False
 
         # One contract is worth `mark * pv` in account currency. Work in
@@ -4458,28 +5062,14 @@ class SimPosition(PositionBase):
         # TV's integer-contract truncation, while fractional-lot symbols
         # (crypto) liquidate fractional amounts the way TV does instead of
         # force-closing a minimum of one whole contract.
+        # TV truncates the fractional cover amount, however close it lands
+        # to the next lot. MEASURED on the wild corpus (26 strategies with
+        # margin calls, BINANCE:BTCUSDT): `RCI Strategy [PineIndicators]`
+        # 2018-01-04 20:00 covers 15863 lots from 15863.99994, and
+        # `Hybrid: RSI + Breakout + Dashboard` 2025-11-14 06:30 covers
+        # 103482 lots from 103482.99931.
         rfactor = syminfo._size_round_factor  # noqa
-        if big_margin:
-            # Above 1e10 margin ticks the cover comes from the same tick-shadow
-            # shortfall as the trigger, then a plain truncation with no float
-            # snap (Hybrid 2026-02-16 15:30 and 2026-02-20 13:30 both round the
-            # margin up to an odd tick-count that a half-up or half-to-even
-            # rounding would keep down).
-            shortfall = (margin_ticks - equity_ticks) * mintick
-            loss = shortfall / margin_ratio
-            cover_lots = int(loss / (mark * pv) * rfactor)
-            if cover_lots < 0:
-                cover_lots = 0
-        else:
-            loss = available_funds / margin_ratio
-            raw_cover_lots = abs(loss) / (mark * pv) * rfactor
-            # TV truncates the fractional cover amount, however close it lands
-            # to the next lot. MEASURED on the wild corpus (26 strategies with
-            # margin calls, BINANCE:BTCUSDT): `RCI Strategy [PineIndicators]`
-            # 2018-01-04 20:00 covers 15863 lots from 15863.99994, and
-            # `Hybrid: RSI + Breakout + Dashboard` 2025-11-14 06:30 covers
-            # 103482 lots from 103482.99931.
-            cover_lots = int(raw_cover_lots)
+        cover_lots = int(shortfall / margin_ratio / (mark * pv) * rfactor)
         if cover_lots == 0 and mark_price is not None:
             return False
         if cover_lots == 0 and rfactor > 1:
@@ -4512,23 +5102,18 @@ class SimPosition(PositionBase):
                 self._deferred_margin_call = (self.c, for_short)
                 return True
 
-        fill_price = check_price
-        if script.slippage > 0:
-            slippage_amount = syminfo.mintick * script.slippage
-            if for_short:
-                fill_price = check_price + slippage_amount
-            else:
-                fill_price = check_price - slippage_amount
-
-        # Arm the second stage for the bar's next checkpoint. TV does not credit
-        # the liquidation proceeds there: it walks the pre-liquidation trades
-        # FIFO, crediting each trade's entry cost immediately but its realized
-        # gain (net of the exit commission) one trade LATE, and stops before the
-        # credit would cover the deficit — see _margin_call_stage2. The snapshot
-        # must be taken before the fill mutates the trade list.
-        deficit = (margin_ticks - equity_ticks) * mintick if big_margin else -available_funds
-        self._mc_stage2 = (int(lib.bar_index), deficit, mark, for_short,
-                           tuple((abs(t.size), t.entry_price) for t in self.open_trades))
+        # The margin call is an order like any other: TV refuses it when the position
+        # it leaves cannot be margined at its fill price. A sell always passes, a
+        # buy's slippage raises that margin above what a small cover frees. MEASURED
+        # on CAPITALCOM:EURUSD 30m with deficits of 0.004 to 6 USD at the bar's worst
+        # price: 2243 of 2243 positions over slippages of 1 and 3 ticks, margins of 10
+        # and 25% and three account sizes; without slippage every deficit is covered.
+        fill_price = _margin_fill_price(check_price, for_short)
+        if for_short:
+            left = quantity - margin_call_size
+            if _fill_margin_refused(equity, left * fill_price * pv * margin_ratio):
+                self._mc_refused = (int(lib.bar_index), margin_call_size, left, equity)
+                return False
 
         self._fill_margin_call(margin_call_size, fill_price)
         self._reattach_exits(check_price)
@@ -4564,26 +5149,67 @@ class SimPosition(PositionBase):
                             order_type=_order_type_close, comment='Margin call')]
         bar_index = int(lib.bar_index)
         bound_before = {b.seq: b.bound for b in self._entry_book}
+        closed_before = len(self.new_closed_trades)
+        netprofit = self.netprofit
+        quantity = abs(self.size)
+        cost = quantity * self.avg_price
         for order in orders:
             order.is_market_order = False
             order.bar_index = bar_index
-            self._fill_order(order, fill_price + self._buy_spread(order))
-        # The exit legs of every entry the margin call left untouched are gone;
-        # the legs of an entry it cut stay, capped at what is left of it
-        # (_cap_rest_legs). The script's next issue of the strategy.exit call
-        # covers the untouched entries again. MEASURED on TradingView
+            self._fill_margin_call_order(order, fill_price)
+        # The orders of the exit calls on every entry the margin call left untouched
+        # are withdrawn (_drop_untouched_legs); the legs of an entry it cut stay,
+        # dealt what is left of it (_deal_exit_legs). MEASURED on TradingView
         # (CAPITALCOM:EURUSD 30m, 10% margin, a long of 4x the equity plus an add
         # of 5.5x, 5.95x or 5.99x, FIFO margin calls cutting the first entry only,
         # the take-profit issued once before the fills or once after the add):
         # all four trade lists reproduced (1359, 1462, 1470 and 1812 trades), and
         # How to use Leverage and Margin in PineScript (the call re-issued every
         # bar) 4188 of 4188 trades.
-        untouched = {b.seq for b in self._entry_book if bound_before.get(b.seq) == b.bound}
+        self._drop_untouched_legs(bound_before)
+        if self.open_trades:
+            self._arm_follow_up_call(closed_before, netprofit, cost, quantity)
+
+    def _fill_margin_call_order(self, order: Order, fill_price: float) -> None:
+        """
+        Fill one margin-call order and count the trades it closes for the report.
+
+        :param order: The liquidating order
+        :param fill_price: The liquidation price, slippage included; the spread is added here
+        """
+        ledger = self._closed_trade_stats
+        side = ledger.long if self.sign > 0.0 else ledger.short
+        closed_before = self.closed_trades_count
+        self._fill_order(order, fill_price + self._buy_spread(order))
+        side.margin_calls += self.closed_trades_count - closed_before
+
+    def _drop_untouched_legs(self, bound_before: dict[int, float],
+                             entry_id: str | None = None, placed: int = 1 << 60) -> None:
+        """Withdraw the exit orders of the entries a close left at their full quantity.
+
+        The calls keep their place and their slice of the entry; the orders come back
+        with the next ``strategy.exit`` call that covers the entry, whatever its id and
+        also when it states nothing new, with the cancel of such a call, with a fill that
+        cuts the entry, and a trailing one the moment its trail arms or moves (see
+        :meth:`~SimPosition._return_moved_trails`). The close acts where the script states
+        it: an entry an exit was stated for after the close is left alone. MEASURED on
+        CAPITALCOM:EURUSD 30m, 2026-12-30, 1000-cycle random probes with and without
+        ``process_orders_on_close``.
+
+        :param bound_before: Bound quantity per binding ``seq`` before the close
+        :param entry_id: Only entries of this id are judged; None judges all of them
+        :param placed: Place of the close among the orders the script stated
+        """
+        untouched = {b.seq for b in self._entry_book
+                     if bound_before.get(b.seq) == b.bound and b.seq < self._instant_seq
+                     and b.stated <= placed
+                     and (entry_id is None or b.entry_id == entry_id)}
         if untouched:
             for exit_order in list(self.exit_orders.values()):
                 if (exit_order.entry_seq in untouched and not exit_order.consumed
+                        and not exit_order.gap_committed
                         and exit_order.book_seq is None):
-                    self._remove_order(exit_order)
+                    self._idle_leg(exit_order, exit_order.reserved_size, True)
 
     def _apply_mc_ghosts(self, check_price: float, for_short: bool) -> None:
         """
@@ -4604,11 +5230,7 @@ class SimPosition(PositionBase):
         # later entry is cut by the margin-call size at its first checkpoint (the
         # bar open for a market entry), across pyramid adds and partial closes,
         # until a close_all flattens the position.
-        fill_price = check_price
-        slippage = lib._script.slippage
-        if slippage > 0:
-            slippage_amount = syminfo.mintick * slippage
-            fill_price = check_price + slippage_amount if for_short else check_price - slippage_amount
+        fill_price = _margin_fill_price(check_price, for_short)
         sign = self.sign
         bar_index = int(lib.bar_index)
         cut = False
@@ -4624,97 +5246,78 @@ class SimPosition(PositionBase):
                 order.target_trade = trade
                 order.is_market_order = False
                 order.bar_index = bar_index
-                self._fill_order(order, fill_price + self._buy_spread(order))
+                self._fill_margin_call_order(order, fill_price)
                 cut = True
         if cut:
             self._reattach_exits(check_price)
 
-    def _margin_call_stage2(self, st2: tuple[int, float, float, bool,
-                                             tuple[tuple[float, float], ...]],
-                            check_price: float, for_short: bool) -> bool:
+    def _arm_follow_up_call(self, closed_before: int, netprofit: float, cost: float,
+                            quantity: float) -> None:
         """
-        Execute the second stage of an intrabar margin call at the bar's next
-        checkpoint, reproducing TV's stale settlement of the first stage.
+        Judge the account again after a margin call and arm its follow-up order.
 
-        MEASURED on BINANCE:BTCUSDT 30m (Rocket Grid Algorithm wild corpus run +
-        rg_sc550/rg_nc/rg_eq input-sweep probes + mc4/mc5 synthetic probes,
-        848/848 margin-call bars exact): after a liquidation at checkpoint price
-        C1 with deficit D, TV's available funds at the NEXT checkpoint do not
-        reflect the liquidation proceeds. Instead TV walks the pre-liquidation
-        trades FIFO, crediting trade j's entry cost at step j but its realized
-        gain — net of the exit commission only — at step j+1, and stops with the
-        last step k whose running credit still fits inside D:
+        TV judges the remaining position after EACH trade row the fill closed, the
+        partial last one included, at the row's own fill price (slippage included)
+        and with a net profit that still lacks the gain of the row just closed: it is
+        booked one row late. The last row with a shortfall of at least one lot leaves
+        an order of 4 times the cover, which fills at the bar's next checkpoint
+        whatever the account looks like there. A follow-up can arm the next one.
 
-            k  = max j: cum_cost_j + net_gain_{j-1}(C1) <= D
-            D2 = D - cum_cost_k - net_gain_{k-1}
-
-        The remaining shortfall D2 is covered 4x like the first stage, but sized
-        at the FIRST stage's checkpoint price C1 (not this checkpoint's price),
-        capped by the remaining position, and filled here with slippage. With
-        k == 0 (the first trade's cost alone exceeds D — the common single-trade
-        case) no second stage fires: 754/754 single-stage probe bars confirm the
-        deficit is then fully credited. No third stage was ever observed.
-
-        :param st2: The armed (bar_index, deficit, C1, for_short, legs) state
-        :param check_price: This checkpoint's price (the stage-2 fill price base)
-        :param for_short: True when liquidating a short position
-        :return: True if the second stage fired (the checkpoint is consumed)
+        :param closed_before: Length of ``new_closed_trades`` before the margin call
+        :param netprofit: Net profit before the margin call
+        :param cost: Entry value of the position before the margin call (quantity * price)
+        :param quantity: Size of the position before the margin call
         """
-        _, deficit, c1, _, legs = st2
-        if not self.open_trades:
-            return False
-        script = lib._script
-        margin_percent = script.margin_short if for_short else script.margin_long
-        margin_ratio = margin_percent / 100.0
-        pv = (syminfo.pointvalue if _conv_identity_script is lib._script
-              else _account_point_value())
-        comm_type = script.commission_type
-        comm_val = script.commission_value
-
-        cum = 0.0
-        gain_cur = 0.0
-        k = 0
-        d2 = deficit
-        for qty, entry_price in legs:
-            cost = qty * entry_price * pv
-            if deficit - (cum + cost) - gain_cur < 0.0:
-                break
-            cum += cost
-            gain_prev = gain_cur
-            gain = qty * (entry_price - c1 if for_short else c1 - entry_price) * pv
-            if comm_val:
-                if comm_type == _commission.percent:
-                    gain -= qty * c1 * pv * comm_val / 100.0
-                elif comm_type == _commission.cash_per_contract:
-                    gain -= qty * comm_val
-                else:
-                    gain -= comm_val
-            gain_cur += gain
-            k += 1
-            d2 = deficit - cum - gain_prev
-        if k == 0 or d2 <= 0.0:
-            return False
-
-        loss = d2 / margin_ratio
+        # MEASURED on CAPITALCOM:EURUSD 30m at 10% margin: 8531 of 8531 trades over 18
+        # probes (one to eight entries, tiny first entries, slippages of 0, 1, 3 and 10
+        # ticks, a 0.001% commission, FIFO and ANY). With one trade cut, the cause of
+        # the shortfall is the slippage alone. BINANCE:BTCUSDT 30m (Rocket Grid
+        # Algorithm, 100% margin, no slippage) measured the same rule on 848 of 848
+        # margin-call bars, where it reads as a walk over the entry costs.
+        for_short = self.sign < 0.0
+        margin_ratio = (lib._script.margin_short if for_short else lib._script.margin_long) / 100.0
+        pv = _account_point_value()
         rfactor = syminfo._size_round_factor  # noqa
-        raw_cover_lots = loss / (c1 * pv) * rfactor
-        # Same plain truncation as the first stage.
-        cover_lots = int(raw_cover_lots)
-        if cover_lots <= 0:
-            return False
-        margin_call_size = min(cover_lots * 4 / rfactor, abs(self.size))
+        capital = lib._script.initial_capital
+        cover_lots = 0
+        for trade in self.new_closed_trades[closed_before:]:
+            size = abs(trade.size)
+            quantity -= size
+            cost -= size * trade.entry_price
+            price = trade.exit_price
+            value = quantity * price * pv
+            profit = cost * pv - value if for_short else value - cost * pv
+            shortfall = _margin_shortfall(capital + netprofit + profit, value * margin_ratio)
+            if shortfall is not None:
+                cover_lots = int(shortfall / margin_ratio / (price * pv) * rfactor) or cover_lots
+            netprofit = trade.cum_profit
+        if cover_lots:
+            self._mc_follow_up = (int(lib.bar_index), for_short, cover_lots * 4 / rfactor)
 
-        fill_price = check_price
-        if script.slippage > 0:
-            slippage_amount = syminfo.mintick * script.slippage
-            if for_short:
-                fill_price = check_price + slippage_amount
-            else:
-                fill_price = check_price - slippage_amount
+    def _fill_refused_margin_call(self) -> None:
+        """
+        Give the margin call the last bar close refused its second turn, at the bar open.
 
-        self._fill_margin_call(margin_call_size, fill_price)
-        self._reattach_exits(check_price)
-        return True
+        TV judges it once more by the account of that close, only the fill price is
+        the open's, so it passes when the slipped open is low enough. It fills after
+        the market orders of the open and covers what they left of the short; the margin
+        check at the open follows.
+        """
+        # MEASURED on CAPITALCOM:EURUSD 30m, slippage 1 and 3, shorts whose bar closes on
+        # its high, held or behind a close_all, a 50% close or a reversal. Once those
+        # closed the short, TV fills it all the same and opens a long named "Margin
+        # call"; that is a TradingView bug and is not copied.
+        refused = self._mc_refused
+        self._mc_refused = None
+        if refused is None or refused[0] != int(lib.bar_index) - 1 or self.sign >= 0.0:
+            return
+        _, size, left, equity = refused
+        fill_price = _margin_fill_price(self.o, True)
+        margin_ratio = lib._script.margin_short / 100.0
+        if _fill_margin_refused(equity, left * fill_price * _account_point_value() * margin_ratio):
+            return
+        self._fill_margin_call(min(size, abs(self.size)), fill_price)
+        self._reattach_exits(self.o)
 
     def process_deferred_margin_call(self):
         """
@@ -4734,6 +5337,7 @@ class SimPosition(PositionBase):
         # one 4x its lots (MEASURED, BINANCE:BTCUSDT 30m, 2026-10-02, mc8 probe:
         # an 11-lot shortfall at C trims 44 lots, not the whole position).
         prev_count = len(self.new_closed_trades)
+        self._mc_refused = None
 
         if self._deferred_margin_call is not None:
             check_price, for_short = self._deferred_margin_call
@@ -4751,7 +5355,8 @@ class SimPosition(PositionBase):
             except ZeroDivisionError:
                 closed_trade.cum_profit_percent = 0.0
 
-    def _resolve_deferred_qty(self, order: Order, fill_price: float) -> None:
+    @staticmethod
+    def _resolve_deferred_qty(order: Order, fill_price: float) -> None:
         """Finalize a default-sized entry's quantity at its actual fill price.
 
         TradingView resolves percent_of_equity / cash default sizing of
@@ -4782,14 +5387,12 @@ class SimPosition(PositionBase):
         580 exact — the rate rides with the frozen money, not with the fill.
         """
         order.deferred_qty = False
-        old_abs = abs(order.size)
         budget = _default_entry_budget(float(fill_price), order.budget_pv)
         if budget is None:
             qty = lib._script.default_qty_value
-            money = None
         else:
             money = order.budget_money if order.budget_money is not None else budget[0]
-            qty = _sig10_money(money) / budget[1]
+            qty = money / budget[1]
         if not (0.0 < qty < math.inf):  # unsizable_qty
             order.size = 0.0
             return
@@ -4813,43 +5416,10 @@ class SimPosition(PositionBase):
                 order.size = 0.0
                 return
             unit = 1.0 / rfactor
-            qty = money_lots * unit
-            flip_extra = flip_lots * unit
             size = _size_units((money_lots + flip_lots) * unit * order.sign)
         else:
             size = _size_floor((qty + flip_extra) * order.sign)
-        if size != 0.0 and qty > 0.0:
-            # The big-money sizing judgment applies to the money-sized part of
-            # the order only; the reversal flip component is the old position,
-            # already an exact lot multiple.
-            flip = flip_extra * order.sign
-            size = _judge_money_entry(size - flip, float(fill_price), money=money) + flip
         order.size = size
-        # A default-sized entry that resolves LARGER than its placement estimate
-        # would strand a sliver: the bracket's no-qty "rest" leg reserved off the
-        # smaller estimate and would under-close the fill. Grow those legs by the
-        # extra so they still cover the whole entry, matching TradingView (which
-        # sizes the entry at fill and closes all of it). A smaller resolution
-        # never strands — the over-reservation is clamped by the FIFO close.
-        extra = abs(order.size) - old_abs
-        if extra > 0.0 and order.order_id is not None:
-            self._grow_rest_exit_legs(order.order_id, extra)
-
-    def _grow_rest_exit_legs(self, entry_id: str, extra: float) -> None:
-        """Extend an entry's full-close bracket legs by ``extra`` contracts.
-
-        Only ``rest_leg`` exits (no explicit qty / qty_percent — the "close the
-        whole entry" leg) grow; an absolute-qty or qty_percent leg keeps the
-        slice it was given. A grown reservation is clamped by the FIFO close to
-        the actually open size, so over-reserving is safe.
-        """
-        for o in self.exit_orders.values():
-            if (o.rest_leg and o.order_id == entry_id
-                    and not o.consumed and o.book_seq is None and o.size != 0.0):
-                grown = _size_round(o.reserved_size + extra)
-                o.reserved_size = grown
-                o.bound_size = _size_round(o.bound_size + extra)
-                o.size = math.copysign(grown, o.size)
 
     def _entry_exceeds_margin_after_fill(self, order: Order, fill_price: float,
                                          base_size: float | None = None,
@@ -4929,7 +5499,8 @@ class SimPosition(PositionBase):
             return _fill_margin_refused(equity, margin_needed)
         return margin_needed - equity > abs(equity) * 1e-11
 
-    def _cancel_same_bar_reversal_closes(self, entry_order: Order) -> None:
+    def _cancel_same_bar_reversal_closes(self, entry_order: Order,
+                                         stated: '_StatedPosition') -> None:
         """
         Cancel market closes made redundant by a same-bar opposite entry.
 
@@ -4937,10 +5508,10 @@ class SimPosition(PositionBase):
         position. If that entry is rejected at its fill, TV does not then fill a
         same-bar ``strategy.close`` for the old position as a fallback.
         """
-        if self.size == 0.0 or self.sign == entry_order.sign:
+        if stated.size * entry_order.sign >= 0.0:
             return
 
-        open_entry_ids = {trade.entry_id for trade in self.open_trades}
+        open_entry_ids = {entry_id for _seq, entry_id, _bound in stated.entries}
         for close_order in list(self.market_orders.values()):
             if close_order.order_type != _order_type_close:
                 continue
@@ -4951,21 +5522,23 @@ class SimPosition(PositionBase):
             if close_order.order_id is None or close_order.order_id in open_entry_ids:
                 self._remove_order(close_order)
 
-    def _order_opens_exposure(self, order: Order) -> bool:
+    @staticmethod
+    def _order_opens_exposure(order: Order, held: float) -> bool:
         """
         Tell whether filling ``order`` leaves a position that needs new margin.
 
         :param order: The order about to fill
+        :param held: The signed position it meets
         :return: True if the fill opens, grows or flips the position
         """
-        new_size = self.size + order.size
+        new_size = held + order.size
         if new_size == 0.0:
             return False
-        if self.size == 0.0 or (new_size > 0.0) != (self.size > 0.0):
+        if held == 0.0 or (new_size > 0.0) != (held > 0.0):
             return True
-        return abs(new_size) > abs(self.size)
+        return abs(new_size) > abs(held)
 
-    def _detach_reversed_position_exits(self, entry_order: Order,
+    def _detach_reversed_position_exits(self, entry_order: Order, held: float,
                                         gap_batch: list[Order]) -> None:
         """
         Withdraw the exit orders of a position whose reversal was rejected at its fill.
@@ -4988,12 +5561,13 @@ class SimPosition(PositionBase):
         behind the reversal as a market order, so it goes back to resting.
 
         :param entry_order: The rejected reversing entry
+        :param held: The signed position it met
         :param gap_batch: The exit and entry orders this bar's open gapped through
         """
-        if self.size == 0.0 or self.sign == entry_order.sign:
+        if held * entry_order.sign >= 0.0:
             return
         for exit_order in self.exit_orders.values():
-            if not (exit_order.from_entry_na or self._exit_has_target(exit_order)):
+            if not self._has_bound(exit_order.order_id):
                 continue
             if exit_order.is_market_order:
                 if exit_order not in gap_batch:
@@ -5369,7 +5943,8 @@ class SimPosition(PositionBase):
         # ``_check_margin_call`` early-returns on ``not open_trades``) except the
         # trading-day rollover and the post-bar risk rules — run just those two.
         if (not self.open_trades and not self.entry_orders and not self.exit_orders
-                and not self.market_orders and not self.orderbook.price_levels):
+                and not self.market_orders and not self.orderbook.price_levels
+                and self._mc_refused is None):
             if self._roll_trading_day():
                 return
             if (self.risk_max_drawdown_value is not None
@@ -5399,13 +5974,13 @@ class SimPosition(PositionBase):
         cursor = self._coof_cursor
         if coof:
             fills = self._fill_counter
-            self._process_at_bar_open(ohlc)
+            self._process_at_bar_open()
             self._process_limit_stop_orders(
                 ohlc, first_leg=cursor + 1,
                 last_leg=cursor + 1 if self._fill_counter != fills else 3,
                 coof=True)
         else:
-            self._process_at_bar_open(ohlc)
+            self._process_at_bar_open()
             # A ``calc_on_every_history_tick`` pass walks its own leg again
             self._process_limit_stop_orders(ohlc, first_leg=cursor if cursor > 1 else 1)
         # A halt a fill on the closing leg triggered closes at the close
@@ -5459,13 +6034,290 @@ class SimPosition(PositionBase):
             return True
         return False
 
-    def _process_at_bar_open(self, ohlc: bool):
+    def _settle_market_orders(self, market: list[Order], stated: _StatedPosition, base: float,
+                              at_open: bool, gapped: list[Order]) -> None:
+        """Settle the quantities of the market orders of one instant, and refuse what cannot fill.
+
+        :param market: The market orders, in the order they were stated
+        :param stated: The position they meet, moved on by each of them
+        :param base: The price of the instant
+        :param at_open: The bar open; False for the close pass
+        :param gapped: The orders a level of theirs triggered at the same instant
+        """
+        script = lib._script
+        slippage = syminfo.mintick * script.slippage
+        both_sides = len(market) > 1 and len({order.sign for order in market}) > 1
+        for order in market:
+            if order.cancelled or order.detached:
+                continue
+            price = base + slippage * order.sign
+            if order.order_type is _order_type_close:
+                if not stated.meet(order):
+                    self._remove_order(order)
+                    continue
+                order.gap_committed = both_sides
+            else:
+                if self._is_intraday_filled_cap_reached():
+                    self._remove_order(order)
+                    continue
+                if (order.order_type is _order_type_entry
+                        and order.limit is None and order.stop is None):
+                    if stated.size * order.sign > 0.0:
+                        if script.pyramiding <= len(stated.entries):
+                            self._remove_order(order)
+                            continue
+                    elif stated.size != 0.0 and not order.skip_flip:
+                        order.size -= stated.size
+                    if order.size == 0.0:
+                        # Closing-leg-only reversal marker whose opposite position
+                        # is already gone: nothing left to close.
+                        self._remove_order(order)
+                        continue
+                if (order.order_type is _order_type_entry
+                        and self._refuse_entry(order, price, stated, at_open, gapped)):
+                    continue
+                if not self._admit_exposure(order, price + self._buy_spread(order), stated.size,
+                                            stated.equity, stated.start_size,
+                                            stated.start_equity):
+                    self._remove_order(order)
+                    continue
+                size = stated.size + order.size
+                if stated.size * size < 0.0 and not self._is_direction_allowed(
+                        1.0 if size > 0.0 else -1.0):
+                    # "long exit trades will be made instead of reverse trades"
+                    order.size = -stated.size
+            order.settled = True
+            stated.fill(order, price, self, base)
+
+    def _refuse_entry(self, order: Order, price: float, stated: _StatedPosition, at_open: bool,
+                      gapped: list[Order]) -> bool:
+        """Remove an entry the account cannot margin at its fill price.
+
+        :param order: The entry order
+        :param price: Its fill price
+        :param stated: The position it meets
+        :param at_open: The bar open; False for the close pass
+        :param gapped: The orders a level of theirs triggered at the same instant
+        :return: True if the order was removed
+        """
+        size = stated.size
+        # Same-bar opposite entry reversing a position OPENED earlier in
+        # this same bar-open cycle: TV margins BOTH legs at once (the
+        # closing leg's margin is not freed before the opening leg is
+        # gated), so the reversing entry is rejected -- the first entry's
+        # position is kept -- when old + new margin exceeds equity.
+        # Verified with a live TradingView probe on BINANCE:BTCUSDT: a
+        # same-bar 0.9 BTC pair (~55% equity each leg) rejects the flip,
+        # while a PRIOR-bar reversal at the same size fills (its close
+        # frees margin first -- the normal net check below handles that).
+        if at_open and size * stated.entry_sign > 0.0 and order.sign == -stated.entry_sign:
+            script = lib._script
+            pv = _account_point_value()
+            ratio_old = (script.margin_short if size < 0 else script.margin_long) / 100.0
+            ratio_new = (script.margin_short if order.sign < 0 else script.margin_long) / 100.0
+            old_margin = abs(size) * price * pv * ratio_old
+            new_margin = abs(size + order.size) * price * pv * ratio_new
+            if (old_margin + new_margin) - stated.equity > abs(stated.equity) * 1e-11:
+                self._cancel_same_bar_reversal_closes(order, stated)
+                self._remove_order(order)
+                return True
+        if not self._entry_exceeds_margin_after_fill(order, price, size, stated.equity):
+            return False
+        if at_open:
+            # The new leg of a reversal -- an opposite-direction entry processed after a
+            # same-bar close has already flattened the previous position -- is NOT rejected:
+            # TV fills it and lets the bar-open margin call trim the over-margin excess to a
+            # viable remainder.
+            if stated.closed and order.sign * stated.start_size < 0.0:
+                return False
+            # A same-direction entry that fits against the bar-start position
+            # and only over-margins because a prior same-bar entry already
+            # filled (a pyramid stack) is likewise filled + margin-call trimmed,
+            # not hard-rejected: it cleared its placement-time margin check.
+            if size != stated.start_size and not self._entry_exceeds_margin_after_fill(
+                    order, price, base_size=stated.start_size, base_equity=stated.start_equity):
+                return False
+            self._cancel_same_bar_reversal_closes(order, stated)
+            self._detach_reversed_position_exits(order, size, gapped)
+        self._remove_order(order)
+        return True
+
+    def _fill_instant(self, market: list[Order], triggered: list[tuple[Order, _Trigger]],
+                      base: float, at_open: bool,
+                      rescan: _Callable[[], list[tuple[Order, _Trigger]]]) -> None:
+        """Fill everything that executes at one price: the bar open, or the close of the bar.
+
+        :param market: The market orders, in the order they were stated
+        :param triggered: The orders the price triggered, with the level it reached
+        :param base: The price of the instant
+        :param at_open: The bar open; False for the close pass
+        :param rescan: Finds the exit legs triggered once something has filled
+        """
+        stated = _StatedPosition(self)
+        gapped = [order for order, _trigger in triggered]
+        if market:
+            self._settle_market_orders(market, stated, base, at_open, gapped)
+        kinds: dict[int, _Trigger] = {}
+        stops: dict[float, list[Order]] = {1.0: [], -1.0: []}
+        limits: list[Order] = []
+        known: list[Order] = []
+        self._stops_waiting = waiting = set()
+        self._instant_seq = self._entry_seq + 1
+
+        def _queue(order: Order, trigger: _Trigger) -> None:
+            kinds[id(order)] = trigger
+            known.append(order)
+            if trigger == 'limit':
+                limits.append(order)
+            else:
+                stops[order.sign].append(order)
+                waiting.add(id(order))
+
+        def _place(order: Order) -> tuple[float, float, int]:
+            """Where a triggered order stands among those of its kind, as of now."""
+            trigger = kinds[id(order)]
+            level = (order.limit if trigger == 'limit' else order.stop if trigger == 'stop'
+                     else order.trail_stop if order.trail_triggered else base) or 0.0
+            return abs(base - level), level, (
+                order.trail_seq if trigger == 'trailing' else order.stop_seq
+                if trigger == 'stop' else order.act_seq)
+
+        def _gather() -> None:
+            for leg, trigger in rescan():
+                if id(leg) in kinds:
+                    continue
+                _queue(leg, trigger)
+                if trigger != 'limit' and leg.order_id is not None:
+                    self._commit_leg(leg)
+
+        for order, trigger in triggered:
+            _queue(order, trigger)
+        carried = {side: [leg for leg in stops[side]
+                          if leg.exit_id is not None and leg.order_id is not None
+                          and not leg.detached] for side in stops}
+        slippage = syminfo.mintick * lib._script.slippage
+        outlasting: set[int] = set()
+        fills = self._fill_counter
+        while True:
+            for side in (1.0, -1.0):
+                legs = carried[side]
+                for order in market:
+                    if order.sign != side or order.cancelled or order.detached:
+                        continue
+                    if order.gap_committed and self._is_intraday_filled_cap_reached():
+                        order.gap_committed = False
+                    price = base + slippage * side
+                    if legs:
+                        self._fill_ahead_of_stops(
+                            order, lambda o=order, p=price: self.fill_order(o, p), legs, outlasting)
+                    else:
+                        self.fill_order(order, price)
+                if legs:
+                    self._lock_stops(legs, outlasting)
+                    carried[side] = []
+                queue = stops[side]
+                while queue:
+                    order = min(queue, key=_place)
+                    queue.remove(order)
+                    waiting.discard(id(order))
+                    self._fill_triggered(order, kinds[id(order)], base, stated, at_open, gapped)
+                if self._fill_counter != fills:
+                    fills = self._fill_counter
+                    _gather()
+            market = []
+            if stops[1.0] or stops[-1.0]:
+                continue
+            if not limits:
+                break
+            batch, limits = limits, []
+            while batch:
+                order = min(batch, key=_place)
+                batch.remove(order)
+                self._fill_triggered(order, 'limit', base, stated, at_open, gapped)
+            if self._fill_counter != fills:
+                fills = self._fill_counter
+                _gather()
+        self._stops_waiting = set()
+        self._instant_seq = math.inf
+        for order in self.exit_orders.values():
+            order.gap_committed = False
+
+    def _fill_triggered(self, order: Order, trigger: _Trigger, base: float,
+                        stated: _StatedPosition, at_open: bool, gapped: list[Order]) -> None:
+        """Fill an order one of its levels triggered at the price of the instant.
+
+        :param order: The order
+        :param trigger: The level the price reached
+        :param base: The price of the instant
+        :param stated: The account as the bar started, for the margin rules
+        :param at_open: The bar open; False for the close pass
+        :param gapped: The orders a level of theirs triggered at the same instant
+        """
+        if order.cancelled or order.detached:
+            return
+        script = lib._script
+        # A gap-triggered stop is slipped against the order direction; a gap-triggered limit
+        # is not. Being filled here as a market order does not cost a limit its price
+        # guarantee: it fills at its own level or better, clamped to the open, exactly like
+        # the intrabar `_check_high` / `_check_low` walk it never reached.
+        # Measured on CME_MINI:ES1! 30m over 30575 bars with slippage 0 vs 1:
+        # all 3057 gapped exits and 3058 gapped entries landed on the bar open
+        # and the setting moved none of them.
+        price = base
+        if trigger != 'limit':
+            price += syminfo.mintick * script.slippage * order.sign
+        elif at_open and order.limit is not None:
+            limit = self._limit_level(order)
+            price = max(limit, base) if order.size < 0 else min(limit, base)
+
+        # Settle a default-sized order's quantity at its fill price first,
+        # so the entry margin check below judges the real fill, not the
+        # estimate. A stop the open gapped through is the exception: it is
+        # sized at the price it would have executed at when placed -- its
+        # stop level, or the placement close when that was already past
+        # the level -- slipped, not at the open it fills at. MEASURED
+        # (CAPITALCOM:BTCUSD 60, slippage 3, ~7800 trades per probe), the
+        # same for strategy.entry and strategy.order: stop one tick above
+        # close, gapped fills -> stop+slip in every case, 1128 of them fit
+        # nothing else; stop below close -> close+slip in every case,
+        # stop+slip in 2.
+        # A limit the open gapped through, or one already past the close
+        # when placed, is sized the same way without slippage: at its limit
+        # level, or at the placement close. TV-verified (2026-12-05), with
+        # strategy.entry and strategy.order, long and short, with and
+        # without an OCA group: BINANCE:ETHUSDT.P 15min, 398/398 marketable
+        # limits at the placement close (100 of them off the open);
+        # NASDAQ:TSLA 15min, 50/50 overnight gaps through the level at the
+        # level, never at the open.
+        # A stop-limit is sized at that frozen price wherever it fills (see
+        # ``_stop_limit_sizing_price``).
+        if at_open and order.deferred_qty:
+            sizing_price = price
+            if order.triggered_stop is not None:
+                sizing_price = _stop_limit_sizing_price(order, price)
+            elif order.budget_price is not None and trigger == 'limit':
+                sizing_price = order.budget_price
+            elif trigger == 'stop' and order.limit is None and order.budget_price is not None:
+                sizing_price = order.budget_price + syminfo.mintick * script.slippage * order.sign
+            self._resolve_deferred_qty(order, sizing_price)
+            if order.size == 0.0:
+                self._remove_order(order)
+                return
+        if order.order_type is _order_type_entry:
+            stated.follow(self)
+            if self._refuse_entry(order, price, stated, at_open, gapped):
+                return
+        order.filled_by_type = _fill_kinds[trigger]
+        fills = self._fill_counter
+        self.fill_order(order, price)
+        if self._fill_counter != fills and order.order_type is _order_type_close:
+            stated.closed = True
+
+    def _process_at_bar_open(self):
         """Phase 1: Process orders at bar open — gap detection, market fills, margin."""
+        self._tick_seq = self._entry_seq + 1
         if self._roll_trading_day():
             return
-
-        # Get script reference for slippage
-        script = lib._script
 
         # Drop an exit leg left behind by an entry order that never opened. A leg
         # issued against a PENDING entry carries no ``entry_seq``; once that order
@@ -5474,16 +6326,13 @@ class SimPosition(PositionBase):
         # id still holds. MEASURED on the wild `How to use Leverage and Margin in
         # PineScript` reference (BINANCE:BTCUSDT 30m, 2025-04-02 08:30): TV closes
         # the single open trade in ONE fill while the orphan leg split it in two.
-        # A ``from_entry``-less leg is exempt -- TV deliberately re-aims that one at
-        # whatever position opens next (see the adoption pass after the open fills),
-        # and the re-aimed leg (no id) lives as long as that position does.
+        # A call without ``from_entry`` outlives the leg and covers the next entry with
+        # a new one (see _cover_entry); the leg of a call with ``from_entry`` stays and
+        # waits for the next entry of that id, until the script cancels it.
         if self.exit_orders:
-            in_position = bool(self.open_trades)
             for order in list(self.exit_orders.values()):
-                if (order.is_market_order or order.from_entry_na
-                        or order.entry_seq is not None
-                        or order.order_id in self.entry_orders
-                        or (order.order_id is None and in_position)):
+                if (order.is_market_order or order.entry_seq is not None or order.named_entry
+                        or order.order_id in self.entry_orders):
                     continue
                 self._remove_order(order)
 
@@ -5496,9 +6345,8 @@ class SimPosition(PositionBase):
             # alive so the stop/limit fires once the entry fills.
             for order in list(self.exit_orders.values()):
                 if not order.is_market_order:
-                    if order.order_id in self.entry_orders:
-                        continue
-                    if order.from_entry_na:
+                    if order.order_id in self.entry_orders or (
+                            order.entry_seq is None and order.named_entry):
                         continue
                     self._remove_order(order)
 
@@ -5508,13 +6356,9 @@ class SimPosition(PositionBase):
         # Check for stop/limit orders that should be converted to market orders.
         # The leg that the gap triggered decides how the fill is priced below, so
         # it is carried over to the market loop instead of being re-derived there.
-        gap_triggers: dict[_MarketOrderKey, Literal['stop', 'limit']] = {}
-        gap_batch: list[Order] = []
-        gap_places: dict[int, tuple[float, float, int]] = {}
-        # Everything already in the dict was queued on an EARLIER bar; the scan
-        # below appends this bar's gap batch behind it (see the arming point in
-        # the market loop).
-        queued_before_bar = len(self.market_orders)
+        triggered: list[tuple[Order, _Trigger]] = []
+        # Everything already in the dict was queued on an EARLIER bar
+        market = list(self.market_orders.values()) if self.market_orders else []
         # An empty book yields nothing, so the generator is skipped rather than
         # created and immediately exhausted — every bar of an open position with
         # no resting order passes here.
@@ -5527,6 +6371,16 @@ class SimPosition(PositionBase):
             scanned.add(id(order))
             # Check if the order would be filled immediately (e.g. due to a gap)
             gap_trigger = self._check_already_filled(order)
+            # A gapped trail is a stop: it goes before the limit of its own leg, and of two
+            # gapped stops the one nearer the last price fills. MEASURED on
+            # CAPITALCOM:EURUSD 30m, 2026-12-30, an exit with a trail and a limit behind the
+            # market: by the trail in the 41 cycles whose open is at or beyond the trail's
+            # stop, by the limit in the other 47.
+            if order.trail_triggered and self._trail_gapped(order):
+                stop, trail = order.stop, order.trail_stop
+                if gap_trigger != 'stop' or stop is None or trail is None or (
+                        (trail > stop) if order.size < 0 else (trail < stop)):
+                    gap_trigger = 'trailing'
             if gap_trigger is not None:
                 if order.detached:
                     continue
@@ -5539,408 +6393,42 @@ class SimPosition(PositionBase):
                     # reference (CAPITALCOM:EURUSD 30m, 2026-09-07 21:00): a reversing
                     # stop entry and three `ExitLong` legs gap through one level, and
                     # only the two legs of filled entries reopen under `ExitLong`.
-                    if (order.entry_seq is None and not order.from_entry_na
-                            and order.order_id in self.entry_orders):
+                    if order.entry_seq is None:
                         continue
                     # Exit order gaps through — check if its bound entry still
                     # has open quantity on the ledger (the FIFO fill may have
                     # consumed its trade rows while the binding stays live)
-                    has_open_trade = self._exit_has_target(order)
+                    has_open_trade = self._has_bound(order.order_id)
                     if not has_open_trade:
                         associated_entry = self.entry_orders.get(order.order_id)
                         if associated_entry is not None:
                             # Pending entry exists — defer exit, will fill after entry
                             continue
-                        # Keep from_entry_na exits — they persist until filled or replaced
-                        if order.from_entry_na:
-                            continue
                         self._remove_order(order)
                         continue
 
-                gap_triggers[_market_order_key(order)] = gap_trigger
-                # The triggered leg's level is set: the gap check just read it.
-                level = (order.stop if gap_trigger == 'stop' else order.limit) or 0.0
-                gap_places[id(order)] = (
-                    abs(self._market_fill_price - level), level,
-                    self.orderbook.orders_at_price.get(level, []).index(order))
-                gap_batch.append(order)
+                triggered.append((order, gap_trigger))
 
-        # The batch fills from the level NEAREST THE OPEN outwards, an entry and an
-        # exit alike, and orders sharing a level in that level's queue order: each
-        # order at the level the gap TRIGGERED. MEASURED on TradingView, 2026-12-20:
-        # - stops: a reversing stop entry and a stop exit at two levels fill the
-        #   nearer one first, `from_entry` given or not, whichever the script placed
-        #   first, buy stops and sell stops, Pine v5 and v6 (CAPITALCOM:EURUSD 30m
-        #   weekend gaps 37/37; levels behind the placement close, BINANCE:BTCUSDT 30m
-        #   108/108 per variant, CAPITALCOM:EURUSD 30m 102/102); two stop exits at two
-        #   levels, 153/153 per variant;
-        # - at ONE level the earlier queue slot fills first, the exit too when it was
-        #   queued before the entry (weekend gaps 45/45, behind-the-close 102/102);
-        # - limits: 4535/4535 bar-open fills (CAPITALCOM:EURUSD 30m, two pyramid
-        #   entries with one limit exit each, 1 or 2 ticks apart).
-        # The scan meets a two-level exit at whichever of its levels comes first, so
-        # that alone would rank it by its other leg: MEASURED on TradingView
-        # (BINANCE:BTCUSDT 240, 2022-05-26 16:00, SSL Hybrid + QQE Strategy) three
-        # short exits gapping through one shared stop fill in that stop's queue
-        # order, each closing its own entry under FIFO, although their limits lie
-        # in the reverse order.
-        gap_batch.sort(key=lambda o: gap_places[id(o)])
-        for order in gap_batch:
-            # Convert to market order
+        for order, _trigger in triggered:
             order.is_market_order = True
-            # Add to market orders dict
             self.market_orders[_market_order_key(order)] = order
 
-        # Reversal context for the pre-fill margin reject below. A genuine fresh entry
-        # that cannot be margined at its fill price is rejected outright (TV-verified).
-        # But the new leg of a reversal — an opposite-direction entry processed after a
-        # same-bar close has already flattened the previous position — is NOT rejected:
-        # TV fills it and lets the bar-open margin call trim the over-margin excess to a
-        # viable remainder. Track the bar-start position sign and whether a same-bar close
-        # has filled, so the reject can distinguish the two cases.
-        reversal_pre_sign = self.sign
-        reversal_close_filled = False
-        # Position size AND equity before any market order fills this bar. A
-        # same-direction entry that only over-margins because a PRIOR same-bar
-        # entry already filled (a pyramid stack) is affordable against this base —
-        # TV fills it and the bar-open margin call trims the aggregate, so it is
-        # not rejected. The first fill also shifts self.equity via its open P&L,
-        # so the standalone affordability test must use the bar-start equity too.
-        self._bar_start_size = bar_start_size = self.size
-        self._bar_start_equity = bar_start_equity = float(self.equity)
-        # Sign of the position as established by an entry filled earlier in THIS
-        # bar-open cycle. A later opposite entry that would reverse such a
-        # same-bar position is margin-gated on BOTH legs at once (see the
-        # same-bar reversal check below); a prior-bar position never set this,
-        # so it keeps the normal net-margin reversal.
-        same_bar_entry_sign = 0.0
+        self._bar_start_size = self.size
+        self._bar_start_equity = float(self.equity)
+        if market or triggered:
+            first_seq = self._entry_seq + 1
 
-        # Process Market orders. The snapshot exists because fills mutate the dict;
-        # an empty one has nothing to mutate, so it is not copied at all.
-        batch = list(self.market_orders.values()) if self.market_orders else []
-        self._batch_waiting = {id(order) for order in batch}
-        self._open_batch_carried = carried = []
-        for index, order in enumerate(batch):
-            self._batch_waiting.discard(id(order))
-            if index == queued_before_bar:
-                # The gap batch starts here, so it is armed only now: a MARKET
-                # order queued on an earlier bar still cancels an exit leg
-                # outright (MEASURED, 6/6 events -- a market reversal leaves the
-                # gapped exit unfilled), while a fill from inside the batch no
-                # longer does (see Order.gap_committed). A leg without an id is
-                # re-aimed at the whole position and closes only what is left
-                # of it (see fill_order), so it is never locked in.
-                for leg in gap_batch:
-                    if (leg.exit_id is not None and leg.order_id is not None
-                            and not leg.detached):
-                        self._commit_leg(leg)
-            if order.cancelled or order.detached:
-                continue
-            if self._close_group_spent(order):
-                self._remove_order(order)
-                continue
-            if order.outlived_position and not self._outlived_close_meets_position(order):
-                self._remove_order(order)
-                continue
-            if order.order_type == _order_type_entry:
-                if order.limit is None and order.stop is None:
-                    # We need to check pyramiding and flip quantity here for market orders :-/
-                    # Check pyramiding limit for entry orders adding to existing position
-                    if self.sign == order.sign:
-                        if lib._script.pyramiding <= self._pyramid_count():
-                            # Pyramiding limit reached - don't add the order
-                            self._remove_order(order)
-                            continue
-                    elif self.size != 0.0 and not order.skip_flip:
-                        # TradingView calculates the flip quantity 1st order processing
-                        # then open a new one in the opposite direction.
-                        order.size -= self.size  # Subtract because position.size has opposite sign
-                        if order.deferred_qty:
-                            order.flip_extra = abs(self.size)
-                    if order.size == 0.0:
-                        # Closing-leg-only reversal marker whose opposite position
-                        # is already gone: nothing left to close.
-                        self._remove_order(order)
-                        continue
+            def _rescan() -> list[tuple[Order, _Trigger]]:
+                """The exit legs the open triggers now that something has filled there."""
+                self._resolve_filled_entry_exits()
+                return [(leg, kind) for leg, _price, kind in self._triggered_legs([
+                    (leg_, self._market_fill_price) for leg_ in self.exit_orders.values()
+                    if not leg_.is_market_order and not self._exit_awaits_entry(leg_)],
+                    first_seq)[0]]
 
-            # Genuine market fills and gap-triggered stops are slipped against the
-            # order direction; a gap-triggered limit is not. Being filled here as a
-            # market order does not cost a limit its price guarantee: it fills at its
-            # own level or better, clamped to the open, exactly like the intrabar
-            # `_check_high` / `_check_low` walk it never reached.
-            # Measured on CME_MINI:ES1! 30m over 30575 bars with slippage 0 vs 1:
-            # all 3057 gapped exits and 3058 gapped entries landed on the bar open
-            # and the setting moved none of them.
-            gap_trigger = gap_triggers.get(_market_order_key(order))
-            # Outside a COOF re-execution this IS the bar open; a gap is a bar-open
-            # notion, so that branch keeps reading the open itself.
-            fill_price = self._market_fill_price
-            if gap_trigger == 'limit' and order.limit is not None:
-                limit = self._limit_level(order)
-                fill_price = (max(limit, self._market_fill_price) if order.size < 0
-                              else min(limit, self._market_fill_price))
-            elif script.slippage > 0:
-                # Slippage is in ticks, always adverse to trade direction
-                # For long orders (buying), slippage increases the price
-                # For short orders (selling), slippage decreases the price
-                slippage_amount = syminfo.mintick * script.slippage * order.sign
-                fill_price = self._market_fill_price + slippage_amount
-
-            # Settle a default-sized order's quantity at its fill price first,
-            # so the entry margin check below judges the real fill, not the
-            # estimate. A stop the open gapped through is the exception: it is
-            # sized at the price it would have executed at when placed — its
-            # stop level, or the placement close when that was already past
-            # the level — slipped, not at the open it fills at. MEASURED
-            # (CAPITALCOM:BTCUSD 60, slippage 3, ~7800 trades per probe), the
-            # same for strategy.entry and strategy.order: stop one tick above
-            # close, gapped fills -> stop+slip in every case, 1128 of them fit
-            # nothing else; stop below close -> close+slip in every case,
-            # stop+slip in 2.
-            # A limit the open gapped through, or one already past the close
-            # when placed, is sized the same way without slippage: at its limit
-            # level, or at the placement close. TV-verified (2026-12-05), with
-            # strategy.entry and strategy.order, long and short, with and
-            # without an OCA group: BINANCE:ETHUSDT.P 15min, 398/398 marketable
-            # limits at the placement close (100 of them off the open);
-            # NASDAQ:TSLA 15min, 50/50 overnight gaps through the level at the
-            # level, never at the open.
-            # A stop-limit is sized at that frozen price wherever it fills (see
-            # ``_stop_limit_sizing_price``).
-            if order.deferred_qty:
-                sizing_price = fill_price
-                if order.triggered_stop is not None:
-                    sizing_price = _stop_limit_sizing_price(order, fill_price)
-                elif order.budget_price is not None and gap_trigger == 'limit':
-                    sizing_price = order.budget_price
-                elif (gap_trigger == 'stop' and order.limit is None
-                        and order.budget_price is not None):
-                    sizing_price = (order.budget_price
-                                    + syminfo.mintick * script.slippage * order.sign)
-                self._resolve_deferred_qty(order, sizing_price)
-                if order.size == 0.0:
-                    self._remove_order(order)
-                    continue
-
-            # Pre-fill margin check for entry orders (TradingView behavior)
-            # TV rejects entry orders BEFORE filling if the position would exceed margin
-            if order.order_type == _order_type_entry:
-                # Same-bar opposite entry reversing a position OPENED earlier in
-                # this same bar-open cycle: TV margins BOTH legs at once (the
-                # closing leg's margin is not freed before the opening leg is
-                # gated), so the reversing entry is rejected — the first entry's
-                # position is kept — when old + new margin exceeds equity.
-                # Verified with a live TradingView probe on BINANCE:BTCUSDT: a
-                # same-bar 0.9 BTC pair (~55% equity each leg) rejects the flip,
-                # while a PRIOR-bar reversal at the same size fills (its close
-                # frees margin first — the normal net check below handles that).
-                if (same_bar_entry_sign != 0.0 and self.size != 0.0
-                        and self.sign == same_bar_entry_sign
-                        and order.sign == -same_bar_entry_sign):
-                    pv = _account_point_value()
-                    ratio_old = (script.margin_short if self.sign < 0
-                                 else script.margin_long) / 100.0
-                    ratio_new = (script.margin_short if order.sign < 0
-                                 else script.margin_long) / 100.0
-                    old_margin = abs(self.size) * fill_price * pv * ratio_old
-                    new_margin = abs(self.size + order.size) * fill_price * pv * ratio_new
-                    if (old_margin + new_margin) - self.equity > abs(self.equity) * 1e-11:
-                        self._cancel_same_bar_reversal_closes(order)
-                        self._remove_order(order)
-                        continue
-                if self._entry_exceeds_margin_after_fill(order, fill_price):
-                    # The reversal's new leg (opposite the bar-start position, with a
-                    # same-bar close already filled) is allowed to fill and is trimmed by
-                    # the bar-open margin call below; only a fresh entry is hard-rejected.
-                    is_reversal_leg = (reversal_close_filled
-                                       and reversal_pre_sign != 0.0
-                                       and order.sign == -reversal_pre_sign)
-                    # A same-direction entry that fits against the bar-start position
-                    # and only over-margins because a prior same-bar entry already
-                    # filled (a pyramid stack) is likewise filled + margin-call trimmed,
-                    # not hard-rejected: it cleared its placement-time margin check.
-                    stacks_on_same_bar_fill = (
-                        self.size != bar_start_size
-                        and not self._entry_exceeds_margin_after_fill(
-                            order, fill_price, base_size=bar_start_size,
-                            base_equity=bar_start_equity))
-                    if not is_reversal_leg and not stacks_on_same_bar_fill:
-                        self._cancel_same_bar_reversal_closes(order)
-                        self._detach_reversed_position_exits(order, gap_batch)
-                        self._remove_order(order)
-                        continue
-
-            # open → high → low → close
-            if ohlc:
-                self.fill_order(order, fill_price)
-            # open → low → high → close
-            else:
-                self.fill_order(order, fill_price)
-
-            # A same-bar close that reduced the bar-start position arms the reversal-leg
-            # bypass for a subsequent opposite over-margin entry on this bar.
-            if order.order_type == _order_type_close and reversal_pre_sign != 0.0:
-                reversal_close_filled = True
-            # A filled market entry establishes the same-bar direction that a
-            # later opposite entry must both-legs-margin against (guard above).
-            elif (order.order_type == _order_type_entry
-                  and order.limit is None and order.stop is None):
-                same_bar_entry_sign = order.sign
-
-        self._batch_waiting = set()
-        self._open_batch_carried = None
-        # A leg carried over to a pending entry of its id (see _drop_binding) lives
-        # on only when that entry filled in this same batch, a gapped stop or limit
-        # included. MEASURED on TradingView (CAPITALCOM:EURUSD 60, 2026-12-06): a
-        # `strategy.exit(from_entry)` re-issued with a stop re-entry after
-        # `close_all` closes nothing when the entry fills intrabar or on a later
-        # bar (811/811 events; `Babypips: Inside Bar Momentum Strategy` 68/68),
-        # while the same entry gapping through at the open keeps the leg live.
-        for leg in carried:
-            if leg.entry_seq is None and not leg.cancelled and not leg.is_market_order:
-                self._remove_order(leg)
-        # The batch is over: a leg that outlived it (its fill was a no-op) is
-        # cancellable again from here on.
-        for order in (self.exit_orders.values() if self.exit_orders else ()):
-            order.gap_committed = False
-
-        # Convert tick-based exit prices for entries that just filled this bar
-        self._resolve_filled_entry_exits()
-
-        # Adapt orphaned exits from rejected entries to new position (TradingView behavior)
-        # When strategy.exit() is called without from_entry, TV keeps the exit even after
-        # its entry is rejected by margin. The exit adapts to close any new position that opens.
-        if self.open_trades and self.exit_orders:
-            # A bracket naming the position's entry outranks an orphan: TV
-            # re-aims a from_entry-less exit of a rejected entry only at a
-            # position no ``from_entry`` exit is bound to. MEASURED
-            # (BINANCE:BTCUSDT 30m, a 100 % long rejected at its fill with a
-            # from_entry-less stop/limit exit, then a half-size entry five bars
-            # later, 3 rejected cycles each): a bare short is closed by the
-            # orphan on its own fill bar at the entry price, a bare long is
-            # exited at the orphan's stop, and both still happen when the new
-            # entry has a from_entry-less exit of its own; issued with a
-            # ``from_entry`` bracket instead, the same entries never see the
-            # orphan, in either direction.
-            has_own_exit = False
-            for order in self.exit_orders.values():
-                if (order.named_entry and not order.is_market_order
-                        and self._has_bound(order.order_id)):
-                    has_own_exit = True
-                    break
-            for order in list(self.exit_orders.values()):
-                if order.is_market_order:
-                    continue
-                # Skip exits whose bound entry still has open quantity on the
-                # ledger (they belong to the current position)
-                if self._has_bound(order.order_id):
-                    continue
-                # A leg already re-aimed at this position stays as it is
-                if order.order_id is None:
-                    continue
-                # Skip exits whose entry is still pending
-                if order.order_id in self.entry_orders:
-                    continue
-                # Only a from_entry-less exit adapts to the surviving position
-                # (TV keeps such an exit alive across a rejected entry). A leg
-                # bound to an explicit from_entry can only ever close trades
-                # from that entry — when the entry is gone it stays dormant.
-                if not order.from_entry_na:
-                    continue
-                if has_own_exit:
-                    self._remove_order(order)
-                    continue
-                # A leg left by an all-na call holds a slice but has no trigger:
-                # rebuilt for the new position it would become a market close.
-                if (order.limit is None and order.stop is None and order.trail_price is None
-                        and order.profit_ticks is None and order.loss_ticks is None
-                        and order.trail_points_ticks is None):
-                    continue
-                new_sign = -self.sign
-                self._remove_order(order)
-                adapted = Order(
-                    None, -self.size, exit_id=order.exit_id,
-                    order_type=_order_type_close,
-                    limit=order.limit, stop=order.stop,
-                    comment=order.comment,
-                    comment_profit=order.comment_profit,
-                    comment_loss=order.comment_loss,
-                    comment_trailing=order.comment_trailing,
-                    alert_message=order.alert_message,
-                    alert_profit=order.alert_profit,
-                    alert_loss=order.alert_loss,
-                    alert_trailing=order.alert_trailing,
-                )
-                adapted.bar_index = order.bar_index
-                # Check gap-through with the flipped direction
-                stop_gap = (adapted.stop is not None
-                            and ((new_sign > 0 and self._market_fill_price >= adapted.stop)
-                                 or (new_sign < 0 and self._market_fill_price <= adapted.stop)))
-                limit_gap = (adapted.limit is not None
-                             and ((new_sign > 0 and self._market_fill_price <= adapted.limit)
-                                  or (new_sign < 0 and self._market_fill_price >= adapted.limit)))
-                filled = False
-                if stop_gap:
-                    fill_price = self._market_fill_price
-                    if script.slippage > 0:
-                        fill_price += syminfo.mintick * script.slippage * new_sign
-                    adapted.filled_by_type = 'loss'
-                    if ohlc:
-                        self.fill_order(adapted, fill_price)
-                    else:
-                        self.fill_order(adapted, fill_price)
-                    filled = True
-                elif limit_gap:
-                    adapted.filled_by_type = 'profit'
-                    if ohlc:
-                        self.fill_order(adapted, self._market_fill_price)
-                    else:
-                        self.fill_order(adapted, self._market_fill_price)
-                    filled = True
-                else:
-                    self._add_order(adapted)
-                # If the adapted exit closed the position, clean up remaining orphan exits
-                if filled and not self.open_trades:
-                    for remaining in list(self.exit_orders.values()):
-                        if not remaining.is_market_order:
-                            has_entry = remaining.order_id in self.entry_orders
-                            if not has_entry:
-                                self._remove_order(remaining)
-                    break
-
-        # Fill gap-through exits whose entries just filled
-        for order in (list(self.exit_orders.values()) if self.exit_orders else ()):
-            if order.is_market_order or order.detached:
-                continue
-            if not self._has_bound(order.order_id):
-                continue
-            # Check limit gap-through
-            if order.limit is not None:
-                trigger = self._limit_trigger(order)
-                limit_gap = ((order.size > 0 and self._market_fill_price <= trigger)
-                             or (order.size < 0 and self._market_fill_price >= trigger))
-                if limit_gap:
-                    order.filled_by_type = 'profit'
-                    if ohlc:
-                        self.fill_order(order, self._market_fill_price)
-                    else:
-                        self.fill_order(order, self._market_fill_price)
-                    continue
-            # Check stop gap-through
-            if order.stop is not None:
-                trigger = self._stop_trigger(order)
-                stop_gap = ((order.size > 0 and self._market_fill_price >= trigger)
-                            or (order.size < 0 and self._market_fill_price <= trigger))
-                if stop_gap:
-                    fill_price = self._market_fill_price
-                    if script.slippage > 0:
-                        fill_price += syminfo.mintick * script.slippage * order.sign
-                    order.filled_by_type = 'loss'
-                    if ohlc:
-                        self.fill_order(order, fill_price)
-                    else:
-                        self.fill_order(order, fill_price)
-                    continue
+            self._fill_instant(market, triggered, self._market_fill_price, True, _rescan)
+            # Convert tick-based exit prices for entries that just filled this bar
+            self._resolve_filled_entry_exits()
 
         # Margin call check at OPEN — sized exactly like the intrabar (H/L)
         # liquidations: 4x the shortfall in lot units, and only when the
@@ -5953,6 +6441,8 @@ class SimPosition(PositionBase):
         # 0.0038 BTC, not a whole contract). The sign gates mirror the callee's
         # own direction guards (a liquidation never reverses the position, so
         # the second direction stays a no-op after the first fires).
+        if self._mc_refused is not None:
+            self._fill_refused_margin_call()
         if self.sign < 0:
             self._check_margin_call(self.o, for_short=True, at_open=True)
         elif self.sign > 0:
@@ -5990,6 +6480,7 @@ class SimPosition(PositionBase):
                 self._walk_node = 0
             if self._process_trailing_stop(order, ohlc, phase=1) == _trail_pending:
                 trail_close_leg.append(order)
+        self._queue_moved_trails(second_segment, 2)
         self._walk_node = node
         return self._apply_drawdown_halt()
 
@@ -6064,6 +6555,7 @@ class SimPosition(PositionBase):
         if self._apply_drawdown_halt():
             return
         trail_close_leg: list[Order] = []
+        self._trail_hits.clear()
         # Trailing legs still waiting for their entry cannot be walked here: a
         # tick-based one has no ``trail_price`` to be indexed at yet, and an
         # explicit one is in the book but inactive. An entry filling intrabar
@@ -6096,6 +6588,10 @@ class SimPosition(PositionBase):
         # while 2025-05-13 18:00 fills the NEWER pyramid add's leg first, at the
         # low, and the older one at the high after it.
         second_segment: list[Order] = []
+        if self._idle_exits:
+            self._return_moved_trails(self.o, 0)
+            if first_leg <= 1 <= last_leg:
+                self._return_moved_trails(self.h if ohlc else self.l, 1)
         if self.orderbook.price_levels:
             seen: set[Order] = set()
             walk: list[Order] = []
@@ -6107,11 +6603,17 @@ class SimPosition(PositionBase):
             # Each trail walks the bar on its own: with a spread charged, its open
             # tick fills at the open node, not where the previous trail stopped
             spread = self._spread_nodes is not None
+            extreme = self.h if ohlc else self.l
+            self._trail_span = ((min(self.o, extreme), max(self.o, extreme))
+                                if first_leg <= 1 <= last_leg else None)
+            if walk:
+                self._tick_trails(walk, self.o, 0)
             for order in _trail_walk_order(walk, rising=ohlc):
                 if spread:
                     self._walk_node = 0
                 if self._process_trailing_stop(order, ohlc, phase=0) == _trail_pending:
                     second_segment.append(order)
+            self._queue_moved_trails(walk, 1)
 
         # Process orders: open → high → low → close
         if ohlc:
@@ -6121,7 +6623,7 @@ class SimPosition(PositionBase):
             if self.orderbook.price_levels and first_leg <= 1 <= last_leg:
                 fills = self._fill_counter
                 self._walk_leg(self.o, self.h, rising=True, ohlc=ohlc,
-                               trail_awaiting=trail_awaiting, trail_close_leg=trail_close_leg,
+                               trail_awaiting=trail_awaiting, trail_next=second_segment,
                                activated=activated)
                 if coof and self._fill_counter != fills:
                     last_leg = 1
@@ -6142,9 +6644,13 @@ class SimPosition(PositionBase):
                     # down-walk's post-leg check below. Measured against TV on
                     # Rocket Grid Algorithm 2026-08-25 02:30 (an up-walk bar):
                     # TV liquidates at H-slip right after the rising leg's
-                    # fills, then runs the second stage at the low.
+                    # fills, then fills the follow-up order at the low.
                     self._check_margin_call(self.h, for_short=False, can_defer=False,
                                             fill_mark=self._leg_fill_mark(leg_fills))
+            self._trail_span = ((self.l, self.h if coof and first_leg == 2 else self.o)
+                                if not mc_deferred and first_leg <= 2 <= last_leg else None)
+            if self._idle_exits and first_leg <= 2 <= last_leg:
+                second_segment.extend(self._return_moved_trails(self.l if ohlc else self.h, 2))
             if self._walk_second_segment_trails(second_segment, ohlc, trail_close_leg):
                 return
             if not mc_deferred:
@@ -6172,7 +6678,7 @@ class SimPosition(PositionBase):
                     fills = self._fill_counter
                     self._walk_leg(self.h if coof and first_leg == 2 else self.o, self.l,
                                    rising=False, ohlc=ohlc,
-                                   trail_awaiting=trail_awaiting, trail_close_leg=trail_close_leg,
+                                   trail_awaiting=trail_awaiting, trail_next=trail_close_leg,
                                    activated=activated)
                     if coof and self._fill_counter != fills:
                         last_leg = 2
@@ -6199,10 +6705,14 @@ class SimPosition(PositionBase):
             # trims the position the trailing exit then closes. A deferred
             # margin call stops the level walks but not the trail: its fill
             # precedes the close-price liquidation.
-            for order in trail_close_leg:
+            self._trail_span = (self.l, self.c) if not mc_deferred and last_leg >= 3 else None
+            if self._idle_exits and last_leg >= 3:
+                trail_close_leg.extend(self._return_moved_trails(self.c, 3))
+            for order in _trail_walk_order(trail_close_leg, rising=ohlc):
                 if order.cancelled or order.filled_by_type is not None:
                     continue
                 self._process_trailing_stop(order, ohlc, close_leg=True)
+            self._queue_moved_trails(trail_close_leg, 3)
 
             if not mc_deferred:
                 # low -> close (ascending): the walk's closing leg. Orders that
@@ -6210,10 +6720,20 @@ class SimPosition(PositionBase):
                 # earlier leg — get the path's final segment, like TV does.
                 self._walk_node = 3
                 if self.orderbook.price_levels and last_leg >= 3:
-                    for order in self.orderbook.iter_orders(
+                    for price, orders in self.orderbook.iter_levels(
                             min_price=self.l, max_price=self.c + self._node_spread()):
-                        if self._check_close_leg_up(order):
-                            continue
+                        self._walk_price = price if self._spread_nodes is None else None
+                        for order in orders:
+                            if order.cancelled:
+                                continue
+                            if order.trail_hit is None:
+                                self._check_close_leg_up(order)
+                            elif order.trail_hit == price:
+                                order.trail_hit = None
+                                self._fill_trail(
+                                    order, price - self._trigger_shift(order, True))
+                    self._walk_price = None
+                self._end_trail_hits()
 
         # Process orders: open → low → high → close
         else:
@@ -6223,7 +6743,7 @@ class SimPosition(PositionBase):
             if self.orderbook.price_levels and first_leg <= 1 <= last_leg:
                 fills = self._fill_counter
                 self._walk_leg(self.o, self.l, rising=False, ohlc=ohlc,
-                               trail_awaiting=trail_awaiting, trail_close_leg=trail_close_leg,
+                               trail_awaiting=trail_awaiting, trail_next=second_segment,
                                activated=activated)
                 if coof and self._fill_counter != fills:
                     last_leg = 1
@@ -6244,6 +6764,10 @@ class SimPosition(PositionBase):
                     # L+slip, not at the high.
                     self._check_margin_call(self.l, for_short=True, can_defer=False,
                                             fill_mark=self._leg_fill_mark(leg_fills))
+            self._trail_span = ((self.l if coof and first_leg == 2 else self.o, self.h)
+                                if not mc_deferred and first_leg <= 2 <= last_leg else None)
+            if self._idle_exits and first_leg <= 2 <= last_leg:
+                second_segment.extend(self._return_moved_trails(self.l if ohlc else self.h, 2))
             if self._walk_second_segment_trails(second_segment, ohlc, trail_close_leg):
                 return
             if not mc_deferred:
@@ -6267,7 +6791,7 @@ class SimPosition(PositionBase):
                     fills = self._fill_counter
                     self._walk_leg(self.l if coof and first_leg == 2 else self.o, self.h,
                                    rising=True, ohlc=ohlc,
-                                   trail_awaiting=trail_awaiting, trail_close_leg=trail_close_leg,
+                                   trail_awaiting=trail_awaiting, trail_next=trail_close_leg,
                                    activated=activated)
                     if coof and self._fill_counter != fills:
                         last_leg = 2
@@ -6296,10 +6820,14 @@ class SimPosition(PositionBase):
             # trims the position the trailing exit then closes. A deferred
             # margin call stops the level walks but not the trail: its fill
             # precedes the close-price liquidation.
-            for order in trail_close_leg:
+            self._trail_span = (self.c, self.h) if not mc_deferred and last_leg >= 3 else None
+            if self._idle_exits and last_leg >= 3:
+                trail_close_leg.extend(self._return_moved_trails(self.c, 3))
+            for order in _trail_walk_order(trail_close_leg, rising=ohlc):
                 if order.cancelled or order.filled_by_type is not None:
                     continue
                 self._process_trailing_stop(order, ohlc, close_leg=True)
+            self._queue_moved_trails(trail_close_leg, 3)
 
             if not mc_deferred:
                 # high -> close (descending): the walk's closing leg. Orders that
@@ -6307,10 +6835,20 @@ class SimPosition(PositionBase):
                 # earlier leg — get the path's final segment, like TV does.
                 self._walk_node = 3
                 if self.orderbook.price_levels and last_leg >= 3:
-                    for order in self.orderbook.iter_orders(
+                    for price, orders in self.orderbook.iter_levels(
                             max_price=self.h + self._node_spread(), min_price=self.c, desc=True):
-                        if self._check_close_leg_down(order):
-                            continue
+                        self._walk_price = price if self._spread_nodes is None else None
+                        for order in orders:
+                            if order.cancelled:
+                                continue
+                            if order.trail_hit is None:
+                                self._check_close_leg_down(order)
+                            elif order.trail_hit == price:
+                                order.trail_hit = None
+                                self._fill_trail(
+                                    order, price - self._trigger_shift(order, True))
+                    self._walk_price = None
+                self._end_trail_hits()
 
     def _finalize_bar_pnl(self):
         """Phase 3: Calculate P&L, drawdown, runup, and cumulative stats."""
@@ -6493,7 +7031,6 @@ class SimPosition(PositionBase):
         `max_drawdown_percent` are intentionally left for the next bar's
         `_finalize_bar_pnl()` to compute, when there will actually be a range to attribute.
         """
-        script = lib._script
         current_bar = int(lib.bar_index)
         close = self.c
 
@@ -6502,7 +7039,7 @@ class SimPosition(PositionBase):
         # Each entry carries the trigger kind so slippage / `filled_by_type` mirror
         # the regular fill paths (`_check_high_stop` etc.).
         # Use id() as the dedup key — order objects may live in multiple dicts.
-        candidates: list[tuple[Order, str]] = []
+        candidates: list[tuple[Order, _Trigger | Literal['market']]] = []
         seen: set[int] = set()
 
         def _add_market(order: Order):
@@ -6512,7 +7049,7 @@ class SimPosition(PositionBase):
             seen.add(oid)
             candidates.append((order, 'market'))
 
-        def _close_trigger(order: Order) -> str | None:
+        def _close_trigger(order: Order) -> _Trigger | None:
             """Which price level of `order` the close has already reached, if any."""
             # A trailing leg armed when the bar's script ran fills at the close once
             # the close has reached its stop, at the close and not at the next open.
@@ -6523,15 +7060,22 @@ class SimPosition(PositionBase):
             # ``trail_price=close, trail_offset=0`` (2448/2448 trades, every one
             # filled at its issue bar's close; carrying it to the next open matched
             # none).
-            if order.trail_triggered and order.trail_stop is not None:
-                if (close >= order.trail_stop) if order.sign > 0 else (close <= order.trail_stop):
-                    return 'trailing'
+            # Of a trail and a fixed stop the close is both beyond, the one the falling
+            # (or rising) price met first fills, as at the bar open.
+            trail = order.trail_stop if order.trail_triggered else None
+            if trail is not None and not (
+                    (close >= trail) if order.sign > 0 else (close <= trail)):
+                trail = None
             if order.stop is not None:
                 trigger = self._stop_trigger(order)
                 if (close >= trigger) if order.sign > 0 else (close <= trigger):
                     if order.stop_limit is not None:
                         return 'limit' if self._trigger_stop_limit(order, close) else None
-                    return 'stop'
+                    if trail is None or (
+                            (trail > order.stop) if order.sign > 0 else (trail < order.stop)):
+                        return 'stop'
+            if trail is not None:
+                return 'trailing'
             if order.limit is not None:
                 trigger = self._limit_trigger(order)
                 if order.sign > 0 and close <= trigger:
@@ -6564,50 +7108,6 @@ class SimPosition(PositionBase):
                 seen.add(oid)
                 candidates.append((order, trigger))
 
-        def _apply_fill(order: Order, trigger: str) -> None:
-            """Run the per-candidate fill, mirroring `_process_at_bar_open`."""
-            self._batch_waiting.discard(id(order))
-            if order.cancelled:
-                return
-            if self._close_group_spent(order):
-                self._remove_order(order)
-                return
-            if order.outlived_position and not self._outlived_close_meets_position(order):
-                self._remove_order(order)
-                return
-            if order.order_type == _order_type_entry:
-                if order.limit is None and order.stop is None:
-                    # Pyramiding and flip-quantity handling — mirror `_process_at_bar_open`.
-                    if self.sign == order.sign:
-                        if script.pyramiding <= self._pyramid_count():
-                            self._remove_order(order)
-                            return
-                    elif self.size != 0.0 and not order.skip_flip:
-                        order.size -= self.size
-
-            # Slippage: market + stop fills get slipped against the order direction,
-            # limit fills do not (Pine guarantees limit price or better — matches
-            # `_check_high` / `_check_low`).
-            fill_price = close
-            if trigger != 'limit' and script.slippage > 0:
-                fill_price = close + syminfo.mintick * script.slippage * order.sign
-
-            # Pass trigger reason through to `_fill_order` so close-pass exits get the
-            # same `exit_comment` as their intrabar counterparts.
-            if trigger == 'stop':
-                order.filled_by_type = 'loss'
-            elif trigger == 'trailing':
-                order.filled_by_type = 'trailing'
-            elif trigger == 'limit':
-                order.filled_by_type = 'profit'
-
-            if order.order_type == _order_type_entry:
-                if self._entry_exceeds_margin_after_fill(order, fill_price):
-                    self._remove_order(order)
-                    return
-
-            self.fill_order(order, fill_price)
-
         closed_before = len(self.new_closed_trades)
         # The pass triggers and fills at the close node, whatever node the bar's
         # walk ended on
@@ -6620,31 +7120,38 @@ class SimPosition(PositionBase):
             for order in list(self.exit_orders.values()):
                 _add_trigger(order)
 
-            # Phase 1: fill the initial candidates (market entries, previously-open
-            # tick exits, current-bar limit/stop orders already executable at close).
-            self._batch_waiting = {id(order) for order, _trigger in candidates}
-            for order, trigger in candidates:
-                _apply_fill(order, trigger)
-            self._batch_waiting = set()
+            self._tick_seq = first_seq = self._entry_seq + 1
+            started: set[int] = set()
 
-            # Phase 2: an entry that filled in Phase 1 changes what the exit book can
-            # do, in two ways. A same-bar `strategy.exit(..., profit=..., loss=...)`
-            # only gets concrete levels once its entry has a fill price, and a pyramid
-            # add hands `_spawn_legs_for_add` a brand new price leg that did not exist
-            # when the candidates were collected. Both are current-bar exit orders the
-            # close can already trigger, so re-scan the book the way Phase 1 did.
-            for order in list(self.exit_orders.values()):
-                oid = id(order)
-                if oid in seen or order.cancelled or order.bar_index != current_bar:
-                    continue
-                if order.is_market_order:
-                    continue
-                if not _arm_exit(order):
-                    continue
-                trigger2 = _close_trigger(order)
-                if trigger2 is not None:
-                    seen.add(oid)
-                    _apply_fill(order, trigger2)
+            def _rescan() -> list[tuple[Order, _Trigger]]:
+                """The exit legs the close triggers now that something has filled there.
+
+                An entry filled in the pass gives its tick offsets a price, and
+                ``_cover_entry`` gives it a leg of every live call, whenever that call was
+                issued. The close is the first tick the trails of the entry see.
+                """
+                self._resolve_filled_entry_exits()
+                fresh = [leg for leg in self.exit_orders.values()
+                         if leg.entry_seq is not None and leg.entry_seq >= first_seq
+                         and id(leg) not in started]
+                if fresh:
+                    started.update(id(leg) for leg in fresh)
+                    self._tick_trails(fresh, close, 3)
+                candidates.clear()
+                for leg in list(self.exit_orders.values()):
+                    _add_trigger(leg)
+                return [(leg, trigger) for leg, trigger in candidates if trigger != 'market']
+
+            market = [order for order, trigger in candidates if trigger == 'market']
+            triggered: list[tuple[Order, _Trigger]] = [
+                (order, trigger) for order, trigger in candidates if trigger != 'market']
+            self._fill_instant(market, triggered, close, False, _rescan)
+            # A live margin-call order cuts an entry of this pass at the close it filled
+            # at, although the margin of that entry is first judged at the next open.
+            # MEASURED on CAPITALCOM:EURUSD 30m, 592 of 592 trades with a slippage of 0
+            # and 3 ticks.
+            if self._mc_ghosts and self.sign != 0.0:
+                self._apply_mc_ghosts(close, self.sign < 0.0)
             # A closing fill of this pass that triggered ``max_drawdown`` closes
             # the rest at the close
             self._apply_drawdown_halt()
@@ -6787,14 +7294,13 @@ class SimPosition(PositionBase):
             self._set_bar_spread(first.ask)
 
             # Phase 1: at-open processing (gap detection, market orders, margin at open)
-            ohlc = self.h - self.o < self.o - self.l
             # Real sub-bars replace the assumed intrabar path, so a COOF pass claims
             # no path point here — a market order fills at the sub-bar open like any
             # other. The chart bar's open is behind a resuming pass, which is why
             # this whole phase belongs to the first one only.
             self._market_fill_price = self.o
             self._walk_node = 0
-            self._process_at_bar_open(ohlc)
+            self._process_at_bar_open()
 
         # Phase 2: process limit/stop orders on each sub-bar
         for idx in range(max(start, 0), len(sub_bars)):
@@ -7634,6 +8140,9 @@ def close(id: str, comment: PyneStr = na_str, qty: PyneFloat = na_float,
     # order, while closes of two different ids both fill. One shared stamp
     # reproduces that, since the key already carries the id.
     if isinstance(position, SimPosition):
+        if isinstance(position, SimPosition):
+            position._place_no += 1
+            order.placed_rank = position._place_no
         order.book_seq = (_CLOSE_BY_ID_SLOT if close_by_id
                           else _call_site if _call_site is not None
                           else _close_call_site(_sys._getframe(1)))
@@ -7866,6 +8375,20 @@ def _default_entry_budget(price: float, pv: float | None = None) -> tuple[float,
     Returns ``(money, unit_cost)`` so that the raw quantity is
     ``money / unit_cost``, or None for fixed sizing (not money-based).
 
+    TradingView rounds two amounts half-up to 10 significant decimal digits
+    (:func:`_sig10_money`) before it divides and floors to the lot: the budget,
+    before a cash-per-order fee comes off it, and the unit cost that carries a
+    percent commission. A unit cost without one, or with a cash-per-contract
+    fee, is used as it is, however many digits an account rate gives it. The
+    price is the double of its own tick product.
+
+    MEASURED on TradingView, 39997 of 39997 entries whose budget lay within
+    about one unit of a lot boundary (30m, fifteen probes, 9e5 to 1.3e8 of
+    equity): CAPITALCOM:EURUSD with 0.015% and 0.037% commission, none, both
+    cash fees, slippage, limit entries, ``strategy.cash`` and 33.3% of equity;
+    BINANCE:BTCUSDT with 0.015% and none, in a USD and in an EUR account. With the
+    unit cost left unrounded 0.015% on EURUSD at 1e7 USD scores 1868 of 2186.
+
     Both sides are in the account currency: the budget because equity and
     ``default_qty_value`` are, the unit cost because the point value carries the rate.
     Measured on TradingView with a JPY account on BINANCE:BTCUSDT --
@@ -7885,11 +8408,15 @@ def _default_entry_budget(price: float, pv: float | None = None) -> tuple[float,
     if pv is None:
         pv = _account_point_value()
 
+    if syminfo.mintick > 0.0 and -math.inf < price < math.inf:
+        price = _tick_snap(price)
+
     if default_qty_type == percent_of_equity:
-        target_investment = script.position.equity * script.default_qty_value * 0.01
-        if script.commission_type == _commission.percent:
+        target_investment = _sig10_money(
+            script.position.equity * script.default_qty_value * 0.01)
+        if script.commission_type == _commission.percent and script.commission_value != 0.0:
             commission_multiplier = 1.0 + script.commission_value * 0.01
-            return target_investment, price * pv * commission_multiplier
+            return target_investment, _sig10_money(price * pv * commission_multiplier)
         if script.commission_type == _commission.cash_per_contract:
             # The cash fee is already in the account currency, so it is added unscaled.
             return target_investment, price * pv + script.commission_value
@@ -7899,7 +8426,7 @@ def _default_entry_budget(price: float, pv: float | None = None) -> tuple[float,
         return target_investment, price * pv
 
     if default_qty_type == cash:
-        return script.default_qty_value, price * pv
+        return _sig10_money(script.default_qty_value), price * pv
 
     raise _InvalidOptionError(option='default_qty_type',
                               why=f"`{default_qty_type}` is not a `strategy` quantity type")
@@ -7930,7 +8457,7 @@ def _default_entry_qty(price: float) -> float:
         # A price that snaps to zero leaves no unit cost to divide the budget by.
         # An unsizable order is dropped by the callers' finite-qty gate.
         return na_float
-    return _sig10_money(money) / unit_cost
+    return money / unit_cost
 
 
 def default_entry_qty(fill_price: PyneFloat) -> PyneFloat:
@@ -7959,26 +8486,17 @@ def default_entry_qty(fill_price: PyneFloat) -> PyneFloat:
 
 
 def _sig10_money(money: float) -> float:
-    """Quantize a sizing money budget to 10 significant decimal digits.
+    """Quantize an account-currency amount to 10 significant decimal digits.
 
-    :param money: The money budget in account currency
-    :return: The budget rounded half-up to 10 significant decimals
+    :param money: The amount in account currency
+    :return: The amount rounded half-up to 10 significant decimals
     """
-    # TV rounds the money side of default sizing to 10 significant decimal
-    # digits (half-up) before dividing by the unit cost. Measured on
-    # BINANCE:SHIBUSDT 1h flat-cycle probes at five percent levels (9, 22.5,
-    # 45, 67.5, 90) whose 1e-3 lots on ~1e9 contracts resolve ~1e-8 of the
-    # budget: 5777/5785 sizing events reproduce exactly (the rest are 1-lot
-    # razor ties at exact lot boundaries), while the raw budget scores under
-    # 30/5785. The grid follows the budget's decimal exponent (1e-6 near 9e3,
-    # 1e-5 near 3e4..9e4, 1e-4 above 1e5), which also explains every snap-up
-    # band measured earlier on BINANCE:BTCUSDT — the 0.05/0.005 tick edges at
-    # money 1e6/1.2e5 and the 0.5/5/50 tick grids of the >=1e7 gate are all
-    # exactly half of this grid expressed in ticks, including the previously
-    # unmapped ON point at cost 1.25e8 ticks. Applied at every magnitude: the
-    # >=1e7 MASTER-X gate reads the same quantized budget, which is what puts
-    # the four 5e7-budget sizing events of `Fractal Breakout Strategy [KL]`
-    # on TradingView's side (see :func:`_judge_money_entry`).
+    # TV keeps money on this grid in default sizing (see _default_entry_budget)
+    # and in the margin checks of the tick regime (see _in_tick_regime). First
+    # measured on BINANCE:SHIBUSDT 1h flat-cycle probes at five percent levels (9,
+    # 22.5, 45, 67.5, 90) whose 1e-3 lots on ~1e9 contracts resolve ~1e-8 of the
+    # budget: 5777/5785 sizing events reproduce exactly, while the raw budget
+    # scores under 30/5785.
     if not (money > 0.0):
         return money
     dec = Decimal(repr(money))
@@ -7988,85 +8506,59 @@ def _sig10_money(money: float) -> float:
         raise _decimal_error('_sig10_money', _WHY_SPECIAL) from None
 
 
-def _money_ticks(money: float, mintick: float) -> float:
-    """Express a quantized sizing budget on the tick grid.
+# Fraction of a tick below which an account-currency amount is float noise
+_TICK_NOISE = Decimal('0.0001')
 
-    :param money: The money budget in account currency
-    :param mintick: The instrument's tick size
-    :return: The quantized budget in ticks
+
+# noinspection PyShadowingNames
+def _margin_shortfall(equity: float, margin: float) -> float | None:
+    """What the equity lacks to the required margin, on TradingView's money grid.
+
+    From 1e9 equity ticks upward (see :func:`_in_tick_regime`) the margin is covered
+    only when the raw equity reaches it rounded half-up to 10 significant decimal
+    digits, even where the raw difference is still a surplus, and the shortfall is
+    that rounded margin less the equity rounded half-up to a whole tick. Below that,
+    both are the raw amounts.
+
+    :param equity: The raw equity in account currency
+    :param margin: The raw required margin in account currency
+    :return: The shortfall in account currency, None when the margin is covered
     """
-    # The division stays in decimal because the budget is already on
-    # ``_sig10_money``'s decimal grid and a mintick that is not binary-exact
-    # drags the quotient off it: 150435449.7 / 0.01 comes out as
-    # 15043544969.999998, a whole tick below the value it stands for, and the
-    # gate reads the count through ``math.floor``.
-    budget = Decimal(repr(_sig10_money(money)))
+    # Trigger, MEASURED on CAPITALCOM:EURUSD 30m, trigger bar and price of 237 of 237
+    # positions: 90 of SuperTrend STRATEGY and 2 of a probe tuned to a surplus of a few
+    # grid units at 1e7 USD (grid 0.01 USD), 112 of the probe at 1e6 USD (0.001 USD) and
+    # 33 at 1e5 USD (0.0001 USD). Three of the last sit exactly on half a unit
+    # (88056.6 * 1.14075 = 100450.56645), which goes UP. On BINANCE:BTCUSDT 30m the grid
+    # was first seen as one tick (Hybrid 2025-10-02 16:00, +0.0047 USD at every bar
+    # price, liquidated at H=120300) and 10 ticks (Hybrid 2026-02-28 20:30, +0.0132 USD
+    # at the bar low).
+    # Shortfall, MEASURED on CAPITALCOM:EURUSD 30m by the lots it covers: 13 lots from a
+    # raw 14.00025 (Trailing Take Profit Trailing Stop Loss, 2025-12-22 08:00 UTC), and at
+    # 10% margin 19634 from a raw 19635.0027 (equity 103846.100768, which a truncation to
+    # whole ticks reads as 19635), 65 from a raw 64.99981 (equity 44226.383084, margin
+    # 44227.079297), 36 from 36.99974 (equity 19740.762155, half a tick, which goes UP).
+    # The two rounded amounts are subtracted as they are: 54034.43625 - 54033.7362
+    # covers 64 lots, their exact difference 65.
+    mintick = syminfo.mintick
+    if not _in_tick_regime(equity, mintick):
+        return margin - equity if equity < margin else None
+    margin = _sig10_money(margin)
+    if equity >= margin:
+        return None
     tick = Decimal(repr(mintick))
-    try:
-        return float(budget / tick)
-    except (_DivisionByZero, _InvalidOperation):
-        raise _decimal_error('_money_ticks', _WHY_DIVISION_BY_ZERO if tick.is_zero()
-                             else _WHY_SPECIAL) from None
+    # The first step takes out the float noise the running sums left on the equity
+    ticks = (Decimal(repr(equity)) / tick).quantize(_TICK_NOISE, rounding=ROUND_HALF_UP)
+    ticks = ticks.to_integral_value(rounding=ROUND_HALF_UP)
+    return max(margin - float(ticks * tick), 0.0)
 
 
-# Distance threshold (in ticks) of the big-money gate's down-step in the
-# price >= 1e5 regime: an inflated threshold landing on an even grid
-# multiple steps down one grid unit only when it cleared the inflated cost
-# by more than this. Bracketed in (0.0783, 0.1034) ticks on TV probes;
-# 3/32 is the binary-exact candidate. Below price 1e5 the down-step has
-# no such guard (a probe filled 0.056 ticks below the even cell).
-_GATE_DOWN_STEP_DELTA = 0.09375
-
-
-def _ceil_to_grid(value: float, grid: float) -> tuple[int, float]:
-    """Exact smallest multiple of ``grid`` that is >= ``value``.
-
-    ``value / grid`` alone can round across an integer near a grid point; the
-    correction loops re-check with ``k * grid`` products, which are exact for
-    the tick grids (0.5, 5, 50) and magnitudes (< 2^53) involved.
-
-    :param value: The value to quantize upward
-    :param grid: The grid step
-    :return: ``(k, k * grid)`` where ``k * grid`` is the quantized value
-    """
-    k = math.ceil(value / grid)
-    while (k - 1) * grid >= value:
-        k -= 1
-    while k * grid < value:
-        k += 1
-    return k, k * grid
-
-
-def _price_f32_offset_k(price: float) -> int:
-    """The odd number of float32-ULP/25 quanta ``price`` sits above its
-    float32 lower neighbour, or 0 when the relationship does not hold.
-
-    TV's big-money gate inflates its cost threshold only on bars whose close
-    has this float32 relationship within seven quanta (measured 38/38 on
-    BINANCE:BTCUSDT 30m; in the [2^16, 2^17) binade the quantum is 1/32
-    tick). A close exactly representable in float32 (offset 0) does not
-    inflate. The quantum count feeds the membership predicate in
-    :func:`_gate_entry_lots` (only offsets small relative to the price
-    inflate), so the count itself is returned.
-
-    :param price: The bar close driving the gate
-    :return: The odd quantum count (1/3/5/7), or 0 when not an odd-offset bar
-    """
-    if price <= 0.0 or not math.isfinite(price):
-        return 0
-    f32 = struct.unpack('<f', struct.pack('<f', price))[0]
-    bits = struct.unpack('<I', struct.pack('<f', f32))[0]
-    if f32 > price:
-        bits -= 1
-        f32 = struct.unpack('<f', struct.pack('<I', bits))[0]
-    ulp = struct.unpack('<f', struct.pack('<I', bits + 1))[0] - f32
-    if ulp <= 0.0 or not math.isfinite(ulp):
-        return 0
-    quanta = (price - f32) * 25.0 / ulp
-    k = round(quanta)
-    if k % 2 == 1 and k <= 7 and abs(quanta - k) < 0.25:
-        return k
-    return 0
+def _margin_fill_price(check_price: float, for_short: bool) -> float:
+    """The price a margin call fills at: the checkpoint price, slipped against the position."""
+    slippage = lib._script.slippage  # noqa
+    if slippage <= 0:
+        return check_price
+    slippage_amount = syminfo.mintick * slippage
+    return check_price + slippage_amount if for_short else check_price - slippage_amount
 
 
 def _in_tick_regime(money: float, mintick: float) -> bool:
@@ -8088,103 +8580,14 @@ def _in_tick_regime(money: float, mintick: float) -> bool:
       Loss, 2025-12-22 08:00 UTC, liquidated 13 x 4 lots from the tick
       shortfall where the float shortfall gives 14.
 
-    The money-sized entry gate (:func:`_judge_money_entry`) stays on its money
-    threshold: switched to ticks it lifts a 20% percent_of_equity entry of
-    Nadaraya-Watson Envelope Strategy (Non-Repainting) Log Scale (2025-11-27
-    19:30 UTC) to 173560.0 contracts where TV sizes 173559.9. The fill-time
-    check has no EURUSD witness either way and stays as measured on BTC.
+    The fill-time check switches with them (:func:`_fill_margin_refused`). Default
+    sizing has no threshold (:func:`_default_entry_budget`).
 
     :param money: The amount in account currency
     :param mintick: The instrument's tick size
     :return: True when the amount reaches 1e9 ticks
     """
     return mintick > 0.0 and money / mintick >= 1e9
-
-
-def _gate_entry_lots(equity_ticks: float, lots: int, rfactor: float,
-                     unit_cost: float, mintick: float, price: float) -> int | None:
-    """Judge an entry of ``lots`` lots against TV's big-money margin gate.
-
-    From 1e9 cost ticks upward TV quantizes the order cost onto a tick grid
-    (0.5 tick, 5 ticks from 1e10 cost ticks, 50 ticks from 1e11 — decimal
-    decade steps; the 1e11 switch bracketed in (8.79e10, 1.2945e11] with the
-    binary 2^37 candidate refuted at 1.2945e11) and compares the raw equity
-    tick count against the quantized threshold:
-
-    - equity >= threshold: the entry fills as sized;
-    - equity below threshold but at least the plain grid ceiling of the cost
-      (possible only when the threshold was inflated): the entry is rejected;
-    - equity below the plain grid ceiling: the parity of the grid multiple
-      decides — even rejects, odd fills one lot less.
-
-    On odd-float32-offset bars (see :func:`_price_f32_offset_k`) whose
-    offset is small relative to the price (offset / price < 3 * 2^-27,
-    i.e. 8 * k below 75 times the price's binary fraction) the threshold
-    is the grid ceiling of an inflated cost: the cost times (1 + 2^-31)
-    for closes >= 1e5, or the cost plus an absolute 5e-6 account currency
-    per contract for closes below 1e5. An inflated threshold landing on
-    an EVEN grid multiple steps one grid unit down (never below the plain
-    ceiling, and not when the cost sits exactly on the grid); in the
-    >= 1e5 regime the step additionally requires clearing the inflated
-    cost by more than ``_GATE_DOWN_STEP_DELTA``. Reverse-engineered on
-    BINANCE:BTCUSDT 30m one-shot probes: 19,613 of 19,614 measurements
-    reproduced at >= 1e5 (boundary decade 21/22), 378 of 378 in the
-    2026-07-30/31 sub-1e5 census (membership band edges bracketed at
-    k=5 close 69,826..69,980 and k=7 close 97,849..97,912; per-contract
-    inflation windows intersect in (4.9975e-6, 5.0555e-6]).
-
-    The sub-1e5 constant is applied only at mintick 0.01, where it was
-    measured and where a USD and a tick constant coincide: on
-    CAPITALCOM:EURUSD 30m (mintick 1e-5) 5e-6 USD per contract is 0.5 tick,
-    which would reject the 2025-01-03 first entry of UT Bot v2 - ATR Trailing
-    Stop that TV fills.
-
-    This is the gate of the money-sized entry (:func:`_judge_money_entry`).
-    The creation-time check of an order runs :func:`_tick_gate_admits`, whose
-    probes this law reproduces only in part.
-
-    :param equity_ticks: Raw equity tick count (equity / mintick)
-    :param lots: Entry size in lot units
-    :param rfactor: Lots per contract (``syminfo._size_round_factor``)
-    :param unit_cost: Account-currency cost of one contract
-    :param mintick: Tick size
-    :param price: The bar close driving the gate (inflation selector)
-    :return: Granted lot count (``lots`` or ``lots - 1``) or None when the
-        entry is rejected
-    """
-    cost = lots / rfactor * unit_cost / mintick
-    grid = 50.0 if cost >= 1e11 else 5.0 if cost >= 1e10 else 0.5
-    k0, m0 = _ceil_to_grid(cost, grid)
-    m_eff = m0
-    k_off = _price_f32_offset_k(price)
-    # Membership: the threshold inflates only when the close's float32
-    # offset is small relative to the price — offset / price < 3 * 2^-27
-    # with offset = k * ulp32 / 25 reduces to the binade-free predicate
-    # 8 * k < 75 * frac, where price = frac * 2^exp (frac in [0.5, 1)).
-    # Magnitude: 2^-31 relative for closes >= 1e5; below 1e5 an absolute
-    # 5e-6 account currency per contract instead, and the down-step loses
-    # its delta guard (probe census 2026-07-30/31, 378/378 reproduced). The
-    # sub-1e5 constant is only applied at the mintick it was measured on.
-    if (k_off and 8.0 * k_off < 75.0 * math.frexp(price)[0]
-            and (price >= 1e5 or mintick == 0.01)):
-        if price >= 1e5:
-            inflated = cost * (1.0 + 2.0 ** -31)
-            delta = _GATE_DOWN_STEP_DELTA
-        else:
-            inflated = cost + lots / rfactor * (5e-6 / mintick)
-            delta = 0.0
-        k_eff, m_eff = _ceil_to_grid(inflated, grid)
-        if k_eff % 2 == 0 and m_eff - inflated > delta:
-            down = m_eff - grid
-            if not (down == m0 == cost):
-                m_eff = max(m0, down)
-    if equity_ticks >= m_eff:
-        return lots
-    if equity_ticks >= m0:
-        return None
-    if k0 % 2 == 0:
-        return None
-    return lots - 1
 
 
 # noinspection PyShadowingNames
@@ -8228,11 +8631,8 @@ def _tick_gate_admits(equity: float, lots: int, rfactor: float, point_value: flo
       0.1 to 0.27) 212, BINANCE:LTCUSDT 30m (prices 31 to 75) 191 and
       BINANCE:ETHUSDT 30m (prices 1280 to 2800) 214.
 
-    The float32 membership and the 2^-31 inflation the money-sized gate
-    (:func:`_gate_entry_lots`) was fitted with score 222 of 284 and 266 of 313
-    on the two BTC probes. Not measured: a point value other than 1 (taken as
-    part of the value), margin ratios other than 1 and 0.5, and resting
-    orders.
+    Not measured: a point value other than 1 (taken as part of the value),
+    margin ratios other than 1 and 0.5, and resting orders.
 
     :param equity: The raw equity in account currency
     :param lots: Entry size in lot units
@@ -8297,120 +8697,6 @@ def _fill_margin_refused(equity: float, margin: float) -> bool:
     unit = Decimal(1).scaleb(need.adjusted() - 9)
     return (Decimal(repr(equity)).quantize(unit, rounding=ROUND_HALF_UP)
             < need.quantize(unit, rounding=ROUND_FLOOR))
-
-
-def _judge_money_entry(size: float, price: float, market: bool = False,
-                       money: float | None = None) -> float:
-    """Apply TV's big-money sizing and margin gate to a money-sized entry.
-
-    From 1e7 account-currency units of order money upward (equivalently 1e9
-    ticks at mintick 0.01; the gate is bracketed in (9.0e6, 1.01e7] and is
-    indistinguishable between the two at mintick 0.01) TV re-judges the
-    floor-sized quantity: when the truncated money tick count reaches one
-    grid unit below the NEXT lot's quantized cost, the gate is evaluated at
-    that larger size (which its own cost then always exceeds, so the outcome
-    is the parity branch: reject or fill the floor size); otherwise the gate
-    runs at the floor size directly. See :func:`_gate_entry_lots` for the
-    gate itself and the measurement provenance.
-
-    The budget itself is quantized at the sizing source for every magnitude:
-    ``_default_entry_qty`` floors from ``_sig10_money(money)``, whose
-    10-significant-digit decimal grid reproduces every snap edge measured
-    below 1e7 by one-shot equity-injection sweeps on BINANCE:BTCUSDT 30m (the
-    0.05-tick edges of the 2026-07-08 cost cluster at [1e8, 1.16e8] ticks
-    including the 1.25e8 ON point the band model could not map, and the
-    0.005-tick Fabio Pro Scalper bisection edge at money ticks
-    12451249.295 on 2026-07-10) as half of that decimal grid in ticks, and it
-    carries the four big-money sizing events of the wild corpus script
-    `Fractal Breakout Strategy [KL]` (5% of a 1e9 account, so 5e7 of budget)
-    that the raw quotient misses -- three one-lot snaps on 2025-03-11 05:30,
-    2026-01-31 08:00 and 2026-03-29 10:00, plus the 2026-08-25 18:30 entry
-    whose raw budget lands 0.05 tick under its own cost ceiling and which
-    TradingView fills at the full 632.93356 contracts.
-
-    A quantized size then faces the ordinary
-    creation-time margin check at the placement close: at 100%
-    percent_of_equity sizing the snapped cost always exceeds equity, so the
-    entry cancels at placement even when the fill open would fit (measured:
-    the Gaussian Channel razor cancel and the 2025-01-02 19:30 flat100 probe
-    cancel, where the open HAD gapped down far enough) — which is how the
-    Gaussian Channel corpus divergence resolves. In the tick regime
-    (:func:`_in_tick_regime`) that check is the big-money gate itself, and a
-    reversal it rejects keeps its closing leg
-    (see :func:`_suppress_opening_leg`).
-
-    :param size: Signed floor-sized quantity in contracts
-    :param price: The sizing/gate price (placement close for market entries,
-        fill price for price-based orders resolving at execution)
-    :param market: True when judging a market entry at placement (enables
-        the sub-1e7 last-lot drop; price-based fills keep the plain floor)
-    :param money: Placement-frozen money budget of a deferred fill; None
-        derives the budget from the current equity (market entries)
-    :return: The granted signed quantity, or 0.0 when the entry is rejected
-    """
-    budget = _default_entry_budget(price)
-    if budget is None:
-        return size
-    if money is None:
-        money = budget[0]
-    unit_cost = budget[1]
-    mintick = syminfo.mintick
-    if not mintick or mintick <= 0:
-        return size
-    rfactor = syminfo._size_round_factor  # noqa
-    lots = round(abs(size) * rfactor)
-    if lots <= 0:
-        return size
-    if money < 1e7:
-        if not market:
-            return size
-        # Sub-1e7 last-lot drop: on a bar whose sizing price is an ODD number
-        # of ticks TV inflates the floored size's cost by 2^-33 and drops one
-        # lot when the money no longer covers it (resize, not cancel) — the
-        # sub-1e7 mirror of the >=1e7 MASTER-X s-slope inflation. Measured by
-        # 20 one-shot equity-injection probes on BINANCE:BTCUSDT 30m
-        # (2026-08-13, SuperTrend d6fba11d fork): on the 2026-03-23 11:00 bar
-        # (C=70702.57, 7070257 ticks, odd) the drop edge is bracketed in
-        # relative headroom (1.10e-10, 1.17e-10] around 2^-33 = 1.164e-10,
-        # while the 2026-07-14 12:30 bar (C=63960.00, even ticks) fills even
-        # at 0.8e-10 headroom. Slope selector below C<1e5 beyond these two
-        # bars is unmeasured; even-tick bars are treated as s=0.
-        # Both measured bars sit near 7e6 ticks; BINANCE:SHIBUSDT refutes the
-        # drop far below that (odd closes of 967..1038 ticks fill the full
-        # floored size even at 5e-12 relative headroom), so the mechanism is
-        # scoped to the measured magnitude until more bars are mapped.
-        if lots > 1 and round(price / mintick) % 2 == 1 and price / mintick >= 1e6:
-            floor_cost = lots / rfactor * unit_cost
-            # The drop was measured in the regime where the floored size's
-            # cost sits at or below the raw budget; a size floored from the
-            # sig10-rounded-UP budget has floor_cost above the raw money and
-            # is NOT dropped.
-            if floor_cost <= money < floor_cost * (1.0 + 2.0 ** -33):
-                lots -= 1
-                sign = 1.0 if size > 0 else -1.0
-                size = sign * lots / rfactor
-        # The sub-1e7 snap-up to the next lot is the half-grid image of the
-        # 10-significant-digit money quantization and now happens at the
-        # source: ``_default_entry_qty`` sizes from ``_sig10_money(money)``,
-        # so a budget within half a decimal grid unit below the next lot's
-        # cost already floors to the larger size (and one just above a lot
-        # boundary correctly rounds DOWN, which the one-way snap never
-        # could). The 0.05/0.005 tick edges measured on BINANCE:BTCUSDT
-        # (2026-07-08/10: the 1.0200e8/1.1575e8 cost cluster, the Fabio Pro
-        # Scalper 12451249.295 bisection, the flat100 and Gaussian Channel
-        # razor cancels) are exactly that half grid in ticks.
-        return size
-    money_ticks = _money_ticks(money, mintick)
-    next_cost = (lots + 1) / rfactor * unit_cost / mintick
-    next_grid = 50.0 if next_cost >= 1e11 else 5.0 if next_cost >= 1e10 else 0.5
-    _, next_m0 = _ceil_to_grid(next_cost, next_grid)
-    if math.floor(money_ticks) >= next_m0 - next_grid:
-        lots += 1
-    granted = _gate_entry_lots(money_ticks, lots, rfactor, unit_cost, mintick, price)
-    if granted is None or granted <= 0:
-        return 0.0
-    sign = 1.0 if size > 0 else -1.0
-    return sign * granted / rfactor
 
 
 # noinspection PyProtectedMember,PyShadowingNames,PyShadowingBuiltins,unused-parameter,DuplicatedCode
@@ -8494,7 +8780,6 @@ def entry(id: str, direction: direction.Direction, qty: int | PyneFloat = na_flo
     # 240m, slippage=5: close+signed-slip fits 47/47 sized entries, raw
     # close only 44/47 — the misses are all one lot step high).
     deferred_default = not (qty == qty)  # is_na_arg
-    market_sizing_price: float | None = None
     exec_price = 0.0  # only meaningful when deferred_default
     if deferred_default:
         exec_price = position.c
@@ -8507,19 +8792,17 @@ def entry(id: str, direction: direction.Direction, qty: int | PyneFloat = na_flo
             slippage = lib._script.slippage
             if slippage > 0 and isinstance(position, SimPosition):
                 exec_price = float(exec_price) + direction_sign * syminfo.mintick * slippage
-            market_sizing_price = float(exec_price)
         qty = _default_entry_qty(exec_price)
 
     # qty must be a positive FINITE number. The range test also drops NaN and
     # infinity, which a plain ``qty <= 0.0`` test lets through: default sizing
     # hands back NaN when it has nothing to compute from (an na
     # ``default_qty_value``, or an equity gone NaN), and both non-finite values
-    # then blow up the integer conversion inside ``_size_round`` /
-    # ``_judge_money_entry``, halting the whole script. An unsizable order is
-    # dropped like a zero-sized one below. This is PyneCore robustness, not a
-    # TradingView rule: ``default_qty_value`` is a const float that rejects na at
-    # compile time (CE10034 on a TV probe), so a compiled script cannot reach
-    # this state -- hand-written Pyne code can.
+    # then blow up the integer conversion inside ``_size_round``, halting the
+    # whole script. An unsizable order is dropped like a zero-sized one below.
+    # This is PyneCore robustness, not a TradingView rule: ``default_qty_value``
+    # is a const float that rejects na at compile time (CE10034 on a TV probe),
+    # so a compiled script cannot reach this state -- hand-written Pyne code can.
     # An explicit qty of exactly 0 is NOT dropped here: TradingView treats it as
     # a quantity that snaps to zero lots (see below), so it still reverses an
     # opposite position and still removes the pending order of the same id.
@@ -8535,13 +8818,15 @@ def entry(id: str, direction: direction.Direction, qty: int | PyneFloat = na_flo
     size = qty * direction_sign
 
     # Re-placing an entry under an id that already has an unfilled order from this
-    # same bar MODIFIES that order, and the modification carries the raw qty only:
-    # the reversal flip the replaced order was built with is not computed again.
+    # same bar MODIFIES that order. For a market entry the modification carries the
+    # raw qty only: the reversal flip the replaced order was built with is not
+    # computed again. One re-placed with a limit or a stop is built with its flip.
     # Measured on TradingView (BINANCE:BTCUSDT 30m): with a 10-contract long open,
     # one strategy.entry(short, 4) reverses to 4 short, while the SAME call issued
     # twice on one bar sells only 4 and leaves 6 long.
     existing_entry = position.entry_orders.get(id)
     skip_flip = (existing_entry is not None and not existing_entry.cancelled
+                 and limit is None and stop is None
                  and existing_entry.bar_index == int(lib.bar_index))
 
     # The Pine-side lot floor is a backtest-only quantization: TV silently
@@ -8574,21 +8859,6 @@ def entry(id: str, direction: direction.Direction, qty: int | PyneFloat = na_flo
                             or position.sign == direction_sign):
             if existing_entry is not None:
                 position._remove_order(existing_entry)
-            return
-
-    # Market entries keep their placement-close sizing (price-based orders
-    # re-resolve at fill), so the big-money sizing gate is judged here. A
-    # sub-1e7 snapped-up size deliberately falls through to the creation-time
-    # margin check below: TV cancels a snapped entry whose snapped cost can
-    # no longer be margined at the placement close even when the fill open
-    # would permit it (measured: the Gaussian Channel razor cancel at
-    # 100% sizing, and the 2025-01-02 19:30 flat100 probe cancel where the
-    # open HAD gapped down far enough to fit).
-    if market_sizing_price is not None:
-        size = _judge_money_entry(float(size), market_sizing_price, market=True)
-        if size == 0.0:
-            _suppress_opening_leg(position, id, direction_sign, oca_name, oca_type,
-                                  comment, alert_message)
             return
 
     # Creation-time margin check for entry orders (TradingView backtest behavior).
@@ -8634,17 +8904,14 @@ def entry(id: str, direction: direction.Direction, qty: int | PyneFloat = na_flo
             # From 1e9 equity ticks upward (see _in_tick_regime) TV runs this
             # creation-time check as a quantized gate (see _tick_gate_admits):
             # the order is cancelled unless the equity reaches the grid
-            # threshold of the required margin. A money-sized market entry
-            # already passed _judge_money_entry and is judged here once more;
-            # the two gates were measured apart, and no corpus row shows this
-            # one refusing a size the other granted. Explicit-qty and resting
-            # orders are judged only here (the placement estimate —
-            # price-based orders re-size at fill).
+            # threshold of the required margin. At 100% of equity a budget that
+            # rounded up can buy a size the raw equity does not cover, which is
+            # refused here. A price-based order is judged on its placement
+            # estimate and re-sized at the fill.
             # Measured on BINANCE:BTCUSDT 30m: Hybrid 2025-08-25 05:00
             # (equity 18.58M, surplus 0.19 tick) was rejected on TV and
             # refilled one bar later; MAB corpus entries at 1.06M/1.32M
-            # equity fill despite the same tick geometry, bracketing the gate
-            # below 1e7 together with the sizing-law gate in (9.0e6, 1.01e7].
+            # equity fill despite the same tick geometry.
             # The tick grid below divides an account-currency equity by the SYMBOL's
             # mintick. That was measured on a chart whose quote currency is the account
             # currency, so the mismatch never showed; with an account rate != 1 the grid's
@@ -8733,7 +9000,7 @@ def entry(id: str, direction: direction.Direction, qty: int | PyneFloat = na_flo
             skip_flip = True
 
     elif limit is not None or stop is not None:
-        if position.size != 0.0 and not skip_flip:
+        if not skip_flip:
             # TradingView calculates the flip quantity at order creation time,
             # not at execution time. If we have an opposite direction position,
             # we need to add the position size to the order size to flip it.
@@ -8747,6 +9014,9 @@ def entry(id: str, direction: direction.Direction, qty: int | PyneFloat = na_flo
 
     order = Order(id, size, order_type=_order_type_entry, limit=limit, stop=stop, oca_name=oca_name,
                   oca_type=oca_type, comment=comment, alert_message=alert_message)
+    if size == 0.0:
+        # It only closes an opposite position; the constructor reads no sign off a zero size
+        order.sign = direction_sign
     _rest_as_stop_limit(position, order)
     order.skip_flip = skip_flip
     order.flip_extra = flip_extra
@@ -8839,8 +9109,8 @@ def _exit_book_slot_stable(orderbook: PriceOrderBook, order_: Order) -> bool:
 
     :meth:`PriceOrderBook.remove_order` followed by :meth:`~PriceOrderBook.add_order`
     appends the order at the BACK of every bucket it sits in, and the bucket order
-    is what the bar-open gap scan and the closing-leg walks read (they iterate the
-    book directly instead of sorting by ``Order.act_seq``). The pair is therefore
+    is what the closing-leg walks read (they iterate the book directly instead of
+    sorting by ``Order.act_seq``). The pair is therefore
     unobservable only while the order is alone at each of its levels -- the level
     is then dropped and re-inserted at the same sorted position, and its bucket
     and price set come back identical.
@@ -8870,6 +9140,33 @@ def _exit_book_slot_stable(orderbook: PriceOrderBook, order_: Order) -> bool:
     return True
 
 
+def _exit_share(qty: PyneFloat, qty_percent: PyneFloat, init_size: float, left: float) -> float:
+    """Quantity a ``strategy.exit`` call takes off an entry in the simulator.
+
+    MEASURED on live TradingView (BINANCE:BTCUSDT 30m probes): a late ``qty_percent=50``
+    or ``qty=1`` exit issued while a no-qty exit holds the entry never creates an order
+    (553/553 cycles), and against a ``qty_percent=75`` exit the same call is reduced to
+    the remaining 25%.
+
+    :param qty: The ``qty`` argument of the call
+    :param qty_percent: The ``qty_percent`` argument of the call
+    :param init_size: ORIGINAL size of the entry
+    :param left: What the calls served before this one left of the entry
+    :return: The lot-exact quantity, 0.0 when nothing is left
+    """
+    if qty == qty:  # is_na_arg
+        # MEASURED (BINANCE:BTCUSDT 30m, 2026-10-02, minlot probes): an explicit qty
+        # that floors to zero lots (0, or half a lot) closes the rest: beside a 20-lot
+        # sibling of a 50-lot entry it closes the other 30.
+        asked = _explicit_qty_round(qty)
+        if asked == 0.0:
+            return _size_round(left)
+        return asked if qty < left else _size_round(left)
+    if qty_percent == qty_percent:  # is_na_arg
+        return _qty_percent_round(min(init_size * (qty_percent * 0.01), left), left)
+    return _size_round(left)
+
+
 # noinspection PyProtectedMember,PyShadowingNames
 def _exit_leg(position: PositionBase, exit_id: str, from_entry: str,
               entry_seq: int | None, direction: float, init_size: float,
@@ -8880,11 +9177,12 @@ def _exit_leg(position: PositionBase, exit_id: str, from_entry: str,
               comment: PyneStr, comment_profit: PyneStr, comment_loss: PyneStr,
               comment_trailing: PyneStr,
               alert_message: PyneStr, alert_profit: PyneStr, alert_loss: PyneStr,
-              alert_trailing: PyneStr) -> None:
+              alert_trailing: PyneStr, named: bool = False, at_fill: bool = False) -> bool:
     """Issue ONE sticky exit leg of a ``strategy.exit`` call.
 
     A resting leg the call would rebuild unchanged is kept as it is; any other
-    call replaces the leg with a new order.
+    call replaces the leg with a new order. In the simulator a call that finds nothing left
+    of its entry has no order, only its place among the calls (see :class:`_IdleExit`).
 
     :param position: The position the leg is placed on.
     :param exit_id: The ``id`` argument of the ``strategy.exit`` call.
@@ -8910,6 +9208,11 @@ def _exit_leg(position: PositionBase, exit_id: str, from_entry: str,
     :param alert_profit: Alert text of a take-profit fill.
     :param alert_loss: Alert text of a stop-loss fill.
     :param alert_trailing: Alert text of a trailing-stop fill.
+    :param named: The call states a ``from_entry``.
+    :param at_fill: The fill of its entry issues the leg, not the script: a trail starts
+        at the fill price (see :meth:`~SimPosition._activate_trails_on_fill`).
+    :return: Whether the slice of the entry the call holds changed, so what it leaves the
+        later calls did too (simulator only).
     """
 
     # Sticky bracket (TV semantics): a leg is identified by (id, from_entry,
@@ -8919,25 +9222,33 @@ def _exit_leg(position: PositionBase, exit_id: str, from_entry: str,
     # entry order; :meth:`SimPosition._bind_entry` hands it over on the fill.
     # Re-issuing it every bar updates its prices, but a leg that already fired
     # its slice must not be resurrected (the ``consumed`` tombstone). The
-    # reservation is recomputed from ``init_size`` on every issue: that is the
-    # ORIGINAL size of the entry it is bound to — frozen at the fill, with a
-    # no-qty leg capped at what the entry still holds — or, for a leg still waiting on
-    # an entry order, that order's CURRENT size, so a pending entry re-sized
-    # bar-to-bar keeps being tracked (locking the first bar's size would
-    # under-close the eventual fill and strand a sliver).
+    # reservation is recomputed on every issue: ``init_size`` is the ORIGINAL size
+    # of the entry the leg is bound to, frozen at the fill, or, for a leg still
+    # waiting on an entry order, that order's CURRENT size, until the fill settles
+    # it (see :meth:`SimPosition._hand_over_leg`).
     exit_key = _exit_key(exit_id, from_entry, entry_seq)
     existing = position.exit_orders.get(exit_key)
+    sim = position if isinstance(position, SimPosition) else None
+    # Kept as stated: an entry filling later gets a leg off this call without the
+    # script re-stating it (see SimPosition._cover_entry).
+    issue_args = (qty, qty_percent, profit, limit, loss, stop, trail_price, trail_points,
+                  trail_offset, oca_name, comment, comment_profit, comment_loss,
+                  comment_trailing, alert_message, alert_profit, alert_loss, alert_trailing)
     if existing is not None and existing.consumed:
-        return
+        existing.issue_args = issue_args
+        if existing.spawn_spent and sim is not None:
+            sim._call_rank = existing.call_rank = existing.call_no = sim._call_rank + 1
+        existing.spawn_spent = False
+        return False
 
     # A leg of a flipped entry is the mirror image of the leg the script states:
     # each level is reflected through the entry's fill price, which keeps its
     # distance and moves it to the other side. Before the fill the levels wait in
     # ``mirror_levels`` and resolve with the fill (SimPosition._resolve_tick_exit).
     mirror_levels: tuple[float | None, float | None, float | None] | None = None
-    if (_entry_flip is not None and isinstance(position, SimPosition)
+    if (_entry_flip is not None and sim is not None
             and _entry_flip.is_flipped(from_entry, entry_seq)):
-        fill = position._entry_fill_price(from_entry, entry_seq)
+        fill = sim._entry_fill_price(from_entry, entry_seq)
         if fill is not None:
             if limit == limit:  # is_na_arg
                 limit = 2.0 * fill - limit
@@ -8973,101 +9284,92 @@ def _exit_leg(position: PositionBase, exit_id: str, from_entry: str,
     dormant = mirror_levels is None and not (
             limit == limit or stop == stop or profit == profit or loss == loss
             or trail_price == trail_price or trail_points == trail_points)  # is_na_arg
-    if dormant and not isinstance(position, SimPosition):
+    if dormant and sim is None:
         if existing is not None:
             position._remove_order(existing)
-        return
-
-    # MEASURED (BINANCE:BTCUSDT 30m, 2026-10-02, minlot probes): an explicit qty
-    # that floors to zero lots (0, or half a lot) makes the leg a rest leg: beside
-    # a 20-lot sibling of a 50-lot entry it closes the other 30. The lot floor is
-    # backtest-only, so a broker leg only treats an exact zero that way.
-    if qty == qty and (_explicit_qty_round(qty) == 0.0 if isinstance(position, SimPosition)
-                       else qty == 0.0):
-        qty = na_float
+        return False
 
     is_rest_leg = not (qty == qty) and not (qty_percent == qty_percent)  # is_na_arg
-    # Sibling legs reserve slices of the SAME entry first-come-first-served
-    # (consumed siblings keep their reservation until the entry fully
-    # closes). Only sticky exit legs (book_seq is None) count as siblings;
-    # a stacked strategy.close()/close_all() partial (book_seq set) is an
-    # immediate market close, not a reservation against this leg.
-    # A sibling that reserved its slice against a DIFFERENT bound size holds a
-    # stale share: the entry order it waits on was re-placed at a smaller size.
-    # It re-derives its own slice the next time the script issues it, so it must
-    # not block this leg in the meantime -- otherwise a shrunk bracket stays
-    # frozen at its first size and stops tracking the stop level the script
-    # keeps moving.
-    # A leg restored by ``BrokerPosition.reconstruct_exit_order`` after a restart
-    # carries no basis at all (``bound_size`` stays 0.0; an issued leg with a zero
-    # bound waits on a pending entry and reserves nothing, so counting it adds
-    # nothing). It still holds a
-    # real live broker reservation, so it counts until the script re-issues it
-    # and stamps its own basis; skipping it would let the reissued sibling
-    # reserve the whole entry and protect more exposure than the script allocated.
     bound = abs(init_size)
-    sibling = 0.0
-    for o in position.exit_orders.values():
-        if (o.entry_seq == entry_seq and o.order_id == from_entry
-                and o is not existing
-                and o.book_seq is None
-                and (o.bound_size == bound or o.bound_size == 0.0)):
-            sibling += o.reserved_size
-    unreserved = bound - sibling
-    # A qty/qty_percent leg is capped at the unreserved remainder --
-    # TradingView never lets a later exit call take a slice a pre-existing
-    # leg already holds. Verified on live TV (BINANCE:BTCUSDT 30m probes):
-    # a late qty_percent=50 or qty=1 leg issued while a no-qty stop leg
-    # holds 100% never creates an order (553/553 cycles), and against a
-    # qty_percent=75 stop leg the same call is reduced to the remaining
-    # 25% instead of being dropped.
-    if qty == qty:
-        reserved = min(abs(qty), unreserved)
-    elif qty_percent == qty_percent:
-        reserved = min(abs(init_size) * (qty_percent * 0.01), unreserved)
-    else:
-        # No-qty "rest" leg: the whole unreserved remainder, so it never
-        # over-closes the position, and never more than its entry still holds.
-        # MEASURED on TradingView (CAPITALCOM:EURUSD 30m, 665/665 cycles each):
-        # long A 10000 + long B 10000, then 3000 shed FIFO by an unbound
-        # ``strategy.order`` or by ``strategy.close("A", qty = 3000)``: A's no-qty
-        # take-profit closes 7000, never the original 10000. A margin call sheds
-        # the same way (How to use Leverage and Margin in PineScript, EURUSD 30m).
-        reserved = unreserved
-        if isinstance(position, SimPosition):
-            binding = position._binding(entry_seq)  # noqa
-            if binding is not None and binding.bound < reserved:
-                reserved = binding.bound
-
-    # The Pine-side lot floor is a backtest-only quantization. Broker
-    # positions can be smaller than syminfo.mincontract after venue-domain
-    # conversion, so preserve the raw reservation for plugin quantization.
-    if isinstance(position, SimPosition):
-        if qty == qty and abs(qty) < unreserved:
-            reserved = _explicit_qty_round(abs(qty))
-        elif qty_percent == qty_percent and not (qty == qty):  # is_na_arg
-            reserved = _qty_percent_round(reserved, unreserved)
+    rank = call_no = 0
+    if sim is not None:
+        # The place of the call on the entry stays the one of its first issue
+        idle = sim._idle_exits.pop(exit_key, None) if sim._idle_exits else None
+        holder = existing or idle
+        if holder is not None:
+            rank = holder.call_rank
+            call_no = holder.call_no
+            if holder.spawn_spent:
+                sim._call_rank = call_no = sim._call_rank + 1
         else:
-            reserved = _size_round(reserved)
-    # A no-qty leg waiting on a PENDING entry is issued even when that order has
-    # nothing bindable yet -- a reversal re-issued with qty 0 only closes, but the
-    # part of its frozen flip that finds nothing left to close still opens under
-    # the entry's id. The leg holds no slice until then; ``_bind_entry`` sizes it
-    # to the whole fill. MEASURED on CAPITALCOM:EURUSD 60m (127-128 cycles per
-    # case; long 1 closed by a market close at the open, short stop entry filling
-    # right after it and opening 1): a stop leg issued only while the entry had
-    # qty 0 fires on the entry's fill bar; a leg first issued at a level that
-    # triggers at once and re-issued at a far level while the entry had qty 0
-    # does NOT fire there (the re-issue moved it), and the reverse order fires.
-    pending_rest = entry_seq is None and is_rest_leg and isinstance(position, SimPosition)
-    if pending_rest:
-        reserved = max(reserved, 0.0)
-    elif reserved <= 0.0:
-        # The level-less replacement still cancels the resting leg even when its
-        # own slice rounds to nothing.
-        if dormant and existing is not None:
-            position._remove_order(existing)
-        return
+            sim._call_rank = call_no = rank = sim._call_rank + 1
+        held_before = holder.reserved_size if holder is not None else 0.0
+        binding = sim._binding(entry_seq)
+        if binding is not None and not at_fill:
+            sim._place_no += 1
+            binding.stated = sim._place_no
+        reserved = _exit_share(qty, qty_percent, bound, sim._left_for_call(
+            entry_seq, rank, bound if binding is None else binding.bound))
+        # A withdrawn order of the entry comes back with this call, so the entry is dealt
+        # again even when the call's own slice is the same
+        changed = reserved != held_before or (bool(sim._idle_exits) and any(
+            other.withdrawn and other.entry_seq == entry_seq for other in sim._idle_exits.values()))
+        # A leg waiting on a PENDING entry is issued even when that order has nothing
+        # bindable yet -- a reversal re-issued with qty 0 only closes, but the part of its
+        # frozen flip that finds nothing left to close still opens under the entry's id.
+        # MEASURED on CAPITALCOM:EURUSD 60m (127-128 cycles per case; long 1 closed by a
+        # market close at the open, short stop entry filling right after it and opening
+        # 1): a stop leg issued only while the entry had qty 0 fires on the entry's fill
+        # bar; a leg first issued at a level that triggers at once and re-issued at a far
+        # level while the entry had qty 0 does NOT fire there (the re-issue moved it), and
+        # the reverse order fires.
+        if reserved <= 0.0 and entry_seq is not None:
+            if existing is not None:
+                sim._remove_order(existing)
+            sim._idle_exits[exit_key] = _IdleExit(
+                exit_id, from_entry, entry_seq, named, rank, 0.0, issue_args, call_no=call_no)
+            return changed
+    else:
+        changed = False
+        if qty == 0.0:
+            is_rest_leg = not (qty_percent == qty_percent)  # is_na_arg
+            qty = na_float
+        # Sibling legs reserve slices of the SAME entry first-come-first-served
+        # (consumed siblings keep their reservation until the entry fully closes). Only
+        # sticky exit legs (book_seq is None) count as siblings; a stacked
+        # strategy.close()/close_all() partial (book_seq set) is an immediate market
+        # close, not a reservation against this leg.
+        # A sibling that reserved its slice against a DIFFERENT bound size holds a
+        # stale share: the entry order it waits on was re-placed at a smaller size.
+        # It re-derives its own slice the next time the script issues it, so it must
+        # not block this leg in the meantime -- otherwise a shrunk bracket stays
+        # frozen at its first size and stops tracking the stop level the script
+        # keeps moving.
+        # A leg restored by ``BrokerPosition.reconstruct_exit_order`` after a restart
+        # carries no basis at all (``bound_size`` stays 0.0; an issued leg with a zero
+        # bound waits on a pending entry and reserves nothing, so counting it adds
+        # nothing). It still holds a real live broker reservation, so it counts until
+        # the script re-issues it and stamps its own basis; skipping it would let the
+        # reissued sibling reserve the whole entry and protect more exposure than the
+        # script allocated.
+        unreserved = bound
+        for o in position.exit_orders.values():
+            if (o.entry_seq == entry_seq and o.order_id == from_entry
+                    and o is not existing
+                    and o.book_seq is None
+                    and (o.bound_size == bound or o.bound_size == 0.0)):
+                unreserved -= o.reserved_size
+        # A venue position can be smaller than syminfo.mincontract after the
+        # conversion to its own units, so the raw reservation goes to the plugin,
+        # which quantizes it.
+        if qty == qty:  # is_na_arg
+            reserved = min(abs(qty), unreserved)
+        elif qty_percent == qty_percent:  # is_na_arg
+            reserved = min(bound * (qty_percent * 0.01), unreserved)
+        else:
+            reserved = unreserved
+        if reserved <= 0.0:
+            return False
     size = -direction * reserved
 
     # Store tick values for later calculation when entry price is known
@@ -9124,12 +9426,6 @@ def _exit_leg(position: PositionBase, exit_id: str, from_entry: str,
     _alert_profit = alert_profit or None
     _alert_loss = alert_loss or None
     _alert_trailing = alert_trailing or None
-    # Kept as issued: a pyramid add filling later inherits a leg off this call
-    # without the script re-stating it (see SimPosition._spawn_legs_for_add).
-    issue_spec = (_limit, _stop, _trail_price,
-                  qty if qty == qty else None,
-                  qty_percent if qty_percent == qty_percent else None,
-                  oca_name or None)
 
     # Default OCA settings for strategy.exit() - matches TradingView behavior.
     # Pine's strategy.exit() has no oca_type parameter: its legs always form a
@@ -9144,7 +9440,7 @@ def _exit_leg(position: PositionBase, exit_id: str, from_entry: str,
     # Unchanged re-issue: the resting leg already IS the order this call would
     # build, so replacing it is pure cost. ``SimPosition._add_order`` would
     # re-stamp ``bar_index``/``placed_fill_seq``, hand the new order the resting
-    # one's activation slot (``_same_order_slot`` holds -- every field it
+    # one's queue places (``_keep_places`` keeps them all -- every field it
     # compares is required equal here) and re-index it in the price book; the
     # two stamps are reproduced in place and the re-index is skipped only where
     # :func:`_exit_book_slot_stable` proves it cannot move the leg inside a
@@ -9157,7 +9453,7 @@ def _exit_leg(position: PositionBase, exit_id: str, from_entry: str,
     # one latch left alone: the early-out only takes calls that state no tick
     # offset at all, and ``_resolve_tick_exit`` then moves no level and
     # re-indexes nothing, so the latch's value is unobservable.
-    if (existing is not None and isinstance(position, SimPosition)
+    if (existing is not None and sim is not None
             and _trail_price is None and trail_points_ticks is None
             and profit_ticks is None and loss_ticks is None
             and existing.trail_price is None and existing.trail_points_ticks is None
@@ -9169,7 +9465,6 @@ def _exit_leg(position: PositionBase, exit_id: str, from_entry: str,
             and existing.trail_offset == (_trail_offset or 0)
             and existing.bound_size == bound and existing.rest_leg == is_rest_leg
             and existing.oca_type is _oca.reduce and existing.act_seq != 0
-            and existing.issue_spec == issue_spec
             and mirror_levels is None and existing.mirror_levels is None
             and existing.oca_name == _oca_name
             and existing.comment == _comment
@@ -9187,12 +9482,13 @@ def _exit_leg(position: PositionBase, exit_id: str, from_entry: str,
             and not (existing.cancelled or existing.gap_committed
                      or existing.spawn_spent
                      or existing.is_market_order or existing.from_entry_na
-                     or existing.skip_flip or existing.deferred_qty
-                     or existing.reversal_leg)
-            and _exit_book_slot_stable(position.orderbook, existing)):
+                     or existing.skip_flip or existing.deferred_qty)
+            and _exit_book_slot_stable(sim.orderbook, existing)):
         existing.bar_index = int(lib.bar_index)
-        existing.placed_fill_seq = position._fill_counter
-        return
+        existing.placed_fill_seq = sim._fill_counter
+        existing.issue_args = issue_args
+        existing.named_entry = named
+        return False
 
     # Add order
     order = Order(
@@ -9211,9 +9507,8 @@ def _exit_leg(position: PositionBase, exit_id: str, from_entry: str,
         alert_trailing=_alert_trailing
     )
     if size == 0.0:
-        # A zero-sized pending leg still closes in its own direction once its
-        # entry fills and ``_bind_entry`` grows it; the constructor reads no sign
-        # off a zero size.
+        # A zero-sized leg gets its quantity when its entry fills; the constructor reads
+        # no sign off a zero size.
         order.sign = -direction
     if dormant:
         # No level to index it at and no market fill: it only holds its slice.
@@ -9284,14 +9579,49 @@ def _exit_leg(position: PositionBase, exit_id: str, from_entry: str,
     order.rest_leg = is_rest_leg
     order.bound_size = bound
     order.entry_seq = entry_seq
-    order.issue_spec = issue_spec
+    order.issue_args = issue_args
+    order.named_entry = named
+    order.call_rank = rank
+    order.call_no = call_no
     position._add_order(order)
+    if at_fill:
+        return changed
     # Only an identical re-issue folds the issue bar's extreme into the water
     # mark -- and there it is a no-op, since the carried leg was already
     # walked through this bar. A brand-new leg (first issue, or trailing added
     # to a live bracket) and a changed-params re-issue both anchor to the
     # issue bar's CLOSE tick (see ``_seed_trail_at_issue``).
     position._seed_trail_at_issue(order, fold_extreme=had_trail and trail_unchanged)
+    return changed
+
+
+def _entry_id_places(entry_ids: list[str]) -> dict[str, int]:
+    """Rank of each entry id in the leg order of a ``strategy.exit`` without ``from_entry``.
+
+    TradingView walks the ids in the iteration order of a Java ``HashMap`` and the
+    entries of one id oldest first: ids sort by bucket, ids sharing a bucket by first
+    appearance. MEASURED on CAPITALCOM:EURUSD 30m, two entries closed on one level, 8 of
+    8 id pairs: P before B, a before B, "Buy 2" before "Buy 1", L2 before L10, Long before
+    Short, E before F, B before E and B before Z, whichever entry filled first.
+
+    :param entry_ids: Entry ids in fill order, repetitions allowed
+    :return: Rank by entry id
+    """
+    ids = list(dict.fromkeys(entry_ids))
+    if len(ids) < 2:
+        return dict.fromkeys(ids, 0)
+    buckets = 16
+    while len(ids) > buckets * 0.75:
+        buckets *= 2
+
+    def bucket(entry_id: str) -> int:
+        code = 0
+        units = entry_id.encode('utf-16-be', 'surrogatepass')
+        for i in range(0, len(units), 2):
+            code = (31 * code + (units[i] << 8 | units[i + 1])) & 0xFFFFFFFF
+        return (code ^ code >> 16) & (buckets - 1)
+
+    return {entry_id: place for place, entry_id in enumerate(sorted(ids, key=bucket))}
 
 
 # noinspection PyProtectedMember
@@ -9317,14 +9647,9 @@ def _exit_filled_targets(
     if isinstance(position, SimPosition):
         book = [b for b in position._entry_book
                 if entry_id is None or b.entry_id == entry_id]
-        # A position a gap-committed exit leg opened (see Order.gap_committed)
-        # takes its leg BEFORE the entries that were already open. MEASURED on
-        # TradingView (BINANCE:BTCUSDT 30m): closing long 1 / short 5 + exit-leg
-        # 1 with one from_entry-less strategy.exit reports the closed rows as
-        # 1, 4, 1 -- the exit-opened leg's single unit is taken off the OLDEST
-        # trade first, splitting it -- while the same exit over two plain
-        # pyramid adds (1 and 2) reports a clean 1, 2.
-        book.sort(key=lambda b: not b.exit_opened)
+        if entry_id is None:
+            places = _entry_id_places([b.entry_id or "" for b in book])
+            book.sort(key=lambda b: places[b.entry_id or ""])
         return [(b.seq, b.entry_id or "", b.sign, b.init_size) for b in book]
     grouped: dict[str, list[float]] = {}
     for binding in position._entry_book:
@@ -9371,7 +9696,7 @@ def _exit_pending_size(position: PositionBase, entry_id: str) -> tuple[float, fl
     """Sign and bindable size of a still-pending entry order, at its CURRENT size.
 
     A leg issued against it carries no ``entry_seq`` until the order fills;
-    :meth:`SimPosition._bind_entry` then hands it to the entry it produced.
+    :meth:`SimPosition._cover_entry` then hands it to the entry it produced.
 
     :param position: The position whose entry order book is read.
     :param entry_id: The entry id to look up.
@@ -9485,21 +9810,29 @@ def exit(id: str, from_entry: str = "",
         if pending_direction and _fold_live_pending_into_target(
                 position, targets, from_entry, pending_direction, pending_size):
             pending_direction = 0.0
+        elif targets and isinstance(position, SimPosition):
+            # A pending order gets no leg of its own while its id is open: its fill
+            # inherits one off this call (see SimPosition._cover_entry), and
+            # none once an entry of the id is closed. MEASURED on CAPITALCOM:EURUSD 30m
+            # with two filled entries and a pending one under one id: a leg kept for
+            # the pending order closed the other entry after an OCA fill had cancelled
+            # that order, and covered an add that filled after the first entry was
+            # closed; TradingView does neither.
+            pending_direction = 0.0
         for entry_seq, _target_id, target_direction, target_size in targets:
-            _exit_leg(position, id, from_entry, entry_seq, target_direction, target_size,
-                      qty, qty_percent, profit, limit, loss, stop,
-                      trail_price, trail_points, trail_offset, oca_name,
-                      comment, comment_profit, comment_loss, comment_trailing,
-                      alert_message, alert_profit, alert_loss, alert_trailing)
+            if _exit_leg(position, id, from_entry, entry_seq, target_direction, target_size,
+                         qty, qty_percent, profit, limit, loss, stop,
+                         trail_price, trail_points, trail_offset, oca_name,
+                         comment, comment_profit, comment_loss, comment_trailing,
+                         alert_message, alert_profit, alert_loss, alert_trailing, named=True):
+                assert isinstance(position, SimPosition)
+                position._deal_exit_legs(entry_seq)
         if pending_direction:
             _exit_leg(position, id, from_entry, None, pending_direction, pending_size,
                       qty, qty_percent, profit, limit, loss, stop,
                       trail_price, trail_points, trail_offset, oca_name,
                       comment, comment_profit, comment_loss, comment_trailing,
-                      alert_message, alert_profit, alert_loss, alert_trailing)
-        for exit_order in position.exit_orders.values():
-            if exit_order.exit_id == id and exit_order.order_id == from_entry:
-                exit_order.named_entry = True
+                      alert_message, alert_profit, alert_loss, alert_trailing, named=True)
 
     else:
         targets = _exit_filled_targets(position, None)
@@ -9533,11 +9866,13 @@ def exit(id: str, from_entry: str = "",
                 continue
             pending.append((pending_id, pending_direction, pending_size))
         for entry_seq, target_id, target_direction, target_size in targets:
-            _exit_leg(position, id, target_id, entry_seq, target_direction, target_size,
-                      qty, qty_percent, profit, limit, loss, stop,
-                      trail_price, trail_points, trail_offset, oca_name,
-                      comment, comment_profit, comment_loss, comment_trailing,
-                      alert_message, alert_profit, alert_loss, alert_trailing)
+            if _exit_leg(position, id, target_id, entry_seq, target_direction, target_size,
+                         qty, qty_percent, profit, limit, loss, stop,
+                         trail_price, trail_points, trail_offset, oca_name,
+                         comment, comment_profit, comment_loss, comment_trailing,
+                         alert_message, alert_profit, alert_loss, alert_trailing):
+                assert isinstance(position, SimPosition)
+                position._deal_exit_legs(entry_seq)
 
         for pending_id, pending_direction, pending_size in pending:
             # Only mark as from_entry_na on first creation (not replacement)
@@ -9552,6 +9887,11 @@ def exit(id: str, from_entry: str = "",
                 exit_order = position.exit_orders.get(exit_key)
                 if exit_order is not None:
                     exit_order.from_entry_na = True
+        if (targets or pending) and isinstance(position, SimPosition):
+            position._open_exits[id] = (
+                qty, qty_percent, profit, limit, loss, stop, trail_price, trail_points,
+                trail_offset, oca_name, comment, comment_profit, comment_loss,
+                comment_trailing, alert_message, alert_profit, alert_loss, alert_trailing)
 
 
 # noinspection PyProtectedMember,PyShadowingNames,PyShadowingBuiltins,unused-parameter,DuplicatedCode
@@ -9618,7 +9958,6 @@ def order(id: str, direction: direction.Direction, qty: int | PyneFloat = na_flo
     # executable (including slippage, see strategy.entry), the limit/stop
     # price while it rests.
     deferred_default = not (qty == qty)  # is_na_arg
-    market_sizing_price: float | None = None
     exec_price = 0.0  # only meaningful when deferred_default
     if deferred_default:
         exec_price = float(lib.close)
@@ -9631,7 +9970,6 @@ def order(id: str, direction: direction.Direction, qty: int | PyneFloat = na_flo
             slippage = lib._script.slippage
             if slippage > 0 and isinstance(position, SimPosition):
                 exec_price += direction_sign * syminfo.mintick * slippage
-            market_sizing_price = exec_price
         qty = _default_entry_qty(exec_price)
 
     # qty must be a non-negative finite number; an unsizable NaN or infinite qty
@@ -9661,13 +9999,6 @@ def order(id: str, direction: direction.Direction, qty: int | PyneFloat = na_flo
             existing_order = position.entry_orders.get(id)
             if existing_order is not None:
                 position._remove_order(existing_order)
-            return
-
-    # Market orders keep their placement-close sizing (price-based orders
-    # re-resolve at fill), so the big-money sizing gate is judged here.
-    if market_sizing_price is not None:
-        size = _judge_money_entry(float(size), market_sizing_price)
-        if size == 0.0:
             return
 
     # Create the order with _order_type_normal

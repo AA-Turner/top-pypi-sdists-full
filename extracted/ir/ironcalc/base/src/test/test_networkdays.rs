@@ -219,7 +219,8 @@ fn networkdays_rejects_invalid_dates() {
 
     model.evaluate();
 
-    assert_eq!(model._get_text("A1"), "#NUM!");
+    // Friday 1899-12-29 to Monday 1900-04-09
+    assert_eq!(model._get_text("A1"), "72");
     assert_eq!(model._get_text("A2"), "#NUM!");
     assert_eq!(model._get_text("A3"), "#VALUE!");
 }
@@ -264,8 +265,8 @@ fn networkdays_rejects_invalid_holidays() {
     );
     assert_eq!(
         model._get_text("A2"),
-        "#NUM!",
-        "Should reject out-of-range holidays"
+        "7",
+        "A negative holiday is a date before the epoch"
     );
 }
 
@@ -320,6 +321,24 @@ fn networkdays_handles_empty_holiday_ranges() {
 }
 
 #[test]
+fn networkdays_ignores_empty_holiday_cell() {
+    let mut model = new_empty_model();
+
+    model._set(
+        "A1",
+        &format!("=NETWORKDAYS({JAN_1_2023},{JAN_10_2023},B1)"),
+    );
+    model._set(
+        "A2",
+        &format!("=NETWORKDAYS.INTL({JAN_1_2023},{JAN_10_2023},1,B1)"),
+    );
+    model.evaluate();
+
+    assert_eq!(model._get_text("A1"), "7");
+    assert_eq!(model._get_text("A2"), "7");
+}
+
+#[test]
 fn networkdays_handles_minimum_valid_dates() {
     let mut model = new_empty_model();
 
@@ -344,4 +363,19 @@ fn networkdays_handles_large_date_ranges_efficiently() {
         !model._get_text("A1").starts_with('#'),
         "Large ranges should not error"
     );
+}
+
+#[test]
+fn networkdays_intl_empty_weekend_argument() {
+    let mut model = new_empty_model();
+
+    model._set("A1", "=NETWORKDAYS.INTL(DATE(2025,1,1),DATE(2026,1,1),B1)");
+    model._set("A2", "=NETWORKDAYS.INTL(DATE(2025,1,1),DATE(2026,1,1),)");
+    model._set("A3", "=NETWORKDAYS.INTL(DATE(2025,1,1),DATE(2026,1,1))");
+
+    model.evaluate();
+
+    assert_eq!(model._get_text("A1"), "#NUM!");
+    assert_eq!(model._get_text("A2"), "262");
+    assert_eq!(model._get_text("A3"), "262");
 }

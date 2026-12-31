@@ -4,6 +4,7 @@ import contextlib
 import ctypes
 import errno
 import fcntl
+import json
 import os
 import pty
 import pwd
@@ -18,19 +19,25 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 from ..shell import COMMAND_MARKER_ENV, resolve_command_shell
-from .backend import ProcessBackend, ProcessHandle, helper_python_command
+from .backend import (
+    ProcessBackend,
+    ProcessHandle,
+    helper_python_command,
+    resolve_direct_program,
+)
 from .protocol import (
     CLEAN_ENV_LANG,
     CLEAN_ENV_NETWORK_NAMES,
     CLEAN_ENV_PATH,
-    POSIX_PIPES_BOOTSTRAP_MARKER,
-    POSIX_PTY_BOOTSTRAP_MARKER,
+    POSIX_PIPES_EXEC_MARKER,
+    POSIX_PTY_EXEC_MARKER,
     PROCESS_STOP_GRACE_SECONDS,
     STDERR_TAIL_BYTES,
     ProcessCommandEnvironment,
     ProcessEnvBase,
     ProcessProtocolError,
     ProcessStdio,
+    direct_argv,
 )
 
 CONTROL_BYTES = {
@@ -94,12 +101,12 @@ def _bootstrap_launch(env: Mapping[str, str]) -> tuple[dict[str, str], list[str]
     return {**env, **loader}, [*overrides, *loader]
 
 
-# Runs in the child before exec: a Python parent leaves SIGPIPE and SIGXFSZ ignored
-# and its signal mask inherited, and the exec'd shell keeps both. The bootstrap
-# interpreter can also add or coerce locale variables at startup, and starts with loader
-# variables the child may not get (`_bootstrap_launch`); sys.argv[3:] carries each one's
-# wanted value (NAME=VALUE) or its absence (NAME), so the exec'd shell gets exactly the
-# environment the caller asked for.
+# Runs in the child before it execs the program sys.argv[1] with the JSON argv sys.argv[2]: a
+# Python parent leaves SIGPIPE and SIGXFSZ ignored and its signal mask inherited, and the
+# exec'd program keeps both. The bootstrap interpreter can also add or coerce locale variables
+# at startup, and starts with loader variables the child may not get (`_bootstrap_launch`);
+# sys.argv[3:] carries each one's wanted value (NAME=VALUE) or its absence (NAME), so the
+# exec'd program gets exactly the environment the caller asked for.
 _SIGNAL_RESET = """\
 if hasattr(signal, "pthread_sigmask"):
     signal.pthread_sigmask(signal.SIG_SETMASK, [])
@@ -117,6 +124,7 @@ for entry in sys.argv[3:]:
 _CHILD_BOOTSTRAP = (
     """\
 import fcntl
+import json
 import os
 import signal
 import sys
@@ -126,19 +134,20 @@ signal.signal(signal.SIGHUP, signal.SIG_IGN)
 fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 """
     + _SIGNAL_RESET
-    + """os.execve(sys.argv[1], [sys.argv[1], "-c", sys.argv[2]], os.environ)
+    + """os.execve(sys.argv[1], json.loads(sys.argv[2]), os.environ)
 """
 )
 
 _PIPES_CHILD_BOOTSTRAP = (
     """\
+import json
 import os
 import signal
 import sys
 
 """
     + _SIGNAL_RESET
-    + """os.execve(sys.argv[1], [sys.argv[1], "-c", sys.argv[2]], os.environ)
+    + """os.execve(sys.argv[1], json.loads(sys.argv[2]), os.environ)
 """
 )
 
@@ -220,8 +229,9 @@ class PosixProcessHandle(ProcessHandle):
         except BlockingIOError:
             return
         if not chunk:
-            os.close(self.stderr_fd)
+            descriptor = self.stderr_fd
             self.stderr_fd = -1
+            os.close(descriptor)
             return
         self.stderr_tail += chunk
         del self.stderr_tail[:-STDERR_TAIL_BYTES]
@@ -305,12 +315,15 @@ class PosixProcessHandle(ProcessHandle):
             self.input_fd = -1
             self.output_fd = -1
             self.stderr_fd = -1
+            close_error: OSError | None = None
             for descriptor in descriptors:
                 try:
                     os.close(descriptor)
                 except OSError as error:
-                    if error.errno != errno.EBADF:
-                        raise
+                    if error.errno != errno.EBADF and close_error is None:
+                        close_error = error
+            if close_error is not None:
+                raise close_error
 
 
 def clean_environment() -> dict[str, str]:
@@ -332,7 +345,7 @@ def clean_environment() -> dict[str, str]:
 
 
 class PosixProcessBackend(ProcessBackend):
-    command_environments: frozenset[ProcessCommandEnvironment] = frozenset({"unix"})
+    command_environments: frozenset[ProcessCommandEnvironment] = frozenset({"unix", "direct"})
     env_bases: frozenset[ProcessEnvBase] = frozenset({"inherit", "clean"})
 
     def __init__(self) -> None:
@@ -404,7 +417,7 @@ class PosixProcessBackend(ProcessBackend):
         env_base: ProcessEnvBase = "inherit",
         stdio: ProcessStdio = "terminal",
     ) -> PosixProcessHandle:
-        if command_environment != "unix":
+        if command_environment not in self.command_environments:
             raise ProcessProtocolError(
                 "unsupported_command_environment",
                 f"POSIX does not support the {command_environment} command environment",
@@ -415,12 +428,29 @@ class PosixProcessBackend(ProcessBackend):
             child_env = {**PROCESS_ENV_DEFAULTS, **(os.environ if base_env is None else base_env)}
         child_env.update(env)
         child_env[COMMAND_MARKER_ENV] = "1"
-        shell = resolve_command_shell(env=None if env_base == "clean" else base_env)
-        if stdio == "pipes":
-            return self._start_with_pipes(command, cwd=cwd, env=child_env, shell=shell)
-        master_fd, slave_fd = pty.openpty()
+        if command_environment == "direct":
+            argv = direct_argv(command)
+            program = resolve_direct_program(
+                argv[0], cwd=cwd, path=child_env.get("PATH", os.defpath)
+            )
+        else:
+            program = resolve_command_shell(env=None if env_base == "clean" else base_env)
+            argv = [program, "-c", command]
+        descriptors: list[int] = []
         process: subprocess.Popen[bytes] | None = None
         try:
+            if stdio == "pipes":
+                for _ in range(3):
+                    descriptors.extend(os.pipe())
+                input_read, input_fd, output_fd, output_write, stderr_fd, stderr_write = descriptors
+                child_stdio = (input_read, output_write, stderr_write)
+                marker, bootstrap = POSIX_PIPES_EXEC_MARKER, _PIPES_CHILD_BOOTSTRAP
+            else:
+                input_fd, slave_fd = pty.openpty()
+                descriptors.extend((input_fd, slave_fd))
+                output_fd, stderr_fd = input_fd, -1
+                child_stdio = (slave_fd, slave_fd, slave_fd)
+                marker, bootstrap = POSIX_PTY_EXEC_MARKER, _CHILD_BOOTSTRAP
             with self._registry_lock:
                 self._starting += 1
             try:
@@ -428,30 +458,32 @@ class PosixProcessBackend(ProcessBackend):
                 if getattr(sys, "frozen", False):
                     launch_command = [
                         sys.executable,
-                        POSIX_PTY_BOOTSTRAP_MARKER,
-                        shell,
-                        command,
+                        marker,
+                        program,
+                        json.dumps(argv),
                         *overrides,
                     ]
                 else:
                     launch_command = helper_python_command(
-                        "-c", _CHILD_BOOTSTRAP, shell, command, *overrides
+                        "-c", bootstrap, program, json.dumps(argv), *overrides
                     )
                 process = subprocess.Popen(
                     launch_command,
                     cwd=cwd or None,
                     env=launch_env,
-                    stdin=slave_fd,
-                    stdout=slave_fd,
-                    stderr=slave_fd,
+                    stdin=child_stdio[0],
+                    stdout=child_stdio[1],
+                    stderr=child_stdio[2],
                     close_fds=True,
                     start_new_session=True,
                 )
             finally:
                 self._register_start(process)
-            os.close(slave_fd)
-            slave_fd = -1
-            os.set_blocking(master_fd, False)
+            for descriptor in set(child_stdio):
+                descriptors.remove(descriptor)
+                os.close(descriptor)
+            for descriptor in descriptors:
+                os.set_blocking(descriptor, False)
         except BaseException:
             if process is not None:
                 with contextlib.suppress(OSError):
@@ -460,14 +492,19 @@ class PosixProcessBackend(ProcessBackend):
                     process.kill()
                 with contextlib.suppress(BaseException):
                     process.wait(timeout=PROCESS_STOP_GRACE_SECONDS)
-            with contextlib.suppress(OSError):
-                os.close(master_fd)
-            if slave_fd >= 0:
+            while descriptors:
                 with contextlib.suppress(OSError):
-                    os.close(slave_fd)
+                    os.close(descriptors.pop())
             raise
         assert process is not None
-        return PosixProcessHandle(process=process, input_fd=master_fd, output_fd=master_fd)
+        return PosixProcessHandle(
+            process=process,
+            input_fd=input_fd,
+            output_fd=output_fd,
+            stdio=stdio,
+            stderr_fd=stderr_fd,
+            stderr_tail=bytearray() if stdio == "pipes" else None,
+        )
 
     def _register_start(self, process: subprocess.Popen[bytes] | None) -> None:
         with self._registry_lock:
@@ -477,70 +514,6 @@ class PosixProcessBackend(ProcessBackend):
             }
             if process is not None:
                 self._started[process.pid] = process
-
-    def _start_with_pipes(
-        self, command: str, *, cwd: str, env: dict[str, str], shell: str
-    ) -> PosixProcessHandle:
-        input_read, input_write = os.pipe()
-        output_read, output_write = os.pipe()
-        stderr_read, stderr_write = os.pipe()
-        child_descriptors = [input_read, output_write, stderr_write]
-        process: subprocess.Popen[bytes] | None = None
-        try:
-            with self._registry_lock:
-                self._starting += 1
-            try:
-                launch_env, overrides = _bootstrap_launch(env)
-                if getattr(sys, "frozen", False):
-                    launch_command = [
-                        sys.executable,
-                        POSIX_PIPES_BOOTSTRAP_MARKER,
-                        shell,
-                        command,
-                        *overrides,
-                    ]
-                else:
-                    launch_command = helper_python_command(
-                        "-c", _PIPES_CHILD_BOOTSTRAP, shell, command, *overrides
-                    )
-                process = subprocess.Popen(
-                    launch_command,
-                    cwd=cwd or None,
-                    env=launch_env,
-                    stdin=input_read,
-                    stdout=output_write,
-                    stderr=stderr_write,
-                    close_fds=True,
-                    start_new_session=True,
-                )
-            finally:
-                self._register_start(process)
-            while child_descriptors:
-                os.close(child_descriptors.pop())
-            os.set_blocking(input_write, False)
-            os.set_blocking(output_read, False)
-            os.set_blocking(stderr_read, False)
-        except BaseException:
-            if process is not None:
-                with contextlib.suppress(OSError):
-                    os.killpg(process.pid, signal.SIGKILL)
-                with contextlib.suppress(OSError):
-                    process.kill()
-                with contextlib.suppress(BaseException):
-                    process.wait(timeout=PROCESS_STOP_GRACE_SECONDS)
-            for descriptor in (*child_descriptors, input_write, output_read, stderr_read):
-                with contextlib.suppress(OSError):
-                    os.close(descriptor)
-            raise
-        assert process is not None
-        return PosixProcessHandle(
-            process=process,
-            input_fd=input_write,
-            output_fd=output_read,
-            stdio="pipes",
-            stderr_fd=stderr_read,
-            stderr_tail=bytearray(),
-        )
 
     def encode_controls(self, controls: list[str]) -> bytes:
         try:

@@ -45,6 +45,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 from probe.foundation.compat.compat import StrEnum
+from probe.generated.api_paths import WORKSPACES
 
 from .. import errors
 
@@ -327,7 +328,7 @@ def list_workspaces_unlimited(base_url: str, bearer: str, *, timeout: float = 10
 
     try:
         with httpx.Client(base_url=base_url.rstrip("/"), timeout=timeout, verify=ssl_context()) as http:
-            resp = http.get("/v1/workspaces", headers=LimitedKey(bearer, None).get_auth_headers())
+            resp = http.get(WORKSPACES, headers=LimitedKey(bearer, None).get_auth_headers())
     except httpx.HTTPError as exc:
         # A RosError so fail-closed callers (`headers_or_fail_closed`) catch it offline.
         raise errors.TransportError(f"could not list workspaces to resolve the workspace limit: {exc}") from exc

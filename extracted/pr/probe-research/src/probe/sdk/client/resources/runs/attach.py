@@ -12,6 +12,8 @@ import warnings
 import weakref
 from collections.abc import Iterable
 
+from probe.generated.api_paths import RUNS_BY_CREATION_KEY_BY_CREATION_KEY
+
 from .... import errors
 
 
@@ -100,7 +102,7 @@ class RunAttachMixin:
             # one the server will accept writes under. The caller's
             # `write_epoch` (PROBE_RUN_EPOCH, exported by the launcher BEFORE
             # this reopen existed) is now stale by exactly one, so it must not
-            # win: applying it fenced every metric, log and span for the rest of
+            # win: applying it fenced every metric, log and event for the rest of
             # the job -- in precisely the queued-start case the reopen is for.
             reopened_epoch = data.get("write_epoch")
             if reopened_epoch is not None:
@@ -431,7 +433,7 @@ def _bind_created_run(client, handle) -> None:
     if str(client.settings.token or "").startswith(RUN_TOKEN_PREFIX):
         raise errors.NotFoundError(f"run {ref} is not recorded beside this queue yet")
     key = ref[len(LOCAL_RUN_PREFIX):]
-    found = client.transport.get(f"/v1/runs/by-creation-key/{key}")
+    found = client.transport.get(RUNS_BY_CREATION_KEY_BY_CREATION_KEY.format(creation_key=key))
     handle._data = {**handle._data, "id": str(found["id"])}
     copy_run_reason(ref, found["id"])
 

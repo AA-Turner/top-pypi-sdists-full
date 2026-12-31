@@ -41633,6 +41633,63 @@ endmodule
   EXPECT_NE(top->getNet(NLName("y")), nullptr);
 }
 
+TEST_F(SNLSVConstructorTestSimple, randomInitialRegisterValuesLeaveUnknownBits) {
+  SNLSVConstructor constructor(library_);
+  const auto source = writeSVTestFile("random_registers", R"(module random_registers(
+  input logic clk, input logic [7:0] d, output logic [7:0] q, r
+);
+  initial q = $random();
+  initial begin
+    r = '1;
+    r[3:0] = $urandom;
+  end
+  always @(posedge clk) begin
+    q <= d;
+    r <= d;
+  end
+endmodule
+)");
+  SNLSVConstructor::ConstructOptions options;
+  options.diagnosticsReportPath = source.parent_path() / "diagnostics.txt";
+  constructor.construct(source, options);
+  const auto report = readTextFile(*options.diagnosticsReportPath);
+  EXPECT_EQ(2u, countSubstring(report, "code=\"ignored_random_initialization\""));
+  auto* top = library_->getSNLDesign(NLName("random_registers"));
+  ASSERT_NE(nullptr, top);
+  size_t flops = 0;
+  for (auto* inst : top->getInstances()) {
+    if (!NLDB0::isDFF(inst->getModel())) continue;
+    ++flops;
+    auto* init = inst->getInstParameter(NLName("INIT"));
+    auto* output = inst->getModel()->getBusTerm(NLName("Q"));
+    ASSERT_NE(nullptr, output);
+    auto* bit = inst->getInstTerm(output->getBitAtPosition(0))->getNet();
+    if (bit == top->getBusNet(NLName("q"))->getBitAtPosition(0)) {
+      EXPECT_EQ(nullptr, init);
+    } else {
+      ASSERT_NE(nullptr, init);
+      EXPECT_EQ("8'b1111xxxx", init->getValue());
+    }
+  }
+  EXPECT_EQ(2u, flops);
+}
+
+TEST_F(SNLSVConstructorTestSimple, randomInitialRegisterExceptionRequiresDirectCall) {
+  const auto source = writeSVTestFile("unsupported_random_registers", R"(module unsupported_random_registers(
+  input logic clk, input logic [7:0] d, output logic [7:0] q, r
+);
+  initial q = $random() + d;
+  initial r = $urandom_range(7, 0);
+  always @(posedge clk) begin
+    q <= d;
+    r <= d;
+  end
+endmodule
+)");
+  SNLSVConstructor constructor(library_);
+  expectUnsupportedConstruct(constructor, source, {"initial register value is not a constant integral value"});
+}
+
 TEST_F(SNLSVConstructorTestSimple, parseInitialRegisterInitSetsDFFInitParameter) {
   SNLSVConstructor constructor(library_);
   auto svPath = writeSVTestFile(
@@ -41884,6 +41941,48 @@ module top(output logic y);
 endmodule
 )");
   expectUnsupportedConstruct(constructor, svPath, {"Unsupported initial block"});
+}
+
+TEST_F(SNLSVConstructorTestSimple, sequentialEmptyTaskCallsPreserveUnconditionalCapture) {
+  const auto path = writeSVTestFile("sequential_empty_tasks", R"(
+module top(input logic clock, check, value, output logic stored);
+  task automatic idle();
+  endtask
+  task placeholder;
+    begin ; begin end end
+  endtask
+  always @(posedge clock) begin
+    idle();
+    if (check) placeholder;
+    stored <= value;
+  end
+endmodule
+)");
+  ASSERT_NO_THROW(SNLSVConstructor(library_).construct(path));
+  auto* top = library_->getSNLDesign(NLName("top"));
+  ASSERT_NE(top, nullptr);
+  ASSERT_EQ(1u, top->getInstances().size());
+  const auto* dff = findOnlyPrimitiveInstance(top, NLDB0::isDFF);
+  ASSERT_NE(dff, nullptr);
+  EXPECT_EQ(top->getNet(NLName("clock")), dff->getInstTerm(NLDB0::getDFFClock())->getNet());
+  EXPECT_EQ(top->getNet(NLName("value")), dff->getInstTerm(NLDB0::getDFFData())->getNet());
+  EXPECT_EQ(top->getNet(NLName("stored")), dff->getInstTerm(NLDB0::getDFFOutput())->getNet());
+}
+
+TEST_F(SNLSVConstructorTestSimple, sequentialTaskWithSideEffectIsRejected) {
+  const auto path = writeSVTestFile("sequential_task_write", R"(
+module top(input logic clock, value, output logic stored, flag);
+  task update;
+    flag <= value;
+  endtask
+  always @(posedge clock) begin
+    update;
+    stored <= value;
+  end
+endmodule
+)");
+  SNLSVConstructor constructor(library_);
+  expectUnsupportedConstruct(constructor, path, {"Unsupported sequential block"});
 }
 
 TEST_F(SNLSVConstructorTestSimple, parseGuardedClockEvent) {

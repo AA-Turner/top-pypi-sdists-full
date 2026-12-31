@@ -128,7 +128,8 @@ async def dispatch_temporal_step(step: SovereignStep, mission_board: Dict[str, A
                                  default_timeout_seconds: int = 300, default_retry_attempts: int = 3,
                                  heartbeat_seconds: Optional[int] = 60,
                                  non_retryable_error_types: Optional[List[str]] = None,
-                                 include_mission_request: bool = False) -> Any:
+                                 include_mission_request: bool = False,
+                                 activity: Optional[str] = None) -> Any:
     """
     Unified Dispatch Engine: runs one plan step - a child workflow (intervention_workflow_name) or an activity
     (tool_name) - from an isolated step definition and board snapshot.
@@ -142,7 +143,9 @@ async def dispatch_temporal_step(step: SovereignStep, mission_board: Dict[str, A
     Per agent (keyword defaults, or step_dispatcher(...)): default_timeout_seconds, default_retry_attempts,
         heartbeat_seconds (None: no heartbeat timeout, for activities that do not heartbeat),
         non_retryable_error_types (default: HTTPStatusError, ValidationError, ValueError),
-        include_mission_request (activities that read payload["mission_request"], e.g. Dhruv's).
+        include_mission_request (activities that read payload["mission_request"], e.g. Dhruv's),
+        activity (an agent that runs every step through one activity, e.g. LexGuard's execute_mcp_step: the step's own
+        tool_name and workflow name then only say what it is).
     """
     # 🎯 No more payload unboxing needed! Convert step to dict cleanly if it's a Pydantic object
     step_dict = step.model_dump() if hasattr(step, "model_dump") else step
@@ -151,7 +154,7 @@ async def dispatch_temporal_step(step: SovereignStep, mission_board: Dict[str, A
     step_id = step_dict.get("step_id")
 
 
-    if workflow_name:
+    if workflow_name and not activity:
         logger.info(f"Initiating Workflow Orchestration in Akshi: {workflow_name}")
 
         # Resolve inputs safely from our clean board copy
@@ -259,7 +262,7 @@ async def dispatch_temporal_step(step: SovereignStep, mission_board: Dict[str, A
         }
 
     else:
-        target_activity = step_dict.get("tool_name")
+        target_activity = activity or step_dict.get("tool_name")
         action_name = step_dict.get("action_name")
         # 1. Extract custom timeout (default to 5 mins if not provided)
         tool_args = step_dict.get("tool_args") or step_dict.get("action_input") or {}
@@ -305,20 +308,28 @@ async def dispatch_temporal_step(step: SovereignStep, mission_board: Dict[str, A
         if remote_queue:
             options["task_queue"] = remote_queue
             options["schedule_to_start_timeout"] = timedelta(minutes=2)   # that agent's worker is down: fail
-        try:
-            return await workflow.execute_activity(target_activity, arg=activity_payload, **options)
-        except ActivityError as e:
-            end_if_cancelled(e)
-            if not (tool_args.get("rerun_on_restart") is True and worker_stopped(e)
-                    and workflow.patched("rerun-on-restart-v1")):
-                raise
-            logger.warning(f"🔁 [RERUN] '{step_id}': {failure_reason(e)}; running it once more")
-            return await workflow.execute_activity(target_activity, arg=activity_payload, **options)
+
+        async def run(more_args: Dict[str, Any]) -> Any:
+            payload = activity_payload if not more_args else {
+                **activity_payload, "step": {**step_dict, "tool_args": {**tool_args, **more_args}}}
+            try:
+                return await workflow.execute_activity(target_activity, arg=payload, **options)
+            except ActivityError as e:
+                end_if_cancelled(e)
+                if not (tool_args.get("rerun_on_restart") is True and worker_stopped(e)
+                        and workflow.patched("rerun-on-restart-v1")):
+                    raise
+                logger.warning(f"🔁 [RERUN] '{step_id}': {failure_reason(e)}; running it once more")
+                return await workflow.execute_activity(target_activity, arg=payload, **options)
+
+        # A step whose ability needs a person's approval waits for it here, then runs (agents/change_gate.py)
+        from guardianhub.agents.workflows.change_request import with_approval
+        return await with_approval(run, request.session_id)
 
 
 def step_dispatcher(*, default_timeout_seconds: int = 300, default_retry_attempts: int = 3,
                     heartbeat_seconds: Optional[int] = 60, non_retryable_error_types: Optional[List[str]] = None,
-                    include_mission_request: bool = False) -> Callable[..., Awaitable[Any]]:
+                    include_mission_request: bool = False, activity: Optional[str] = None) -> Callable[..., Awaitable[Any]]:
     """
     dispatch_temporal_step with an agent's own defaults, for run_step_with_support / gather:
         dispatch_step = step_dispatcher(default_timeout_seconds=900, heartbeat_seconds=None)
@@ -330,7 +341,7 @@ def step_dispatcher(*, default_timeout_seconds: int = 300, default_retry_attempt
                                             default_retry_attempts=default_retry_attempts,
                                             heartbeat_seconds=heartbeat_seconds,
                                             non_retryable_error_types=non_retryable_error_types,
-                                            include_mission_request=include_mission_request)
+                                            include_mission_request=include_mission_request, activity=activity)
     return _dispatch
 
 

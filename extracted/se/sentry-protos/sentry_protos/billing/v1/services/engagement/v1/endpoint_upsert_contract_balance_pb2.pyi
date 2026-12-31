@@ -27,7 +27,10 @@ class UpsertContractBalanceRequest(google.protobuf.message.Message):
     previous_contract_does_not_exist: builtins.bool
     @property
     def expires_at(self) -> sentry_protos.billing.v1.date_pb2.Date:
-        """First UTC day this one-time credit is unavailable. Omit for permanent credit."""
+        """First UTC day this one-time credit is unavailable. Omit for permanent credit.
+        With a negative amount, removes only credit that expires on this day. Omit to
+        remove from any credit, earliest expiry first.
+        """
 
     def __init__(
         self,

@@ -72,7 +72,6 @@ class TorchUploadHandler(TorchSmokeLoop, Model, TorchChecks):
             message=message,
             classes=classes,
         )
-        self.__weights_path = weights_path
         self.tmp_file_path = ""
         if self._picks_device:
             self.device = define_device()

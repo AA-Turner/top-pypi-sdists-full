@@ -50,6 +50,7 @@ from ..trading_rules import (
 from ..window_preload import apply_window_preload
 from . import _run_helpers
 from ._config_helpers import (
+    _apply_execution_trade_state_blocks,
     _apply_market_rules_config,
     _resolve_broker_profile,
     _resolve_zero_volume_orders,
@@ -64,11 +65,8 @@ from ._date_rewrite import (
     _StampedDailyInferrer,
 )
 from ._engine_fee_setup import (
-    _apply_global_fee_rules,
-    _apply_slippage_policy,
-    _apply_stock_fee_policy,
-    _apply_volume_limit,
-    _select_market_model,
+    _apply_runtime_fee_config,
+    _derive_market_model_flags,
 )
 from ._execution_policy import _LEGACY_FILL_POLICY_DICT_MSG, _resolve_execution_policy
 from ._instrument_helpers import (
@@ -926,7 +924,7 @@ def _build_run_rule_resolver(
             stamp_tax_schedule=resolved_stamp_tax_schedule,
             normalized_global_slippage=normalized_global_slippage,
             volume_limit_pct=volume_limit_pct,
-            round_fill_price=bool(getattr(strategy_config, "round_fill_price", True)),
+            round_fill_price=bool(getattr(strategy_config, "round_fill_price", False)),
             explicit_defaults=explicit_defaults,
         ),
     )
@@ -1623,106 +1621,69 @@ def _apply_run_market_model_and_risk(
     transfer_fee_rate: Any,
     volume_limit_pct: Any,
 ) -> _RunMarketModelState:
-    # 4.1 市场规则配置
-    has_futures_instruments = False
-    has_options_instruments = False
-    has_non_futures_instruments = False
-    if config is not None:
-        if config.instruments_config:
-            configured_items = (
-                config.instruments_config
-                if isinstance(config.instruments_config, list)
-                else config.instruments_config.values()
-            )
-            for inst in configured_items:
-                raw_asset = _effective_asset_type(inst)
-                if raw_asset is None or raw_asset is UNSET:
-                    has_non_futures_instruments = True
-                    continue
-                asset_name = _parse_asset_type_name(raw_asset)
-                if asset_name == "futures":
-                    has_futures_instruments = True
-                elif asset_name == "option":
-                    has_options_instruments = True
-                    has_non_futures_instruments = True
-                else:
-                    has_non_futures_instruments = True
-    if not has_futures_instruments or not has_options_instruments:
-        default_asset_name = _parse_asset_type_name(
-            kwargs.get("asset_type", AssetType.Stock)
+    # 4.1 市场规则配置: 资产类别标志来自 instruments_config / asset_type /
+    # 期货模板与预构建合约, 推导与下发序列与续跑共用同一套函数。
+    configured_asset_names: List[str] = []
+    if config is not None and config.instruments_config:
+        configured_items = (
+            config.instruments_config
+            if isinstance(config.instruments_config, list)
+            else config.instruments_config.values()
         )
-        if not has_futures_instruments:
-            has_futures_instruments = default_asset_name == "futures"
-        if not has_options_instruments:
-            has_options_instruments = default_asset_name == "option"
-    if (
-        not has_futures_instruments
-        and futures_rules is not None
-        and futures_rules.instrument_templates_by_symbol_prefix
-    ):
-        has_futures_instruments = True
+        for inst in configured_items:
+            raw_asset = _effective_asset_type(inst)
+            if raw_asset is None or raw_asset is UNSET:
+                configured_asset_names.append("")
+                continue
+            configured_asset_names.append(_parse_asset_type_name(raw_asset))
+    routing_instruments = kwargs.get("instruments") or []
+    if isinstance(routing_instruments, dict):
+        routing_instruments = list(routing_instruments.values())
+    flags = _derive_market_model_flags(
+        configured_asset_names=configured_asset_names,
+        default_asset_name=_parse_asset_type_name(
+            kwargs.get("asset_type", AssetType.Stock)
+        ),
+        has_futures_templates=bool(
+            futures_rules is not None
+            and futures_rules.instrument_templates_by_symbol_prefix
+        ),
+        simple_only_asset_names=[
+            str(
+                getattr(
+                    getattr(ic, "asset_type", None),
+                    "value",
+                    getattr(ic, "asset_type", ""),
+                )
+            )
+            for ic in routing_instruments
+        ],
+    )
 
     # 市场模型只按资产类别/显式配置选择, 与 T+1 解耦: STOCK/FUND/FUTURES/OPTION
     # 走 ChinaMarket(费率口径与品种规则), 只有 Crypto/Forex 走 SimpleMarket。
     # T+1 规则由各 Instrument 的 sellable_after_days 在撮合/日终结算中执行,
     # 两个市场模型共用同一套冻结/解冻逻辑。
-    routing_instruments = kwargs.get("instruments") or []
-    if isinstance(routing_instruments, dict):
-        routing_instruments = list(routing_instruments.values())
-    has_simple_only_instruments = any(
-        str(
-            getattr(
-                getattr(ic, "asset_type", None),
-                "value",
-                getattr(ic, "asset_type", ""),
-            )
-        )
-        .strip()
-        .upper()
-        in {"CRYPTO", "FOREX"}
-        for ic in routing_instruments
-    )
-    market_model_is_china = _select_market_model(
-        engine,
-        commission_policy=commission_policy,
-        futures_rules=futures_rules,
-        options_rules=options_rules,
-        has_simple_only_instruments=has_simple_only_instruments,
-        has_futures_instruments=has_futures_instruments,
-        has_options_instruments=has_options_instruments,
-        has_non_futures_instruments=has_non_futures_instruments,
-    )
-
-    # 回测与实盘都按各品种真实交易时段撮合，时段表由 sessions= 决定。
-    # 无论使用 SimpleMarket 还是 ChinaMarket，都尝试使用统一佣金策略接口。
-    _apply_stock_fee_policy(
-        engine,
-        commission_policy=commission_policy,
-        stamp_tax_rate=stamp_tax_rate,
-        transfer_fee_rate=transfer_fee_rate,
-        min_commission=min_commission,
-        stamp_tax_schedule=resolved_stamp_tax_schedule,
-        logger=logger,
-    )
-
-    # Configure Execution parameters
-    _apply_slippage_policy(engine, normalized_global_slippage)
-
-    # 0 表示不限制; 任何解析出来的值都下发, 不能拿默认值当哨兵跳过 (#409)
-    _apply_volume_limit(engine, volume_limit_pct)
-
-    _apply_global_fee_rules(
+    # 选市场 → 股票费率 → 全局费率 → 滑点 → 全局执行开关(量限与滑点后取整,
+    # 0 表示不限制, 任何解析出来的值都下发, 不能拿默认值当哨兵跳过 #409; 取整
+    # 默认关, 由 StrategyConfig.round_fill_price 打开) 由共用函数按固定顺序下发。
+    _run_strategy_config = config.strategy_config if config is not None else None
+    _apply_runtime_fee_config(
         engine,
         commission_policy=commission_policy,
         futures_rules=futures_rules,
         options_rules=options_rules,
         market_rules=resolved_market_rules,
-        has_futures_instruments=has_futures_instruments,
-        has_options_instruments=has_options_instruments,
-        market_model_is_china=market_model_is_china,
+        flags=flags,
+        stamp_tax_rate=stamp_tax_rate,
         transfer_fee_rate=transfer_fee_rate,
         min_commission=min_commission,
+        stamp_tax_schedule=resolved_stamp_tax_schedule,
+        normalized_global_slippage=normalized_global_slippage,
+        round_fill_price=bool(getattr(_run_strategy_config, "round_fill_price", False)),
+        volume_limit_pct=volume_limit_pct,
         kwargs=kwargs,
+        logger=logger,
     )
 
     # Apply Risk Config
@@ -1962,6 +1923,7 @@ def _execute_run_and_build_result(
     volume_limit_pct: Any,
     window_preload: Any,
     zero_volume_orders: Any,
+    round_fill_price: Any = False,
 ) -> BacktestResult:
     # 7. 运行回测
     logger.info("Running backtest via run_backtest()...")
@@ -2003,6 +1965,14 @@ def _execute_run_and_build_result(
                 current_strategy._bootstrap_incremental_indicators(
                     data_map_for_indicators
                 )
+
+    # 执行时交易状态复核(#556): 按 bar 执行事件时间戳预解析不可交易标记下发引擎。
+    _apply_execution_trade_state_blocks(
+        engine=engine,
+        market_rules=resolved_market_rules,
+        data_map=data_map_for_indicators,
+        timezone=timezone,
+    )
 
     # 下单前检查: 紧贴开跑才写到各策略实例上(不传为空元组; 在 context 注入之后,
     # context 里的键换不掉它), 运行结束(含异常退出)即复位, 不留在实例上。
@@ -2061,6 +2031,7 @@ def _execute_run_and_build_result(
         market_rules=resolved_market_rules,
         broker_profile=profile,
         zero_volume_orders=zero_volume_orders,
+        round_fill_price=round_fill_price,
         transfer_fee_rate=transfer_fee_rate,
         min_commission=min_commission,
         default_sellable_after_days=default_override,

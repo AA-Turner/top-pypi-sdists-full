@@ -13,7 +13,7 @@ T = TypeVar("T", bound="SitePanelSession")
 
 @_attrs_define
 class SitePanelSession:
-    """One freshly minted, single-use HTTPS link into a per-site panel (see `createSitePanelSession`). Valid for 180
+    """One freshly minted, single-use HTTPS link into a per-site panel (see `createSitePanelSession`). Valid for 120
     seconds and destroyed by the box on first use, so it is meant to be opened immediately and never stored.
 
         Attributes:

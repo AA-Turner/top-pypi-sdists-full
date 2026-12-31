@@ -39,7 +39,7 @@ TOO_LARGE, OVER_BUDGET, UNINSPECTABLE = "too_large", "over_budget", "uninspectab
 #: A recovery's: the job died before it sent the file, and the file is not as it was then.
 CHANGED_SINCE = "changed_since"
 _REASONS = {
-    TOO_LARGE: f"over the {INSPECT_LIMIT_BYTES // (1024 * 1024)} MB upload limit",
+    TOO_LARGE: f"over the {INSPECT_LIMIT_BYTES // (1024 * 1024)} MiB upload limit",
     OVER_BUDGET: "capture's time budget at close was spent",
     UNINSPECTABLE: "could not be inspected",
     CHANGED_SINCE: "changed or removed after the job died, before it was sent",

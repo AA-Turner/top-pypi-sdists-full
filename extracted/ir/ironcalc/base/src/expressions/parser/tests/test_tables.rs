@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use crate::expressions::parser::tests::utils::{new_parser, to_english_localized_string};
+use crate::expressions::parser::Node;
 use crate::expressions::types::CellReferenceRC;
 use crate::expressions::utils::{number_to_column, parse_reference_a1};
 use crate::types::{Table, TableColumn, TableStyleInfo};
@@ -100,5 +101,126 @@ fn simple_table() {
     assert_eq!(
         to_english_localized_string(&t, &cell_reference),
         "SUBTOTAL(109,'Sheet One'!$A$2:$A$3)"
+    );
+}
+
+#[test]
+fn two_item_specifiers() {
+    let worksheets = vec!["Sheet One".to_string()];
+
+    // Table A1:C5: a header row, three data rows and a totals row
+    let column_names = ["Item", "Amount", "Double"];
+    let mut tables = create_test_table("Table1", &column_names, "A1", 5);
+    tables.get_mut("Table1").unwrap().totals_row_count = 1;
+
+    let mut parser = new_parser(worksheets, vec![], tables);
+    // Reference cell is 'Sheet One'!F1
+    let cell_reference = CellReferenceRC {
+        sheet: "Sheet One".to_string(),
+        row: 1,
+        column: 6,
+    };
+
+    let formula = "SUM(Table1[[#Headers],[#Data],[Amount]])";
+    let t = parser.parse(formula, &cell_reference);
+    assert_eq!(
+        to_english_localized_string(&t, &cell_reference),
+        "SUM($B$1:$B$4)"
+    );
+
+    let formula = "SUM(Table1[[#Data],[#Totals],[Amount]])";
+    let t = parser.parse(formula, &cell_reference);
+    assert_eq!(
+        to_english_localized_string(&t, &cell_reference),
+        "SUM($B$2:$B$5)"
+    );
+
+    let formula = "COUNTA(Table1[[#Headers],[#Data],[Item]:[Amount]])";
+    let t = parser.parse(formula, &cell_reference);
+    assert_eq!(
+        to_english_localized_string(&t, &cell_reference),
+        "COUNTA($A$1:$B$4)"
+    );
+}
+
+#[test]
+fn data_and_totals_without_totals_row() {
+    let worksheets = vec!["Sheet One".to_string()];
+
+    // Table A1:C4: a header row and three data rows
+    let column_names = ["Item", "Amount", "Double"];
+    let tables = create_test_table("Table1", &column_names, "A1", 4);
+
+    let mut parser = new_parser(worksheets, vec![], tables);
+    let cell_reference = CellReferenceRC {
+        sheet: "Sheet One".to_string(),
+        row: 1,
+        column: 6,
+    };
+
+    let formula = "SUM(Table1[[#Data],[#Totals],[Amount]])";
+    let t = parser.parse(formula, &cell_reference);
+    assert_eq!(
+        to_english_localized_string(&t, &cell_reference),
+        "SUM($B$2:$B$4)"
+    );
+}
+
+#[test]
+fn structured_reference_without_table_name() {
+    let worksheets = vec!["Sheet One".to_string()];
+
+    // Table1 on A1:C5: a header row, three data rows and a totals row
+    let column_names = ["Item", "Amount", "Double"];
+    let mut tables = create_test_table("Table1", &column_names, "A1", 5);
+    tables.get_mut("Table1").unwrap().totals_row_count = 1;
+    let mut parser = new_parser(worksheets, vec![], tables);
+
+    let b5 = CellReferenceRC {
+        sheet: "Sheet One".to_string(),
+        row: 5,
+        column: 2,
+    };
+    let t = parser.parse("SUBTOTAL(109,[Amount])", &b5);
+    assert_eq!(
+        to_english_localized_string(&t, &b5),
+        "SUBTOTAL(109,$B$2:$B$4)"
+    );
+
+    let c2 = CellReferenceRC {
+        sheet: "Sheet One".to_string(),
+        row: 2,
+        column: 3,
+    };
+    let t = parser.parse("[[#This Row],[Amount]]*2", &c2);
+    assert_eq!(to_english_localized_string(&t, &c2), "$B$2*2");
+    let t = parser.parse("SUM([Amount])", &c2);
+    assert_eq!(to_english_localized_string(&t, &c2), "SUM($B$2:$B$4)");
+
+    let f1 = CellReferenceRC {
+        sheet: "Sheet One".to_string(),
+        row: 1,
+        column: 6,
+    };
+    assert!(matches!(
+        parser.parse("SUM([Amount])", &f1),
+        Node::ParseErrorKind(_)
+    ));
+}
+
+#[test]
+fn table_name_starts_with_a_non_ascii_letter() {
+    let worksheets = vec!["Sheet One".to_string()];
+    let tables = create_test_table("Índice", &["Año", "Total"], "A1", 3);
+    let mut parser = new_parser(worksheets, vec![], tables);
+    let cell_reference = CellReferenceRC {
+        sheet: "Sheet One".to_string(),
+        row: 5,
+        column: 1,
+    };
+    let t = parser.parse("SUM(Índice[Año])", &cell_reference);
+    assert_eq!(
+        to_english_localized_string(&t, &cell_reference),
+        "SUM($A$2:$A$3)"
     );
 }

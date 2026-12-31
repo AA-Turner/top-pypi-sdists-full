@@ -17,6 +17,7 @@
 #include <cuda.h>
 #include <cuda_runtime_api.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -29,6 +30,7 @@
 #include <vector>
 
 #include "_tkv_launch.h"
+#include "_tkv_row_shares.h"
 
 namespace tkv_bound {
 
@@ -149,6 +151,7 @@ struct Spread {
     int axis;  // of the grid; -1: the int at `byte`
     size_t byte;
     int64_t each, p, q;
+    bool more = false;  // blocks the axis has beside those of the spread before it
 };
 
 // The launches of a step of `lo` to `hi` rows: the same kernels at every count.
@@ -158,6 +161,7 @@ struct Rows {
     std::vector<Grows> grows;
     std::vector<Grows> halves;  // the same for each int of a word by itself
     std::vector<Spread> spreads;  // set after them: an int of `halves` that counts blocks
+    int64_t ask = 0;  // a row count to learn from as well, before these launches hold; 0: they do
 
     static unsigned& axis(dim3& d, int i) { return i == 0 ? d.x : i == 1 ? d.y : d.z; }
 
@@ -177,8 +181,10 @@ struct Rows {
             }
         for (const Spread& s : spreads) {
             const unsigned v = (unsigned)(s.each * ((rows * s.p + s.q - 1) / s.q));
-            if (s.axis >= 0)
-                axis(bound->launches[s.launch].grid, s.axis) = v;
+            if (s.axis >= 0) {
+                unsigned& at = axis(bound->launches[s.launch].grid, s.axis);
+                at = s.more ? at + v : v;
+            }
             else
                 std::memcpy(reinterpret_cast<char*>(bound->launches[s.launch].bytes.data()) + s.byte, &v,
                             sizeof(v));
@@ -204,36 +210,8 @@ inline std::string difference(const Bound& a, const Bound& b)
     return "";
 }
 
-// The fraction with the smallest denominator in (lo_p/lo_q, hi_p/hi_q].
-inline std::pair<int64_t, int64_t> simplest(int64_t lo_p, int64_t lo_q, int64_t hi_p, int64_t hi_q)
-{
-    for (int64_t q = 1; q <= hi_q; ++q) {
-        const int64_t p = hi_p * q / hi_q;
-        if (p * lo_q > lo_p * q) return {p, q};
-    }
-    return {0, 0};
-}
-
-// The blocks of `each` that give `value(n)` at every count n of `counts`, as {each, p, q}; q == 0: none do.
-template <typename F>
-std::array<int64_t, 3> blocks_of(const std::vector<int64_t>& counts, F&& value)
-{
-    int64_t each = 0;
-    for (int64_t n : counts) each = std::gcd(each, (int64_t)value(n));
-    if (each == 0) return {0, 0, 0};
-    // Each count bounds the slope: (g - 1) / n < p / q <= g / n.
-    int64_t lp = 0, lq = 1, hp = 1, hq = 0;
-    for (int64_t n : counts) {
-        const int64_t g = value(n) / each;
-        if ((g - 1) * lq > lp * n) lp = g - 1, lq = n;
-        if (g * hq < hp * n) hp = g, hq = n;
-    }
-    const auto [p, q] = simplest(lp, lq, hp, hq);
-    return {each, p, q};
-}
-
-// Learn how a step's launches follow its rows from binds at several counts, in rising order. Whether
-// they do so at the counts between is the caller's to hold with difference().
+// Learn how a step's launches follow its rows from binds at several counts, in rising order. A number
+// that several formulas give at these counts and not at every other sets `ask` (_tkv_row_shares.h).
 inline std::shared_ptr<Rows> learn_rows(const std::vector<std::pair<int64_t, std::shared_ptr<Bound>>>& at)
 {
     TORCH_CHECK(!at.empty(), "tkv bind: no row count to learn from");
@@ -272,6 +250,21 @@ inline std::shared_ptr<Rows> learn_rows(const std::vector<std::pair<int64_t, std
                 if (((x + (uint64_t)(n - lo) * per) & mask) != read(n, byte, width)) return false;
             return true;
         };
+        std::vector<tkv_rows::Share> stated;  // what the launch's own arguments count
+        const auto learned = [&](const std::vector<int64_t>& values, bool may_be_linear) {
+            const auto got = tkv_rows::learn(counts, values, may_be_linear ? std::vector<tkv_rows::Share>{} : stated,
+                                             may_be_linear);
+            if (got.fits && out->ask == 0) out->ask = got.ask;
+            return got;
+        };
+        const auto ints = [&](size_t byte) {
+            std::vector<int64_t> v;
+            for (int64_t n : counts) v.push_back((int64_t)(int32_t)read(n, byte, 4));
+            return v;
+        };
+        const auto still = [](const std::vector<int64_t>& v) {
+            return std::all_of(v.begin(), v.end(), [&](int64_t x) { return x == v.front(); });
+        };
         for (size_t i = 0; i < b.sizes.size(); ++i)
             for (size_t byte = b.offsets[i]; byte < b.offsets[i] + b.sizes[i]; byte += sizeof(uint64_t)) {
                 const uint64_t x = read(lo, byte, 8);
@@ -280,6 +273,8 @@ inline std::shared_ptr<Rows> learn_rows(const std::vector<std::pair<int64_t, std
                 uint64_t per = 0;
                 if (!moves) continue;
                 if (linear(byte, 8, per)) {
+                    for (int half = 0; half < 2; ++half)
+                        if (const auto v = ints(byte + 4 * half); !still(v)) learned(v, true);
                     out->grows.push_back({l, byte, x - (uint64_t)lo * per, per});
                     continue;
                 }
@@ -287,17 +282,18 @@ inline std::shared_ptr<Rows> learn_rows(const std::vector<std::pair<int64_t, std
                 uint64_t base = 0, slope = 0;
                 for (int half = 0; half < 2; ++half) {
                     const size_t at_byte = byte + 4 * half;
+                    const auto got = learned(ints(at_byte), true);
                     if (linear(at_byte, 4, per)) {
                         const uint64_t start = read(lo, at_byte, 4) - (uint64_t)lo * per;
                         base |= (start & 0xffffffffull) << 32 * half;
                         slope |= (per & 0xffffffffull) << 32 * half;
                         continue;
                     }
-                    const auto [each, p, q] =
-                        blocks_of(counts, [&](int64_t n) { return (int64_t)read(n, at_byte, 4); });
-                    TORCH_CHECK(q != 0, "tkv bind: ", who, " argument ", i,
+                    TORCH_CHECK(got.fits, "tkv bind: ", who, " argument ", i,
                                 " does not follow the step's rows");
-                    out->spreads.push_back({l, -1, at_byte, each, p, q});
+                    const tkv_rows::Share& s = got.formula.first;
+                    out->spreads.push_back({l, -1, at_byte, s.each, s.p, s.q});
+                    stated.push_back(s);
                 }
                 out->halves.push_back({l, byte, base, slope});
             }
@@ -309,9 +305,20 @@ inline std::shared_ptr<Rows> learn_rows(const std::vector<std::pair<int64_t, std
             bool moves = false;
             for (int64_t n : counts) moves |= grid(n) != grid(hi);
             if (!moves) continue;
-            const auto [each, p, q] = blocks_of(counts, grid);
-            TORCH_CHECK(q != 0, "tkv bind: ", who, "'s grid does not follow the step's rows");
-            out->spreads.push_back({l, axis, 0, each, p, q});
+            // Two kinds of blocks in one grid, of which an argument counts the first (kv_ctas of
+            // tkv_prefill_rotate_compress_kernel), follow the rows each by itself.
+            std::vector<int64_t> values;
+            for (int64_t n : counts) values.push_back(grid(n));
+            const auto got = learned(values, false);
+            std::string seen;
+            if (!got.fits)
+                for (size_t i = 0; i < values.size(); ++i)
+                    seen += " " + std::to_string(counts[i]) + ":" + std::to_string(values[i]);
+            TORCH_CHECK(got.fits, "tkv bind: ", who, "'s grid does not follow the step's rows on axis ", axis,
+                        ", rows:blocks", seen);
+            const tkv_rows::Share &first = got.formula.first, &more = got.formula.more;
+            out->spreads.push_back({l, axis, 0, first.each, first.p, first.q});
+            if (more.each > 0) out->spreads.push_back({l, axis, 0, more.each, more.p, more.q, true});
         }
     }
     return out;
@@ -762,6 +769,7 @@ inline void tkv_register_bound(py::module_ m)
     py::class_<Rows, std::shared_ptr<Rows>>(m, "Rows")
         .def_readonly("bound", &Rows::bound)
         .def("fit", &Rows::fit)
+        .def_readonly("ask", &Rows::ask)
         .def_property_readonly("steps", [](const Rows& r) {
             // Rows a grid's next block starts after: where a wrong slope would show.
             std::vector<int64_t> q;

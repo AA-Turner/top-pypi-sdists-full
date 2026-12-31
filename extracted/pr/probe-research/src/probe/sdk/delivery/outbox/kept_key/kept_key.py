@@ -7,12 +7,13 @@ import contextlib
 import json
 import os
 import stat
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
 from probe.foundation.durable.durable import file_lock, write_text_atomic
 from probe.foundation.tls.server_ca import CA_BUNDLE_ENV
+from probe.generated.units import BYTES_PER_KIB
 from probe.sdk.delivery.outbox.kept_key.watch_claims import WatchClaims
 from probe.sdk.settings.ca_bundle import get_named_ca_env
 
@@ -23,7 +24,7 @@ KEY_FILE = "kept-key.json"
 #: job was given one in its environment.
 KEY_VARIABLES = ("PROBE_TOKEN", "PROBE_INGEST_TOKEN", "PROBE_BASE_URL", CA_BUNDLE_ENV)
 #: A kept key file is a few hundred bytes, a few KB with a CA; anything past this is not one.
-_MAX_BYTES = 64 * 1024
+_MAX_BYTES = 64 * BYTES_PER_KIB
 #: How long `clear_if_empty` waits for the receipt namespace's append lock before it keeps the key for the next pass.
 _RECEIPT_LOCK_WAIT_S = 1.0
 #: At most this many queued writes are read to tell whether a refused key is dead (`_is_proven_dead`).
@@ -483,6 +484,53 @@ def is_own_key(root: str | Path, fingerprint: str) -> bool:
     from probe.sdk.delivery.ops.ops import CREDENTIAL_NAMESPACE
 
     return os.path.lexists(Path(root) / CREDENTIAL_NAMESPACE / fingerprint / KEY_FILE)
+
+
+def get_job_key_variables(root: str | Path, fingerprint: str, context: dict | None, *, is_ingest: bool) -> list[str]:
+    """The variables that send a write of this ``context`` whose key ``fingerprint`` is a job's own; [] when a sign-in may.
+    Besides a kept key (`is_own_key`) that is any ingest key a job had for itself: no sign-in or adoption ever sends an
+    `/ingest` write."""
+    from probe.sdk.delivery.outbox.drain.credentials import get_key_variables
+
+    return get_key_variables(context, is_ingest=is_ingest) if is_ingest or is_own_key(root, fingerprint) else []
+
+
+def find_refused_job_keys(root: str | Path, status: Mapping[str, Any]) -> dict[str, list[str]]:
+    """Each refused key in the ``status`` of the outbox ``root`` -> the variables that send what it holds, [] for one a
+    sign-in replaces: as the drain that met the refusal wrote them, else (an older release's) by the key kept for it."""
+    from probe.sdk.delivery.ops.ops import CREDENTIAL_NAMESPACE
+    from probe.sdk.delivery.outbox.waiter.incomplete import get_recovery_server
+    from probe.sdk.delivery.status_fields import StatusField
+    from probe.sdk.settings.settings import BASE_URL_ENV, INGEST_TOKEN_ENV, TOKEN_ENV
+
+    recorded = status.get(StatusField.REFUSED_KEY_VARIABLES) or {}
+    found = {}
+    for fingerprint in status.get(StatusField.REFUSED_FINGERPRINTS) or {}:
+        if fingerprint in recorded:
+            found[fingerprint] = recorded[fingerprint]
+        else:
+            env = KeptKey(Path(root) / CREDENTIAL_NAMESPACE / fingerprint).load() or {} if is_own_key(root, fingerprint) else None
+            found[fingerprint] = [] if env is None else [INGEST_TOKEN_ENV if INGEST_TOKEN_ENV in env else TOKEN_ENV]
+            if env and get_recovery_server(env.get(BASE_URL_ENV)):
+                found[fingerprint].append(BASE_URL_ENV)
+    return found
+
+
+def is_sign_in_needed(root: str | Path, status: Mapping[str, Any]) -> bool:
+    """Does a sign-in send what a refused credential of the outbox ``root`` holds, by its ``status``? No when each one
+    refused is a job's own key (`find_refused_job_keys`), as on a machine that only ever had `PROBE_TOKEN`."""
+    from probe.sdk.delivery.journal.status_file import auth_blocked_since
+
+    return bool(auth_blocked_since(status, {key for key, variables in find_refused_job_keys(root, status).items() if not variables}))
+
+
+def get_refused_key_variables(root: str | Path, status: Mapping[str, Any]) -> dict[str, list[str]]:
+    """Each refused job key of the outbox ``root`` -> the variables that send what it holds (`find_refused_job_keys`), less
+    those whose writes go out with the login by now."""
+    from probe.sdk.delivery.outbox.drain.adoption import adopted_account
+
+    return {key: variables for key, variables in find_refused_job_keys(root, status).items() if variables and adopted_account(key) is None}
+
 
 
 def list_kept_key_queues(root: str | Path) -> list[Path]:

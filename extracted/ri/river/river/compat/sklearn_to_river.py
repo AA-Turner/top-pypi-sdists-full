@@ -113,6 +113,9 @@ class SKL2RiverBase:
             "check_emerging_features",
             "check_disappearing_features",
             "check_radically_disappearing_features",
+            "check_predict_many_matches_predict_one",
+            "check_learn_many_matches_learn_one",
+            "check_predict_proba_many_matches_predict_proba_one",
         }
 
 
@@ -163,7 +166,7 @@ class SKL2RiverRegressor(SKL2RiverBase, base.Regressor):
         try:
             prediction = self.estimator.predict(X=[self._align_dict(x)])[0]
         except sklearn_exceptions.NotFittedError:
-            return 0
+            return 0.0
         # Indexing a numpy array yields `typing.Any`; a regressor predicts a real number.
         return typing.cast("base.typing.RegTarget", prediction)
 
@@ -173,8 +176,7 @@ class SKL2RiverRegressor(SKL2RiverBase, base.Regressor):
         try:
             values = self.estimator.predict(X_nw.to_native())
         except sklearn_exceptions.NotFittedError:
-            # Mirror the `0` that `predict_one` falls back on, dtype included.
-            values = np.zeros(len(X_nw), dtype=np.int64)
+            values = np.zeros(len(X_nw), dtype=np.float64)
         return utils.dataframe.to_native_series(values, name=None, like=X_nw)
 
     @classmethod

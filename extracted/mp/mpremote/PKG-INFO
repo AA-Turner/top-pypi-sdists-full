@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: mpremote
-Version: 1.29.0
+Version: 1.30.0
 Summary: Tool for interacting remotely with MicroPython devices
 Project-URL: Homepage, https://github.com/micropython/micropython
 Author-email: Damien George <damien@micropython.org>

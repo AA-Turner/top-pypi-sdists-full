@@ -2,12 +2,14 @@
 
 import asyncio
 import math
+import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 from ....sandbox_helpers import processes as process_helpers
 from ....sandbox_helpers.path_policy import native_path_spelling
+from ....sandbox_helpers.processes import client as process_client
 from ....sandbox_helpers.processes.protocol import BackgroundProcessOperation
 from ...process_transport import BackgroundProcessTransport
 from ...processes import (
@@ -82,6 +84,8 @@ class LocalBackgroundProcessTransport(BackgroundProcessTransport):
         request: dict[str, object],
     ) -> object:
         payload = dict(request)
+        if operation == "process_start" and payload.pop("direct", False):
+            payload["command_environment"] = "direct"
         if self._state_root is not None:
             payload["state_root"] = self._state_root
         if operation == "process_start" and self._default_cwd is not None:
@@ -125,10 +129,17 @@ class LocalBackgroundProcessTransport(BackgroundProcessTransport):
         operation: BackgroundProcessOperation,
         payload: dict[str, object],
     ) -> object:
-        worker = asyncio.create_task(asyncio.to_thread(process_helpers.execute, operation, payload))
+        cancel_startup = threading.Event()
+
+        def execute_with_startup_cancellation() -> object:
+            with process_client.cancel_startup_on(cancel_startup):
+                return process_helpers.execute(operation, payload)
+
+        worker = asyncio.create_task(asyncio.to_thread(execute_with_startup_cancellation))
         result, cancellation = await wait_for_owned_task(
             worker,
             failure_note="Local process operation also failed",
+            on_cancel=cancel_startup.set,
         )
         if cancellation is not None:
             raise cancellation

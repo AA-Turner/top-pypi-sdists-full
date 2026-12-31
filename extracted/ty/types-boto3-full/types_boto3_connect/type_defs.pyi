@@ -1551,6 +1551,9 @@ __all__ = (
     "SearchSecurityProfilesRequestPaginateTypeDef",
     "SearchSecurityProfilesRequestTypeDef",
     "SearchSecurityProfilesResponseTypeDef",
+    "SearchTaskTemplatesRequestPaginateTypeDef",
+    "SearchTaskTemplatesRequestTypeDef",
+    "SearchTaskTemplatesResponseTypeDef",
     "SearchTestCasesRequestPaginateTypeDef",
     "SearchTestCasesRequestTypeDef",
     "SearchTestCasesResponseTypeDef",
@@ -1678,6 +1681,8 @@ __all__ = (
     "TaskActionDefinitionTypeDef",
     "TaskActionDefinitionUnionTypeDef",
     "TaskAttachmentTypeDef",
+    "TaskTemplateAttributeAndConditionTypeDef",
+    "TaskTemplateAttributeFilterTypeDef",
     "TaskTemplateConstraintsOutputTypeDef",
     "TaskTemplateConstraintsTypeDef",
     "TaskTemplateConstraintsUnionTypeDef",
@@ -1692,6 +1697,10 @@ __all__ = (
     "TaskTemplateFieldUnionTypeDef",
     "TaskTemplateInfoV2TypeDef",
     "TaskTemplateMetadataTypeDef",
+    "TaskTemplateSearchCriteriaPaginatorTypeDef",
+    "TaskTemplateSearchCriteriaTypeDef",
+    "TaskTemplateSearchFilterTypeDef",
+    "TaskTemplateSearchSummaryTypeDef",
     "TelephonyConfigOutputTypeDef",
     "TelephonyConfigTypeDef",
     "TelephonyConfigUnionTypeDef",
@@ -6028,6 +6037,16 @@ class SecurityProfileSearchCriteriaTypeDef(TypedDict):
     AndConditions: NotRequired[Sequence[Mapping[str, Any]]]
     StringCondition: NotRequired[StringConditionTypeDef]
 
+class TaskTemplateSearchCriteriaPaginatorTypeDef(TypedDict):
+    OrConditions: NotRequired[Sequence[Mapping[str, Any]]]
+    AndConditions: NotRequired[Sequence[Mapping[str, Any]]]
+    StringCondition: NotRequired[StringConditionTypeDef]
+
+class TaskTemplateSearchCriteriaTypeDef(TypedDict):
+    OrConditions: NotRequired[Sequence[Mapping[str, Any]]]
+    AndConditions: NotRequired[Sequence[Mapping[str, Any]]]
+    StringCondition: NotRequired[StringConditionTypeDef]
+
 class TestCaseSearchCriteriaPaginatorTypeDef(TypedDict):
     OrConditions: NotRequired[Sequence[Mapping[str, Any]]]
     AndConditions: NotRequired[Sequence[Mapping[str, Any]]]
@@ -6366,6 +6385,9 @@ class ControlPlaneTagFilterTypeDef(TypedDict):
     TagCondition: NotRequired[TagConditionTypeDef]
 
 class RuleAttributeAndConditionTypeDef(TypedDict):
+    TagConditions: NotRequired[Sequence[TagConditionTypeDef]]
+
+class TaskTemplateAttributeAndConditionTypeDef(TypedDict):
     TagConditions: NotRequired[Sequence[TagConditionTypeDef]]
 
 class DescribeInstanceAttributeResponseTypeDef(TypedDict):
@@ -8537,6 +8559,11 @@ class RuleAttributeFilterTypeDef(TypedDict):
     AndCondition: NotRequired[RuleAttributeAndConditionTypeDef]
     TagCondition: NotRequired[TagConditionTypeDef]
 
+class TaskTemplateAttributeFilterTypeDef(TypedDict):
+    OrConditions: NotRequired[Sequence[TaskTemplateAttributeAndConditionTypeDef]]
+    AndCondition: NotRequired[TaskTemplateAttributeAndConditionTypeDef]
+    TagCondition: NotRequired[TagConditionTypeDef]
+
 class MeetingTypeDef(TypedDict):
     MediaRegion: NotRequired[str]
     MediaPlacement: NotRequired[MediaPlacementTypeDef]
@@ -8985,6 +9012,20 @@ class TaskTemplateDefaultsOutputTypeDef(TypedDict):
 
 class TaskTemplateDefaultsTypeDef(TypedDict):
     DefaultFieldValues: NotRequired[Sequence[TaskTemplateDefaultFieldValueTypeDef]]
+
+class TaskTemplateSearchSummaryTypeDef(TypedDict):
+    Id: str
+    Arn: str
+    Name: str
+    InstanceId: NotRequired[str]
+    Description: NotRequired[str]
+    Status: NotRequired[TaskTemplateStatusType]
+    ContactFlowId: NotRequired[str]
+    SelfAssignFlowId: NotRequired[str]
+    Fields: NotRequired[list[TaskTemplateFieldOutputTypeDef]]
+    Tags: NotRequired[dict[str, str]]
+    LastModifiedTime: NotRequired[datetime]
+    CreatedTime: NotRequired[datetime]
 
 TaskTemplateFieldUnionTypeDef = Union[TaskTemplateFieldTypeDef, TaskTemplateFieldOutputTypeDef]
 
@@ -9664,6 +9705,10 @@ class SearchTestCasesRequestTypeDef(TypedDict):
 class RulesSearchFilterTypeDef(TypedDict):
     AttributeFilter: NotRequired[RuleAttributeFilterTypeDef]
 
+class TaskTemplateSearchFilterTypeDef(TypedDict):
+    AttributeFilter: NotRequired[ControlPlaneAttributeFilterTypeDef]
+    TaskTemplateAttributeFilter: NotRequired[TaskTemplateAttributeFilterTypeDef]
+
 class ConnectionDataTypeDef(TypedDict):
     Attendee: NotRequired[AttendeeTypeDef]
     Meeting: NotRequired[MeetingTypeDef]
@@ -9904,6 +9949,12 @@ class UpdateTaskTemplateResponseTypeDef(TypedDict):
 TaskTemplateDefaultsUnionTypeDef = Union[
     TaskTemplateDefaultsTypeDef, TaskTemplateDefaultsOutputTypeDef
 ]
+
+class SearchTaskTemplatesResponseTypeDef(TypedDict):
+    TaskTemplates: list[TaskTemplateSearchSummaryTypeDef]
+    ApproximateTotalCount: int
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
 
 class MetricCalculationOutputTypeDef(TypedDict):
     CalculationComponents: list[CalculationComponentOutputTypeDef]
@@ -10285,6 +10336,19 @@ class SearchRulesRequestTypeDef(TypedDict):
     SearchCriteria: NotRequired[RulesSearchCriteriaTypeDef]
     SearchFilter: NotRequired[RulesSearchFilterTypeDef]
 
+class SearchTaskTemplatesRequestPaginateTypeDef(TypedDict):
+    InstanceId: str
+    SearchFilter: NotRequired[TaskTemplateSearchFilterTypeDef]
+    SearchCriteria: NotRequired[TaskTemplateSearchCriteriaPaginatorTypeDef]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class SearchTaskTemplatesRequestTypeDef(TypedDict):
+    InstanceId: str
+    NextToken: NotRequired[str]
+    MaxResults: NotRequired[int]
+    SearchFilter: NotRequired[TaskTemplateSearchFilterTypeDef]
+    SearchCriteria: NotRequired[TaskTemplateSearchCriteriaTypeDef]
+
 class StartWebRTCContactResponseTypeDef(TypedDict):
     ConnectionData: ConnectionDataTypeDef
     ContactId: str
@@ -10427,6 +10491,7 @@ class CreateTaskTemplateRequestTypeDef(TypedDict):
     Defaults: NotRequired[TaskTemplateDefaultsUnionTypeDef]
     Status: NotRequired[TaskTemplateStatusType]
     ClientToken: NotRequired[str]
+    Tags: NotRequired[Mapping[str, str]]
 
 class UpdateTaskTemplateRequestTypeDef(TypedDict):
     TaskTemplateId: str

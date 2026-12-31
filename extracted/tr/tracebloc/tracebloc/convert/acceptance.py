@@ -19,7 +19,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Generator, Sequence, cast
 
-from tracebloc.convert import outputs, training_versions
+from tracebloc.convert import module_settings, outputs, training_versions
 from tracebloc.convert.interfaces import (
     OWN_CODE_FAMILY,
     CheckFinding,
@@ -310,13 +310,47 @@ def model_findings(
     if original is None:
         why = f"family {package.family!r} builds no original to compare against"
         return [*findings, outputs.shape_only(why)]
-    if hasattr(original, "eval"):
-        original.eval()
-    if written.weights is None:
-        return [*findings, outputs.same_parameters(model, original, package)]
-    precision = outputs.weights_precision(written)
-    findings.append(outputs.torch_output_check(model, original, package, precision))
-    return findings
+    with _in_eval_mode(original):
+        if written.weights is None:
+            findings.append(outputs.same_parameters(model, original, package))
+        else:
+            precision = outputs.weights_precision(written)
+            findings.append(outputs.torch_output_check(model, original, package, precision))
+        return [*findings, *_settings(recognition, package, model, original)]
+
+
+@contextlib.contextmanager
+def _in_eval_mode(original: Any) -> Generator[None, None, None]:
+    """``original`` in eval mode, then every module back in the mode it had.
+
+    A live original is the user's own object, which they may go on training:
+    a model left in eval mode trains without dropout. Each module has its own
+    mode, so a layer they froze in eval mode stays frozen.
+    """
+    import torch
+
+    if not isinstance(original, torch.nn.Module):
+        yield
+        return
+    training = original.training
+    modes = [(module, module.training) for module in original.modules()]
+    original.eval()
+    try:
+        yield
+    finally:
+        original.train(training)  # a module's own ``train`` may do more than set the flag
+        for module, mode in modes:
+            module.training = mode
+
+
+def _settings(
+    recognition: Recognition, package: GeneratedPackage, model: Any, original: Any
+) -> list[CheckFinding]:
+    """The settings the comparison in eval mode cannot see. Remote code is built
+    from its whole config, so it has none to miss."""
+    if package.family != OWN_CODE_FAMILY or recognition.state.get("remote"):
+        return []
+    return module_settings.differences(model, original, package)
 
 
 def tokenizer_original(recognition: Recognition) -> Path | None:

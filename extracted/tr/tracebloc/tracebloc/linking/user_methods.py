@@ -4,6 +4,8 @@ Composed by :class:`tracebloc.user.User`. The attributes are User's own,
 so they are spelt with User's mangled prefix (``self._User__x``): the
 names every other module reads stay the same."""
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, cast
 
 from tracebloc.linking.response import (
@@ -39,6 +41,21 @@ if TYPE_CHECKING:
     from tracebloc.client import TraceblocClient
     from tracebloc.config import TraceblocConfig
     from tracebloc.convert.gate import ConversionOutcome
+
+
+@contextmanager
+def _state_restored_on_error(user: object) -> Generator[None]:
+    """Put ``user``'s attributes back as they were when the block raises.
+
+    Checking a stored model writes its values over the uploaded model's, one
+    attribute at a time: an upload is linkable again only with all of its own."""
+    before = dict(vars(user))
+    try:
+        yield
+    except BaseException:
+        vars(user).clear()
+        vars(user).update(before)
+        raise
 
 
 class UserLinkMethods:
@@ -114,6 +131,8 @@ class UserLinkMethods:
         the model the backend already stores: fetched into ``directory`` (a new
         temporary one when omitted), checked locally as :meth:`upload_model`
         checks it, and linked by reference. See ``tracebloc.linking.stored``.
+        If that link fails, the model uploaded before it is still the one a call
+        with no keyword links.
 
         Raises:
             DatasetLinkingError: No model to link (none uploaded, or two of
@@ -130,17 +149,19 @@ class UserLinkMethods:
             currently returns ``None`` silently. That behavior is out of
             scope for this change and will be addressed separately.
         """
-        stored = None
         library = library_pick(library_model_id, library_version, weights_file_id)
         if model is not None or template is not None or library is not None:
-            stored = self._User__prepare_stored_model(
-                dataset_id, model, template, directory, library
-            )
-        elif self._User__model_id == "" or self._User__model_id is None:
+            with _state_restored_on_error(self):
+                stored = self._User__prepare_stored_model(
+                    dataset_id, model, template, directory, library
+                )
+                self._User__check_model(dataset_id, stored=stored)
+                return self._training_plan(dataset_id)
+        if self._User__model_id == "" or self._User__model_id is None:
             raise DatasetLinkingError(
                 "Model not uploaded. Please upload a model first."
             )
-        self._User__check_model(dataset_id, stored=stored)
+        self._User__check_model(dataset_id)
         return self._training_plan(dataset_id)
 
     def _training_plan(self, dataset_id: str) -> LinkModelDataset:

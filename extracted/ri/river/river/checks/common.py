@@ -1,59 +1,73 @@
 from __future__ import annotations
 
 import copy
-import gc
 import inspect
 import itertools
 import math
 import pickle
 import random
+import typing
+from collections.abc import Callable, Iterator, Mapping
 
-from river import base
+from river import base, utils
+from river.base.estimator import unwrap_estimator
+from river.base.typing import Dataset, FeatureName
 
 from .utils import assert_predictions_are_close, seed_params
 
+_Features = dict[FeatureName, typing.Any]
+_Inference = Callable[[_Features], object]
 
-def _inference_methods(model):
+
+def _inference_methods(model: base.Estimator) -> Iterator[str]:
     """Yield the names of inference methods this model exposes."""
-    if isinstance(model, base.AnomalyDetector):
+    kind = unwrap_estimator(model)
+    if isinstance(kind, base.AnomalyDetector):
         yield "score_one"
-    elif isinstance(model, base.Classifier):
-        if not isinstance(model, base.MultiLabelClassifier):
+    elif isinstance(kind, base.Classifier):
+        if not isinstance(kind, base.MultiLabelClassifier):
             yield "predict_proba_one"
         yield "predict_one"
-    elif isinstance(model, base.Regressor):
+    elif isinstance(kind, base.Regressor):
         yield "predict_one"
-    elif isinstance(model, (base.Transformer, base.SupervisedTransformer)):
+    elif isinstance(kind, base.Transformer):
         yield "transform_one"
 
 
-def _infer(model, x):
+def _infer(model: base.Estimator, x: _Features) -> object:
     """Call the model's primary inference method on `x`."""
-    if isinstance(model, base.AnomalyDetector):
-        return model.score_one(x)
-    if isinstance(model, base.Classifier):
+    kind = unwrap_estimator(model)
+    if isinstance(kind, base.AnomalyDetector):
+        score: _Inference = getattr(model, "score_one")
+        return score(x)
+    if isinstance(kind, base.Classifier):
         try:
-            return model.predict_proba_one(x)
+            predict_proba: _Inference = getattr(model, "predict_proba_one")
+            return predict_proba(x)
         except NotImplementedError:
-            return model.predict_one(x)
-    if isinstance(model, (base.Transformer, base.SupervisedTransformer)):
-        return model.transform_one(x)
-    return model.predict_one(x)
+            pass
+    if isinstance(kind, base.Transformer):
+        transform: _Inference = getattr(model, "transform_one")
+        return transform(x)
+    predict: _Inference = getattr(model, "predict_one")
+    return predict(x)
 
 
-def _learn(model, x, y):
+def _learn(model: base.Estimator, x: _Features, y: object) -> None:
     """Call `learn_one` with the right signature for the model's kind."""
-    if isinstance(model, base.AnomalyDetector):
-        model.learn_one(x)
-    elif model._supervised:
-        model.learn_one(x, y)
+    learn: Callable[..., None] | None = getattr(model, "learn_one", None)
+    if learn is None:
+        return
+    if model._supervised and not isinstance(unwrap_estimator(model), base.AnomalyDetector):
+        learn(x, y)
     else:
-        model.learn_one(x)
+        learn(x)
 
 
-def check_learn_one(model, dataset):
-    """learn_one should return the calling model and be pure."""
-    klass = model.__class__
+def check_learn_one(model: base.Estimator, dataset: Dataset) -> None:
+    """learn_one should preserve its inputs."""
+    if not isinstance(model, base.typing.Learner):
+        return
 
     for x, y in dataset:
         xx, yy = copy.deepcopy(x), copy.deepcopy(y)
@@ -61,20 +75,42 @@ def check_learn_one(model, dataset):
         if model._supervised:
             model.learn_one(x, y)
         else:
-            model.learn_one(x)
-
-        # Check the model returns itself
-        assert isinstance(model, klass)
+            typing.cast(base.typing.UnsupervisedLearner, model).learn_one(x)
 
         # Check learn_one is pure (i.e. x and y haven't changed)
         assert x == xx
         assert y == yy
 
 
-def check_shuffle_features_no_impact(model, dataset):
-    """Changing the order of the features between calls should have no effect on a model."""  # noqa: D401
-    from river.active.base import ActiveLearningClassifier
+def check_learn_one_constant(model: base.Estimator) -> None:
+    from river.reco.base import Ranker
+    from river.time_series.base import Forecaster
 
+    x = "a repeated document" if base.tags.TEXT_INPUT in model._tags else {"a": 1, "b": 2, "c": 3}
+
+    args: tuple[object, ...]
+    if isinstance(model, Ranker):
+        args = ("user", "item", 1.0)
+    elif isinstance(model, Forecaster):
+        args = (1.0, x)
+    elif isinstance(model, base.MultiLabelClassifier):
+        args = (x, {"label_a": True, "label_b": False})
+    elif isinstance(model, base.MultiTargetRegressor):
+        args = (x, {"target_a": 1.0, "target_b": 2.0})
+    elif isinstance(model, base.Classifier):
+        args = (x, True)
+    elif model._supervised:
+        args = (x, 1.0)
+    else:
+        args = (x,)
+
+    learn_one: Callable[..., None] = getattr(model, "learn_one")
+    for _ in range(1024):
+        learn_one(*(arg.copy() if isinstance(arg, dict) else arg for arg in args))
+
+
+def check_shuffle_features_no_impact(model: base.Estimator, dataset: Dataset) -> None:
+    """Changing the order of the features between calls should have no effect on a model."""  # noqa: D401
     params = seed_params(model._get_params(), seed=42)
     model = model.clone(params)
     shuffled = copy.deepcopy(model)
@@ -90,17 +126,13 @@ def check_shuffle_features_no_impact(model, dataset):
         y_pred = _infer(model, x)
         y_pred_shuffled = _infer(shuffled, x_shuffled)
 
-        if isinstance(model, ActiveLearningClassifier):
-            y_pred, _ = y_pred
-            y_pred_shuffled, _ = y_pred_shuffled
-
         assert_predictions_are_close(y_pred, y_pred_shuffled)
 
         _learn(model, x, y)
         _learn(shuffled, x_shuffled, y)
 
 
-def check_predict_one_pure(model, dataset):
+def check_predict_one_pure(model: base.Estimator, dataset: Dataset) -> None:
     """Inference methods should not mutate their inputs.
 
     Covers `predict_one`, `predict_proba_one`, `score_one`, and `transform_one`
@@ -128,7 +160,7 @@ def check_predict_one_pure(model, dataset):
             assert x == xx, f"{name} mutated its input"
 
 
-def check_emerging_features(model, dataset):
+def check_emerging_features(model: base.Estimator, dataset: Dataset) -> None:
     """The model should work fine when new features appear."""  # noqa: D401
     for x, y in dataset:
         features = list(x.keys())
@@ -137,7 +169,7 @@ def check_emerging_features(model, dataset):
         _learn(model, {i: x[i] for i in features[:-3]}, y)  # drop 3 features at random
 
 
-def check_disappearing_features(model, dataset):
+def check_disappearing_features(model: base.Estimator, dataset: Dataset) -> None:
     """The model should work fine when features disappear."""  # noqa: D401
     for x, y in dataset:
         features = list(x.keys())
@@ -146,7 +178,7 @@ def check_disappearing_features(model, dataset):
         _learn(model, x, y)
 
 
-def check_radically_disappearing_features(model, dataset):
+def check_radically_disappearing_features(model: base.Estimator, dataset: Dataset) -> None:
     """The model should work fine when nearly all features disappear."""  # noqa: D401
     # First give all the data to prime the model
     for x, y in itertools.islice(dataset, 20):
@@ -161,18 +193,20 @@ def check_radically_disappearing_features(model, dataset):
         _learn(model, {feat: x[feat]}, y)
 
 
-def check_debug_one(model, dataset):
+def check_debug_one(model: base.Estimator, dataset: Dataset) -> None:
+    debug: _Inference = getattr(model, "debug_one")
+    learn: Callable[..., None] = getattr(model, "learn_one")
     for x, y in dataset:
-        model.debug_one(x)
+        debug(x)
         if model._supervised:
-            model.learn_one(x, y)
+            learn(x, y)
         else:
-            model.learn_one(x)
-        model.debug_one(x)
+            learn(x)
+        debug(x)
         break
 
 
-def check_bounded_memory_growth(model, dataset):
+def check_bounded_memory_growth(model: base.Estimator, dataset: Dataset) -> None:
     """A truly online model's memory should not grow unboundedly with samples.
 
     The dataset is split in half: a warmup phase (during which the model is
@@ -197,12 +231,10 @@ def check_bounded_memory_growth(model, dataset):
 
     for x, y in samples[:warmup_end]:
         _learn(model, x, y)
-    gc.collect()
     size_after_warmup = model._raw_memory_usage
 
     for x, y in samples[warmup_end:]:
         _learn(model, x, y)
-    gc.collect()
     size_final = model._raw_memory_usage
 
     warmup_growth = size_after_warmup  # baseline is an empty model (~0 B)
@@ -226,11 +258,11 @@ def check_bounded_memory_growth(model, dataset):
     )
 
 
-def check_pickling_supports_roundtrip(model):
+def check_pickling_supports_roundtrip(model: base.Estimator) -> None:
     assert isinstance(pickle.loads(pickle.dumps(model)), model.__class__)
 
 
-def check_pickling(model, dataset):
+def check_pickling(model: base.Estimator, dataset: Dataset) -> None:
     assert isinstance(pickle.loads(pickle.dumps(model)), model.__class__)
     for x, y in dataset:
         _infer(model, x)
@@ -238,28 +270,28 @@ def check_pickling(model, dataset):
     assert isinstance(pickle.loads(pickle.dumps(model)), model.__class__)
 
 
-def check_has_tag(model, tag):
+def check_has_tag(model: base.Estimator, tag: str) -> None:
     assert tag in model._tags
 
 
-def check_repr(model):
+def check_repr(model: base.Estimator) -> None:
     assert isinstance(repr(model), str)
 
 
-def check_str(model):
+def check_str(model: base.Estimator) -> None:
     assert isinstance(str(model), str)
 
 
-def check_tags(model):
+def check_tags(model: base.Estimator) -> None:
     """Check that the `_tags` property works."""
     assert isinstance(model._tags, set)
 
 
-def check_clone_same_class(model):
+def check_clone_same_class(model: base.Estimator) -> None:
     assert isinstance(model.clone(), model.__class__)
 
 
-def check_clone_is_idempotent(model):
+def check_clone_is_idempotent(model: base.Estimator) -> None:
     before = model._get_params()
     after = model.clone()._get_params()
     assert len(before) == len(after)
@@ -269,19 +301,19 @@ def check_clone_is_idempotent(model):
         assert before == after
 
 
-def check_mutate_can_be_idempotent(model):
+def check_mutate_can_be_idempotent(model: base.Estimator) -> None:
     before = model._get_params()
     model.mutate({})
     after = model._get_params()
     assert before == after
 
 
-def check_init_has_default_params_for_tests(model):
+def check_init_has_default_params_for_tests(model: base.Estimator) -> None:
     for params in model._unit_test_params():
         assert isinstance(model.__class__(**params), model.__class__)
 
 
-def check_init_default_params_are_not_mutable(model):
+def check_init_default_params_are_not_mutable(model: base.Estimator) -> None:
     """Mutable parameters in signatures are discouraged, as explained in
     https://docs.python-guide.org/writing/gotchas/#mutable-default-arguments.
 
@@ -294,22 +326,22 @@ def check_init_default_params_are_not_mutable(model):
         assert param.default is inspect._empty or isinstance(param.default, allowed)
 
 
-def check_doc(model):
+def check_doc(model: base.Estimator) -> None:
     assert model.__doc__
 
 
-def check_clone_changes_memory_addresses(model):
+def check_clone_changes_memory_addresses(model: base.Estimator) -> None:
     clone = model.clone()
     assert id(clone) != id(model)
     assert dir(clone) == dir(model)
 
 
-def check_repr_roundtrips_clone(model):
+def check_repr_roundtrips_clone(model: base.Estimator) -> None:
     """`clone` must preserve every `__init__` parameter, which `repr` exposes."""
     assert repr(model) == repr(model.clone())
 
 
-def check_clone_with_new_params_applies(model):
+def check_clone_with_new_params_applies(model: base.Estimator) -> None:
     """`clone(new_params={p: v})` must actually apply the given values.
 
     We try each eligible scalar parameter independently — if the constructor
@@ -323,6 +355,7 @@ def check_clone_with_new_params_applies(model):
         if param.kind in (param.VAR_POSITIONAL, param.VAR_KEYWORD):
             continue
         default = param.default
+        new_value: bool | int | float
         if isinstance(default, bool):
             new_value = not default
         elif isinstance(default, int) and not isinstance(default, bool):
@@ -343,7 +376,7 @@ def check_clone_with_new_params_applies(model):
         )
 
 
-def check_get_params_matches_signature(model):
+def check_get_params_matches_signature(model: base.Estimator) -> None:
     """`_get_params()` must expose every keyword in the `__init__` signature.
 
     Catches estimators that accept a parameter in `__init__` but don't store
@@ -360,7 +393,7 @@ def check_get_params_matches_signature(model):
     assert not missing, f"_get_params() is missing entries from __init__: {sorted(missing)}"
 
 
-def check_clone_is_independent(model, dataset):
+def check_clone_is_independent(model: base.Estimator, dataset: Dataset) -> None:
     """Training the original after cloning must not affect the clone.
 
     `check_clone_changes_memory_addresses` only checks the top-level object ids
@@ -378,7 +411,7 @@ def check_clone_is_independent(model, dataset):
     )
 
 
-def check_predict_one_before_any_learn(model, dataset):
+def check_predict_one_before_any_learn(model: base.Estimator, dataset: Dataset) -> None:
     """Inference on a fresh estimator must work (or raise `NotImplementedError`).
 
     River's online-learning convention is that `predict_one` / `score_one` /
@@ -401,7 +434,14 @@ def check_predict_one_before_any_learn(model, dataset):
         break
 
 
-def check_no_state_aliasing_with_input(model, dataset):
+def check_regressor_predicts_float_before_learning(model: base.Estimator, dataset: Dataset) -> None:
+    predict: _Inference = getattr(model, "predict_one")
+    for x, _ in dataset:
+        prediction = predict(x)
+        assert isinstance(prediction, float), f"{model} predicted {prediction!r} before learning"
+
+
+def check_no_state_aliasing_with_input(model: base.Estimator, dataset: Dataset) -> None:
     """Mutating `x` after `learn_one` must not change the model's state.
 
     Catches estimators that stash a reference to the input dict instead of
@@ -429,30 +469,32 @@ def check_no_state_aliasing_with_input(model, dataset):
         break
 
 
-def check_transform_one(model, dataset):
+def check_transform_one(model: base.Estimator, dataset: Dataset) -> None:
     """`transform_one` should return a dict and be reachable from the public API."""
-    from river import base
-
-    if not isinstance(model, (base.Transformer, base.SupervisedTransformer)):
+    if not isinstance(unwrap_estimator(model), base.Transformer):
         return
 
+    transform: _Inference = getattr(model, "transform_one")
     for x, y in dataset:
-        if isinstance(model, base.SupervisedTransformer):
-            model.learn_one(x, y)
-        else:
-            model.learn_one(x)
-        out = model.transform_one(x)
+        _learn(model, x, y)
+        out = transform(x)
         assert isinstance(out, dict), f"transform_one returned {type(out).__name__}, expected dict"
 
 
-def _assert_dict_predictions_match(a, b, tolerance=1e-5):
-    import math
+def _assert_dict_predictions_match(
+    a: Mapping[typing.Any, typing.Any], b: Mapping[typing.Any, typing.Any], tolerance: float = 1e-5
+) -> None:
+    def is_missing(value: object) -> bool:
+        return value is None or (isinstance(value, float) and math.isnan(value))
 
     keys = set(a) | set(b)
     for k in keys:
         va = a.get(k, 0.0)
         vb = b.get(k, 0.0)
-        if isinstance(va, float) or isinstance(vb, float):
+        va_missing, vb_missing = is_missing(va), is_missing(vb)
+        if va_missing or vb_missing:
+            assert va_missing and vb_missing, f"key {k!r}: {va} != {vb}"
+        elif isinstance(va, float) or isinstance(vb, float):
             assert math.isclose(float(va), float(vb), rel_tol=tolerance, abs_tol=tolerance), (
                 f"key {k!r}: {va} != {vb}"
             )
@@ -460,7 +502,9 @@ def _assert_dict_predictions_match(a, b, tolerance=1e-5):
             assert va == vb, f"key {k!r}: {va} != {vb}"
 
 
-def _train_and_split(model, dataset, n_train=30, n_test=20):
+def _train_and_split(
+    model: base.Estimator, dataset: Dataset, n_train: int = 30, n_test: int = 20
+) -> list[tuple[_Features, typing.Any]]:
     """Train `model` with `learn_one` on the first slice; return the held-out slice."""
     rows = list(itertools.islice(dataset, n_train + n_test))
     train, test = rows[:n_train], rows[n_train:]
@@ -469,13 +513,13 @@ def _train_and_split(model, dataset, n_train=30, n_test=20):
     return test
 
 
-def check_predict_many_matches_predict_one(model, dataset):
+def check_predict_many_matches_predict_one(model: base.Estimator, dataset: Dataset) -> None:
     """`predict_many` on a batch must agree with `predict_one` per row."""
     import pandas as pd
 
-    from river import base
-
-    if not isinstance(model, (base.MiniBatchClassifier, base.MiniBatchRegressor)):
+    if not isinstance(model, base.typing.Predictor) or not isinstance(
+        model, base.typing.MiniBatchPredictor
+    ):
         return
 
     params = seed_params(model._get_params(), seed=42)
@@ -486,23 +530,21 @@ def check_predict_many_matches_predict_one(model, dataset):
 
     X = pd.DataFrame([x for x, _ in test])
     try:
-        many = model.predict_many(X).tolist()
+        many = utils.dataframe.into_series(model.predict_many(X)).to_list()
     except (AttributeError, NotImplementedError):
-        # Mixed pipelines may declare themselves MiniBatchClassifier/Regressor
-        # but contain a step that lacks transform_many/predict_many.
         return
     one = [model.predict_one(x) for x, _ in test]
 
     for m, o in zip(many, one):
         if m is None or o is None:
             assert m == o
-        elif isinstance(model, base.Regressor):
+        elif isinstance(unwrap_estimator(model), base.Regressor):
             assert_predictions_are_close(float(m), float(o))
         else:
             assert m == o, f"predict_many vs predict_one disagree: {m!r} != {o!r}"
 
 
-def check_learn_many_matches_learn_one(model, dataset):
+def check_learn_many_matches_learn_one(model: base.Estimator, dataset: Dataset) -> None:
     """`learn_many` over a batch must match a `learn_one` loop, even as features come and go.
 
     Applies to every mini-batch estimator — regressors, classifiers and transformers — and
@@ -513,6 +555,11 @@ def check_learn_many_matches_learn_one(model, dataset):
     `learn_many` consumes sparse count matrices, covered by its own test).
     """
     import pandas as pd
+
+    if not isinstance(model, base.typing.Learner) or not isinstance(
+        model, base.typing.MiniBatchLearner
+    ):
+        return
 
     params = seed_params(model._get_params(), seed=42)
     model = model.clone(params)
@@ -545,7 +592,10 @@ def check_learn_many_matches_learn_one(model, dataset):
             _learn(one, x, y)
         X = pd.DataFrame(batch, columns=cols)
         try:
-            many.learn_many(X, pd.Series(targets)) if supervised else many.learn_many(X)
+            if supervised:
+                many.learn_many(X, pd.Series(targets))
+            else:
+                typing.cast(base.typing.MiniBatchUnsupervisedLearner, many).learn_many(X)
         except (AttributeError, NotImplementedError):
             # A pipeline/union may declare itself mini-batch yet wrap a step without learn_many.
             return
@@ -554,10 +604,12 @@ def check_learn_many_matches_learn_one(model, dataset):
     # `learn_one` and `learn_many` accumulate the same state but may differ at the floating-point
     # level (e.g. a chained rank-1 inverse update versus a single inverse), so this is looser than
     # `assert_predictions_are_close`; a real discrepancy is far larger.
-    def assert_close(a, b):
+    def assert_close(a: object, b: object) -> None:
         if isinstance(a, dict):  # predict_proba_one / transform_one
+            assert isinstance(b, dict)
             _assert_dict_predictions_match(a, b, tolerance=1e-4)
         elif isinstance(a, float):  # predict_one for a regressor
+            assert isinstance(b, typing.SupportsFloat)
             assert math.isclose(a, b, rel_tol=1e-4, abs_tol=1e-6)
         else:  # a class label
             assert a == b
@@ -566,13 +618,15 @@ def check_learn_many_matches_learn_one(model, dataset):
         assert_close(_infer(one, x), _infer(many, x))
 
 
-def check_predict_proba_many_matches_predict_proba_one(model, dataset):
+def check_predict_proba_many_matches_predict_proba_one(
+    model: base.Estimator, dataset: Dataset
+) -> None:
     """`predict_proba_many` on a batch must agree with `predict_proba_one` per row."""
     import pandas as pd
 
-    from river import base
-
-    if not isinstance(model, base.MiniBatchClassifier):
+    if not isinstance(model, base.typing.ProbabilisticPredictor) or not isinstance(
+        model, base.typing.MiniBatchProbabilisticPredictor
+    ):
         return
 
     params = seed_params(model._get_params(), seed=42)
@@ -583,26 +637,25 @@ def check_predict_proba_many_matches_predict_proba_one(model, dataset):
 
     X = pd.DataFrame([x for x, _ in test])
     try:
-        many = model.predict_proba_many(X)
+        many = utils.dataframe.into_frame(model.predict_proba_many(X))
     except (AttributeError, NotImplementedError):
         return
 
-    for i, (x, _) in enumerate(test):
+    for (x, _), many_row in zip(test, many.iter_rows(named=True), strict=True):
         try:
             one = model.predict_proba_one(x)
         except NotImplementedError:
             return
-        many_row = {k: many.iloc[i][k] for k in many.columns}
         _assert_dict_predictions_match(one, many_row)
 
 
-def check_transform_many_matches_transform_one(model, dataset):
+def check_transform_many_matches_transform_one(model: base.Estimator, dataset: Dataset) -> None:
     """`transform_many` on a batch must agree with `transform_one` per row."""
     import pandas as pd
 
-    from river import base
-
-    if not isinstance(model, (base.MiniBatchTransformer, base.MiniBatchSupervisedTransformer)):
+    if not isinstance(model, base.typing.Transformer) or not isinstance(
+        model, base.typing.MiniBatchTransformer
+    ):
         return
 
     params = seed_params(model._get_params(), seed=42)
@@ -613,16 +666,18 @@ def check_transform_many_matches_transform_one(model, dataset):
 
     X = pd.DataFrame([x for x, _ in test])
     try:
-        many = model.transform_many(X)
+        many = utils.dataframe.into_frame(model.transform_many(X))
     except (AttributeError, NotImplementedError):
         return
-    for i, (x, _) in enumerate(test):
-        one = model.transform_one(x)
-        many_row = many.iloc[i].to_dict()
-        _assert_dict_predictions_match(one, many_row)
+    if not len(many) or not many.columns:
+        for x, _ in test:
+            assert not model.transform_one(x)
+        return
+    for (x, _), many_row in zip(test, many.iter_rows(named=True), strict=True):
+        _assert_dict_predictions_match(model.transform_one(x), many_row)
 
 
-def check_seeding_is_idempotent(model, dataset):
+def check_seeding_is_idempotent(model: base.Estimator, dataset: Dataset) -> None:
     params = model._get_params()
     seeded_params = seed_params(params, seed=42)
 
@@ -635,12 +690,12 @@ def check_seeding_is_idempotent(model, dataset):
         _learn(B, x, y)
 
 
-def check_mutable_attributes_exist(model):
+def check_mutable_attributes_exist(model: base.Estimator) -> None:
     for attr in model._mutable_attributes:
         assert hasattr(model, attr)
 
 
-def check_wrapper_accepts_kwargs(wrapper):
+def check_wrapper_accepts_kwargs(wrapper: base.Estimator) -> None:
     """Check that the wrapper accepts keyword arguments in its methods."""
     for method_name in [
         "score_one",

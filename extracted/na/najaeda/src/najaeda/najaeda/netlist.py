@@ -3,6 +3,32 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+"""Load, navigate and edit hierarchical hardware designs in Python.
+
+Use :func:`load_gate_level_verilog` for structural Verilog netlists and
+:func:`load_system_verilog` for Verilog or SystemVerilog RTL. For the
+experimental two-state VHDL RTL subset, use :func:`load_vhdl`.
+Load Liberty cell libraries with :func:`load_liberty` before the design.
+Use :func:`load_naja_if` to restore a NajaIF snapshot.
+
+Load a small design, find a child instance and rename it in memory.
+
+>>> from pathlib import Path
+>>> from tempfile import TemporaryDirectory
+>>> from najaeda import netlist
+>>> with TemporaryDirectory() as directory:
+...     source = Path(directory) / "design.sv"
+...     _ = source.write_text(
+...         "module inv(input a, output y); assign y = ~a; endmodule\\n"
+...         "module top(input a, output y); inv u1(a, y); endmodule\\n")
+...     top = netlist.load_system_verilog(str(source), diagnostics_report_path=None)
+...     child = top.get_child_instance("u1")
+...     child.set_name("inverter")
+...     print(top.get_child_instance("inverter").get_model_name())
+inv
+>>> netlist.reset()
+"""
+
 import time
 import logging
 import warnings
@@ -1538,7 +1564,8 @@ class Instance:
         """
         :param ids: the ID of the child instance
             or the path to the child Instance as a list of IDs.
-        :return: the child Instance at the given path or None if it does not exist.
+        :return: the child Instance at the given path or None if it does not exist
+            or any ID is outside the unsigned 32-bit range.
         :rtype: Instance or None
         """
         if isinstance(ids, int):
@@ -1548,6 +1575,8 @@ class Instance:
         model = self.__get_snl_model()
         path = self.pathIDs.copy()
         for id in ids:
+            if isinstance(id, int) and not 0 <= id < 2**32:
+                return None
             childInst = model.getInstanceByID(id)
             if childInst is None:
                 return None

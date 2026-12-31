@@ -536,6 +536,7 @@ def _ring_plan(
         page_size=shape.page_size if "slot_keyed" in caps.ring_layouts else None,
         kv_budget_bytes=kv_budget_bytes,
         sibling_bytes=sibling_bytes,
+        slots_only=caps.ring_slots_only,
     )
 
 

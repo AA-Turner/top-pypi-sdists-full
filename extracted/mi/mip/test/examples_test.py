@@ -1,16 +1,15 @@
 """Tests all examples in the ../examples folder
 with all the solvers available"""
 from glob import glob
-from os.path import join
-from os import environ
+from os.path import basename, join
 from itertools import product
-import types
-import importlib.machinery
+import importlib.util
 import pytest
 
 import mip.gurobi
 import mip.highs
-from mip import CBC, GUROBI, HIGHS
+import mip.scip
+from mip import CBC, GUROBI, HIGHS, SCIP
 from util import skip_on, has_gurobi_license
 
 EXAMPLES = glob(join("..", "examples", "*.py")) + glob(join(".", "examples", "*.py"))
@@ -20,13 +19,20 @@ if has_gurobi_license():
     SOLVERS += [GUROBI]
 if mip.highs.has_highs:
     SOLVERS += [HIGHS]
+if mip.scip.has_scip:
+    SOLVERS += [SCIP]
 
 
 @skip_on(NotImplementedError)
 @pytest.mark.parametrize("solver, example", product(SOLVERS, EXAMPLES))
-def test_examples(solver, example):
+def test_examples(solver, example, monkeypatch):
     """Executes a given example with using solver 'solver'"""
-    environ["SOLVER_NAME"] = solver
-    loader = importlib.machinery.SourceFileLoader("example", example)
-    mod = types.ModuleType(loader.name)
-    loader.exec_module(mod)
+    if basename(example) in {"conflict_finder.py", "gen_cuts.py", "numpy_tensor.py"}:
+        pytest.importorskip("numpy")
+
+    monkeypatch.setenv("SOLVER_NAME", solver)
+    spec = importlib.util.spec_from_file_location("example", example)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Unable to load example {example}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)

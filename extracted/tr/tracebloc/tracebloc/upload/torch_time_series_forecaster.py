@@ -77,7 +77,6 @@ class TorchTimeSeriesForecaster(TorchSmokeLoop, Model, TorchChecks):
             message=message,
             classes=classes,
         )
-        self.__weights_path = weights_path
         self.tmp_file_path = ""
         self.device: torch.device = define_device()
         self.loss = None
@@ -111,13 +110,10 @@ class TorchTimeSeriesForecaster(TorchSmokeLoop, Model, TorchChecks):
             horizon = self.forecast_horizon or 1
 
             def _run_at_rows(n: int, _crit: Any = criterion, _h: int = horizon) -> Any:
-                outputs = torch.randn(n, _h, requires_grad=True)
-                targets = torch.randn(n, _h)
-                # mirror the loop: outputs are squeezed when the last dim
-                # is 1 (forecast_horizon == 1) before reaching the criterion
-                if outputs.dim() > 1 and outputs.size(-1) == 1:
-                    outputs = outputs.squeeze(-1)
-                return _crit(outputs, targets)
+                # mirror the loop: one step is (rows,) on both sides
+                shape = (n,) if _h == 1 else (n, _h)
+                outputs = torch.randn(shape, requires_grad=True)
+                return _crit(outputs, torch.randn(shape))
 
             assert_custom_loss_robust(_run_at_rows)
         elif criterion is None:
@@ -137,6 +133,19 @@ class TorchTimeSeriesForecaster(TorchSmokeLoop, Model, TorchChecks):
     def _smoke_step(self, batch: Any, criterion: Any, custom_loss: bool) -> torch.Tensor:
         sequences, targets = batch
         outputs = self.model(sequences.to(self.device))
-        if outputs.dim() > 1 and outputs.size(-1) == 1:
-            outputs = outputs.squeeze(-1)
-        return criterion(outputs, targets.to(self.device))
+        # One value per forecast step. Unchecked, MSE broadcasts a wrong width.
+        if (
+            outputs.dim() == 0
+            or len(outputs) != len(targets)
+            or outputs.numel() != targets.numel()
+        ):
+            raise ValueError(
+                f"model output shape {tuple(outputs.shape)} does not match "
+                f"the expected forecast shape {tuple(targets.shape)} "
+                f"(batch_size, forecast_horizon). Make the model output one "
+                f"value per forecast step"
+            )
+        # The loss gets what training gives it: (B,) for one step, else (B, H).
+        if targets.size(-1) == 1:
+            targets = targets.reshape(len(targets))
+        return criterion(outputs.reshape(targets.shape), targets.to(self.device))

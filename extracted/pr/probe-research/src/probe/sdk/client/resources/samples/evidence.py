@@ -4,6 +4,14 @@ from __future__ import annotations
 
 from urllib.parse import quote
 
+from probe.generated.api_paths import (
+    RUN_SAMPLES_EVIDENCE_DOCUMENT,
+    RUN_SAMPLES_EVIDENCE_HEAD,
+    RUN_SAMPLES_EVIDENCE_OWNERS,
+    RUN_SAMPLES_EVIDENCE_PUBLISH,
+    RUN_SAMPLES_EVIDENCE_RESTORE,
+)
+
 
 def _quote(value):
     return quote(str(value), safe="")
@@ -11,11 +19,11 @@ def _quote(value):
 
 class SampleEvidenceMixin:
     def sample_evidence_head(self, run_id):
-        return self.transport.get(f"/v1/runs/{_quote(run_id)}/samples/evidence/head")
+        return self.transport.get(RUN_SAMPLES_EVIDENCE_HEAD.format(run_ref=_quote(run_id)))
 
     def sample_evidence_owners(self, run_id, sample_ids):
         return self.transport.post(
-            f"/v1/runs/{_quote(run_id)}/samples/evidence/owners",
+            RUN_SAMPLES_EVIDENCE_OWNERS.format(run_ref=_quote(run_id)),
             {"sample_ids": [str(key) for key in sample_ids]},
             idempotent=True,
         )
@@ -36,7 +44,7 @@ class SampleEvidenceMixin:
             document=clean.model_dump(mode="json", exclude_none=True),
         )
         return self.transport.post(
-            f"/v1/runs/{_quote(run_id)}/samples/evidence/documents/{_quote(sample_id)}",
+            RUN_SAMPLES_EVIDENCE_DOCUMENT.format(run_ref=_quote(run_id), sample_id=_quote(sample_id)),
             body,
             idempotent=True,
         )
@@ -48,7 +56,7 @@ class SampleEvidenceMixin:
         ]
         return self.transport.request(
             "POST",
-            f"/v1/runs/{_quote(run_id)}/samples/evidence/publish",
+            RUN_SAMPLES_EVIDENCE_PUBLISH.format(run_ref=_quote(run_id)),
             json_body=dict(expected_generation=expected_generation, members=items),
             idempotent=True,
             timeout=600,
@@ -57,7 +65,7 @@ class SampleEvidenceMixin:
     def restore_sample_evidence(self, run_id, *, expected_generation, revision):
         return self.transport.request(
             "POST",
-            f"/v1/runs/{_quote(run_id)}/samples/evidence/restore",
+            RUN_SAMPLES_EVIDENCE_RESTORE.format(run_ref=_quote(run_id)),
             json_body=dict(expected_generation=expected_generation, revision=revision),
             idempotent=True,
             timeout=600,
@@ -68,6 +76,6 @@ class SampleEvidenceMixin:
             k: v for k, v in (("generation", generation), ("watermark", watermark)) if v is not None
         }
         return self.transport.get(
-            f"/v1/runs/{_quote(run_id)}/samples/evidence/documents/{_quote(sample_id)}",
+            RUN_SAMPLES_EVIDENCE_DOCUMENT.format(run_ref=_quote(run_id), sample_id=_quote(sample_id)),
             params=query or None,
         )

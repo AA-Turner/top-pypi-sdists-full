@@ -11,6 +11,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from probe.foundation.compat.compat import StrEnum
+from probe.generated.units import SECONDS_PER_DAY
 from probe.generated.records import CommandKind
 from ..result import SampleErrorReason
 from ..samples import MAX_KEY_CHARS, MAX_NAME_CHARS
@@ -24,7 +25,7 @@ PAST_LIMIT_GRACE_SECONDS = 120
 #: The failing block's window (`?window=`).
 FAILING_WINDOW_SECONDS = 600
 #: The live read scans attempt parts received in the last day (or the run's life, if shorter).
-LIVE_SCAN_SECONDS = 24 * 3600
+LIVE_SCAN_SECONDS = SECONDS_PER_DAY
 #: Slow = elapsed above the task's p90 AND this many times the step's median finished duration.
 SLOW_STEP_MEDIAN_FACTOR = 2.0
 #: Below this many finished attempts at the task, the step's p90 stands in for the task's.

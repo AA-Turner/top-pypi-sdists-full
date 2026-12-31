@@ -18,7 +18,7 @@ from ....values.times import to_iso_time
 from ....values.run_type import to_run_type
 from ....values.total_steps import to_total_steps
 from .....foundation.safe_warn import safe_warn
-from .....generated.models import (
+from .....generated.sdk_models import (
     RunBundle,
     RunCountsOut,
     RunDetailOut,
@@ -31,7 +31,7 @@ from .....generated.models import (
     RunReproduce,
     SandboxDiffResult,
     SandboxFileContent,
-    SpanOut,
+    TimelineEventOut,
     WriterOut,
 )
 from ....delivery.transport.transport import Page
@@ -614,26 +614,26 @@ class RunsResource(Resource):
         `id, name, status, created_at, config.<path>..., metric.<key>...` (the keys of `latest_metrics=[...]`)."""
         return RunTable(rows=builtins.list(self.iter(**filters)))
 
-    def list_spans(
+    def list_timeline_events(
         self,
         run_id: str,
         *,
-        span_type: str | None = None,
-        parent_span_id: str | None = None,
+        event_type: str | None = None,
+        parent_event_id: str | None = None,
         step_from: int | None = None,
         step_to: int | None = None,
         limit: int | None = None,
-    ) -> builtins.list[SpanOut]:
-        """A run's trajectory spans (`Client.run_spans`)."""
-        rows = self._client.run_spans(
-            run_id, span_type=span_type, parent_span_id=parent_span_id, step_from=step_from,
+    ) -> builtins.list[TimelineEventOut]:
+        """A run's timeline events (`Client.run_timeline_events`)."""
+        rows = self._client.run_timeline_events(
+            run_id, event_type=event_type, parent_event_id=parent_event_id, step_from=step_from,
             step_to=step_to, limit=limit,
         )
-        return self._to_models(SpanOut, rows)
+        return self._to_models(TimelineEventOut, rows)
 
-    def get_span(self, span_id: str) -> SpanOut:
-        """`Client.get_span` as a `SpanOut`."""
-        return self._to_model(SpanOut, self._client.get_span(span_id))
+    def get_timeline_event(self, event_id: str) -> TimelineEventOut:
+        """`Client.get_timeline_event` as a `TimelineEventOut`."""
+        return self._to_model(TimelineEventOut, self._client.get_timeline_event(event_id))
 
     def get_bundle(
         self, run_id: str, *, source_read_contract: str | None = None, include: str | None = None

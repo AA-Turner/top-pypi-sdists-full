@@ -9,7 +9,9 @@ import stat
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
-from ......generated.code_state import LFS_FILE, MAX_FILE_BYTES, NOT_COMPARED, OVER_1_MB
+from probe.generated.units import BYTES_PER_MIB
+
+from ......generated.code_state import LFS_FILE, MAX_FILE_BYTES, NOT_COMPARED, OVER_1_MIB
 from ..changed_file import (
     ADDED,
     MAX_NAMED_ALIKE,
@@ -43,7 +45,7 @@ from .working_files import (
 
 #: New files past either limit are not saved at all: that is a data folder git was never told to ignore.
 MAX_NEW_FILES = 20_000
-MAX_NEW_BYTES = 200 * 1024 * 1024
+MAX_NEW_BYTES = 200 * BYTES_PER_MIB
 #: Fewer new code files than this say nothing about where the code is kept: they travel in the diff.
 MIN_NEVER_ADDED = 10
 _GITLINK_MODE = "160000"
@@ -128,7 +130,7 @@ def build_launch_tree(
     to_read, to_add = ([path for path in paths if path not in tree.large and path not in tree.left_out] for paths in (to_read, to_add))
     size = sum(_get_size(root, path) for path in to_add)
     if len(to_add) > MAX_NEW_FILES or size > MAX_NEW_BYTES:
-        tree.too_many = f"{len(to_add):,} new files ({size // 1024**2:,} MB) are not in git"
+        tree.too_many = f"{len(to_add):,} new files ({size // BYTES_PER_MIB:,} MB) are not in git"
         to_add = []
     remove_files(reader, behind_link)
     for paths, status in ((to_read, MODIFIED), (to_add, ADDED)):
@@ -268,7 +270,7 @@ def _should_read(
         # Unfiltered, its bytes may be the very thing the filter keeps out of git (git-crypt).
         reason = f"needs the git filter {filter_name}"
     elif info.st_size > MAX_FILE_BYTES:
-        reason = OVER_1_MB if is_compared else NOT_COMPARED
+        reason = OVER_1_MIB if is_compared else NOT_COMPARED
         if (status == MODIFIED or is_moved) and not is_binary_file(full):
             tree.large[path] = describe_file_on_disk(reader.paths.root, path, status, reason)
             return True

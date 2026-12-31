@@ -59,7 +59,7 @@ class RecognizeOptions(TypedDict, total=False):
     """Options for ASR recognition."""
 
     language: str | None
-    """Speech language for Whisper, Canary, and GigaAM Multilingual v2. None uses the model's default behavior."""
+    """Speech language for models that support it. None uses the model default."""
     target_language: str | None
     """Output language for Canary. Defaults to the input language or the model default."""
     pnc: Literal["pnc", "nopnc"] | bool | None
@@ -67,6 +67,13 @@ class RecognizeOptions(TypedDict, total=False):
 
     True ("pnc") enables both and False ("nopnc") disables both. None uses the model default.
     """
+    verbatim: bool | None
+    """Keep disfluencies (True) or request cleaned text (False) on Cohere Transcribe 2 and CrisperWhisper 2.0.
+
+    None uses the model default, currently verbatim for both.
+    """
+    itn: bool | None
+    """Inverse text normalization for models that support it. None uses the model default."""
 
 
 def _sample_spans(spans: TimeSpans, rate: int, duration: float) -> Iterator[tuple[int, int]]:
@@ -97,6 +104,16 @@ class AsrAdapter(ABC, Generic[R, S]):
         """
         self.asr = asr
         self.resampler = resampler
+
+    @property
+    def supported_languages(self) -> tuple[str, ...] | None:
+        """Sorted input speech language codes, or None if unknown."""
+        return self.asr.supported_languages
+
+    @property
+    def max_audio_duration_s(self) -> float | None:
+        """Maximum audio duration per ASR segment in seconds, or None if unknown."""
+        return self.asr.max_audio_duration_s
 
     @abstractmethod
     def _recognize_batch(
@@ -168,6 +185,8 @@ class AsrAdapter(ABC, Generic[R, S]):
             ValueError: The batch size is not positive.
             IndexError: The selected channel index is out of range.
             utils.AudioLoadingError: An audio input is invalid.
+            utils.AudioTooShortError: An audio segment is shorter than 100 ms.
+            utils.AudioTooLongError: An audio segment exceeds the model limit.
             utils.LanguageNotSupportedError: A language code is not supported by the model.
             FileNotFoundError: The WAV file does not exist.
             EOFError: The WAV file ends before its header can be read.
@@ -270,6 +289,8 @@ class AsrAdapter(ABC, Generic[R, S]):
                         or an interval is out of bounds or contains no samples.
             IndexError: The selected channel index is out of range.
             utils.AudioLoadingError: An audio input is invalid.
+            utils.AudioTooShortError: An audio segment is shorter than 100 ms.
+            utils.AudioTooLongError: An audio segment exceeds the model limit.
             utils.LanguageNotSupportedError: A language code is not supported by the model.
             FileNotFoundError: The WAV file does not exist.
             EOFError: The WAV file ends before its header can be read.
@@ -291,7 +312,7 @@ class AsrAdapter(ABC, Generic[R, S]):
         batches = read_wav_files(waveform, sample_rate, channel, batch_size=read_batch_size)
         if isinstance(waveform, list) and not waveform:
             return iter(())
-        rate = self.asr._get_sample_rate()
+        rate = self.asr.model_info.sample_rate
 
         def segment_waveforms() -> Iterator[_Segment]:
             indexed_groups = iter(enumerate(groups))
@@ -383,7 +404,14 @@ class TimestampedResultsAsrAdapter(AsrAdapter[TimestampedResult, TimestampedSegm
     @staticmethod
     def _segment_result(start: float, end: float, result: TimestampedResult) -> TimestampedSegmentResult:
         return TimestampedSegmentResult(
-            start, end, result.text, result.timestamps, result.tokens, result.logprobs, result.end_timestamps
+            start,
+            end,
+            result.text,
+            result.timestamps,
+            result.tokens,
+            result.logprobs,
+            result.end_timestamps,
+            metadata=result.metadata,
         )
 
     def _recognize_batch(
@@ -393,7 +421,7 @@ class TimestampedResultsAsrAdapter(AsrAdapter[TimestampedResult, TimestampedSegm
         /,
         **kwargs: Unpack[RecognizeOptions],
     ) -> Iterator[TimestampedResult]:
-        return self.asr.recognize_batch(waveforms, waveforms_len, need_logprobs=True, **kwargs)
+        return self.asr.recognize_batch(waveforms, waveforms_len, need_logprobs=True, need_timestamps=True, **kwargs)
 
 
 @dataclass(frozen=True, eq=False)
@@ -487,14 +515,14 @@ class VadAdapter:
 
     @cached_property
     def _resampler(self) -> Resampler:
-        return self._resampler_factory(self.vad.supported_sample_rates[0])
+        return self._resampler_factory(self.vad.model_info.supported_sample_rates[0])
 
     def _prepare_batch(self, batch: _AudioBatch) -> tuple[AudioStream, Literal[8_000, 16_000], list[float]]:
         audio, input_lengths, input_rate = batch
-        if input_rate in self.vad.supported_sample_rates:
+        if input_rate in self.vad.model_info.supported_sample_rates:
             rate, lengths = input_rate, input_lengths
         else:
-            rate = self.vad.supported_sample_rates[0]
+            rate = self.vad.model_info.supported_sample_rates[0]
             audio, lengths = self._resampler(audio, input_lengths, input_rate)
         durations = [int(length) / input_rate for length in input_lengths]
         return AudioStream((AudioChunk(audio, lengths),), batch_size=len(audio)), rate, durations
@@ -663,12 +691,22 @@ class _VadAsrAdapter(Generic[R, S]):
 
         self.asr = asr
         self.resampler = resampler
-        rate = asr._get_sample_rate()
-        if rate not in vad.supported_sample_rates:
+        rate = asr.model_info.sample_rate
+        if rate not in vad.model_info.supported_sample_rates:
             msg = f"VAD does not support the ASR sample rate of {rate} Hz."
             raise ValueError(msg)
         self.vad = vad
         self._default_vad_options = kwargs
+
+    @property
+    def supported_languages(self) -> tuple[str, ...] | None:
+        """Sorted input speech language codes, or None if unknown."""
+        return self.asr.supported_languages
+
+    @property
+    def max_audio_duration_s(self) -> float | None:
+        """Maximum audio duration per ASR segment in seconds, or None if unknown."""
+        return self.asr.max_audio_duration_s
 
     @overload
     def recognize(
@@ -727,6 +765,8 @@ class _VadAsrAdapter(Generic[R, S]):
             ValueError: A batch size is not positive.
             IndexError: The selected channel index is out of range.
             utils.AudioLoadingError: An audio input is invalid.
+            utils.AudioTooShortError: An audio segment is shorter than 100 ms.
+            utils.AudioTooLongError: An audio segment exceeds the model limit.
             utils.LanguageNotSupportedError: A language code is not supported by the model.
             FileNotFoundError: The WAV file does not exist.
             EOFError: The WAV file ends before its header can be read.
@@ -762,7 +802,7 @@ class _VadAsrAdapter(Generic[R, S]):
             RecognizeOptions, {k: v for k, v in kwargs.items() if k not in SegmentationOptions.__optional_keys__}
         )
         vad_options: SegmentationOptions = {**self._default_vad_options, **overrides}
-        rate = self.asr._get_sample_rate()
+        rate = self.asr.model_info.sample_rate
 
         def segment_batches() -> Iterator[_Segment]:
             offset = 0

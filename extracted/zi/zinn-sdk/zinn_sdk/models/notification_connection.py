@@ -27,9 +27,12 @@ class NotificationConnection:
     Attributes:
         id (UUID | Unset):
         kind (NotificationConnectionKind | Unset):
-        label (str | Unset):
-        target (str | Unset):
+        label (str | Unset): Its name. Empty when the name repeats an address that `target` does not show you.
+        target (str | Unset): Where it points. For a destination of the whole organisation the full value is returned
+            only to those with `org.update`; others get the host of a web address, or an empty value. A phone's push token
+            is never returned.
         personal (bool | Unset):
+        can_change (bool | Unset): Whether you may change, test or remove this destination.
         verified (bool | Unset): Until this is true nothing is routed here. For a machine destination it becomes true
             when a real test message has been delivered; for an e-mail address it becomes true only when the RECIPIENT
             clicks the confirmation link, because any address we can type will accept our mail and that proves nothing about
@@ -96,6 +99,7 @@ class NotificationConnection:
     label: str | Unset = UNSET
     target: str | Unset = UNSET
     personal: bool | Unset = UNSET
+    can_change: bool | Unset = UNSET
     verified: bool | Unset = UNSET
     verified_at: datetime.datetime | None | Unset = UNSET
     checked_at: datetime.datetime | None | Unset = UNSET
@@ -128,6 +132,8 @@ class NotificationConnection:
         target = self.target
 
         personal = self.personal
+
+        can_change = self.can_change
 
         verified = self.verified
 
@@ -206,6 +212,8 @@ class NotificationConnection:
             field_dict["target"] = target
         if personal is not UNSET:
             field_dict["personal"] = personal
+        if can_change is not UNSET:
+            field_dict["can_change"] = can_change
         if verified is not UNSET:
             field_dict["verified"] = verified
         if verified_at is not UNSET:
@@ -265,6 +273,8 @@ class NotificationConnection:
         target = d.pop("target", UNSET)
 
         personal = d.pop("personal", UNSET)
+
+        can_change = d.pop("can_change", UNSET)
 
         verified = d.pop("verified", UNSET)
 
@@ -384,6 +394,7 @@ class NotificationConnection:
             label=label,
             target=target,
             personal=personal,
+            can_change=can_change,
             verified=verified,
             verified_at=verified_at,
             checked_at=checked_at,

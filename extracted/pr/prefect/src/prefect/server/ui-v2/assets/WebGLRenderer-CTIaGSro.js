@@ -1,0 +1,1 @@
+export{u as WebGLRenderer}from"./vendor-pixi-CJ-Og8Gm.js";

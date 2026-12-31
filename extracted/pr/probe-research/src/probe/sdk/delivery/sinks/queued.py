@@ -11,6 +11,8 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from probe.generated.units import BYTES_PER_MIB
+
 from ....foundation.durable.durable import AppendLockBusy
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ...secret_gate import check_upload
@@ -129,10 +131,10 @@ def _warn_fallback(primary: Journal, reason: str, fallback: Journal) -> None:
         import shutil
 
         free = shutil.disk_usage(fallback.dir if fallback.dir.exists() else fallback.dir.parent).free
-        if free < 256 * 1024 * 1024:
+        if free < 256 * BYTES_PER_MIB:
             # A small tmpfs: most writes will be sent directly or dropped, and this is the
             # one place that can say why (review of #2054).
-            small = f" It has only {free // (1024 * 1024)} MiB free, so writes may be dropped."
+            small = f" It has only {free // BYTES_PER_MIB} MiB free, so writes may be dropped."
     except OSError:
         pass
     _diagnostics.warn(f"probe: {reason}: {where}. {describe_queue_fate(fallback.dir)}{small}")

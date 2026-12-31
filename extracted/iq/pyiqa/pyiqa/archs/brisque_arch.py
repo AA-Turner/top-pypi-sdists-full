@@ -1,4 +1,4 @@
-r"""BRISQUE Metric
+r"""BRISQUE Metric.
 
 Created by: https://github.com/photosynthesis-team/piq/blob/master/piq/brisque.py
 
@@ -10,16 +10,20 @@ Reference:
 
 """
 
-import scipy
 import numpy as np
+import scipy
 import torch
-from pyiqa.utils.color_util import to_y_channel
-from pyiqa.matlab_utils import imresize
-from pyiqa.matlab_utils.nss_feature import compute_nss_features
-from .func_util import estimate_ggd_param, estimate_aggd_param, normalize_img_with_gauss
+
+from pyiqa.archs.arch_util import get_url_from_name
+from pyiqa.matlab_utils import live_half_scale, matlab_gray
+from pyiqa.matlab_utils.nss_feature import (
+    compute_nss_features,
+    estimate_aggd_param,
+    estimate_ggd_param,
+    live_normalize,
+)
 from pyiqa.utils.download_util import load_file_from_url
 from pyiqa.utils.registry import ARCH_REGISTRY
-from pyiqa.archs.arch_util import get_url_from_name
 
 default_model_urls = {
     'url': get_url_from_name('brisque_svm_weights.pth'),
@@ -61,43 +65,41 @@ def brisque(
         "No-reference image quality assessment in the spatial domain."
         IEEE Transactions on image processing 21, no. 12 (2012): 4695-4708.
     """
-    if test_y_channel and x.size(1) == 3:
-        x = to_y_channel(x, 255.0)
-    else:
-        x = x * 255
-
+    output_dtype = x.dtype
+    x = matlab_gray(x) if test_y_channel else x * 255
+    x = x.float() if x.device.type == 'mps' else x.double()
     features = []
     num_of_scales = 2
-    for _ in range(num_of_scales):
+    for level in range(num_of_scales):
         if version == 'matlab':
-            xnorm = normalize_img_with_gauss(
-                x, kernel_size, kernel_sigma, padding='replicate'
+            xnorm = live_normalize(
+                x, kernel_size, kernel_sigma, padding='replicate', matlab=True
             )
             features.append(compute_nss_features(xnorm))
         elif version == 'original':
             features.append(natural_scene_statistics(x, kernel_size, kernel_sigma))
-        x = imresize(x, scale=0.5, antialiasing=True)
+        if level == 0:
+            x = live_half_scale(x)
     features = torch.cat(features, dim=-1)
 
     sv_coef = sv_coef.to(x)
     sv = sv.to(x)
 
     if version == 'original':
-        scaled_features = scale_features(features)
+        scaled_features = _libsvm_features(features)
     elif version == 'matlab':
         scaled_features = features / scale
 
     sv = sv.t()
     kernel_features = rbf_kernel(features=scaled_features, sv=sv, gamma=gamma)
     score = kernel_features @ sv_coef - rho
-    return score
+    return score.to(output_dtype)
 
 
 def natural_scene_statistics(
     luma: torch.Tensor, kernel_size: int = 7, sigma: float = 7.0 / 6
 ) -> torch.Tensor:
-    """
-    Compute natural scene statistics (NSS) features for a given luminance image.
+    """Compute natural scene statistics (NSS) features for a given luminance image.
 
     Args:
         luma (torch.Tensor): Luminance image tensor.
@@ -107,7 +109,7 @@ def natural_scene_statistics(
     Returns:
         torch.Tensor: NSS features.
     """
-    luma_nrmlzd = normalize_img_with_gauss(luma, kernel_size, sigma, padding='same')
+    luma_nrmlzd = live_normalize(luma, kernel_size, sigma, padding='constant')
     alpha, sigma = estimate_ggd_param(luma_nrmlzd)
     features = [alpha, sigma.pow(2)]
 
@@ -116,7 +118,7 @@ def natural_scene_statistics(
     for shift in shifts:
         shifted_luma_nrmlzd = torch.roll(luma_nrmlzd, shifts=shift, dims=(-2, -1))
         alpha, sigma_l, sigma_r = estimate_aggd_param(
-            luma_nrmlzd * shifted_luma_nrmlzd, return_sigma=True
+            luma_nrmlzd * shifted_luma_nrmlzd, return_sigma=True, include_zero=False
         )
         eta = (sigma_r - sigma_l) * torch.exp(
             torch.lgamma(2.0 / alpha)
@@ -127,9 +129,22 @@ def natural_scene_statistics(
     return torch.stack(features, dim=-1)
 
 
+def _libsvm_features(features: torch.Tensor) -> torch.Tensor:
+    """Reproduce the two text conversions in the LIVE prediction pipeline."""
+    # brisquescore.m prints the unscaled features with %f. The bundled
+    # svm-scale prints the scaled values with %g (six significant digits).
+    # Keep the derivative of the continuous scaling for loss mode.
+    raw = features.detach()
+    features = (features - raw) + (raw * 1e6).round() / 1e6
+    scaled = scale_features(features)
+    values = scaled.detach()
+    exponent = values.abs().clamp_min(torch.finfo(values.dtype).eps).log10().floor()
+    scale = 10.0 ** (5 - exponent)
+    return (scaled - values) + (values * scale).round() / scale
+
+
 def scale_features(features: torch.Tensor) -> torch.Tensor:
-    """
-    Scale features to the range [-1, 1] based on predefined feature ranges.
+    """Scale features to the range [-1, 1] based on predefined feature ranges.
 
     Args:
         features (torch.Tensor): Input features.
@@ -179,8 +194,10 @@ def scale_features(features: torch.Tensor) -> torch.Tensor:
             [-0.12243, 0.098658],
             [2.8e-005, 0.530092],
             [0.001118, 0.370399],
-        ]
-    ).to(features)
+        ],
+        dtype=features.dtype,
+        device=features.device,
+    )
 
     scaled_features = lower_bound + (upper_bound - lower_bound) * (
         features - feature_ranges[..., 0]
@@ -192,8 +209,7 @@ def scale_features(features: torch.Tensor) -> torch.Tensor:
 def rbf_kernel(
     features: torch.Tensor, sv: torch.Tensor, gamma: float = 0.05
 ) -> torch.Tensor:
-    """
-    Compute the Radial Basis Function (RBF) kernel between features and support vectors.
+    """Compute the Radial Basis Function (RBF) kernel between features and support vectors.
 
     Args:
         features (torch.Tensor): Input features.
@@ -305,7 +321,7 @@ class BRISQUE(torch.nn.Module):
         self.version = version
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        r"""Computation of BRISQUE score as a loss function.
+        r"""Compute BRISQUE score as a loss function.
 
         Args:
             x (torch.Tensor): An input tensor with (N, C, H, W) shape. RGB channel order for colour images.

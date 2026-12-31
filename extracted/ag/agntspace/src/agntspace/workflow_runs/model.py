@@ -11,8 +11,9 @@ route, the tool and the command alike (Rule 20).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from agntspace.agent.supervisor import WorkflowDef, WorkflowStep, _split_step_args
 from agntspace.agent.workflow_catalog import definition_from_dict, definition_to_dict
@@ -160,13 +161,37 @@ def steps_to_reopen(workflow: WorkflowDef, states: Mapping[str, str], target: st
     return [sid for sid in ids[ids.index(target):] if counted(workflow.steps[ids.index(sid)])]
 
 
-def count_steps(workflow: WorkflowDef, states: Mapping[str, str]) -> dict[str, int]:
-    """How many counted steps are in each state. A skipped step counts as
+def retry_target(workflow: WorkflowDef, rows: Sequence[Mapping[str, Any]], status: str) -> str:
+    """The step an ended run starts again from when no step is named.
+
+    The step that failed; else the one a cancel stopped; else, for a run that
+    was cancelled or stopped between steps, the first counted step not yet
+    run. ``""`` when there is none (a run that finished). The engine's retry
+    and the run page's next-step card both call this, so the card never names
+    a different step than the button restarts.
+    """
+    by_id = {s.id: s for s in workflow.steps}
+    target = next((str(r["step_id"]) for r in rows if r.get("state") == "failed"), "")
+    if not target:
+        target = next((str(r["step_id"]) for r in rows if r.get("reason") == "cancelled"), "")
+    if not target and status in ("stopped", "cancelled"):
+        target = next(
+            (str(r["step_id"]) for r in rows
+             if r.get("state") == "todo" and r["step_id"] in by_id and counted(by_id[r["step_id"]])),
+            "",
+        )
+    return target
+
+
+def count_steps(
+    workflow: WorkflowDef, states: Mapping[str, str], *, phase: str | None = None,
+) -> dict[str, int]:
+    """Count a run or one of its phases by state. A skipped step counts as
     passed and is named as skipped; ``link`` steps are never counted."""
     out = {state: 0 for state in STEP_STATES}
     total = 0
     for step in workflow.steps:
-        if not counted(step):
+        if not counted(step) or (phase is not None and step.phase != phase):
             continue
         total += 1
         state = states.get(step.id, "todo")

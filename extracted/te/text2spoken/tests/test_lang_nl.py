@@ -1,8 +1,12 @@
 """Dutch readings outside the sentence rows: text with a line break or a tab, which a row of tests/data/nl.tsv
 cannot hold."""
+import time
+
 import pytest
 
+from tests.contract import request_for
 from text2spoken import Form, NormalizationParams, SayAs, normalize
+from text2spoken.core import language as loader
 
 LETTERS = NormalizationParams().plus(Form.LETTERS)
 
@@ -93,13 +97,12 @@ def test_the_default_params_keep_initialisms():
 
 @pytest.mark.parametrize("text", [
     "NA DE OORLOG", "GA AL AF", "HA PA EN MA", "HÉ, kom.", "Aan het IJ.", "De IJ-tunnel.", "Mevrouw Cao belt.",
-    "info@NOS.nl", "Zie https://www.site.nl/PDF", "Open rapport.PDF", "Johannes XXIII",
+    "info@NOS.nl", "Zie https://www.site.nl/PDF", "Open rapport.PDF",
     "Zie hoofdstuk XXIV.", "OOGST KORPS SFEER SJAAL HOOGST", "VONDST TRIOMF ERWTEN WERELDS", "QUIZ CLUBS SNACKS FILMS",
     "CURAÇAO, ESPAÑA en FRANÇOIS",
 ])
 def test_words_headings_addresses_and_numerals_stay_as_written(text):
-    """Wiktionary gives IJ /ɛi/. Taaladvies.net, "Romeinse cijfers", reads a numeral after a name as an ordinal, which
-    the file cannot write."""
+    """Wiktionary gives IJ /ɛi/."""
     assert normalize(text, "nl-NL", LETTERS) == text
 
 
@@ -110,10 +113,12 @@ def test_words_headings_addresses_and_numerals_stay_as_written(text):
     ("Tv kijken. Cd kopen!\nDvd erbij.", "tee vee kijken. cee dee kopen!\ndee vee dee erbij."),
     ("CD, CV, MC en XL", "cee dee, cee vee, em cee en iks el"),
     ("Dr. Cao belt.", "Doctor Cao belt."),
+    ("Johannes XXIII", "Johannes de Drieëntwintigste"),
 ])
 def test_initialisms_read_letter_by_letter(text, expected):
     """Wiktionary: SOS /ˌɛsoˈɛs/, aed /ˌaʔeˈde/, WOZ-waarde /ˌweʔoˈzɛtwardə/, UWV /yweˈve/, OVSE /ˌoveʔɛsˈe/, IMF
-    "initiaalwoord". Team Taaladvies, "Spelling van initiaalwoorden", lists SUV."""
+    "initiaalwoord". Team Taaladvies, "Spelling van initiaalwoorden", lists SUV. Taaladvies.net reads the numeral of
+    a ruler as an ordinal after "de"."""
     assert normalize(text, "nl-NL", LETTERS) == expected
 
 
@@ -188,3 +193,40 @@ def test_exclamations_and_a_name_in_gh_stay_words(text):
 
 def test_a_sentence_with_initialisms_between_lowercase_words_is_not_shouted():
     assert normalize("De KLM, NS en VVD", "nl-NL", LETTERS) == "De kaa el em, en es en vee vee dee"
+
+
+@pytest.mark.parametrize("make", [
+    lambda size: "Neem ¾ liter melk en brood. " * size,
+    lambda size: "1" * (8 * size) + " a ½",
+    lambda size: "¾" * (8 * size),
+    lambda size: "Karel V, " * (2 * size),
+])
+def test_fractions_and_rulers_take_linear_time(make):
+    normalize(make(1), "nl-NL")
+
+    def seconds(size: int) -> float:
+        start = time.perf_counter()
+        normalize(make(size), "nl-NL")
+        return time.perf_counter() - start
+
+    small, large = min(seconds(250) for _ in range(3)), min(seconds(2000) for _ in range(3))
+    assert large < 20 * small, (small, large)
+
+
+def test_a_title_at_the_end_of_a_line_counts_for_the_ruler_on_the_next_line():
+    assert normalize("De Duitse keizer\nWillem II vluchtte.", "nl-NL") == "De Duitse keizer\nWillem de Tweede vluchtte."
+
+
+@pytest.mark.parametrize("unit", ["10 000 euro ", "Bel 020 123 4567. "], ids=["grouped amounts", "phone numbers"])
+def test_digit_groups_parted_by_spaces_take_linear_time(unit):
+    money = next(r for r in loader._registry()["nl"].recognizers if r.form is Form.MONEY)
+    request = request_for(loader._registry()["nl"])
+
+    def seconds(size: int) -> float:
+        text = unit * size
+        start = time.perf_counter()
+        money.numbers(text, (), request)
+        return time.perf_counter() - start
+
+    small, large = min(seconds(250) for _ in range(3)), min(seconds(2000) for _ in range(3))
+    assert large < 20 * small, (small, large)

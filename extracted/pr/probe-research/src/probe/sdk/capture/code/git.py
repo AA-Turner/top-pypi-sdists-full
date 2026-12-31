@@ -5,6 +5,8 @@ import hashlib
 import os
 import subprocess
 
+from probe.generated.units import BYTES_PER_MIB
+
 
 def _read_only(env: dict | None = None) -> dict:
     """Git env for a capture: ``GIT_OPTIONAL_LOCKS=0`` so ``status`` never
@@ -103,7 +105,7 @@ def is_same_as_head(cwd: str, path: str, sha256: str) -> bool:
     digest = hashlib.sha256()
     with process:
         assert process.stdout is not None
-        for chunk in iter(lambda: process.stdout.read(1 << 20), b""):
+        for chunk in iter(lambda: process.stdout.read(BYTES_PER_MIB), b""):
             digest.update(chunk)
     return process.returncode == 0 and digest.hexdigest() == sha256
 

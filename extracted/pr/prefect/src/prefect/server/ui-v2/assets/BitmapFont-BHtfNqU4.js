@@ -1,0 +1,1 @@
+export{c as BitmapFont}from"./vendor-pixi-CJ-Og8Gm.js";

@@ -847,22 +847,44 @@ async def _finish_connect_async(*, runner, client, created, transport_connect,
         on_line(f"[cloud] endpoint: {session.worker_addr}:{session.port}")
     try:
         if session.data_plane is not None:
-            if transport_preference != "auto":
-                raise ValueError("session-scoped WebSocket compute requires transport='auto'")
-            connect_data_plane = getattr(client, "connect_data_plane", None)
-            if not callable(connect_data_plane):
-                raise RuntimeError("control-plane client cannot connect the assigned data plane")
-            transport = await connect_data_plane(session)
-            transport.mode = "wss_tunnel"
-            transport.fallback_reason = None
-            transport.primary_preflight_status = None
-            transport.diagnostic_preflight_status = None
-            # Punched QUIC when the control plane and the worker offer it, as the SDK does
-            # (policy.lifecycle): it reports the path now and at every switch.
-            transport_reports = ModalTransportReports(
-                getattr(client, "report_transport", None), session.session_id, on_line
-            )
-            quic_upgrade = await _start_modal_quic(session, transport, transport_reports)
+            if session.data_plane.transport == "control_plane_relay":
+                if transport_preference == "quic":
+                    raise ValueError(
+                        "relay-backed sessions require transport='auto' or 'relay'"
+                    )
+                transport = await relay_connect_for_session(session)
+                transport.mode = getattr(transport, "mode", "relay")
+                transport.fallback_reason = None
+                transport.primary_preflight_status = None
+                transport.diagnostic_preflight_status = None
+                await _report_transport_best_effort(
+                    getattr(client, "report_transport", None),
+                    session.session_id,
+                    transport_protocol="relay",
+                    fallback_used=False,
+                    fallback_reason=None,
+                    primary_preflight_status=None,
+                    diagnostic_preflight_status=None,
+                )
+            else:
+                if transport_preference != "auto":
+                    raise ValueError("session-scoped WebSocket compute requires transport='auto'")
+                connect_data_plane = getattr(client, "connect_data_plane", None)
+                if not callable(connect_data_plane):
+                    raise RuntimeError(
+                        "control-plane client cannot connect the assigned data plane"
+                    )
+                transport = await connect_data_plane(session)
+                transport.mode = "wss_tunnel"
+                transport.fallback_reason = None
+                transport.primary_preflight_status = None
+                transport.diagnostic_preflight_status = None
+                # Punched QUIC when the control plane and the worker offer it, as the SDK does
+                # (policy.lifecycle): it reports the path now and at every switch.
+                transport_reports = ModalTransportReports(
+                    getattr(client, "report_transport", None), session.session_id, on_line
+                )
+                quic_upgrade = await _start_modal_quic(session, transport, transport_reports)
         elif transport_preference == "relay":
             transport = await relay_connect_for_session(session)
             transport.mode = getattr(transport, "mode", "relay")

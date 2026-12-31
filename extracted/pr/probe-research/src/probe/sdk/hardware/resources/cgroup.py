@@ -7,6 +7,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from probe.generated.metric_names import (
+    HW_CPU_QUOTA_CORES,
+    HW_MEM_OOM_KILLS,
+    HW_MEM_QUOTA_USED_PERCENT,
+    HW_MEM_QUOTA_WORKING_SET_PERCENT,
+)
+
 from probe.sdk.hardware.types import HwSample
 from probe.sdk.run.launch.oom import get_cgroup_v2_dir, read_cgroup_count
 
@@ -40,7 +47,7 @@ class CgroupResource:
         if group is not None:
             quota, period = (float(part) for part in cpu_max.split())
             # A constant reduces exactly under mean ('last' is not in SERVER_AGGS).
-            samples.append(HwSample("hw/cpu/quota_cores", quota / period, {}, "mean"))
+            samples.append(HwSample(HW_CPU_QUOTA_CORES, quota / period, {}, "mean"))
         return samples
 
     def _build_memory_samples(self) -> list[HwSample]:
@@ -54,14 +61,14 @@ class CgroupResource:
         current = self._read(group / "memory.current")
         if current and _is_count(current):
             used = float(current)
-            samples.append(HwSample("hw/mem/quota_used_percent", used / limit * 100.0, {}, "max"))
+            samples.append(HwSample(HW_MEM_QUOTA_USED_PERCENT, used / limit * 100.0, {}, "max"))
             inactive = read_cgroup_count(group / "memory.stat", "inactive_file")
             if inactive is not None:
                 working_set = max(0.0, used - inactive)
-                samples.append(HwSample("hw/mem/quota_working_set_percent", working_set / limit * 100.0, {}, "max"))
+                samples.append(HwSample(HW_MEM_QUOTA_WORKING_SET_PERCENT, working_set / limit * 100.0, {}, "max"))
         kills = read_cgroup_count(group / "memory.events", "oom_kill")
         if kills is not None:
-            samples.append(HwSample("hw/mem/oom_kills", float(kills), {}, "max"))
+            samples.append(HwSample(HW_MEM_OOM_KILLS, float(kills), {}, "max"))
         return samples
 
     def _find_limit(self, name: str, is_limit) -> tuple[Path | None, str]:

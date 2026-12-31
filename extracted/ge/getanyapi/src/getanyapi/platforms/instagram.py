@@ -1789,7 +1789,8 @@ class InstagramHashtagTopPostsPost(BaseModel):
         description="Instagram media id. Populated whenever the provider has data for the entity."
     )
     likes: int | None = Field(
-        default=None, description="Like count. Absent when the account hides it."
+        default=None,
+        description="Instagram likes on the post, excluding the Facebook likes of a post shared to Facebook, except from a source whose capabilities.fieldMeanings declares likes as includes_facebook: that source's count also includes them, because its data does not separate them. Absent when the account hides it.",
     )
     location_id: str | None = Field(
         default=None,
@@ -2170,7 +2171,9 @@ class InstagramLocationPostsPost(BaseModel):
         default=None,
         description="Post image or video thumbnail URL, as Instagram's CDN serves it. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
-    likes: int = Field(description="Number of likes on the post.")
+    likes: int = Field(
+        description="Instagram likes on the post, excluding the Facebook likes of a post shared to Facebook, except from a source whose capabilities.fieldMeanings declares likes as includes_facebook: that source's count also includes them, because its data does not separate them."
+    )
     location_id: str | None = Field(
         default=None,
         alias="locationId",
@@ -2398,7 +2401,9 @@ class InstagramPostData(BaseModel):
     id: str = Field(
         description="Populated whenever the provider has data for the entity."
     )
-    likes: int
+    likes: int = Field(
+        description="Instagram likes on the post, excluding the Facebook likes of a post shared to Facebook, except from a source whose capabilities.fieldMeanings declares likes as includes_facebook: that source's count also includes them, because its data does not separate them."
+    )
     location_address: str | None = Field(
         default=None,
         alias="locationAddress",
@@ -4560,7 +4565,9 @@ class InstagramUserPostsPost(BaseModel):
         alias="isPinned",
         description="Whether the post is pinned to the top of a profile grid. On a collaboration post this can be true because a coauthor pinned it to their own profile. Null when the serving source does not report it.",
     )
-    likes: int
+    likes: int = Field(
+        description="Instagram likes on the post, excluding the Facebook likes of a post shared to Facebook, except from a source whose capabilities.fieldMeanings declares likes as includes_facebook: that source's count also includes them, because its data does not separate them."
+    )
     location_address: str | None = Field(
         default=None,
         alias="locationAddress",
@@ -4794,7 +4801,9 @@ class InstagramUserReelsReel(BaseModel):
         alias="isPinned",
         description="Whether the post is pinned to the top of a profile grid. On a collaboration post this can be true because a coauthor pinned it to their own profile. Null when the serving source does not report it.",
     )
-    likes: int
+    likes: int = Field(
+        description="Instagram likes on the reel, excluding the Facebook likes of a reel shared to Facebook, except from a source whose capabilities.fieldMeanings declares likes as includes_facebook: that source's count also includes them, because its data does not separate them."
+    )
     location_address: str | None = Field(
         default=None,
         alias="locationAddress",

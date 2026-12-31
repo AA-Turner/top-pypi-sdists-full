@@ -15,11 +15,16 @@ never mind which.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Mapping, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional
 
 from agent_runtimes.sessions.addresses import LOCAL, parse_address
 from agent_runtimes.sessions.agents import local_store
-from agent_runtimes.sessions.capability import SessionsCapability, SessionsRefused
+from agent_runtimes.sessions.refused import SessionsRefused
+
+if TYPE_CHECKING:
+    # Loaded where a local place is made: a runtime's place does without
+    # the capability, and Pydantic AI with it.
+    from agent_runtimes.sessions.capability import SessionsCapability
 
 #: Said of a pause or a resume asked of a session in this machine's files.
 NOTHING_RUNS_HERE = (
@@ -41,7 +46,10 @@ class Place:
     async def get(self, session_uid: str) -> Dict[str, Any]:
         raise NotImplementedError
 
-    async def open(self, *, name: str = "", scope: str = "") -> Dict[str, Any]:
+    async def open(
+        self, *, name: str = "", scope: str = "", mode: str = ""
+    ) -> Dict[str, Any]:
+        """Open a session, in ``mode`` (``team`` unsaid), fixed for its life."""
         raise NotImplementedError
 
     async def rename(self, session_uid: str, name: str) -> Dict[str, Any]:
@@ -52,8 +60,14 @@ class Place:
         raise NotImplementedError
 
     async def fork(
-        self, session_uid: str, *, at: Optional[int] = None, name: str = ""
+        self,
+        session_uid: str,
+        *,
+        at: Optional[int] = None,
+        name: str = "",
+        mode: str = "",
     ) -> Dict[str, Any]:
+        """Fork a session, into ``mode`` (its source's unsaid)."""
         raise NotImplementedError
 
     async def export(self, session_uid: str) -> Dict[str, Any]:
@@ -94,6 +108,8 @@ class LocalPlace(Place):
     sessions: SessionsCapability = field(init=False)
 
     def __post_init__(self) -> None:
+        from agent_runtimes.sessions.capability import SessionsCapability
+
         self.sessions = SessionsCapability(
             self.agent_uid,
             store=local_store(self.agent_uid),
@@ -108,9 +124,13 @@ class LocalPlace(Place):
     async def get(self, session_uid: str) -> Dict[str, Any]:
         return (await self.sessions.get(session_uid)).as_dict()
 
-    async def open(self, *, name: str = "", scope: str = "") -> Dict[str, Any]:
+    async def open(
+        self, *, name: str = "", scope: str = "", mode: str = ""
+    ) -> Dict[str, Any]:
         return (
-            await self.sessions.open(scope=scope or self.scope, name=name)
+            await self.sessions.open(
+                scope=scope or self.scope, name=name, mode=mode or None
+            )
         ).as_dict()
 
     async def rename(self, session_uid: str, name: str) -> Dict[str, Any]:
@@ -120,9 +140,16 @@ class LocalPlace(Place):
         return await self.sessions.delete(session_uid)
 
     async def fork(
-        self, session_uid: str, *, at: Optional[int] = None, name: str = ""
+        self,
+        session_uid: str,
+        *,
+        at: Optional[int] = None,
+        name: str = "",
+        mode: str = "",
     ) -> Dict[str, Any]:
-        return (await self.sessions.fork(session_uid, at=at, name=name)).as_dict()
+        return (
+            await self.sessions.fork(session_uid, at=at, name=name, mode=mode or None)
+        ).as_dict()
 
     async def export(self, session_uid: str) -> Dict[str, Any]:
         return await self.sessions.export(session_uid)
@@ -338,10 +365,20 @@ class RuntimePlace(Place):
         """What the stream's ``agent.session`` event says the session is, or None."""
         return cls._custom_said(text, "agent.session")
 
-    async def open(self, *, name: str = "", scope: str = "") -> Dict[str, Any]:
+    async def open(
+        self, *, name: str = "", scope: str = "", mode: str = ""
+    ) -> Dict[str, Any]:
         # The opening streams: its first event says what the session is.
         said = self._session_said(
-            await self._stream("", {"name": name, **await self.serves()}, 120.0)
+            await self._stream(
+                "",
+                {
+                    "name": name,
+                    **({"mode": mode} if mode else {}),
+                    **await self.serves(),
+                },
+                120.0,
+            )
         )
         if said is None:
             raise SessionsRefused(
@@ -372,7 +409,11 @@ class RuntimePlace(Place):
         turn went without servers its agent reaches in each person's name
         because the caller has not let it act in theirs
         (`acting.ACTING_REQUIRED_EVENT`), ``goes_without``: those servers.
+        And ``for_others`` when the message named only other agents: the
+        session's own agent was not run, and ``answer`` is empty.
         """
+        from agent_teams.mentions.contract import FOR_OTHERS_EVENT
+
         from agent_runtimes.agents.acting import ACTING_REQUIRED_EVENT
         from agent_runtimes.agents.deployments import session_result
 
@@ -411,6 +452,8 @@ class RuntimePlace(Place):
             ).get("servers")
             or []
         ]
+        # The message was for other agents alone: the session's own was not run.
+        for_others = self._custom_said(streamed, FOR_OTHERS_EVENT) is not None
         uid = session_uid or said_uid
         if not uid:
             raise SessionsRefused(
@@ -423,6 +466,7 @@ class RuntimePlace(Place):
             "answer": str((result.get("output") or {}).get("text") or ""),
             "failure_cause": str(result.get("failure_cause") or ""),
             **({"goes_without": without} if without else {}),
+            **({"for_others": True} if for_others else {}),
         }
 
     async def rename(self, session_uid: str, name: str) -> Dict[str, Any]:
@@ -478,11 +522,18 @@ class RuntimePlace(Place):
         return dict(await self._ask("DELETE", f"/{session_uid}"))
 
     async def fork(
-        self, session_uid: str, *, at: Optional[int] = None, name: str = ""
+        self,
+        session_uid: str,
+        *,
+        at: Optional[int] = None,
+        name: str = "",
+        mode: str = "",
     ) -> Dict[str, Any]:
         return dict(
             await self._ask(
-                "POST", f"/{session_uid}/fork", json={"at": at, "name": name}
+                "POST",
+                f"/{session_uid}/fork",
+                json={"at": at, "name": name, **({"mode": mode} if mode else {})},
             )
         )
 

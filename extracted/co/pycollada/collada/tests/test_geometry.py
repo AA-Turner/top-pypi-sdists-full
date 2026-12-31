@@ -2,6 +2,8 @@ import numpy
 import unittest
 
 import collada
+from collada.common import DaeMalformedError
+from collada.primitive import Primitive
 from collada.xmlutil import etree
 
 fromstring = etree.fromstring
@@ -12,6 +14,61 @@ class TestGeometry(unittest.TestCase):
 
     def setUp(self):
         self.dummy = collada.Collada(validate_output=True)
+
+    def test_generate_tangents_shared_vertices(self):
+        vertices = numpy.array([[0, 0, 0], [1, 0, 0], [0, 1, 0],
+                                [0, 2, 0], [-1, 0, 0]], dtype=numpy.float32)
+        vertex_source = collada.source.FloatSource("vertices", vertices, ('X', 'Y', 'Z'))
+        normal_source = collada.source.FloatSource("normals", numpy.array([[0, 0, 1]], dtype=numpy.float32), ('X', 'Y', 'Z'))
+        # Face tangents X and 2Y must both contribute at the shared origin.
+        diagonal = numpy.array([1, 2, 0]) / numpy.sqrt(5)
+        perpendicular = numpy.array([-2, 1, 0]) / numpy.sqrt(5)
+        expected_tangents = numpy.array([diagonal, [1, 0, 0], [1, 0, 0], [0, 1, 0], [0, 1, 0]])
+        for mirrored in (False, True):
+            uv = numpy.array([[0, 0], [1, 0], [0, 1], [0, -1 if mirrored else 1]], dtype=numpy.float32)
+            uv_source = collada.source.FloatSource("uv", uv, ('S', 'T'))
+            geometry = collada.geometry.Geometry(self.dummy, "geometry", "geometry", [vertex_source, normal_source, uv_source])
+            inputs = collada.source.InputList()
+            inputs.addInput(0, 'VERTEX', '#vertices')
+            inputs.addInput(1, 'NORMAL', '#normals')
+            inputs.addInput(2, 'TEXCOORD', '#uv', set='0')
+            # Mirroring changes the sum of bitangents and its handedness.
+            shared_binormal = -perpendicular if mirrored else perpendicular
+            second_binormal = [1, 0, 0] if mirrored else [-1, 0, 0]
+            expected_binormals = numpy.array([shared_binormal, [0, 1, 0], [0, 1, 0], second_binormal, second_binormal])
+            for corner in range(3):
+                for reverse in (False, True):
+                    with self.subTest(mirrored=mirrored, corner=corner, reverse=reverse):
+                        faces = numpy.roll(numpy.array([[0, 1, 2], [0, 3, 4]]), corner, axis=1)
+                        uv_faces = numpy.roll(numpy.array([[0, 1, 2], [0, 1, 3]]), corner, axis=1)
+                        if reverse:
+                            faces, uv_faces = faces[::-1], uv_faces[::-1]
+                        indices = numpy.column_stack((faces.ravel(), numpy.zeros(6, dtype=int), uv_faces.ravel())).ravel()
+                        triangles = geometry.createTriangleSet(indices, inputs, None)
+                        triangles.generateTexTangentsAndBinormals()
+                        numpy.testing.assert_allclose(triangles.textangentset[0], expected_tangents[faces.ravel()], atol=1e-6)
+                        numpy.testing.assert_allclose(triangles.texbinormalset[0], expected_binormals[faces.ravel()], atol=1e-6)
+
+    def test_tangents_ignore_triangles_with_degenerate_uvs(self):
+        vertex_source = collada.source.FloatSource(
+            "vertices", numpy.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [-1, 0, 0]], dtype=numpy.float32), ('X', 'Y', 'Z'))
+        normal_source = collada.source.FloatSource("normals", numpy.array([0, 0, 1], dtype=numpy.float32), ('X', 'Y', 'Z'))
+        uv_source = collada.source.FloatSource("uv", numpy.array([[0, 0], [1, 0], [0, 1]], dtype=numpy.float32), ('S', 'T'))
+        geometry = collada.geometry.Geometry(self.dummy, "geometry", "geometry", [vertex_source, normal_source, uv_source])
+        inputs = collada.source.InputList()
+        inputs.addInput(0, 'VERTEX', '#vertices')
+        inputs.addInput(1, 'NORMAL', '#normals')
+        inputs.addInput(2, 'TEXCOORD', '#uv', set='0')
+        # The second triangle has the same texture coordinate at all corners.
+        indices = numpy.array([0, 0, 0, 1, 0, 1, 2, 0, 2,
+                               0, 0, 0, 2, 0, 0, 3, 0, 0])
+        triangles = geometry.createTriangleSet(indices, inputs, None)
+
+        triangles.generateTexTangentsAndBinormals()
+
+        # Vertices 0 and 2 keep the directions of the first triangle; vertex 3 has none.
+        numpy.testing.assert_allclose(triangles.textangentset[0], [[1, 0, 0]] * 5 + [[0, 0, 0]])
+        numpy.testing.assert_allclose(triangles.texbinormalset[0], [[0, 1, 0]] * 5 + [[0, 0, 0]])
 
     def test_empty_geometry_saving(self):
         floatsource = collada.source.FloatSource("myfloatsource", numpy.array([0.1, 0.2, 0.3]), ('X', 'Y', 'Z'))
@@ -38,6 +95,18 @@ class TestGeometry(unittest.TestCase):
         self.assertIn(othersource1.id, loaded_geometry.sourceById)
         self.assertIn(othersource2.id, loaded_geometry.sourceById)
         self.assertNotIn(floatsource.id, loaded_geometry.sourceById)
+
+    def test_primitive_input_missing_offset(self):
+        # an <input> with no "offset" attribute makes int(None) raise a
+        # TypeError inside _getInputs; it should be reported as a
+        # DaeMalformedError like a non-numeric offset already is, not escape raw
+        good = fromstring('<input offset="0" semantic="VERTEX" source="#v"/>')
+        no_offset = fromstring('<input semantic="NORMAL" source="#n"/>')
+        bad_offset = fromstring('<input offset="x" semantic="NORMAL" source="#n"/>')
+        self.assertRaises(DaeMalformedError,
+                          Primitive._getInputs, self.dummy, {}, [good, no_offset])
+        self.assertRaises(DaeMalformedError,
+                          Primitive._getInputs, self.dummy, {}, [good, bad_offset])
 
     def test_geometry_lineset_adding_with_material(self):
         linefloats = [1, 1, -1, 1, -1, -1, -1, -0.9999998, -1, -0.9999997, 1, -1, 1, 0.9999995, 1, 0.9999994, -1.000001, 1]
@@ -132,6 +201,42 @@ class TestGeometry(unittest.TestCase):
         loaded_geometry = collada.geometry.Geometry.load(self.dummy, {}, fromstring(tostring(geometry.xmlnode)))
         self.assertEqual(len(loaded_geometry.primitives), 1)
         self.assertEqual(len(loaded_geometry.primitives[0]), 12)
+
+    def test_generate_normals_shared_vertices(self):
+        # Three perpendicular faces meet at vertex 0. Each face must contribute
+        # to its normal, even when that vertex has the same corner in each face.
+        vertices = numpy.array([[0., 0., 0.], [1., 0., 0.],
+                                [0., 1., 0.], [0., 0., 1.]])
+        faces = numpy.array([[0, 1, 2], [0, 2, 3], [0, 3, 1]])
+        expected = numpy.array([[1., 1., 1.], [0., 1., 1.],
+                                [1., 0., 1.], [1., 1., 0.]])
+        expected[0] /= numpy.sqrt(3)
+        expected[1:] /= numpy.sqrt(2)
+        source = collada.source.FloatSource('vertices', vertices, ('X', 'Y', 'Z'))
+        geometry = collada.geometry.Geometry(self.dummy, 'geometry', 'corner', [source])
+        inputs = collada.source.InputList()
+        inputs.addInput(0, 'VERTEX', '#vertices')
+        # Rotate 90 degrees around Z, scale uniformly, then translate.
+        transform = numpy.array([[0., -2., 0., 3.], [2., 0., 0., 4.],
+                                 [0., 0., 2., 5.], [0., 0., 0., 1.]])
+        rotated_expected = expected[:, [1, 0, 2]].copy()
+        rotated_expected[:, 0] *= -1
+
+        for corner in range(3):
+            for reverse in (False, True):
+                indices = numpy.roll(faces, corner, axis=1)
+                if reverse:
+                    indices = indices[::-1]
+                for bound in (False, True):
+                    with self.subTest(corner=corner, reverse=reverse, bound=bound):
+                        triangles = geometry.createTriangleSet(indices.copy(), inputs)
+                        if bound:
+                            triangles = triangles.bind(transform, {})
+                        triangles.generateNormals()
+                        normals = rotated_expected if bound else expected
+                        numpy.testing.assert_allclose(triangles.normal, normals, atol=1e-7)
+                        numpy.testing.assert_array_equal(triangles.normal_index, indices)
+                        numpy.testing.assert_allclose(triangles[0].normals, normals[indices[0]], atol=1e-7)
 
     def test_geometry_polylist_adding(self):
         vert_floats = [-50, 50, 50, 50, 50, 50, -50, -50, 50, 50, -50, 50, -50, 50, -50, 50, 50, -50, -50, -50, -50, 50, -50, -50]

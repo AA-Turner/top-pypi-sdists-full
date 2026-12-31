@@ -5,6 +5,17 @@ from __future__ import annotations
 
 import time
 
+from probe.generated.api_paths import (
+    RUN_HEARTBEAT,
+    RUN_INTERRUPTIONS,
+    RUN_LAUNCH_RELEASE,
+    RUN_RELEASES,
+    RUN_WRITERS,
+    RUN_WRITER_BEAT,
+    RUN_WRITER_GONE,
+    RUN_WRITER_RELEASE,
+)
+
 from .... import errors
 from ....delivery.transport.deadlines import deadline_scope, disable_retries
 from ....hardware.join_keys import get_beat_join_keys, mark_join_keys_sent
@@ -75,12 +86,12 @@ class RunWritersMixin:
             if params:
                 return self.transport.request(
                     "POST",
-                    f"/v1/runs/{run_id}/heartbeat",
+                    RUN_HEARTBEAT.format(run_ref=run_id),
                     params=params,
                     json_body=body,
                     idempotent=True,
                 ).json()
-            return self.transport.post(f"/v1/runs/{run_id}/heartbeat", body, idempotent=True)
+            return self.transport.post(RUN_HEARTBEAT.format(run_ref=run_id), body, idempotent=True)
 
     def beat_writer(self, run_id: str, session_id: str, body: dict) -> dict:
         """``POST /v1/runs/{id}/writers/{session}/beat`` (SDK reliability 2.8):
@@ -93,7 +104,7 @@ class RunWritersMixin:
         join_keys = get_beat_join_keys(run_id, session_id)
         with disable_retries():
             answer = self.transport.post(
-                f"/v1/runs/{run_id}/writers/{session_id}/beat", {**body, **join_keys}, idempotent=True
+                RUN_WRITER_BEAT.format(run_ref=run_id, session_id=session_id), {**body, **join_keys}, idempotent=True
             )
         if join_keys:
             mark_join_keys_sent(run_id, session_id, join_keys)
@@ -105,7 +116,7 @@ class RunWritersMixin:
         say the work ended. Idempotent per session. Returns ``{run_status,
         closed, liveness_protocol}``."""
         return self.transport.post(
-            f"/v1/runs/{run_id}/writers/{session_id}/release", body, idempotent=True
+            RUN_WRITER_RELEASE.format(run_ref=run_id, session_id=session_id), body, idempotent=True
         ) or {}
 
     def release_launch(self, run_id: str, launch_id: str, body: dict) -> dict:
@@ -115,14 +126,14 @@ class RunWritersMixin:
         with ``exit_status``. Returns ``{run_status, closed, liveness_protocol, released, left}``;
         a 409 means a newer epoch owns the run."""
         return self.transport.post(
-            f"/v1/runs/{run_id}/launches/{launch_id}/release", body, idempotent=True
+            RUN_LAUNCH_RELEASE.format(run_ref=run_id, launch_id=launch_id), body, idempotent=True
         ) or {}
 
     def list_writers(self, run_id: str) -> list[dict]:
         """``GET /v1/runs/{id}/writers`` (2.8): the run's writer leases, newest
         epoch first, each with its derived ``state`` (beating, draining,
         released, gone, expired) and whether it is on the ``current`` epoch."""
-        return self.transport.get(f"/v1/runs/{run_id}/writers") or []
+        return self.transport.get(RUN_WRITERS.format(run_ref=run_id)) or []
 
     def report_writer_gone(self, run_id: str, body: dict) -> dict:
         """``POST /v1/runs/{id}/writer-gone`` (SDK reliability 2.2): tell the
@@ -131,7 +142,7 @@ class RunWritersMixin:
         output helper's reporter and the node agent, never by the writer
         itself; only after ``supports_feature("run_writer_gone")``. Returns
         ``{run_id, applied, status, reason}``."""
-        resp = self.transport.request("POST", f"/v1/runs/{run_id}/writer-gone", json_body=body)
+        resp = self.transport.request("POST", RUN_WRITER_GONE.format(run_ref=run_id), json_body=body)
         return resp.json() if resp.content else {}
 
     def send_release_stage(self, run_id: str, body: dict, *, timeout: float = 10.0) -> dict:
@@ -140,7 +151,7 @@ class RunWritersMixin:
         ``session_id``, ``machine``, ``timeout_seconds`` (stopping). Returns ``{recorded, skipped, ...}``. Sent once,
         ``timeout`` s at most; the caller decides on a retry."""
         with deadline_scope(time.monotonic() + timeout), disable_retries():
-            response = self.transport.request("POST", f"/v1/runs/{run_id}/releases", json_body=body, timeout=timeout,
+            response = self.transport.request("POST", RUN_RELEASES.format(run_ref=run_id), json_body=body, timeout=timeout,
                                               idempotent=False)
         return response.json() if response.content else {}
 
@@ -156,7 +167,7 @@ class RunWritersMixin:
                 try:
                     with disable_retries():
                         response = self.transport.request(
-                            "POST", f"/v1/runs/{run_id}/interruptions", json_body=body, timeout=timeout,
+                            "POST", RUN_INTERRUPTIONS.format(run_ref=run_id), json_body=body, timeout=timeout,
                             idempotent=True,
                         )
                     return response.json() if response.content else {}

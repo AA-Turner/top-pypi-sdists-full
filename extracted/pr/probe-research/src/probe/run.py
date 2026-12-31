@@ -1,6 +1,6 @@
 """Compatibility import for ``probe.sdk.run``."""
 
 from .sdk.run.run import Run
-from .sdk.run.metrics.spans import SpanHandle
+from .sdk.run.metrics.timeline import TimelineEventHandle
 
-__all__ = ["Run", "SpanHandle"]
+__all__ = ["Run", "TimelineEventHandle"]

@@ -4,6 +4,7 @@ import typing
 
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
+from .grid_run_monitor_out import GridRunMonitorOut
 from .grid_run_out_depth import GridRunOutDepth
 from .grid_run_out_kind import GridRunOutKind
 from .grid_run_out_state import GridRunOutState
@@ -45,6 +46,11 @@ class GridRunOut(UniversalBaseModel):
     `find`: it looks for rows. `fill`: it answers for rows.
     """
 
+    monitor: typing.Optional[GridRunMonitorOut] = pydantic.Field(default=None)
+    """
+    The monitor that started it. Null when a person did.
+    """
+
     most_usd: float = pydantic.Field()
     """
     The most it may cost, in US dollars.
@@ -65,6 +71,11 @@ class GridRunOut(UniversalBaseModel):
     The rows it put in the Grid.
     """
 
+    rows_left_out: int = pydantic.Field()
+    """
+    With `find`: the rows it showed as it worked and then did not keep. The Grid does not show them.
+    """
+
     spent_usd: float = pydantic.Field()
     """
     What it has cost so far.
@@ -72,12 +83,12 @@ class GridRunOut(UniversalBaseModel):
 
     started_by_user_id: str = pydantic.Field()
     """
-    Who started it.
+    Who started it, or who set the monitor that did.
     """
 
     state: GridRunOutState = pydantic.Field()
     """
-    `stopping`: somebody asked it to stop. `limit`: it met a spending limit. However it ends, what it found stays.
+    `stopping`: somebody asked it to stop. `limit`: it met a spending limit. However it ends, what it found stays, unless a person takes the Grid back to an earlier find: then it is `undone`, and only a run read by its id and the list of runs say so.
     """
 
     target: typing.Optional[int] = pydantic.Field(default=None)

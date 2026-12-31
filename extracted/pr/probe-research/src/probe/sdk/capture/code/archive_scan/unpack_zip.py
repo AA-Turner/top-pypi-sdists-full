@@ -11,6 +11,8 @@ import zlib
 from array import array
 from typing import Any, BinaryIO, Iterator, NamedTuple
 
+from probe.generated.units import BYTES_PER_KIB, BYTES_PER_MIB
+
 from .unpack import ArchiveCutShort, ArchiveLimits, ArchiveMember, _MemberBytes, _Unpacked
 
 _LOCAL = struct.Struct("<4sHHHHHIIIHH")
@@ -28,10 +30,10 @@ _ENTRY_BYTES = 46
 _ENTRY_LENGTHS, _ENTRY_LENGTHS_AT = struct.Struct("<HHH"), 28
 #: The directory bytes given to `zipfile` at once: it makes one object per member, before a clock is read (1.3M
 #: members in one go: 7 s, 450 MB).
-_PIECE_BYTES = 256 * 1024
+_PIECE_BYTES = 256 * BYTES_PER_KIB
 #: The directory bytes read whatever the time left (about 100,000 names, under a second): a small zip's names are
 #: always checked, a huge one's stop at the clock.
-_UNTIMED_BYTES = 8 * 1024 * 1024
+_UNTIMED_BYTES = 8 * BYTES_PER_MIB
 _END = struct.Struct("<4s4H2LH")
 #: Entries sorted in memory at once, for a directory that is not in the file's order.
 _SORTED_AT_ONCE = 16_384

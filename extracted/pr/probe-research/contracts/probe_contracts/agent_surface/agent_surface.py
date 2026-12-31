@@ -48,7 +48,7 @@ class View(StrEnum):
 
     THIS IS THE THIN HARNESS. Capability lives in this parameter rather than in
     extra tools, so reading a trajectory costs a `view` value and not a
-    `read_run_spans` entry in every turn's catalog. The MCP's own contract module
+    `read_timeline_events` entry in every turn's catalog. The MCP's own contract module
     says the same thing in the same words, which is the point.
     """
 
@@ -292,7 +292,7 @@ VIEW_PURPOSE: dict[View, str] = {
     View.CODE: "the GitHub resolution at this grain; diff with view_options.compare_to",
     View.GROUPS: "sweeps and ensembles under an experiment",
     View.PAPERS: "the literature attached to this project",
-    View.TRANSCRIPT: "a captured session's text; view_options.grep or view_options.start_line",
+    View.TRANSCRIPT: "a captured session's conversation, commands folded; view_options.grep or view_options.start_line",
     View.SESSIONS: "the captured agent sessions that touched this entity",
     View.CONTENT: "the artifact's own bytes",
     View.README: "the repository's README at this grain",

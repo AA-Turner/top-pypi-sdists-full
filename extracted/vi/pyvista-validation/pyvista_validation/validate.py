@@ -29,6 +29,9 @@ from pyvista_validation import _lazy_import
 from pyvista_validation._accelerate import accelerate
 from pyvista_validation._cast_array import _cast_to_numpy
 from pyvista_validation._cast_array import _cast_to_tuple
+from pyvista_validation._cast_array import _is_huge_int
+from pyvista_validation._cast_array import _object_array_error
+from pyvista_validation._cast_array import _to_tuple
 from pyvista_validation._cast_array import _tolist
 from pyvista_validation.check import check_contains
 from pyvista_validation.check import check_finite
@@ -42,6 +45,7 @@ from pyvista_validation.check import check_shape
 from pyvista_validation.check import check_sorted
 from pyvista_validation.check import check_string
 from pyvista_validation.check import check_subdtype
+from pyvista_validation.check import check_unique
 
 if sys.version_info >= (3, 13):
     from typing import TypeVar
@@ -216,6 +220,7 @@ class _CheckKwargs(TypedDict, total=False):
     must_have_min_length: int | None
     must_have_max_length: int | None
     must_be_finite: bool
+    must_be_unique: bool
     must_be_in_range: VectorLikeFloat | None
     strict_lower_bound: bool
     strict_upper_bound: bool
@@ -415,7 +420,7 @@ class _DimensionalityKwargs(
 
 
 # fmt: off
-@overload
+@overload  # type: ignore[performance-limit]
 def validate_array(arr: npt.NDArray[_NumericT] | _NumericT, /, *, dtype_out: None = None, must_be_real: bool = ..., to_list: Literal[False] = False, to_tuple: Literal[False] = False, **kwargs: Unpack[_ArrayKwargs]) -> npt.NDArray[_NumericT]: ...  # type: ignore[overload-overlap]
 @overload
 def validate_array(arr: _EmptyList, /, *, dtype_out: None = None, must_be_real: bool = ..., to_list: Literal[False] = False, to_tuple: Literal[False] = False, **kwargs: Unpack[_ArrayKwargs]) -> npt.NDArray[np.float64]: ...  # type: ignore[overload-overlap]
@@ -537,6 +542,7 @@ def validate_array(
     must_be_real: bool = True,
     must_be_integer: bool = False,
     must_be_sorted: bool | _SortedKwargs = False,
+    must_be_unique: bool = False,
     must_be_in_range: VectorLikeFloat | None = None,
     strict_lower_bound: bool = False,
     strict_upper_bound: bool = False,
@@ -659,6 +665,11 @@ def validate_array(
         along a different axis, use a ``dict`` with keyword arguments that
         will be passed to ``check_sorted``.
 
+    must_be_unique : bool, default: False
+        :func:`Check <pyvista_validation.check.check_unique>`
+        if the array's values are all different. ``NaN`` values are equal
+        to each other.
+
     must_be_in_range : VectorLikeFloat, optional
         :func:`Check <pyvista_validation.check.check_range>`
         if the array's values are all within a specific range. Range
@@ -700,7 +711,10 @@ def validate_array(
 
     dtype_out : DTypeLike, optional
         Set the data-type of the returned array. By default, the
-        ``dtype`` is inferred from the input data.
+        ``dtype`` is inferred from the input data. Unsigned values that a
+        signed integer type cannot hold raise a ``ValueError``. With the
+        builtin ``int`` and ``to_list`` or ``to_tuple``, integers beyond 64
+        bits are returned unchanged.
 
     as_any : bool, default: True
         Allow subclasses of ``np.ndarray`` to pass through. Otherwise, a
@@ -810,9 +824,21 @@ def validate_array(
             check_sorted(arr_out, name=name)
         else:
             check_sorted(arr_out, **must_be_sorted, name=name)
+    if must_be_unique:
+        check_unique(arr_out, name=name)
 
     # Process output
-    if dtype_out is not None:
+    if _is_huge_int(arr) and (dtype_out is None or not np.issubdtype(dtype_out, np.floating)):
+        # No integer array holds the value: only a list or tuple returns it unchanged
+        if not (dtype_out is None or dtype_out is int) or not (to_tuple or to_list):
+            raise _object_array_error(arr)
+        listed: object = np.full(arr_out.shape, arr, dtype=object).tolist()
+        return cast('_AnyArrayOut', _to_tuple(listed) if to_tuple else listed)
+    # A list or tuple of an unsigned array already holds Python ints
+    if dtype_out is not None and not (
+        dtype_out is int and arr_out.dtype.kind == 'u' and (to_tuple or to_list)
+    ):
+        _check_unsigned_fits(arr_out, dtype_out, name)
         # Copy was done earlier, so don't do it again here
         arr_out = _astype(arr_out, dtype_out)
     if to_tuple:
@@ -980,7 +1006,7 @@ def validate_axes(
 
 # fmt: off
 @overload
-def validate_rotation(rotation: npt.NDArray[_AnyScalarInT], must_have_handedness: Literal['right', 'left'] | None = ..., *, tolerance: float = ..., name: str = ...) -> _Array2D[_AnyScalarInT]: ...  # type: ignore[overload-overlap]
+def validate_rotation(rotation: npt.NDArray[_AnyScalarInT], must_have_handedness: Literal['right', 'left'] | None = ..., *, tolerance: float = ..., name: str = ...) -> _Array2D[_AnyScalarInT]: ...
 @overload
 def validate_rotation(rotation: Sequence[Sequence[int]], must_have_handedness: Literal['right', 'left'] | None = ..., *, tolerance: float = ..., name: str = ...) -> _Array2D[np.int64]: ...
 @overload
@@ -988,7 +1014,7 @@ def validate_rotation(rotation: Sequence[Sequence[float]], must_have_handedness:
 @overload
 def validate_rotation(rotation: _lazy_import.vtkMatrix3x3 | _lazy_import.Rotation[tuple[()]], must_have_handedness: Literal['right', 'left'] | None = ..., *, tolerance: float = ..., name: str = ...) -> _Array2D[np.float64]: ...
 @overload
-def validate_rotation(rotation: RotationLike, must_have_handedness: Literal['right', 'left'] | None = ..., *, tolerance: float = ..., name: str = ...) -> _Array2D[_Real]: ...
+def validate_rotation(rotation: Sequence[Sequence[np.floating | np.integer | np.bool_] | _Array1D[np.floating | np.integer | np.bool_]], must_have_handedness: Literal['right', 'left'] | None = ..., *, tolerance: float = ..., name: str = ...) -> _Array2D[_Real]: ...
 # fmt: on
 def validate_rotation(
     rotation: RotationLike,
@@ -1079,7 +1105,7 @@ def validate_rotation(
 @overload
 def validate_transform4x4(transform: npt.NDArray[_FloatingT], /, *, must_be_finite: bool = ..., name: str = ...) -> _Array2D[_FloatingT]: ...
 @overload
-def validate_transform4x4(transform: npt.NDArray[np.integer], /, *, must_be_finite: bool = ..., name: str = ...) -> _Array2D[np.float64]: ...
+def validate_transform4x4(transform: npt.NDArray[_Integer], /, *, must_be_finite: bool = ..., name: str = ...) -> _Array2D[np.float64]: ...
 @overload
 def validate_transform4x4(transform: npt.NDArray[np.floating | np.integer | np.bool_], /, *, must_be_finite: bool = ..., name: str = ...) -> _Array2D[np.floating]: ...
 @overload
@@ -1089,7 +1115,7 @@ def validate_transform4x4(transform: Sequence[Sequence[float]], /, *, must_be_fi
 @overload
 def validate_transform4x4(transform: _lazy_import.vtkMatrix3x3 | _lazy_import.vtkMatrix4x4 | _lazy_import.vtkTransform | _lazy_import.Rotation[tuple[()]], /, *, must_be_finite: bool = ..., name: str = ...) -> _Array2D[np.float64]: ...
 @overload
-def validate_transform4x4(transform: TransformLike, /, *, must_be_finite: bool = ..., name: str = ...) -> _Array2D[_Floating]: ...
+def validate_transform4x4(transform: TransformLike, /, *, must_be_finite: bool = ..., name: str = ...) -> _Array2D[np.floating]: ...
 # fmt: on
 def validate_transform4x4(
     transform: TransformLike, /, *, must_be_finite: bool = True, name: str = 'Transform'
@@ -1143,7 +1169,9 @@ def validate_transform4x4(
         if isinstance(transform, _lazy_import.vtkTransform):
             return _array_from_vtkmatrix(transform.GetMatrix(), shape=(4, 4))
         try:
-            arr = validate_transform3x3(transform, must_be_finite=must_be_finite, name=name)
+            # Array-likes returned above; what is not a VTK or SciPy object raises TypeError
+            other = cast('_lazy_import.vtkMatrix3x3 | _lazy_import.Rotation[tuple[()]]', transform)
+            arr = validate_transform3x3(other, must_be_finite=must_be_finite, name=name)
         except TypeError:
             msg = (
                 'Input transform must be one of:\n'
@@ -1168,7 +1196,7 @@ def validate_transform4x4(
 
 # fmt: off
 @overload
-def validate_transform3x3(transform: npt.NDArray[_AnyScalarInT], /, *, must_be_finite: bool = ..., name: str = ...) -> _Array2D[_AnyScalarInT]: ...  # type: ignore[overload-overlap]
+def validate_transform3x3(transform: npt.NDArray[_AnyScalarInT], /, *, must_be_finite: bool = ..., name: str = ...) -> _Array2D[_AnyScalarInT]: ...
 @overload
 def validate_transform3x3(transform: Sequence[Sequence[int]], /, *, must_be_finite: bool = ..., name: str = ...) -> _Array2D[np.int64]: ...
 @overload
@@ -1176,10 +1204,10 @@ def validate_transform3x3(transform: Sequence[Sequence[float]], /, *, must_be_fi
 @overload
 def validate_transform3x3(transform: _lazy_import.vtkMatrix3x3 | _lazy_import.Rotation[tuple[()]], /, *, must_be_finite: bool = ..., name: str = ...) -> _Array2D[np.float64]: ...
 @overload
-def validate_transform3x3(transform: TransformLike, /, *, must_be_finite: bool = ..., name: str = ...) -> _Array2D[_Real]: ...
+def validate_transform3x3(transform: Sequence[Sequence[np.floating | np.integer | np.bool_] | _Array1D[np.floating | np.integer | np.bool_]], /, *, must_be_finite: bool = ..., name: str = ...) -> _Array2D[_Real]: ...
 # fmt: on
 def validate_transform3x3(
-    transform: TransformLike, /, *, must_be_finite: bool = True, name: str = 'Transform'
+    transform: RotationLike, /, *, must_be_finite: bool = True, name: str = 'Transform'
 ) -> _Array2D[_AnyDType]:
     """Validate transform-like input as a 3x3 ``ndarray``.
 
@@ -1261,15 +1289,15 @@ def _array_from_vtkmatrix(
 @overload
 def validate_number(num: np.bool_ | bool, /, *, reshape: bool = ..., dtype_out: None = None, must_be_real: Literal[False], to_list: Literal[True] = True, to_tuple: bool = False, **kwargs: Unpack[_NumberKwargs]) -> bool: ...
 @overload
-def validate_number(num: _Integer | int, /, *, reshape: bool = ..., dtype_out: None = None, must_be_real: bool = ..., to_list: Literal[True] = True, to_tuple: bool = False, **kwargs: Unpack[_NumberKwargs]) -> int: ...
+def validate_number(num: np.integer[Any] | int, /, *, reshape: bool = ..., dtype_out: None = None, must_be_real: bool = ..., to_list: Literal[True] = True, to_tuple: bool = False, **kwargs: Unpack[_NumberKwargs]) -> int: ...
 @overload
-def validate_number(num: _Floating | float, /, *, reshape: bool = ..., dtype_out: None = None, must_be_real: bool = ..., to_list: Literal[True] = True, to_tuple: bool = False, **kwargs: Unpack[_NumberKwargs]) -> float: ...
+def validate_number(num: np.floating[Any] | float, /, *, reshape: bool = ..., dtype_out: None = None, must_be_real: bool = ..., to_list: Literal[True] = True, to_tuple: bool = False, **kwargs: Unpack[_NumberKwargs]) -> float: ...
 @overload
-def validate_number(num: float | _Scalar, /, *, reshape: bool = ..., dtype_out: type[bool | np.bool_], must_be_real: bool = ..., to_list: Literal[True] = True, to_tuple: bool = False, **kwargs: Unpack[_NumberKwargs]) -> bool: ...
+def validate_number(num: float | _AnyNumeric, /, *, reshape: bool = ..., dtype_out: type[bool | np.bool_], must_be_real: bool = ..., to_list: Literal[True] = True, to_tuple: bool = False, **kwargs: Unpack[_NumberKwargs]) -> bool: ...
 @overload
-def validate_number(num: float | _Scalar, /, *, reshape: bool = ..., dtype_out: type[int | _Integer], must_be_real: bool = ..., to_list: Literal[True] = True, to_tuple: bool = False, **kwargs: Unpack[_NumberKwargs]) -> int: ...
+def validate_number(num: float | _AnyNumeric, /, *, reshape: bool = ..., dtype_out: type[int | _Integer], must_be_real: bool = ..., to_list: Literal[True] = True, to_tuple: bool = False, **kwargs: Unpack[_NumberKwargs]) -> int: ...
 @overload
-def validate_number(num: float | _Scalar, /, *, reshape: bool = ..., dtype_out: type[float | _Floating], must_be_real: bool = ..., to_list: Literal[True] = True, to_tuple: bool = False, **kwargs: Unpack[_NumberKwargs]) -> float: ...
+def validate_number(num: float | _AnyNumeric, /, *, reshape: bool = ..., dtype_out: type[float | _Floating], must_be_real: bool = ..., to_list: Literal[True] = True, to_tuple: bool = False, **kwargs: Unpack[_NumberKwargs]) -> float: ...
 @overload
 def validate_number(num: float | _Scalar, /, *, reshape: bool = ..., dtype_out: _DTypeLike | None = None, must_be_real: bool = ..., to_list: Literal[True] = True, to_tuple: bool = False, **kwargs: Unpack[_NumberKwargs]) -> bool | int | float: ...
 @overload
@@ -1281,13 +1309,13 @@ def validate_number(num: int, /, *, reshape: bool = ..., dtype_out: None = None,
 @overload
 def validate_number(num: float, /, *, reshape: bool = ..., dtype_out: None = None, must_be_real: bool = ..., to_list: Literal[False], to_tuple: Literal[False] = False, **kwargs: Unpack[_NumberKwargs]) -> npt.NDArray[np.float64]: ...
 @overload
-def validate_number(num: float | _Scalar, /, *, reshape: bool = ..., dtype_out: type[_ScalarT], must_be_real: bool = ..., to_list: Literal[False], to_tuple: Literal[False] = False, **kwargs: Unpack[_NumberKwargs]) -> npt.NDArray[_ScalarT]: ...  # type: ignore[overload-overlap]
+def validate_number(num: float | _AnyNumeric, /, *, reshape: bool = ..., dtype_out: type[_ScalarT], must_be_real: bool = ..., to_list: Literal[False], to_tuple: Literal[False] = False, **kwargs: Unpack[_NumberKwargs]) -> npt.NDArray[_ScalarT]: ...  # type: ignore[overload-overlap]
 @overload
-def validate_number(num: float | _Scalar, /, *, reshape: bool = ..., dtype_out: type[bool], must_be_real: bool = ..., to_list: Literal[False], to_tuple: Literal[False] = False, **kwargs: Unpack[_NumberKwargs]) -> npt.NDArray[np.bool_]: ...  # type: ignore[overload-overlap]
+def validate_number(num: float | _AnyNumeric, /, *, reshape: bool = ..., dtype_out: type[bool], must_be_real: bool = ..., to_list: Literal[False], to_tuple: Literal[False] = False, **kwargs: Unpack[_NumberKwargs]) -> npt.NDArray[np.bool_]: ...  # type: ignore[overload-overlap]
 @overload
-def validate_number(num: float | _Scalar, /, *, reshape: bool = ..., dtype_out: type[int], must_be_real: bool = ..., to_list: Literal[False], to_tuple: Literal[False] = False, **kwargs: Unpack[_NumberKwargs]) -> npt.NDArray[np.int64]: ...
+def validate_number(num: float | _AnyNumeric, /, *, reshape: bool = ..., dtype_out: type[int], must_be_real: bool = ..., to_list: Literal[False], to_tuple: Literal[False] = False, **kwargs: Unpack[_NumberKwargs]) -> npt.NDArray[np.int64]: ...
 @overload
-def validate_number(num: float | _Scalar, /, *, reshape: bool = ..., dtype_out: type[float], must_be_real: bool = ..., to_list: Literal[False], to_tuple: Literal[False] = False, **kwargs: Unpack[_NumberKwargs]) -> npt.NDArray[np.float64]: ...
+def validate_number(num: float | _AnyNumeric, /, *, reshape: bool = ..., dtype_out: type[float], must_be_real: bool = ..., to_list: Literal[False], to_tuple: Literal[False] = False, **kwargs: Unpack[_NumberKwargs]) -> npt.NDArray[np.float64]: ...
 @overload
 def validate_number(num: float | _Scalar, /, *, reshape: bool = ..., dtype_out: _DTypeLike | None = None, must_be_real: bool = ..., to_list: Literal[False], to_tuple: Literal[False] = False, **kwargs: Unpack[_NumberKwargs]) -> npt.NDArray[_Scalar]: ...
 @overload
@@ -1366,23 +1394,23 @@ def validate_number(
 
 # fmt: off
 @overload
-def validate_data_range(rng: npt.NDArray[np.bool_] | Sequence[bool] | Sequence[npt.NDArray[np.bool_]] | Sequence[Sequence[npt.NDArray[np.bool_]]], /, *, dtype_out: None = None, must_be_real: Literal[False], to_tuple: Literal[True] = True, **kwargs: Unpack[_DataRangeKwargs]) -> tuple[bool, bool]: ...
+def validate_data_range(rng: npt.NDArray[np.bool_] | Sequence[bool] | Sequence[npt.NDArray[np.bool_]] | Sequence[Sequence[npt.NDArray[np.bool_]]], /, *, dtype_out: None = None, must_be_real: Literal[False], to_list: Literal[False] = False, to_tuple: Literal[True] = True, **kwargs: Unpack[_DataRangeKwargs]) -> tuple[bool, bool]: ...
 @overload
-def validate_data_range(rng: npt.NDArray[_Integer] | Sequence[int] | Sequence[npt.NDArray[_Integer]] | Sequence[Sequence[npt.NDArray[_Integer]]], /, *, dtype_out: None = None, must_be_real: bool = ..., to_tuple: Literal[True] = True, **kwargs: Unpack[_DataRangeKwargs]) -> tuple[int, int]: ...
+def validate_data_range(rng: npt.NDArray[_Integer] | Sequence[int] | Sequence[npt.NDArray[_Integer]] | Sequence[Sequence[npt.NDArray[_Integer]]], /, *, dtype_out: None = None, must_be_real: bool = ..., to_list: Literal[False] = False, to_tuple: Literal[True] = True, **kwargs: Unpack[_DataRangeKwargs]) -> tuple[int, int]: ...
 @overload
-def validate_data_range(rng: npt.NDArray[_Floating] | Sequence[float] | Sequence[npt.NDArray[_Floating]] | Sequence[Sequence[npt.NDArray[_Floating]]], /, *, dtype_out: None = None, must_be_real: bool = ..., to_tuple: Literal[True] = True, **kwargs: Unpack[_DataRangeKwargs]) -> tuple[float, float]: ...
+def validate_data_range(rng: npt.NDArray[_Floating] | Sequence[float] | Sequence[npt.NDArray[_Floating]] | Sequence[Sequence[npt.NDArray[_Floating]]], /, *, dtype_out: None = None, must_be_real: bool = ..., to_list: Literal[False] = False, to_tuple: Literal[True] = True, **kwargs: Unpack[_DataRangeKwargs]) -> tuple[float, float]: ...
 @overload
-def validate_data_range(rng: npt.NDArray[np.str_] | Sequence[str] | Sequence[npt.NDArray[np.str_]] | Sequence[Sequence[npt.NDArray[np.str_]]], /, *, dtype_out: None = None, must_be_real: Literal[False], to_tuple: Literal[True] = True, **kwargs: Unpack[_DataRangeKwargs]) -> tuple[str, str]: ...
+def validate_data_range(rng: npt.NDArray[np.str_] | Sequence[str] | Sequence[npt.NDArray[np.str_]] | Sequence[Sequence[npt.NDArray[np.str_]]], /, *, dtype_out: None = None, must_be_real: Literal[False], to_list: Literal[False] = False, to_tuple: Literal[True] = True, **kwargs: Unpack[_DataRangeKwargs]) -> tuple[str, str]: ...
 @overload
-def validate_data_range(rng: VectorLikeFloat, /, *, dtype_out: type[bool | np.bool_], must_be_real: bool = ..., to_tuple: Literal[True] = True, **kwargs: Unpack[_DataRangeKwargs]) -> tuple[bool, bool]: ...
+def validate_data_range(rng: VectorLikeFloat, /, *, dtype_out: type[bool | np.bool_], must_be_real: bool = ..., to_list: Literal[False] = False, to_tuple: Literal[True] = True, **kwargs: Unpack[_DataRangeKwargs]) -> tuple[bool, bool]: ...
 @overload
-def validate_data_range(rng: VectorLikeFloat, /, *, dtype_out: type[int | _Integer], must_be_real: bool = ..., to_tuple: Literal[True] = True, **kwargs: Unpack[_DataRangeKwargs]) -> tuple[int, int]: ...
+def validate_data_range(rng: VectorLikeFloat, /, *, dtype_out: type[int | _Integer], must_be_real: bool = ..., to_list: Literal[False] = False, to_tuple: Literal[True] = True, **kwargs: Unpack[_DataRangeKwargs]) -> tuple[int, int]: ...
 @overload
-def validate_data_range(rng: VectorLikeFloat, /, *, dtype_out: type[float | _Floating], must_be_real: bool = ..., to_tuple: Literal[True] = True, **kwargs: Unpack[_DataRangeKwargs]) -> tuple[float, float]: ...
+def validate_data_range(rng: VectorLikeFloat, /, *, dtype_out: type[float | _Floating], must_be_real: bool = ..., to_list: Literal[False] = False, to_tuple: Literal[True] = True, **kwargs: Unpack[_DataRangeKwargs]) -> tuple[float, float]: ...
 @overload
-def validate_data_range(rng: VectorLikeFloat, /, *, dtype_out: _DTypeLike | None = None, must_be_real: bool = ..., to_tuple: Literal[True] = True, **kwargs: Unpack[_DataRangeKwargs]) -> tuple[bool, bool] | tuple[int, int] | tuple[float, float]: ...
+def validate_data_range(rng: VectorLikeFloat, /, *, dtype_out: _DTypeLike | None = None, must_be_real: bool = ..., to_list: Literal[False] = False, to_tuple: Literal[True] = True, **kwargs: Unpack[_DataRangeKwargs]) -> tuple[bool, bool] | tuple[int, int] | tuple[float, float]: ...
 @overload
-def validate_data_range(rng: _AnyArrayLikeOrScalar, /, *, dtype_out: _DTypeLike | None = None, must_be_real: Literal[False], to_tuple: Literal[True] = True, **kwargs: Unpack[_DataRangeKwargs]) -> tuple[bool, bool] | tuple[int, int] | tuple[float, float] | tuple[str, str]: ...  # type: ignore[overload-overlap]
+def validate_data_range(rng: _AnyArrayLikeOrScalar, /, *, dtype_out: _DTypeLike | None = None, must_be_real: Literal[False], to_list: Literal[False] = False, to_tuple: Literal[True] = True, **kwargs: Unpack[_DataRangeKwargs]) -> tuple[bool, bool] | tuple[int, int] | tuple[float, float] | tuple[str, str]: ...  # type: ignore[overload-overlap]
 @overload
 def validate_data_range(rng: npt.NDArray[_NumericT], /, *, dtype_out: None = None, must_be_real: bool = ..., to_list: Literal[False], to_tuple: Literal[False], **kwargs: Unpack[_DataRangeKwargs]) -> _Array1D[_NumericT]: ...  # type: ignore[overload-overlap]
 @overload
@@ -2137,8 +2165,10 @@ def validate_dimensionality(
         shape = ()
     _set_default_kwarg_mandatory(cast('dict[str, object]', kwargs), 'must_have_shape', shape)
 
+    # A huge integer is validated as the number it is, not as the object array it becomes
+    value = dimensionality if _is_huge_int(dimensionality) else as_array
     return cast(
-        '_DimensionalityOut', validate_array(cast('npt.NDArray[_Scalar]', as_array), **kwargs)
+        '_DimensionalityOut', validate_array(cast('npt.NDArray[_Scalar]', value), **kwargs)
     )
 
 
@@ -2150,6 +2180,19 @@ def _integer_max(dtype: _DTypeLike, /) -> int:
 def _asarray_any(obj: object, /) -> npt.NDArray[np.generic[object]]:
     """Convert any object to an array, typing what NumPy leaves as ``Any``."""
     return cast('npt.NDArray[np.generic[object]]', np.asarray(obj))
+
+
+def _check_unsigned_fits(array: npt.NDArray[Any], dtype: _DTypeLike, name: str, /) -> None:
+    """Raise if an unsigned array holds a value that a signed integer ``dtype`` cannot."""
+    if array.dtype.kind != 'u' or not array.size:
+        return
+    out = np.dtype(dtype)
+    if out.kind != 'i':
+        return
+    limit = _integer_max(out)
+    if (array > limit).any():
+        msg = f'{name} values must all be less than or equal to {limit} to have dtype {out.name}.'
+        raise ValueError(msg)
 
 
 def _astype(array: npt.NDArray[_AnyScalar], dtype: _DTypeLike, /) -> npt.NDArray[_AnyScalar]:

@@ -323,7 +323,7 @@ def _end_live_tries(samples: Iterable, args: Any) -> None:
 
 
 def _get_run_id(args: Any) -> str | None:
-    """The run this process writes into (a Harbor trial's span id is derived from it)."""
+    """The run this process writes into (a Harbor trial's event id is derived from it)."""
     return str(getattr(PROCESS.get_handle(args), "id", "") or "") or None
 
 

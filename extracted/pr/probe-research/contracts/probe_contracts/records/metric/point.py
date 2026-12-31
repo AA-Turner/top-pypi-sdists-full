@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Annotated, ClassVar, Literal
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import AliasChoices, Field
 
 from ..field_facts import Column, FieldFacts, Unit, ValueType, Worked
 from ..records import Record
@@ -29,7 +29,7 @@ class MetricPoint(Record):
     # None exactly when `nonfinite` names the stored NaN / +inf / -inf.
     value: Annotated[float | None, FieldFacts("Value", ValueType.NUMBER, is_public=True)]
     nonfinite: Annotated[MetricNonFinite | None, FieldFacts("Not a number", ValueType.CHOICE, is_public=True, home=Column("value"))] = None
-    wall_clock: Annotated[datetime, FieldFacts("Logged", ValueType.TIME, is_public=True)]
-    dimensions: Annotated[dict, FieldFacts("Labels", ValueType.MAP, is_public=True, public_cut="app.accounts.sharing.public.machines.machines:MachineNames.hide_dimensions")] = Field(default_factory=dict)
-    labels: Annotated[dict, FieldFacts("Notes", ValueType.MAP, is_public=True, public_cut="app.accounts.sharing.public.machines.machines:MachineNames.hide_dimensions")] = Field(default_factory=dict)
-    span_id: Annotated[UUID | None, FieldFacts("Span", ValueType.LINK, is_public=True)] = None
+    wall_clock: Annotated[datetime, FieldFacts("Captured", ValueType.TIME, is_public=True)]
+    dimensions: Annotated[dict, FieldFacts("Dimensions", ValueType.MAP, is_public=True, public_cut="app.accounts.sharing.public.machines.machines:MachineNames.hide_dimensions")] = Field(default_factory=dict)
+    labels: Annotated[dict, FieldFacts("Labels", ValueType.MAP, is_public=True, public_cut="app.accounts.sharing.public.machines.machines:MachineNames.hide_dimensions")] = Field(default_factory=dict)
+    timeline_event_id: Annotated[UUID | None, FieldFacts("Timeline event", ValueType.LINK, is_public=True, home=Column("span_id"))] = Field(None, validation_alias=AliasChoices("timeline_event_id", "span_id"))

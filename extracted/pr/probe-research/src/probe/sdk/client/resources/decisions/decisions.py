@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import quote
 
 from probe.foundation.compat.compat import StrEnum
+from probe.generated.api_paths import DECISION, DECISIONS, PROJECT_DECISIONS
 
 from .... import errors
 from ....errors import CapabilityUnavailable
@@ -155,7 +156,7 @@ class DecisionsMixin:
 
     def add_decision(self, scope_id: str, decision: NewDecision) -> dict[str, Any]:
         """``POST /v1/projects/{scope}/decisions``: the recorded decision, as the server returns it."""
-        return self.transport.post(f"/v1/projects/{_quote(scope_id)}/decisions", decision.to_body())
+        return self.transport.post(PROJECT_DECISIONS.format(scope_ref=_quote(scope_id)), decision.to_body())
 
     def list_decisions(
         self,
@@ -191,9 +192,9 @@ class DecisionsMixin:
         # Two literal calls, not one built path: tests/test_parity.py reads each route from its call site.
         if scope_id is None:
             with _explain_missing_route():
-                answer = self.transport.get("/v1/decisions", params=query or None) or {}
+                answer = self.transport.get(DECISIONS, params=query or None) or {}
         else:
-            answer = self.transport.get(f"/v1/projects/{_quote(scope_id)}/decisions", params=query or None) or {}
+            answer = self.transport.get(PROJECT_DECISIONS.format(scope_ref=_quote(scope_id)), params=query or None) or {}
         applied = answer.get("applied")
         if needs_echo and not isinstance(applied, Mapping):
             raise DecisionsServerTooOld()
@@ -205,7 +206,7 @@ class DecisionsMixin:
 
     def remove_decision(self, decision_id: str) -> None:
         """``DELETE /v1/decisions/{id}``."""
-        self.transport.delete(f"/v1/decisions/{_quote(_strip_id_prefix(decision_id))}")
+        self.transport.delete(DECISION.format(decision_id=_quote(_strip_id_prefix(decision_id))))
 
 
 def _build_list_query(*, since: str | None, until: str | None, words: str | Sequence[str] | None,

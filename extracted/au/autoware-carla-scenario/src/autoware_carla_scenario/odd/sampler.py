@@ -115,6 +115,8 @@ from .traffic_ranges import PARAMETER_RANGES, knob_key, probe_name
 
 __all__ = [
     "DEFAULT_KNOBS",
+    "FLAKY_LIMITS",
+    "MAX_SAMPLE_COUNT",
     "ODD_CASE_KEY",
     "OddDraws",
     "OddCase",
@@ -480,6 +482,38 @@ def sample_seed(raw: Mapping[str, Any]) -> int:
     return DEFAULT_SEED if seed is None else seed
 
 
+#: The most cases ``sweep.odd_sample.count`` may draw.  openodd's sampler
+#: reserves room for every case up front, so a count of about 2**32 aborts the
+#: process (a failed allocation) and one near ``sys.maxsize`` raises a
+#: ``PanicException``, which no ``except Exception`` catches (#2975).  Each
+#: case drawn holds some 10 kB and takes a fraction of a millisecond to draw
+#: (about 1 GB and half a minute for this many), and is a run of its own: a
+#: million cases of a minute each would take two years.
+MAX_SAMPLE_COUNT = 100_000
+
+#: The largest value each whole-number option of ``sweep.odd_sample.flaky``
+#: may take (openodd's defaults in brackets).  openodd's ``FlakinessModel``
+#: assesses a case with a Gaussian process over the case and its
+#: ``perturbations`` neighbours, and allocates their joint covariance up front:
+#: (perturbations + 1)**2 doubles, so 100000 asked for 80 GB and aborted the
+#: process with a failed allocation, which no ``except`` catches (#4541).  At
+#: 4096 (32) an assessment peaks at about 0.4 GB and takes some ten seconds
+#: (the factorization is cubic), and a search makes ``pool`` of them per case
+#: it explores.  ``directions`` (16) holds about 56 bytes and takes some 10 us
+#: per direction and assessment: 100000 is 6 MB and a second.  ``draws``
+#: (256) takes no memory of its own but time in proportion to it (and to
+#: ``perturbations``): 10**6 is some two seconds an assessment at the default
+#: ``perturbations``.  ``pool`` and ``coverage_depth`` cost time, not memory
+#: held at once: up to ``sys.maxsize``, the machine integer openodd takes.
+FLAKY_LIMITS: dict[str, int] = {
+    "pool": sys.maxsize,
+    "coverage_depth": sys.maxsize,
+    "draws": 1_000_000,
+    "directions": 100_000,
+    "perturbations": 4096,
+}
+
+
 def sample_count(raw: Mapping[str, Any]) -> Optional[int]:
     """How many cases a ``sweep.odd_sample`` mapping draws: its ``count``, or
     ``None`` (one per base case) when it is not given or null.
@@ -491,8 +525,7 @@ def sample_count(raw: Mapping[str, Any]) -> Optional[int]:
 
     Raises:
         ValueError: naming ``sweep.odd_sample.count``, when it is not a whole
-            number of at least 1, or is above ``sys.maxsize`` (which openodd's
-            sampler cannot take).
+            number of at least 1, or is above :data:`MAX_SAMPLE_COUNT`.
     """
     value = raw.get("count")
     if value is None:
@@ -505,11 +538,13 @@ def sample_count(raw: Mapping[str, Any]) -> Optional[int]:
         raise ValueError(
             f"sweep.odd_sample.count must be a whole number of at least 1, got {shown(value)}"
         )
-    if count > sys.maxsize:
-        # openodd's sampler takes the count as a machine integer: a bare
-        # OverflowError from expand_config() (#2974).
+    if count > MAX_SAMPLE_COUNT:
+        # openodd's sampler takes the count as a machine integer (a bare
+        # OverflowError above sys.maxsize, #2974) and reserves room for that
+        # many cases: a panic or an aborted process below it (#2975).
         raise ValueError(
-            f"sweep.odd_sample.count must be at most {sys.maxsize}, got {shown(value)}"
+            f"sweep.odd_sample.count must be at most {MAX_SAMPLE_COUNT}, "
+            f"got {shown(value)}"
         )
     return count
 
@@ -674,7 +709,9 @@ def sample_flaky(raw: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
         ValueError: naming ``sweep.odd_sample.flaky`` and the value, when it
             is neither a mapping nor true or false (``""``, ``"ture"``,
             ``2``, ``[]``), or a mapping with a field not in
-            :data:`FLAKY_FIELDS`.
+            :data:`FLAKY_FIELDS`; naming the option, when one is not what
+            it takes (a whole-number option above its
+            :data:`FLAKY_LIMITS`, #4541).
     """
     value = raw.get("flaky")
     if value is None:
@@ -690,17 +727,15 @@ def sample_flaky(raw: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
             path = f"sweep.odd_sample.flaky.{field}"
             if field == "scenario":
                 continue
-            if field in (
-                "pool",
-                "coverage_depth",
-                "draws",
-                "directions",
-                "perturbations",
-            ):
+            if field in FLAKY_LIMITS:
+                limit = FLAKY_LIMITS[field]
                 count = whole_number_setting(path, raw_option, minimum=0)
-                if count is None or count > sys.maxsize:
+                if count is None or count > limit:
+                    # Above its limit, openodd aborts the process trying to
+                    # allocate it, or spends days on it (#4541).
                     raise ValueError(
-                        f"{path} must be a whole number between 0 and {sys.maxsize}"
+                        f"{path} must be a whole number between 0 and {limit}, "
+                        f"got {shown(raw_option)}"
                     )
                 options[field] = count
                 continue

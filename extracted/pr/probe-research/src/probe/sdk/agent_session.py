@@ -46,9 +46,11 @@ EVENT_AT_ENV = "PROBE_EVENT_AT"
 #: the experiment with the session (the run is its work) but counts no
 #: activity: a background job filing runs while its agent sits idle at its
 #: prompt is not the agent working. A queued op records it
-#: (`run_write_origin`) and is sent with it whoever drains it.
+#: (`get_write_origin`) and is sent with it whoever drains it. A command a person
+#: ran (`cli.output.is_typed_by_person`), in no agent's session, sends `PERSON_WRITE_ORIGIN`.
 WRITE_ORIGIN_HEADER = "X-Probe-Write-Origin"
 RUN_WRITE_ORIGIN = "run"
+PERSON_WRITE_ORIGIN = "person"
 #: Marks a run process and what it starts (`mark_run_process`), naming the
 #: session it runs as (`<agent>:<id>`, `queued_session`'s spelling). A request
 #: is the run's only while it is sent as THAT session, so a coding agent started
@@ -503,11 +505,24 @@ def is_run_process(session: str | None, env: Mapping[str, str] | None = None) ->
     return bool(session) and marked == session
 
 
-def run_write_origin(session: str | None) -> str | None:
+#: Did a person type this process's command? The CLI says so per command; never in the environment, where a job
+#: started here would inherit it.
+_is_typed_by_person = False
+
+
+def set_typed_by_person(is_typed: bool) -> None:
+    global _is_typed_by_person
+    _is_typed_by_person = is_typed
+
+
+def get_write_origin(session: str | None) -> str | None:
     """`RUN_WRITE_ORIGIN` when a write sent as `session` (`<agent>:<id>`) is a
-    run process's: this process was marked as that session's run. Else None.
-    An outbox op records it beside its session, so a run's queued write stays
-    the run's whichever process drains it."""
+    run process's: this process was marked as that session's run. With no
+    session, `PERSON_WRITE_ORIGIN` for a person's own command. Else None.
+    An outbox op records it beside its session, so a queued write keeps its
+    writer whichever process drains it."""
+    if not session:
+        return PERSON_WRITE_ORIGIN if _is_typed_by_person else None
     return RUN_WRITE_ORIGIN if is_run_process(session) else None
 
 

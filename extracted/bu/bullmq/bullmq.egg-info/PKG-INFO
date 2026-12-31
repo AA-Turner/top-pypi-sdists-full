@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: bullmq
-Version: 3.8.4
+Version: 3.8.7
 Summary: BullMQ for Python
 Author-email: "Taskforce.sh Inc." <manast@taskforce.sh>
 Project-URL: Homepage, https://bullmq.io
@@ -21,18 +21,18 @@ Provides-Extra: dev
 Requires-Dist: pre-commit==4.7.0; extra == "dev"
 Requires-Dist: build==1.6.1; extra == "dev"
 Requires-Dist: types-redis==4.6.0.20241004; extra == "dev"
-Requires-Dist: pipenv==2026.11.0; extra == "dev"
-Requires-Dist: virtualenv==21.15.7; extra == "dev"
+Requires-Dist: pipenv==2026.12.3; extra == "dev"
+Requires-Dist: virtualenv==21.15.11; extra == "dev"
 Requires-Dist: virtualenv-clone==0.5.7; extra == "dev"
 Provides-Extra: test
 Requires-Dist: pytest==9.2.0; extra == "test"
 Requires-Dist: pytest-timeout==2.4.0; extra == "test"
 Provides-Extra: postgres
-Requires-Dist: psycopg[binary]==3.3.9; extra == "postgres"
+Requires-Dist: psycopg[binary]==3.3.11; extra == "postgres"
 
 # BullMQ For Python
 
-This is the official BullMQ Python library. It is a close port of the NodeJS version of the library.
+This is the official BullMQ™ Python library. It is a close port of the NodeJS version of the library.
 Python Queues are interoperable with NodeJS Queues, as both libraries use the same .lua scripts that
 power all the functionality.
 

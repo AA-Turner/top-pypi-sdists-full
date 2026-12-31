@@ -22,20 +22,12 @@ from termcolor import colored
 
 from tracebloc.console.logger import say
 from tracebloc.exceptions import APIError, DatasetLinkingError
-from tracebloc.linking.answer import compared_keys
+from tracebloc.linking.answer import compared_keys, match_point_name
 from tracebloc.linking.response import (
     _render_mismatch_diagnostics,  # pyright: ignore[reportPrivateUsage]
 )
 from tracebloc.linking.stored import stored_link_request
 from tracebloc.raw_mode.width_note import ONE_HOT_EXPECTED
-from tracebloc.utils.constants import (
-    KEYPOINT_DETECTION,
-    TABULAR_CLASSIFICATION,
-    TABULAR_REGRESSION,
-    TIME_SERIES_CLASSIFICATION,
-    TIME_SERIES_FORECASTING,
-    TIME_TO_EVENT_PREDICTION,
-)
 from tracebloc.validation.header_rules import NO_OUTPUT_CLASSES, SINGLE_OUTPUT
 
 if TYPE_CHECKING:
@@ -97,16 +89,6 @@ def post_link_check(
         ) from api_error
 
 
-_FEATURE_POINT_CATEGORIES = (
-    TABULAR_CLASSIFICATION,
-    TABULAR_REGRESSION,
-    TIME_TO_EVENT_PREDICTION,
-    KEYPOINT_DETECTION,
-    TIME_SERIES_FORECASTING,
-    TIME_SERIES_CLASSIFICATION,
-)
-
-
 def _expected_value(point: Any) -> Any:
     """The dataset's value from one match point, or None when it carries none."""
     if isinstance(point, Mapping):
@@ -147,9 +129,7 @@ def _mismatch_hint(
                 "Mapping[str, Any]", point
             ).get(ONE_HOT_EXPECTED):
                 continue
-            name = (
-                "num_feature_points" if category in _FEATURE_POINT_CATEGORIES else key
-            )
+            name = match_point_name(category, key)
             lines.append(
                 f"{name} is {have}, but the dataset has {expected}: "
                 f"set {name} = {expected}."

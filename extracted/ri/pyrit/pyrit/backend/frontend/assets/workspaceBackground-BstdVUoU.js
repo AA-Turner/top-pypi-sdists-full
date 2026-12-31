@@ -1,0 +1,1 @@
+import{Sr as e}from"./fluent-vendor-M9Lj6Tjp.js";var t=`--pyrit-workspace-canvas-background`,n=`var(${t}, ${e.colorNeutralBackground2})`;export{t as n,n as t};

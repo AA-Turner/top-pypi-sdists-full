@@ -99,8 +99,8 @@ def sync_detailed(
     channel as an organisation `slack` notification connection (the same row a pasted webhook makes),
     sends a real test message to prove it and redirects to the dashboard's `/notification-
     channels?tab=add&chat_app=<outcome>&provider=<provider>`. 409 `notConfigured` while our app for the
-    vendor is not set up (the paste-a-webhook form still works). Any member of the organisation may
-    connect, as with `createNotificationConnection`.
+    vendor is not set up (the paste-a-webhook form still works). Needs `org.update`, as any destination
+    of the whole organisation does; so does finishing.
 
     Args:
         provider (StartChatAppInstallProvider):
@@ -140,8 +140,8 @@ def sync(
     channel as an organisation `slack` notification connection (the same row a pasted webhook makes),
     sends a real test message to prove it and redirects to the dashboard's `/notification-
     channels?tab=add&chat_app=<outcome>&provider=<provider>`. 409 `notConfigured` while our app for the
-    vendor is not set up (the paste-a-webhook form still works). Any member of the organisation may
-    connect, as with `createNotificationConnection`.
+    vendor is not set up (the paste-a-webhook form still works). Needs `org.update`, as any destination
+    of the whole organisation does; so does finishing.
 
     Args:
         provider (StartChatAppInstallProvider):
@@ -176,8 +176,8 @@ async def asyncio_detailed(
     channel as an organisation `slack` notification connection (the same row a pasted webhook makes),
     sends a real test message to prove it and redirects to the dashboard's `/notification-
     channels?tab=add&chat_app=<outcome>&provider=<provider>`. 409 `notConfigured` while our app for the
-    vendor is not set up (the paste-a-webhook form still works). Any member of the organisation may
-    connect, as with `createNotificationConnection`.
+    vendor is not set up (the paste-a-webhook form still works). Needs `org.update`, as any destination
+    of the whole organisation does; so does finishing.
 
     Args:
         provider (StartChatAppInstallProvider):
@@ -215,8 +215,8 @@ async def asyncio(
     channel as an organisation `slack` notification connection (the same row a pasted webhook makes),
     sends a real test message to prove it and redirects to the dashboard's `/notification-
     channels?tab=add&chat_app=<outcome>&provider=<provider>`. 409 `notConfigured` while our app for the
-    vendor is not set up (the paste-a-webhook form still works). Any member of the organisation may
-    connect, as with `createNotificationConnection`.
+    vendor is not set up (the paste-a-webhook form still works). Needs `org.update`, as any destination
+    of the whole organisation does; so does finishing.
 
     Args:
         provider (StartChatAppInstallProvider):

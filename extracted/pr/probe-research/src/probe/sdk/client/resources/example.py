@@ -3,10 +3,12 @@ experiment the server makes, and the stages read off what exists there (twin: ap
 
 from __future__ import annotations
 
+from probe.generated.api_paths import ONBOARDING_EXAMPLE, ONBOARDING_EXAMPLE_KEEP
+
 #: The route: always the CALLER's own example, so it carries no id.
-EXAMPLE_PATH = "/v1/onboarding/example"
+EXAMPLE_PATH = ONBOARDING_EXAMPLE
 #: The person keeps it (agent-prompt install PR4b).
-EXAMPLE_KEEP_PATH = "/v1/onboarding/example/keep"
+EXAMPLE_KEEP_PATH = ONBOARDING_EXAMPLE_KEEP
 
 
 class ExampleMixin:

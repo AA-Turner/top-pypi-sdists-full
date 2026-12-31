@@ -104,8 +104,8 @@ class SnapshotMixin:
 
         A folder git does not track stores no code; the run is then marked "code not tracked" until its code is in
         git and `probe code save RUN` records it. So is one where ten code files or more are new, and more than in git:
-        those are named, not stored. A new or binary file over 1 MB, a text change over 1 MB, a file that looks like
-        a key, and one git ignores are named, not stored. ``include`` adds files git ignores (up to 1 MB each).
+        those are named, not stored. A new or binary file over 1 MiB, a text change over 1 MiB, a file that looks like
+        a key, and one git ignores are named, not stored. ``include`` adds files git ignores (up to 1 MiB each).
 
         ``venv`` / ``detect_venv`` choose WHICH environment is recorded. The default records this interpreter's,
         which is right only when this process runs the code. A caller that starts the code as a subprocess -- the

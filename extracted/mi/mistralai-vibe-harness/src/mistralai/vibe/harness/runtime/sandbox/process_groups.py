@@ -2,7 +2,8 @@
 
 A sandbox host that runs each command under `sh -c` in a process group of its own, and ends
 that group with SIGKILL when the call ends, kills the sandbox helper before it can stop the bash
-command it runs in a session of its own; the helper stops that session on SIGTERM. Such a host
+command, whose guard runs in a session of its own; the helper has the guard stop the command on
+SIGTERM. Such a host
 sends each command whose request sets `stop_process_group_on_cancel` through
 `record_process_group`, and when it cancels one, first runs `stop_process_group_script` in the
 sandbox, as a command of its own. It sends other commands as given: they start no session of

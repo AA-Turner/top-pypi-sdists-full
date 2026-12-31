@@ -23,10 +23,11 @@ from abx_plugins.plugins.base.utils import matches_url
 from ..catalog import PluginCatalog, order_hooks
 from pydantic import ValidationError
 
-from ..config import RuntimeConfig, get_plugin_env
+from ..config import GlobalConfig, RuntimeConfig, get_plugin_env
 from ..events import (
     ArchiveResultEvent,
     CrawlAbortEvent,
+    CrawlStartEvent,
     ProcessEvent,
     ProcessCompletedEvent,
     ProcessKillEvent,
@@ -45,6 +46,7 @@ from ..output_files import remove_empty_output_dirs
 from .base import (
     BaseService,
     ProcessExitedBeforeReadyError,
+    run_event_now,
     wait_for_crawl_resume,
     wait_for_process_completed,
     wait_for_process_ready,
@@ -52,13 +54,6 @@ from .base import (
     wait_for_stopped_process,
 )
 from .binary_service import build_plugin_process_env
-
-
-async def _run_event_now(event: BaseEvent, timeout: float | None = None) -> BaseEvent:
-    await event.now(timeout=timeout)
-    await event.wait(timeout=timeout)
-    await event.event_results_list()
-    return event
 
 
 def _matches_input_url(url: str, patterns: list[str]) -> bool | None:
@@ -144,25 +139,24 @@ class SnapshotService(BaseService):
     The SnapshotEvent is emitted by CrawlLifecycleService after the
     install and crawl-setup phases have already completed::
 
-        InstallEvent
         CrawlEvent
         ├── CrawlSetupEvent (crawl-setup hooks)
+        │   └── InstallEvent
         ├── CrawlStartEvent
         │   └── SnapshotEvent (depth=0)                    # triggers this service
         │       │
         │       │  ── Snapshot hook handlers run serially ──
         │       │  (the event matching this service's snapshot context)
         │       │
-        │       ├── on_Snapshot__35_wget.finite.bg
+        │       ├── Background snapshot hook
         │       │   └── ProcessEvent
         │       │       ├── ProcessStdoutEvent
         │       │       │   ├── SnapshotDiscoveredEvent
         │       │       │   └── ArchiveResultEvent (inline)
         │       │       └── ProcessCompletedEvent
         │       │           └── ArchiveResultEvent (enriched)
-        │       ├── on_Snapshot__00_chrome_launch.daemon.bg
-        │       ├── on_Snapshot__54_title
-        │       ├── on_Snapshot__93_hashes
+        │       ├── Foreground snapshot hooks
+        │       ├── Final file consumers
         │       │
         │       │  ── After all hook handlers ──
         │       │
@@ -220,6 +214,7 @@ class SnapshotService(BaseService):
         abort_requested: Callable[[], bool | Awaitable[bool]] | None = None,
         selected_hooks_by_plugin: dict[str, set[str] | None] | None = None,
         emit_jsonl: bool = False,
+        subscribe: bool = True,
     ):
         self.url = url
         self.snapshot = snapshot
@@ -240,6 +235,14 @@ class SnapshotService(BaseService):
                     continue
                 self.hooks.append((plugin, hook))
         self.hooks = order_hooks(self.hooks)
+        # Hosts can defer the file inventory. Watch only declared navigation
+        # outputs so URL selection still sees a fresh document in that mode.
+        self._navigation_paths = {
+            plugin.name: self.output_dir / plugin.name / path
+            for plugin in catalog.values()
+            for node in plugin.manifest.get("canonical_outputs", ())
+            if node.get("name") == "navigation" and (path := node.get("contentUrl"))
+        }
         self._each = [
             (plugin, hook, rule) for plugin, hook in self.hooks if (rule := plugin.config.hooks.get(hook.action)) and rule.run == "each"
         ]
@@ -270,14 +273,19 @@ class SnapshotService(BaseService):
         self._completed_snapshot_event_ids: set[str] = set()
         self._execution_interrupted = False
         super().__init__(bus)
-        self._handler_registrations = [
-            (ArchiveResultEvent, self.bus.on(ArchiveResultEvent, self.on_ArchiveResultEvent)),
-            (ProcessCompletedEvent, self.bus.on(ProcessCompletedEvent, self.on_ProcessCompletedEvent)),
-            (CrawlAbortEvent, self.bus.on(CrawlAbortEvent, self.on_CrawlAbortEvent)),
-            (ProcessStdoutEvent, self.bus.on(ProcessStdoutEvent, self.on_ProcessStdoutEvent)),
-            (SnapshotEvent, self.bus.on(SnapshotEvent, self.on_SnapshotEvent)),
-            (SnapshotCleanupEvent, self.bus.on(SnapshotCleanupEvent, self.on_SnapshotCleanupEvent)),
-        ]
+        self.completion: SnapshotCompletedEvent | None = None
+        self._handler_registrations = (
+            [
+                (ArchiveResultEvent, self.bus.on(ArchiveResultEvent, self.on_ArchiveResultEvent)),
+                (ProcessCompletedEvent, self.bus.on(ProcessCompletedEvent, self.on_ProcessCompletedEvent)),
+                (CrawlAbortEvent, self.bus.on(CrawlAbortEvent, self.on_CrawlAbortEvent)),
+                (ProcessStdoutEvent, self.bus.on(ProcessStdoutEvent, self.on_ProcessStdoutEvent)),
+                (SnapshotEvent, self.bus.on(SnapshotEvent, self.on_SnapshotEvent)),
+                (SnapshotCleanupEvent, self.bus.on(SnapshotCleanupEvent, self.on_SnapshotCleanupEvent)),
+            ]
+            if subscribe
+            else []
+        )
 
     def close(self) -> None:
         for event_pattern, handler in reversed(self._handler_registrations):
@@ -328,7 +336,7 @@ class SnapshotService(BaseService):
 
     async def _should_create_output_dir(self, plugin: Plugin, hook: Hook) -> bool:
         # Preparing directories only needs the enable switch. Building the
-        # whole environment here reads chrome/browser.json once per hook
+        # whole environment here reads browser state once per hook
         # before the first one can even start. Resolve it at execution time
         # so later hooks see the browser identity published by earlier ones.
         key = plugin.enabled_key
@@ -479,7 +487,7 @@ class SnapshotService(BaseService):
             source = (self.output_dir if getattr(output, "root_relative", False) else source_dir) / output.path
             # Only this foreground child publishing a new marker proves that
             # navigation belongs to the current attempt, not an earlier run.
-            if source != self.output_dir / "chrome/navigation.json":
+            if source != self._navigation_paths.get(completed.plugin_name):
                 continue
             candidates, patterns.pending = patterns.pending, []
             urls = await asyncio.to_thread(_read_input_urls, source, self.url, completed.exit_code)
@@ -539,7 +547,7 @@ class SnapshotService(BaseService):
                     finalize_snapshot=False,
                     event_timeout=self.snapshot_cleanup_phase_timeout,
                 )
-                await _run_event_now(event.emit(cleanup_event), self.snapshot_cleanup_phase_timeout)
+                await run_event_now(event.emit(cleanup_event), self.snapshot_cleanup_phase_timeout)
                 event._background_cleaned = True
             if settled and self._readers:
                 await self._finish_readers()
@@ -565,7 +573,7 @@ class SnapshotService(BaseService):
                 )
                 if await asyncio.to_thread(_write_unrelated_input_result, self.output_dir, ar, also_print=self.emit_jsonl):
                     now = datetime.now(UTC).isoformat()
-                    await _run_event_now(
+                    await run_event_now(
                         event.emit(
                             ArchiveResultEvent(
                                 snapshot_id=ar.snapshot_id,
@@ -593,10 +601,19 @@ class SnapshotService(BaseService):
             # replacing it here silently drops the selected authentication state.
             timeout_key = f"{plugin.name.upper()}_TIMEOUT"
             timeout = plugin_config[timeout_key] if timeout_key in plugin.config.properties else plugin_config.TIMEOUT
-            # The subprocess watchdog starts before Chrome can observe a solve.
-            # Keep CHROME_TIMEOUT unchanged inside the hook: only a live solver
-            # can spend this reserve, and only on snapshots with its observer.
-            if hook.name == "on_Snapshot__30_chrome_navigate" and any(name == "twocaptcha" for name, _ in self._hook_timeouts):
+            # Navigation can wait for a service started earlier in this snapshot.
+            # Only extend the subprocess watchdog. The hook itself decides if
+            # the service is active and needs the extra time.
+            if (
+                plugin.name in self._navigation_paths
+                and not hook.is_background
+                and rule
+                and rule.after
+                and any(
+                    predecessor.is_background and predecessor.id in rule.after and (owner.name, predecessor.name) in self._hook_timeouts
+                    for owner, predecessor in self.hooks
+                )
+            ):
                 timeout += 90
             self._hook_timeouts[(plugin.name, hook.name)] = timeout
             # Snapshot background hooks own resources that are explicitly
@@ -628,9 +645,8 @@ class SnapshotService(BaseService):
                 process_event.hook_args.extend([f"--source={self.output_dir / source}", f"--source-index={source_index}"])
             process_event._snapshot_force_stop_signal = event._force_stop_signal
             if self.defer_output_scan:
-                # Track only this attempt's navigation without walking the browser profile.
-                navigation = self.output_dir / "chrome/navigation.json"
-                process_event._output_paths = (navigation,) if patterns.pending and navigation.is_relative_to(plugin_output_dir) else ()
+                navigation = self._navigation_paths.get(plugin.name)
+                process_event._output_paths = (navigation,) if patterns.pending and navigation else ()
             process_event._wait_for_background_cleanup = settled
             if hook.is_background:
                 event._background_cleaned = False
@@ -667,7 +683,7 @@ class SnapshotService(BaseService):
             else:
                 foreground_process = event.emit(process_event)
                 try:
-                    await _run_event_now(foreground_process, handler_timeout)
+                    await run_event_now(foreground_process, handler_timeout)
                 except Exception as error:
                     # A foreground hook can also finish successfully on disk
                     # while one of its completion listeners fails. Only defer
@@ -893,6 +909,7 @@ class SnapshotService(BaseService):
             output_dir=str(self.output_dir),
         )
         if completed_event is not None:
+            self.completion = completed_event
             return
         url = self.url
         snapshot_id = self.snapshot.id
@@ -984,7 +1001,7 @@ class SnapshotService(BaseService):
                 event_handler_slow_timeout=slow_warning_timeout(self.snapshot_cleanup_phase_timeout),
             )
             try:
-                await _run_event_now(event.emit(cleanup_event), self.snapshot_cleanup_phase_timeout)
+                await run_event_now(event.emit(cleanup_event), self.snapshot_cleanup_phase_timeout)
             except BaseException as error:
                 if snapshot_error is None or not isinstance(error, Exception):
                     if snapshot_error is not None:
@@ -1016,20 +1033,18 @@ class SnapshotService(BaseService):
         # Completion describes a settled attempt, not successful extraction.
         # Publish its actual failure after all recorders stop, so consumers can
         # terminalize that attempt while independent queued work continues.
-        await _run_event_now(
-            event.emit(
-                SnapshotCompletedEvent(
-                    url=url,
-                    snapshot_id=snapshot_id,
-                    output_dir=output_dir,
-                    error=error,
-                    event_timeout=self.snapshot_cleanup_phase_timeout,
-                    event_handler_timeout=self.snapshot_cleanup_phase_timeout,
-                    event_handler_slow_timeout=slow_warning_timeout(self.snapshot_cleanup_phase_timeout),
-                ),
+        self.completion = event.emit(
+            SnapshotCompletedEvent(
+                url=url,
+                snapshot_id=snapshot_id,
+                output_dir=output_dir,
+                error=error,
+                event_timeout=self.snapshot_cleanup_phase_timeout,
+                event_handler_timeout=self.snapshot_cleanup_phase_timeout,
+                event_handler_slow_timeout=slow_warning_timeout(self.snapshot_cleanup_phase_timeout),
             ),
-            self.snapshot_cleanup_phase_timeout,
         )
+        await run_event_now(self.completion, self.snapshot_cleanup_phase_timeout)
 
     async def on_SnapshotCleanupEvent(self, event: SnapshotCleanupEvent) -> None:
         """SIGTERM all background snapshot hooks so they can flush and exit.
@@ -1173,7 +1188,7 @@ class SnapshotService(BaseService):
                             event_timeout=grace + 10.0,
                         ),
                     )
-                    await _run_event_now(pending_kill, pending_kill.event_timeout)
+                    await run_event_now(pending_kill, pending_kill.event_timeout)
                 except Exception as error:
                     cleanup_errors.append(error)
                 try:
@@ -1252,3 +1267,158 @@ class SnapshotService(BaseService):
         self._abort_signal.set()
         self.abort_error = self.abort_error or event.error
         self._execution_interrupted = self._execution_interrupted or (not event.user_initiated and not event.error)
+
+
+class SnapshotServices(BaseService):
+    """Run independent snapshots concurrently on one crawl bus."""
+
+    def __init__(
+        self,
+        bus: EventBus,
+        *,
+        cleanup: Callable[[SnapshotCleanupEvent], Awaitable[None]] | None = None,
+        output: Callable[[str, ArchiveResultEvent | ProcessCompletedEvent], Awaitable[None]] | None = None,
+        interrupted: Callable[[], bool] | None = None,
+        retryable: Callable[[BaseException | None], bool] | None = None,
+    ):
+        super().__init__(bus)
+        self.active: dict[str, SnapshotService] = {}
+        self.events: dict[str, SnapshotEvent] = {}
+        self._by_dir: dict[Path, SnapshotService] = {}
+        self._prepare: dict[str, Callable[[SnapshotService], Awaitable[None]]] = {}
+        self.cleanup = cleanup
+        self.output = output
+        self.interrupted = interrupted
+        self.retryable = retryable
+        self._listening = False
+
+    def _listen(self) -> None:
+        # Register once, after startup consumers. Preparation must be a separate
+        # serial handler so its error reaches normal cleanup and completion.
+        self.bus.on(SnapshotEvent, self.prepare)
+        self.bus.on(SnapshotEvent, self.start)
+        self.bus.on(SnapshotCleanupEvent, self.finish)
+        self.bus.on(ArchiveResultEvent, self.result)
+        self.bus.on(ProcessCompletedEvent, self.completed)
+        self.bus.on(ProcessStdoutEvent, self.stdout)
+        self.bus.on(CrawlAbortEvent, self.abort)
+        if self.cleanup:
+            self.bus.on(SnapshotCleanupEvent, self.cleanup)
+        self._listening = True
+
+    async def prepare(self, event: SnapshotEvent) -> None:
+        if prepare := self._prepare.get(event.snapshot_id):
+            await prepare(self.active[event.snapshot_id])
+
+    async def start(self, event: SnapshotEvent) -> None:
+        # A transient failure before execution leaves the attempt for retry.
+        if self.retryable and any(self.retryable(result.error) for result in event.event_results.values()):
+            return
+        if service := self.active.get(event.snapshot_id):
+            await service.on_SnapshotEvent(event)
+
+    async def finish(self, event: SnapshotCleanupEvent) -> None:
+        if service := self.active.get(event.snapshot_id):
+            await service.on_SnapshotCleanupEvent(event)
+
+    async def result(self, event: ArchiveResultEvent) -> None:
+        if service := self.active.get(event.snapshot_id):
+            if self.output:
+                await self.output(event.snapshot_id, event)
+            await service.on_ArchiveResultEvent(event)
+
+    async def completed(self, event: ProcessCompletedEvent) -> None:
+        # Process events identify the plugin directory instead of a snapshot ID.
+        if service := self._by_dir.get(Path(event.output_dir).parent):
+            if self.output:
+                await self.output(service.snapshot.id, event)
+            await service.on_ProcessCompletedEvent(event)
+
+    async def stdout(self, event: ProcessStdoutEvent) -> None:
+        if service := self._by_dir.get(Path(event.output_dir).parent):
+            await service.on_ProcessStdoutEvent(event)
+
+    async def abort(self, event: CrawlAbortEvent) -> None:
+        for service in tuple(self.active.values()):
+            await service.on_CrawlAbortEvent(event)
+
+    async def run(
+        self,
+        parent: CrawlStartEvent,
+        *,
+        snapshot: Snapshot,
+        output_dir: Path,
+        catalog: PluginCatalog,
+        config: dict,
+        derived: dict,
+        timeout: float,
+        factory: Callable[..., SnapshotService] = SnapshotService,
+        prepare: Callable[[SnapshotService], Awaitable[None]] | None = None,
+        publish_config: bool = True,
+        abort_requested: Callable[[], Awaitable[bool]] | None = None,
+        defer_output_scan: bool = False,
+        stopped: Callable[[], bool] | None = None,
+    ) -> SnapshotCompletedEvent | None:
+        from ..orchestrator import publish_config_events
+
+        key = snapshot.id
+        configs = await publish_config_events(self.bus, config, derived, parent=parent) if publish_config else []
+        if stopped and stopped():
+            return None
+        service = factory(
+            self.bus,
+            url=snapshot.url,
+            snapshot=snapshot,
+            output_dir=output_dir,
+            catalog=catalog,
+            config=RuntimeConfig(user=GlobalConfig(**config), derived=derived),
+            snapshot_phase_timeout=timeout,
+            snapshot_cleanup_phase_timeout=timeout,
+            abort_requested=abort_requested,
+            subscribe=False,
+        )
+        service.defer_output_scan = defer_output_scan
+        if not self._listening:
+            self._listen()
+        event = SnapshotEvent(
+            url=snapshot.url,
+            snapshot_id=key,
+            output_dir=str(output_dir),
+            depth=snapshot.depth,
+            event_parent_id=parent.event_id,
+            event_timeout=timeout,
+            event_handler_slow_timeout=slow_warning_timeout(timeout),
+        )
+        # The snapshot ID identifies reports, while the output directory
+        # identifies subprocesses. Neither may refer to two active attempts.
+        if key in self.active or output_dir in self._by_dir:
+            raise ValueError(f"Snapshot {key} or output directory {output_dir} is already active")
+        self.events[key] = event
+        self.active[key] = self._by_dir[output_dir] = service
+        if prepare:
+            self._prepare[key] = prepare
+        try:
+            emitted = self.bus.emit(event)
+            await emitted.now(timeout=timeout)
+            await emitted.wait(timeout=timeout)
+            # A displaced owner has no completion. Never wait out a phase
+            # timeout or turn interrupted work into a successful attempt.
+            if service._execution_interrupted or (self.interrupted and self.interrupted()):
+                return None
+            completed = service.completion
+            if completed is None:
+                await emitted.event_results_list()
+                raise RuntimeError(f"Snapshot {key} did not complete")
+            await completed.wait(timeout=timeout)
+            await completed.event_results_list()
+            # Preparation errors already reported in the terminal event
+            # belong to the crawl's aggregate outcome.
+            if not completed.error:
+                await emitted.event_results_list()
+            for item in [event, *configs, *await self.bus.filter("*", child_of=event, past=True, future=False)]:
+                item.event_ttl = 0
+            return None if self.interrupted and self.interrupted() else completed
+        finally:
+            self._prepare.pop(key, None)
+            del self.events[key], self.active[key], self._by_dir[output_dir]
+            service.close()

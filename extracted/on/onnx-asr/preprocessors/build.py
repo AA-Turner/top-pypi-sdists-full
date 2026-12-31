@@ -6,12 +6,12 @@ from typing import Any
 import numpy as np
 import onnxscript
 
-from preprocessors import gigaam, kaldi, nemo, resample, ten, whisper
+from preprocessors import gigaam, kaldi, nemo, qwen, resample, ten, whisper
 
 
 def save_onnx(function: onnxscript.OnnxFunction[..., Any], filename: Path, version: str) -> None:
     """Optimize and save an ONNX graph with package metadata."""
-    model = onnxscript.ir.from_proto(function.to_model_proto())
+    model = onnxscript.ir.from_proto(function.to_model_proto())  # type: ignore[no-untyped-call]
 
     # Leave large Fourier and resampling kernels for ONNX Runtime to fold at session creation.
     size_limit = 32 * 1024
@@ -31,13 +31,14 @@ def create_preprocessors(*, conv: bool = False) -> dict[str, onnxscript.OnnxFunc
     return {
         "gigaam_v2": gigaam.create_preprocessor("v2", conv=conv),
         "gigaam_v4": gigaam.create_preprocessor("v4", conv=conv),
-        "kaldi": kaldi.create_preprocessor("kaldi", conv=conv),
-        "wespeaker": kaldi.create_preprocessor("wespeaker", conv=conv),
-        "firered": kaldi.create_preprocessor("firered", conv=conv),
+        "kaldi_vosk": kaldi.create_preprocessor("kaldi_vosk", conv=conv),
+        "kaldi_hamming": kaldi.create_preprocessor("kaldi_hamming", conv=conv),
+        "kaldi_povey": kaldi.create_preprocessor("kaldi_povey", conv=conv),
         "nemo64": nemo.create_preprocessor(64, conv=conv),
         "nemo80": nemo.create_preprocessor(80, conv=conv),
         "nemo80_vad": nemo.create_preprocessor(80, conv=conv, vad=True),
         "nemo128": nemo.create_preprocessor(128, conv=conv),
+        "qwen": qwen.create_preprocessor(conv=conv),
         "ten": ten.create_preprocessor(conv=conv),
         "whisper80": whisper.create_preprocessor(80, conv=conv),
         "whisper128": whisper.create_preprocessor(128, conv=conv),
@@ -69,8 +70,8 @@ def save_fbanks(preprocessors_dir: Path) -> None:
     fbanks = {
         "gigaam_v2": gigaam.melscale_fbanks_v2,
         "gigaam_v4": gigaam.melscale_fbanks_v4,
-        "kaldi": kaldi.kaldi_mel_banks,
-        "wespeaker": kaldi.wespeaker_mel_banks,
+        "kaldi_vosk": kaldi.vosk_mel_banks,
+        "kaldi_full_band": kaldi.full_band_mel_banks,
         "nemo64": nemo.melscale_fbanks64,
         "nemo80": nemo.melscale_fbanks80,
         "nemo128": nemo.melscale_fbanks128,

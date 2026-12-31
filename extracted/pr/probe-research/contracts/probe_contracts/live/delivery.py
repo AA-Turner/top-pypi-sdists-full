@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from ..units import SECONDS_PER_DAY, SECONDS_PER_MINUTE
 from .live import LiveEvent
 
 #: A silent stream sends a keepalive this often, so proxies and clients never read it as dead.
@@ -11,13 +12,13 @@ KEEPALIVE_SECONDS = 15
 #: The SSE `retry:` a stream opens with: how long a client waits before reconnecting.
 RETRY_MILLISECONDS = 3000
 #: A cursor with an event after it published longer ago than this gets `resync`, not a replay.
-RESUME_WINDOW_SECONDS = 24 * 60 * 60
+RESUME_WINDOW_SECONDS = SECONDS_PER_DAY
 #: Replays read the table in pages of this many events.
 REPLAY_PAGE_EVENTS = 500
 #: A live queue this far behind drops back to replay (`lagged`).
 MAX_BEHIND_EVENTS = 1000
 #: An open stream re-checks its credential this often: a revoked token or a removed member closes it.
-CREDENTIAL_RECHECK_SECONDS = 60
+CREDENTIAL_RECHECK_SECONDS = SECONDS_PER_MINUTE
 #: People's open streams and in-flight polls per principal; producer streams (`writer=`) are admitted apart.
 MAX_STREAMS_PER_PRINCIPAL = 10
 SSE_MEDIA_TYPE = "text/event-stream"

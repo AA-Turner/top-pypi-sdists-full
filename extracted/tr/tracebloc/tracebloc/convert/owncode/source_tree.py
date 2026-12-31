@@ -39,9 +39,6 @@ COMPILED_SUFFIXES = (".so", ".pyd", ".dylib", ".dll")
 #: How far a re-export chain is followed before a name counts as unresolved.
 RESOLUTION_DEPTH = 5
 
-#: One keyword switched off: line, start and end column, the new value, the note.
-SwitchEdit = tuple[int, int, int | None, str, str]
-
 
 @dataclass(frozen=True)
 class SourceModule:
@@ -200,7 +197,7 @@ class SourceTree:
                 self.compiled[name] = relative
             return
         try:
-            text = path.read_text(encoding="utf-8")
+            text = path.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeDecodeError) as error:
             name = self._module_name(relative)
             if name:
@@ -449,20 +446,3 @@ class SourceTree:
                 if name.endswith(suffixes) and (named is None or name == named)
             ]
         return sorted(found, key=lambda p: (len(p.relative_to(self.root).parts), p))
-
-
-def switch_edits(
-    module: SourceModule, call: ast.Call, switches: dict[str, str]
-) -> list[SwitchEdit]:
-    edits: list[SwitchEdit] = []
-    for keyword in call.keywords:
-        value = keyword.value
-        off = switches.get(keyword.arg or "")
-        if off is None or value.lineno != value.end_lineno:
-            continue
-        current = ast.get_source_segment(module.text, value) or ""
-        if current in (off, "None") or current == "False":
-            continue
-        text = f"{module.relative}:{value.lineno} {keyword.arg}={current} -> {off}"
-        edits.append((value.lineno, value.col_offset, value.end_col_offset, off, text))
-    return edits

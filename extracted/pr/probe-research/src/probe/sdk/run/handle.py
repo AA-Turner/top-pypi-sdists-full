@@ -7,7 +7,7 @@ from typing import Any, Protocol, runtime_checkable
 
 
 #: "The caller did not pass this at all", as distinct from an explicit ``None``.
-#: Load-bearing for spans: the ATIF expander and the Harbor trial importer replay
+#: Load-bearing for timeline events: the ATIF expander and the Harbor trial importer replay
 #: STORED trajectories and pass ``started_at=<maybe None>`` deliberately, because a
 #: stored step may have no usable timestamp. Defaulting those to ``now()`` would
 #: write a fabricated time into a historical record. Omitting the argument — which
@@ -23,7 +23,7 @@ class RunHandle(Protocol):
 
     def log(self, metrics: Any = None, **kw: Any) -> Any: ...
 
-    def span(self, span_type: str = ..., **kw: Any) -> Any: ...
+    def timeline_event(self, event_type: str = ..., **kw: Any) -> Any: ...
 
     def update_config(self, values: Any, **kw: Any) -> Any: ...
 

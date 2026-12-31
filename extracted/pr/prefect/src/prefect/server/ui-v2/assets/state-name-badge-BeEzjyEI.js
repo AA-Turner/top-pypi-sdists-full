@@ -1,0 +1,1 @@
+import{i as e}from"./constants-DNk4ayrJ.js";import{t}from"./badge-CZkat1UX.js";import{t as n}from"./state-badge-Df-H4w0I.js";import{o as r}from"./vendor-codemirror-DQgAIVpO.js";var i=r();function a({name:r}){return Object.hasOwn(e,r)?(0,i.jsx)(n,{name:r,type:e[r]}):(0,i.jsx)(t,{variant:`secondary`,children:r})}export{a as t};

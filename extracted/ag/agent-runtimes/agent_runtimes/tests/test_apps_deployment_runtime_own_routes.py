@@ -101,6 +101,15 @@ OWN = {
     ("GET", "/api/v1/agents/{agent_uid}/presence"),
     ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/press"),
     ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/page"),
+    # What an MCP App drawn in a session asks of its server.
+    (
+        "POST",
+        "/api/v1/agents/{agent_uid}/sessions/{session_uid}/mcp-apps/{server_id}/resources/read",
+    ),
+    (
+        "POST",
+        "/api/v1/agents/{agent_uid}/sessions/{session_uid}/mcp-apps/{server_id}/tools/call",
+    ),
     ("PUT", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/settings"),
     ("GET", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/switches"),
     ("PUT", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/switches"),
@@ -113,9 +122,7 @@ OWN = {
     ("POST", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/resume"),
     # Mentions: the agent over A2A, who may be mentioned in a session, and an
     # attached agent let go of.
-    ("POST", "/api/v1/agents/{agent_uid}/a2a"),
-    ("POST", "/api/v1/agents/{agent_uid}/a2a/"),
-    ("GET", "/api/v1/agents/{agent_uid}/a2a/.well-known/agent-card.json"),
+    ("POST", "/api/v1/agents/{agent_uid}/team/turns"),
     ("GET", "/api/v1/agents/{agent_uid}/sessions/{session_uid}/mentionable"),
     (
         "DELETE",

@@ -431,15 +431,12 @@ class AWSSecurityClient(SecurityClientBase):
 
             # 正規表現による日本語PII補完（全クラウド共通）
             regex_entities = self._detect_pii_by_regex(text)
-            entities = self._merge_pii_entities(all_entities, regex_entities)
+            entities = self._merge_pii_entities(text, all_entities, regex_entities)
 
             # マスキング（降順でオフセット処理して位置ずれ防止）
             masked_text = text
-            if mask and entities:
-                for entity in sorted(entities, key=lambda e: e.offset, reverse=True):
-                    start = entity.offset
-                    end = entity.offset + entity.length
-                    masked_text = masked_text[:start] + self._aws_config.pii_mask_string + masked_text[end:]
+            if mask:
+                masked_text = self._mask_pii_entities(text, entities, self._aws_config.pii_mask_string)
 
             categories_detected = list({e.category for e in entities})
 

@@ -17,7 +17,7 @@ from ...completion.models import (
 )
 from ...completion.policy import is_standalone_compaction
 from ...completion.request import materialize_completion_request, plan_completion_history
-from ...completion.retry import REPEATED_PROVIDER_ERROR_REASON
+from ...completion.retry import CALLER_RATE_LIMITED_REASON, REPEATED_PROVIDER_ERROR_REASON
 from ...completion.route_catalogue import refused_image_limit
 from ...completion.state import CompletionHistoryHead, CompletionHistoryMode
 from ...genai import (
@@ -424,9 +424,6 @@ def publish_completion_failure(error: core_protocol.ProtocolError) -> core_proto
 
 _REJECTED = "completion_rejected"
 _IMAGE_REJECTED = "completion_image_rejected"
-
-# The quota service names the caller's own rate limit this way; other 429s mean no model capacity.
-CALLER_RATE_LIMITED_REASON = "rate_limited"
 
 # The Mistral API gateway names a file of the request it cannot load this way, such as an image
 # whose data is not valid. Images are the only files the Mistral adapter sends

@@ -23,7 +23,7 @@ from ..catalog_repository import MongoCatalogById
 VALIDATION_PROJECTION = {"_id": 1, "company_id": 1, "name": 1, "type": 1, "source_checker": 1, "trigger": 1, "ad_id": 1,
                          "topic_id": 1, "created_at": 1, "updated_at": 1, "template_name": 1, "url": 1,
                          "utm_campaign": 1, "meta_ad_id": 1, "google_ad_id": 1, "post_id": 1, "entrada_id": 1,
-                         "account_id": 1, "private_message": 1, "publication_id": 1, "words": 1, "active": 1}
+                         "account_id": 1}
 
 #: What the motivos' mapping reads of a source.
 MAPPING_PROJECTION = {
@@ -61,7 +61,7 @@ class MongoSourceRepository(MongoCatalogById[SourceBase]):
     async def list_for_validation(self, company_id: StrObjectId) -> List[SourceBase]:
         docs = await self.collection.get_projection_by_query(
             query={"company_id": str(company_id), "deleted_at": None}, projection=VALIDATION_PROJECTION)
-        return SourceFactory.instantiate_sources(docs)
+        return [SourceFactory.instantiate_source(doc) for doc in docs]
 
     async def patch(self, company_id: StrObjectId, source_id: StrObjectId, fields: Dict[str, Any]) -> None:
         await self.collection.partial_update(str(source_id), fields)

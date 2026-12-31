@@ -5,8 +5,7 @@ import logging
 import shutil
 import sys
 import json
-import time
-from typing import IO, TYPE_CHECKING, Any
+from typing import IO, Any
 
 from termcolor import colored
 from tqdm import tqdm
@@ -15,10 +14,8 @@ from tracebloc.api.responses import with_session_hint
 from tracebloc.api.retry_after import busy_message, is_busy_503
 from tracebloc.client import TraceblocClient
 from tracebloc.console.logger import say
-from tracebloc.exceptions import APIError, ModelValidationError, UnsupportedModelTypeError
-from tracebloc.compat.frameworks import missing_extra_hint
+from tracebloc.exceptions import APIError, ModelValidationError
 from tracebloc.convert.gate import ConversionOutcome, upload_file_for
-from tracebloc.raw_mode.frame_recording import raw_upload_failure
 from tracebloc.utils.errors import format_exception, print_error
 from tracebloc.utils.data_probes import validate_kwargs
 from tracebloc.utils.model_params import get_model_params_count
@@ -26,9 +23,12 @@ from tracebloc.utils.model_loading import (
     remove_tmp_file,
     load_model,
 )
+from tracebloc.upload.check_model_request import (
+    _post_check_model,  # pyright: ignore[reportPrivateUsage]
+)
 from tracebloc.upload.weights_parts import WeightsUploadError, attach_weights
 from tracebloc.upload.loss_config import LossConfigMixin
-from tracebloc.upload.weights_averaging import WeightsAveragingMixin
+from tracebloc.upload.training_step import TrainingStepMixin
 from tracebloc.upload.weights_check import (
     WeightsCheckMixin,
     check_weights_without_upload,
@@ -38,65 +38,7 @@ from tracebloc.utils.constants import (
     LIFELINES_FRAMEWORK,
     SCIKIT_SURVIVAL_FRAMEWORK,
     MODEL_PARAMS_LIMIT,
-    TRAINED_WEIGHTS_FILENAME,
 )
-
-# Timeout for the /check-model/ upload call. The server runs a
-# functional test on the uploaded model, which can legitimately take
-# longer than the client's default 30s — especially for large models
-# or when the backend is under load. 5 minutes gives comfortable
-# headroom while still catching a genuinely hung server.
-_UPLOAD_MODEL_TIMEOUT_SECONDS = 300
-
-#: The one status that says the backend never saw the request: 503 means no upstream
-#: was available, so nothing was forwarded. ``check-model/`` is re-sent on it, twice,
-#: after these waits. 502 and 504 are not here: a proxy can answer them after it forwarded
-#: the upload (its read timeout expired while the functional test ran, or the upstream
-#: died mid-request), so a re-send could store the model twice.
-_GATEWAY_STATUSES = frozenset({503})
-_GATEWAY_RETRY_WAITS = (2.0, 5.0)
-
-# Indirection so tests can run the waits without sleeping.
-_sleep = time.sleep
-
-
-def _is_bare_gateway_error(response: Any) -> bool:
-    """A 503 whose body is empty or the gateway's own HTML page.
-
-    The gateway had no upstream to forward to, so the request never reached the
-    backend and re-sending cannot persist the model twice. Any application body (JSON, or
-    any text that is not an HTML page) means the backend answered: not retried. Nor is a
-    503 with ``Retry-After``, which the client has already waited out.
-    """
-    if response.status_code not in _GATEWAY_STATUSES or is_busy_503(response):
-        return False
-    body = (response.content or b"").lstrip()
-    return not body or body[:512].lower().startswith((b"<html", b"<!doctype html"))
-
-
-def _post_check_model(
-    client: TraceblocClient, files: dict[str, Any], values: dict[str, Any]
-) -> Any:
-    """POST ``check-model/``; re-send it on a bare gateway 503, rewinding every file.
-    The client re-sends it on a 503 with ``Retry-After``, which the backend answers
-    before it stores the model."""
-    waits = iter(_GATEWAY_RETRY_WAITS)
-    while True:
-        response = client.post(
-            "check-model/",
-            files=files,
-            data=values,
-            raise_on_error=False,
-            timeout=_UPLOAD_MODEL_TIMEOUT_SECONDS,
-            retry_on_busy_503=True,
-        )
-        wait = next(waits, None)
-        if wait is None or not _is_bare_gateway_error(response):
-            return response
-        _sleep(wait)
-        for handle in files.values():
-            handle.seek(0)
-
 
 #: What the upload request can raise: a file that will not open, the weights
 #: check, the parts upload, the platform's error, an answer that is not the
@@ -106,21 +48,16 @@ _UPLOAD_ERRORS = (
 )
 
 
-class Model(WeightsCheckMixin, WeightsAveragingMixin, LossConfigMixin):
+class Model(WeightsCheckMixin, TrainingStepMixin, LossConfigMixin):
     """The upload template every handler subclasses.
 
-    The weights check, the averaging round-trip and the loss selection live
-    in the three mixins (RFC-0348 D.4); this class keeps the upload flow.
+    The weights check, the local training step (with its averaging round-trip)
+    and the loss selection live in the mixins (RFC-0348 D.4); this class keeps
+    the upload flow.
     """
 
     # The gate's ConversionOutcome for the file; None sends it as given (Layer 0).
     conversion: ConversionOutcome | None = None
-
-    if TYPE_CHECKING:  # provided by the framework checks mixin each handler composes
-
-        def is_model_supported(self) -> None: ...
-
-        def small_training_loop(self, weight_filename: str, custom_loss: bool = False) -> None: ...
 
     def __init__(self, **kwargs: Any) -> None:
         self.message: str | None = None
@@ -180,7 +117,6 @@ class Model(WeightsCheckMixin, WeightsAveragingMixin, LossConfigMixin):
         # the check-model request): a failure before that is the SDK's own
         # refusal and must not be worded as the server's.
         self.request_sent: bool = False
-        self.model_check_class: Any = None
         self.progress_bar_2: Any = None
         self.model: Any = None
         # Temp dir holding the SafeTensors file re-emitted by
@@ -188,16 +124,6 @@ class Model(WeightsCheckMixin, WeightsAveragingMixin, LossConfigMixin):
         self._safetensors_emit_dir: str | None = None
         # The weights read as bfloat16, which the re-emit keeps (the engine reads them).
         self._bf16_keys: frozenset[str] = frozenset()
-
-    def uploaded_params(self) -> tuple[str, str, str, str, Any] | None:
-        if self.received_model_name is not None:
-            return (
-                self.received_model_name,
-                self.model_name,
-                self.__model_path,
-                self.framework,
-                self.classes,
-            )
 
     def validate_model_file(self, upload: bool = True) -> None:
         # upload=False: every check, then no POST (see _stored_link).
@@ -399,87 +325,6 @@ class Model(WeightsCheckMixin, WeightsAveragingMixin, LossConfigMixin):
         if emit_dir is not None:
             shutil.rmtree(emit_dir, ignore_errors=True)
             self._safetensors_emit_dir = None
-
-    # ------------------------------------------------------------------
-    # model_func_checks — template method (#267, WS-U step 0)
-    #
-    # The eligible/message/progress_bar scaffold below was duplicated
-    # across every upload modeler (16 of the 22 bodies AST-identical, in
-    # three per-framework clusters). It now lives here once; the steps
-    # that genuinely differ hang off three hooks:
-    #
-    #   _structure_checks()         — pre-training structural validation
-    #   _post_training_checks()     — post-fit validation (default no-op)
-    #   _stage_pretrained_weights() — ensure a pretrained-weights file
-    #                                 exists for the averaging round-trip
-    #
-    # The per-framework variants of _structure_checks and
-    # _stage_pretrained_weights (upload/weights_averaging.py) are dispatched
-    # on ``self.framework`` rather than overridden per modeler: the checks mixins
-    # (TorchChecks & co.) come AFTER Model in every modeler's MRO, so a
-    # mixin-defined hook could never override a Model-defined default.
-    # The planned family bases (WS-U steps 1-2) are the right future
-    # home for these variants.
-    # ------------------------------------------------------------------
-
-    # Success message for the golden result tuple. The time-series
-    # modelers historically say "all checks passed" (plural) and their
-    # tests + user-facing output pin that, so it is a class attribute
-    # rather than a literal in the template.
-    _success_message = "all check passed"
-
-    def run_training_step(self) -> tuple[str, Exception] | None:
-        """Run the local training step: ``None`` if it passed, else
-        ``(phase, error)`` -- phase ``"training"`` (structure checks, smoke
-        loop, post-training checks), ``"weights"`` (loading the user's weights
-        file onto the model), ``"averaging"`` (the weights round-trip), or
-        ``"model_type"`` for any ``UnsupportedModelTypeError``. Callers go
-        through ``raw_upload_failure``, which decides whether it runs at all."""
-        phase = "training"
-        try:
-            self._structure_checks()
-            self.small_training_loop(TRAINED_WEIGHTS_FILENAME)
-            self._post_training_checks()
-            phase = "weights" if getattr(self, "weights", False) else "averaging"
-            self._stage_pretrained_weights()
-            phase = "averaging"
-            self.average_weights()
-            self.load_averaged_weights()
-        except UnsupportedModelTypeError as e:
-            return "model_type", e
-        except Exception as e:  # noqa: BLE001 - trains the user's model; its error is the answer
-            return phase, e
-        return None
-
-    def model_func_checks(self) -> tuple[bool, str, str | None, Any]:
-        """Validate the model end-to-end for upload.
-
-        Golden tuple contract (pinned by the characterization corpus):
-        returns ``(eligible, message, model_name, progress_bar)`` —
-        ``model_name`` is ``None`` when any step fails.
-        """
-        failure = raw_upload_failure(self)
-        if failure is not None:
-            self.message = f"\nModel checks failed with error:\n {format_exception(failure[1])}{missing_extra_hint(failure[1])}"
-            return False, self.message, None, self.progress_bar
-        self.message = self._success_message
-        return True, self.message, self.model_name, self.progress_bar
-
-    def _structure_checks(self) -> None:
-        """Structural validation before the smoke training loop runs.
-
-        Every framework starts with ``is_model_supported`` (provided by
-        the framework checks mixin).
-        """
-        self.is_model_supported()
-
-    def _post_training_checks(self) -> None:
-        """Validation that needs the fitted model — default: nothing.
-
-        LifelinesTimeToEvent overrides this to verify the fitted model
-        exposes a prediction method (some lifelines methods only exist
-        post-fit).
-        """
 
     def check_model_support(self) -> None:
         # get model trainable parameters

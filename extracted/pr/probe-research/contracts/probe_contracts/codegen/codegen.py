@@ -23,16 +23,19 @@ from .events import (
     render_server_surfaces,
 )
 from .folder_copy import LIVE, THREADS, TRACES, make_file_render
+from .hardware_readings import render_hardware_readings_python, render_hardware_readings_typescript
 from .neutral import (
     find_unfinished_homes,
+    list_record_field_files,
+    list_typescript_words_files,
     list_words_files,
     render_api_paths_python,
     render_api_paths_typescript,
+    render_email_link_typescript,
     render_metric_names_typescript,
-    render_record_fields_typescript,
+    render_record_labels_python,
     render_records_schema,
     render_units_typescript,
-    render_words_typescript,
 )
 from .pane_api import render_pane_api_python, render_pane_api_typescript
 from .pins import render_pins_agent, render_pins_server, render_pins_typescript
@@ -77,8 +80,9 @@ TARGETS = (
     Target("agent/src/probe/generated/records.py", render_python),
     # The records for any language, and their word lists, field labels, units, metric names and addresses (neutral/).
     Target("contracts/probe_contracts/records/records.schema.json", render_records_schema),
-    Target("packages/core/src/generated/records.ts", render_words_typescript),
-    Target("packages/core/src/generated/record-fields.ts", render_record_fields_typescript),
+    *(Target(path, render) for path, render in list_typescript_words_files(CONTRACTS)),
+    *(Target(path, render) for path, render in list_record_field_files(CONTRACTS)),
+    Target("agent/src/probe/generated/record_labels.py", render_record_labels_python),
     *(Target(f"agent/src/probe/generated/{file.copy_name}.py", file.make_copy_render()) for file in list_words_files()),
     Target("agent/src/probe/generated/units.py", make_file_render("units.py")),
     Target("packages/core/src/generated/units.ts", render_units_typescript),
@@ -92,6 +96,7 @@ TARGETS = (
     Target("app/external/analytics/generated/surfaces.py", render_server_surfaces),
     Target("agent/src/probe/analytics/generated/surfaces.py", render_agent_surfaces),
     Target("packages/analytics/src/generated/surfaces.ts", render_dashboard_surfaces),
+    Target("dashboard/src/shared/generated/email-link.generated.ts", render_email_link_typescript),
     Target("agent/src/probe/generated/client_messages.py", render_client_messages_stdlib),
     # The tap's own copy, beside its copy of `probe.foundation.server_messages` (it cannot import
     # probe). The hooks (Python 3.9) cannot load it: they mirror the two words they need.
@@ -112,6 +117,9 @@ TARGETS = (
     Target("app/runs/telemetry/charts/key_metrics/generated/trainer_metrics.py", render_trainer_metrics_python),
     Target("agent/src/probe/generated/trainer_metrics.py", render_trainer_metrics_python),
     Target("dashboard/src/shared/generated/trainer-metrics.generated.ts", render_trainer_metrics_typescript),
+    # Every reading Probe takes from a machine (compute/hardware_readings/): the importer, the CLI and the pages.
+    Target("agent/src/probe/generated/hardware_readings.py", render_hardware_readings_python),
+    Target("packages/core/src/generated/hardware-readings.ts", render_hardware_readings_typescript),
     # The sample store's contract for the SDK (rl-data PR5): the same files, no TypeScript until the dashboard PR.
     *(Target(f"{SAMPLES_DESTINATION}/{name}", make_sample_copy_render(name)) for name in list_sample_files()),
     Target(f"{SAMPLES_DESTINATION}/record.py", render_record_copy),

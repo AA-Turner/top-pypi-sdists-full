@@ -8,6 +8,8 @@ import os
 import shlex
 from typing import Any
 
+from probe.generated.api_paths import RUN_ARTIFACTS
+
 from .......generated.held_outputs import ALL_OUTPUTS, ALLOW_FILE, OutputSweep, fold_sweeps
 from ...... import errors
 from ..hold_source import LocalFile, RunHold, RunRecords, SentFile
@@ -62,7 +64,7 @@ class LostOutputs(OutputHolds):
         ended = make_ended_row(
             mask_path(name), ALLOW_FILE, sha256=file.sha256, size=file.size, why=why, meta={**meta, "host": hold.host}
         )
-        client.transport.post(f"/v1/runs/{run_id}/artifacts", ended)
+        client.transport.post(RUN_ARTIFACTS.format(run_ref=run_id), ended)
         return SentFile(name, is_being_checked=is_being_checked)
 
     def save_allowance(

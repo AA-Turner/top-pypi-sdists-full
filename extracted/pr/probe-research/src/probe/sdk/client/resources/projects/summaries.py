@@ -3,7 +3,7 @@ project's or experiment's summary, versions and visuals
 (twins: app/generation/summaries, app/generation/overviews)."""
 
 from __future__ import annotations
-from .....generated.models import (
+from .....generated.sdk_models import (
     SummaryOut,
     SummaryVersionOut,
     SummaryVersionsOut,
@@ -11,6 +11,19 @@ from .....generated.models import (
 )
 from ...resource import Resource
 from typing import Any
+
+from probe.generated.api_paths import (
+    PROJECT_EXPERIMENT_SUMMARY,
+    PROJECT_EXPERIMENT_SUMMARY_VERSION,
+    PROJECT_EXPERIMENT_SUMMARY_VERSIONS,
+    PROJECT_EXPERIMENT_VISUALS,
+    PROJECT_EXPERIMENT_VISUALS_OPTIONS,
+    PROJECT_SUMMARY,
+    PROJECT_SUMMARY_VERSION,
+    PROJECT_SUMMARY_VERSIONS,
+    PROJECT_VISUALS,
+    PROJECT_VISUALS_OPTIONS,
+)
 
 from .... import errors
 from ....errors import CapabilityUnavailable
@@ -100,8 +113,8 @@ class SummariesMixin:
         p, e = self._summary_anchor(project, experiment)
         params = {"format": format} if format else None
         if e is None:
-            return self.transport.get(f"/v1/projects/{p}/summary", params=params)
-        return self.transport.get(f"/v1/projects/{p}/experiments/{e}/summary", params=params)
+            return self.transport.get(PROJECT_SUMMARY.format(project_id=p), params=params)
+        return self.transport.get(PROJECT_EXPERIMENT_SUMMARY.format(project_ref=p, experiment_ref=e), params=params)
 
     def list_summary_versions(
         self,
@@ -120,9 +133,9 @@ class SummariesMixin:
             params["before"] = before
         p, e = self._summary_anchor(project, experiment)
         if e is None:
-            return self.transport.get(f"/v1/projects/{p}/summary/versions", params=params)
+            return self.transport.get(PROJECT_SUMMARY_VERSIONS.format(project_id=p), params=params)
         return self.transport.get(
-            f"/v1/projects/{p}/experiments/{e}/summary/versions", params=params
+            PROJECT_EXPERIMENT_SUMMARY_VERSIONS.format(project_ref=p, experiment_ref=e), params=params
         )
 
     def get_summary_version(
@@ -133,8 +146,8 @@ class SummariesMixin:
         p, e = self._summary_anchor(project, experiment)
         v = int(version)
         if e is None:
-            return self.transport.get(f"/v1/projects/{p}/summary/versions/{v}")
-        return self.transport.get(f"/v1/projects/{p}/experiments/{e}/summary/versions/{v}")
+            return self.transport.get(PROJECT_SUMMARY_VERSION.format(project_id=p, version=v))
+        return self.transport.get(PROJECT_EXPERIMENT_SUMMARY_VERSION.format(project_ref=p, experiment_ref=e, version=v))
 
     # -- summaries and Metrics-center visuals (writer-owns-summary) -------------
     # A project's or an experiment's summary is its Overview page as Markdown,
@@ -200,10 +213,10 @@ class SummariesMixin:
                                  is_directed=directed, html=html, series=series, is_whole_page=whole_page)
         return self._summary_route(
             lambda p: self.transport.request(
-                "PUT", f"/v1/projects/{p}/summary", json_body=body, idempotent=False
+                "PUT", PROJECT_SUMMARY.format(project_id=p), json_body=body, idempotent=False
             ).json(),
             lambda p, e: self.transport.request(
-                "PUT", f"/v1/projects/{p}/experiments/{e}/summary", json_body=body, idempotent=False
+                "PUT", PROJECT_EXPERIMENT_SUMMARY.format(project_ref=p, experiment_ref=e), json_body=body, idempotent=False
             ).json(),
             project,
             experiment,
@@ -221,8 +234,8 @@ class SummariesMixin:
         ``dimensions``, ``per_sample``) / ``metrics_open``, ``summary_paths``
         / ``config_paths`` / ``paths_truncated`` and ``caps``."""
         return self._summary_route(
-            lambda p: self.transport.get(f"/v1/projects/{p}/visuals/options"),
-            lambda p, e: self.transport.get(f"/v1/projects/{p}/experiments/{e}/visuals/options"),
+            lambda p: self.transport.get(PROJECT_VISUALS_OPTIONS.format(project_ref=p)),
+            lambda p, e: self.transport.get(PROJECT_EXPERIMENT_VISUALS_OPTIONS.format(project_ref=p, experiment_ref=e)),
             project,
             experiment,
         )
@@ -247,10 +260,10 @@ class SummariesMixin:
                 "directed": bool(directed)}
         return self._summary_route(
             lambda p: self.transport.request(
-                "PUT", f"/v1/projects/{p}/visuals", json_body=body, idempotent=False
+                "PUT", PROJECT_VISUALS.format(project_id=p), json_body=body, idempotent=False
             ).json(),
             lambda p, e: self.transport.request(
-                "PUT", f"/v1/projects/{p}/experiments/{e}/visuals", json_body=body, idempotent=False
+                "PUT", PROJECT_EXPERIMENT_VISUALS.format(project_ref=p, experiment_ref=e), json_body=body, idempotent=False
             ).json(),
             project,
             experiment,

@@ -3,21 +3,29 @@
 
 """Transaction boundaries and last-reference cleanup for memory sessions."""
 
+import asyncio
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from sqlite3 import Connection as SQLiteConnection
-from typing import Any
+from typing import Any, TypeVar
 
 from aiosqlite import Connection as AsyncSQLiteConnection
-from sqlalchemy import delete, inspect, select
-from sqlalchemy.orm import Session
+from sqlalchemy import delete, event, inspect, select
+from sqlalchemy.orm import ORMExecuteState, Session, SessionTransaction
+from sqlalchemy.util.concurrency import await_only
 
 from pyrit.memory.memory_models import (
     ObservationEntry,
     ObservationMessagePieceEntry,
+    PromptMemoryEntry,
+    ScenarioPlanSeedGroupEntry,
+    ScorableContentEntry,
     ScoreEntry,
     ScoreObservationEntry,
+    SeedEntry,
 )
+
+Result = TypeVar("Result")
 
 
 def _begin_sqlite_write(session: Session) -> None:
@@ -34,6 +42,20 @@ def _begin_sqlite_write(session: Session) -> None:
             raise TypeError("SQLite memory requires a sqlite3 or aiosqlite connection.")
         if not driver_connection.in_transaction:
             connection.exec_driver_sql("BEGIN IMMEDIATE")
+
+
+def run_off_event_loop(*, session: Session, compute: Callable[[], Result]) -> Result:
+    """
+    Run CPU-bound work in a thread when an event loop drives the session, so the loop stays responsive.
+
+    Args:
+        session (Session): The session of the current database operation.
+        compute (Callable[[], Result]): The work. It must not use the session.
+
+    Returns:
+        Result: What the work returns.
+    """
+    return await_only(asyncio.to_thread(compute)) if session.get_bind().dialect.is_async else compute()
 
 
 def _lock_observations(*, session: Session, observation_ids: Sequence[uuid.UUID | str]) -> set[str]:
@@ -72,6 +94,28 @@ class MemorySession(Session):
         if self._flushing:
             super().flush(objects)
             return
+        writes = [
+            entry
+            for entry in self.new | self.dirty | self.deleted
+            if isinstance(entry, (SeedEntry, PromptMemoryEntry, ScorableContentEntry, ScenarioPlanSeedGroupEntry))
+        ]
+        if writes:
+            from pyrit.memory.dataset_lifecycle import (
+                entry_references_dataset_assets,
+                lock_dataset_lifecycle,
+                validate_dataset_reference_writes,
+            )
+
+            # Only seeds and media-bearing rows, including planned seed groups, can reference dataset assets.
+            # Text-only message writes skip the global lifecycle lock so concurrent conversations are not serialized.
+            references = [entry for entry in writes if entry_references_dataset_assets(entry)]
+            if references:
+                lock_dataset_lifecycle(self)
+                validate_dataset_reference_writes(
+                    session=self, entries=[entry for entry in references if entry not in self.deleted]
+                )
+            else:
+                _begin_sqlite_write(self)
         with self.no_autoflush:
             removed = [entry for entry in self.deleted if isinstance(entry, ScoreEntry)]
             removed_links = [entry for entry in self.deleted if isinstance(entry, ScoreObservationEntry)]
@@ -130,9 +174,20 @@ class MemorySession(Session):
             )
 
     def _delete_unreferenced_observations(self, observation_ids: set[uuid.UUID]) -> None:
+        """
+        Release score-owned evidence after its final link disappears.
+
+        Args:
+            observation_ids (set[uuid.UUID]): Locked parent IDs affected by removed score links.
+        """
         # Parent X locks (or SQLite's writer lock) survive until commit. An FK insert
         # cannot race the last-reference check and cascade-delete a new score's link.
         for observation_id in sorted(observation_ids, key=str):
+            retained = self.scalar(
+                select(ObservationEntry.is_explicitly_retained).where(ObservationEntry.id == observation_id)
+            )
+            if retained:
+                continue
             referenced = (
                 select(ScoreObservationEntry.score_id)
                 .where(ScoreObservationEntry.observation_id == observation_id)
@@ -146,3 +201,59 @@ class MemorySession(Session):
                 )
             )
             self.execute(delete(ObservationEntry).where(ObservationEntry.id == observation_id))
+
+
+@event.listens_for(Session, "before_flush")
+def _set_seed_positions(session: Session, *_: Any) -> None:
+    """Record the order of new seeds, also in the plain session of a custom backend."""
+    from pyrit.memory.dataset_lifecycle import get_next_seed_position
+
+    # The session lists new entries in the order they were added.
+    new_seeds = [entry for entry in session.new if isinstance(entry, SeedEntry)]
+    if new_seeds:
+        for position, seed in enumerate(new_seeds, start=get_next_seed_position(session)):
+            seed.position = position
+
+
+@event.listens_for(MemorySession, "after_transaction_end")
+def _release_dataset_lock_state(session: Session, transaction: SessionTransaction) -> None:
+    if transaction.parent is None:
+        session.info.pop("dataset_lifecycle_locked", None)
+        session.info.pop("dataset_upload_id", None)
+
+
+@event.listens_for(MemorySession, "do_orm_execute", retval=True)
+def _guard_bulk_media_writes(state: ORMExecuteState) -> Any:
+    """
+    Include Core/bulk seed and message updates in the same reference protocol.
+
+    Returns:
+        Any: The original SQLAlchemy execution result.
+    """
+    table = getattr(state.statement, "table", None)
+    table_name = getattr(table, "name", None)
+    if not (state.is_insert or state.is_update or state.is_delete) or table_name not in {
+        SeedEntry.__tablename__,
+        PromptMemoryEntry.__tablename__,
+        ScorableContentEntry.__tablename__,
+        ScenarioPlanSeedGroupEntry.__tablename__,
+    }:
+        return state.invoke_statement()
+    from pyrit.memory.dataset_lifecycle import (
+        lock_dataset_lifecycle,
+        planned_media_key_counts,
+        reserved_seed_state,
+        validate_stored_dataset_references,
+    )
+
+    lock_dataset_lifecycle(state.session)
+    if state.is_delete:
+        return state.invoke_statement()
+    with state.session.begin_nested():
+        reserved_seeds = reserved_seed_state(state.session) if table_name == SeedEntry.__tablename__ else None
+        planned_before = (
+            planned_media_key_counts(state.session) if table_name == ScenarioPlanSeedGroupEntry.__tablename__ else None
+        )
+        result = state.invoke_statement()
+        validate_stored_dataset_references(state.session, reserved_seeds=reserved_seeds, planned_before=planned_before)
+    return result

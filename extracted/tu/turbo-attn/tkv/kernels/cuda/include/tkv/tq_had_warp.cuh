@@ -38,6 +38,8 @@
 
 #include <cuda_runtime.h>
 
+#include "tq_had_warp_lanes.cuh"
+
 namespace tkv {
 
 /// Width of the transform, and values per lane.
@@ -62,31 +64,7 @@ __device__ __forceinline__ void tq_had128_warp(float (&x)[kTqHad128PerLane], int
         x[2] = __fsub_rn(a0, a2);
         x[3] = __fsub_rn(a1, a3);
     }
-#pragma unroll
-    for (int partner = 1; partner < 32; partner <<= 1) {
-        const unsigned long long p01 = __shfl_xor_sync(
-            0xFFFFFFFFu,
-            (unsigned long long) __float_as_uint(x[0]) |
-                ((unsigned long long) __float_as_uint(x[1]) << 32),
-            partner);
-        const unsigned long long p23 = __shfl_xor_sync(
-            0xFFFFFFFFu,
-            (unsigned long long) __float_as_uint(x[2]) |
-                ((unsigned long long) __float_as_uint(x[3]) << 32),
-            partner);
-        // 0 on the low lane, the sign bit on the high one: (-x) + other == other - x.
-        // An arithmetic mask, not a select: the form the measurement above is of.
-        const unsigned int flip =
-            (unsigned int) (-static_cast<int>(lane & partner) >> 31) & 0x80000000u;
-        x[0] = __fadd_rn(__uint_as_float(__float_as_uint(x[0]) ^ flip),
-                         __uint_as_float((unsigned int) p01));
-        x[1] = __fadd_rn(__uint_as_float(__float_as_uint(x[1]) ^ flip),
-                         __uint_as_float((unsigned int) (p01 >> 32)));
-        x[2] = __fadd_rn(__uint_as_float(__float_as_uint(x[2]) ^ flip),
-                         __uint_as_float((unsigned int) p23));
-        x[3] = __fadd_rn(__uint_as_float(__float_as_uint(x[3]) ^ flip),
-                         __uint_as_float((unsigned int) (p23 >> 32)));
-    }
+    tq_had128_warp_lanes(x, lane);
 }
 
 /// x *= kTqHad128Scale, correctly rounded per element.

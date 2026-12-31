@@ -11,6 +11,8 @@ own their own ``MessagePiece.prompt_metadata`` (de)serialization:
 * ``TokenUsage`` — provider-agnostic token accounting for a model call.
 * ``JsonResponseConfig`` — PyRIT's canonical JSON-response request config.
 * ``TargetCapabilities`` / ``CapabilityName`` — what a target natively supports.
+* ``TargetHealth`` / ``TargetHealthStatus`` / ``TargetHealthProblem`` / ``TargetHealthSource`` — what PyRIT
+  observed about whether a target can be used.
 * ``JsonSchemaDefinition`` and the shared JSON-schema registry / metadata keys.
 
 Everything here is re-exported from the top-level ``pyrit.models`` package, so
@@ -33,7 +35,22 @@ if TYPE_CHECKING:
         register_common_json_schema,
         unregister_common_json_schema,
     )
+    from pyrit.models.target.request_generation_config import (
+        GenerationRange,
+        GrammarResolution,
+        GrammarSpec,
+        ParameterResolution,
+        RequestGenerationConfig,
+        RequestGenerationInfo,
+    )
     from pyrit.models.target.target_capabilities import CapabilityName, TargetCapabilities
+    from pyrit.models.target.target_health import (
+        TargetHealth,
+        TargetHealthProblem,
+        TargetHealthSource,
+        TargetHealthStatus,
+    )
+    from pyrit.models.target.token_logprobs import TokenLogprob, TokenLogprobAlternative, TokenLogprobs
     from pyrit.models.target.token_usage import (
         TOKEN_USAGE_METADATA_PREFIX,
         TokenUsage,
@@ -45,13 +62,26 @@ if TYPE_CHECKING:
 _LAZY_EXPORTS: dict[str, str] = {
     "COMMON_JSON_SCHEMAS": "pyrit.models.target.json_schema_definition",
     "CapabilityName": "pyrit.models.target.target_capabilities",
+    "GenerationRange": "pyrit.models.target.request_generation_config",
+    "GrammarResolution": "pyrit.models.target.request_generation_config",
+    "GrammarSpec": "pyrit.models.target.request_generation_config",
     "JSON_SCHEMA_METADATA_KEY": "pyrit.models.target.json_schema_definition",
     "JsonResponseConfig": "pyrit.models.target.json_response_config",
     "JsonSchemaDefinition": "pyrit.models.target.json_schema_definition",
+    "RequestGenerationConfig": "pyrit.models.target.request_generation_config",
+    "RequestGenerationInfo": "pyrit.models.target.request_generation_config",
     "SEED_RESPONSE_JSON_SCHEMA_METADATA_KEY": "pyrit.models.target.json_schema_definition",
     "TOKEN_USAGE_METADATA_PREFIX": "pyrit.models.target.token_usage",
     "TargetCapabilities": "pyrit.models.target.target_capabilities",
+    "TargetHealth": "pyrit.models.target.target_health",
+    "TargetHealthProblem": "pyrit.models.target.target_health",
+    "TargetHealthSource": "pyrit.models.target.target_health",
+    "TargetHealthStatus": "pyrit.models.target.target_health",
+    "ParameterResolution": "pyrit.models.target.request_generation_config",
     "TokenUsage": "pyrit.models.target.token_usage",
+    "TokenLogprob": "pyrit.models.target.token_logprobs",
+    "TokenLogprobAlternative": "pyrit.models.target.token_logprobs",
+    "TokenLogprobs": "pyrit.models.target.token_logprobs",
     "WebSearchConfig": "pyrit.models.target.web_search_config",
     "WebSearchMode": "pyrit.models.target.web_search_config",
     "get_common_json_schema": "pyrit.models.target.json_schema_definition",

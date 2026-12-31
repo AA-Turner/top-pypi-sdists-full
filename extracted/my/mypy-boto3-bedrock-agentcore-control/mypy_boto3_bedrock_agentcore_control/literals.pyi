@@ -172,6 +172,7 @@ __all__ = (
     "PolicyValidationModeType",
     "PrincipalMatchOperatorType",
     "PrivilegeModeType",
+    "PromptCachingModeType",
     "PropagatedHeadersEncodingType",
     "ProviderType",
     "RecordExpiryActionType",
@@ -468,6 +469,7 @@ PolicyStatusType = Literal[
 PolicyValidationModeType = Literal["FAIL_ON_ANY_FINDINGS", "IGNORE_ALL_FINDINGS"]
 PrincipalMatchOperatorType = Literal["StringEquals", "StringLike"]
 PrivilegeModeType = Literal["PRIVILEGED", "STANDARD"]
+PromptCachingModeType = Literal["DISABLED", "MODEL_DEFAULT", "SERVICE_MANAGED"]
 PropagatedHeadersEncodingType = Literal["JSON_NESTED", "JSON_STRING"]
 ProviderType = Literal["AWS", "AutoEval", "Custom", "DeepEval"]
 RecordExpiryActionType = Literal["REMOVE"]

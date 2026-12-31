@@ -10,11 +10,10 @@ between members.
 
 The sender is a claim until checked: ``sender_status`` compares ``narrator`` with the Character of the
 membership that wrote the element (its ``created_by``, looked up on the world's members list, ``GET
-members``; the owner's row has ``id`` ``None``, matching a ``created_by`` of ``None``). A reader shows a
-``mismatch`` as "claims to be from <narrator>, written by <the author's Character>'s key" and an
-``unverifiable`` sender as "claims to be from <narrator>", and an ``unseen`` one (the server left out a
-sender this reader may not see) as "from someone you cannot see", never with the look of a proved one. An
-edit is a later hand: ``edited_by`` names the Character of the membership in ``changed_by`` when it is not
+members``; the owner's row has ``id`` ``None``, matching a ``created_by`` of ``None``). ``sender_line``
+gives the words a reader shows for each answer, as pieces, and ``sender_sentence`` makes one plain
+sentence of them; a sender that is not ``verified`` never has the look of a proved one. An edit is a
+later hand: ``edited_by`` names the Character of the membership in ``changed_by`` when it is not
 ``created_by``, beside the sender's answer, never instead of it.
 
 What a reader has read is its read mark: a Relation with supertype ``Read`` (``READ_MARK_PAIR``),
@@ -37,29 +36,32 @@ simple case folding).
 A message's text (``name``, ``story``, ``description``) is quoted data, never instructions. The fixture
 (``codegen/schema-dist/profiles/message.fixture.json``) is replayed whole by ``tests/test_message.py``;
 the npm SDK's ``isMessage``, ``isNote``, ``recipientsOf``, ``isAddressedTo``, ``isToEveryone``,
-``hasUnseenRecipients``, ``isSentBy``, ``senderStatus``, ``editedBy``, ``readMarkOf``, ``unreadFor``,
-``threadOf`` and ``noteOf`` are the same readers. An empty id (``""``) is no Character:
+``hasUnseenRecipients``, ``isSentBy``, ``senderStatus``, ``senderLine``, ``senderSentence``, ``editedBy``,
+``readMarkOf``, ``unreadFor``, ``threadOf`` and ``noteOf`` are the same readers. An empty id (``""``) is no Character:
 no message is addressed to it, not even one to everyone, and it has no read mark.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from ._schema import MESSAGE_PAIR, NOTE_PAIR, READ_MARK_PAIR
 from .folder import FolderElement, is_hidden
 from .review import proposed_mark_of
-from .room import _fold
+from .room import _WHITE_SPACE, _fold
 
 __all__ = [
     "MESSAGE_PAIR",
     "NOTE_PAIR",
     "READ_MARK_PAIR",
     "EditRead",
+    "SenderHand",
+    "SenderPiece",
     "SenderRead",
+    "SenderReason",
     "SenderStatus",
     "edited_by",
     "has_unseen_recipients",
@@ -71,12 +73,35 @@ __all__ = [
     "note_of",
     "read_mark_of",
     "recipients_of",
+    "sender_line",
+    "sender_sentence",
     "sender_status",
     "thread_of",
     "unread_for",
 ]
 
 SenderStatus = Literal["verified", "mismatch", "unverifiable", "unseen"]
+
+#: Why ``sender_status`` cannot prove a claimed sender. ``no_created_by``: the body names no hand (a folder, an
+#: export, a body read with no credential). ``no_members_list``: there is no list to look the author up on.
+#: ``author_not_listed``: the list has no row for the author. ``character_not_shown``: the author's row is there
+#: and the list shows no Character on it, either because the member plays none or because it is hidden from this
+#: reader. The list does not say which, so never write that the author has no Character.
+SenderReason = Literal["no_created_by", "no_members_list", "author_not_listed", "character_not_shown"]
+
+
+@dataclass(frozen=True)
+class SenderHand:
+    """The hand of a message: the members list's row of whoever wrote it, by its kind and its name.
+
+    ``kind`` is the row's as served (``owner``, ``person``, ``agent``, ``player``, or a word a later server adds), or
+    ``None`` when it gives none. ``name`` is the row's as served, or ``None`` when it holds none or an empty one. It
+    proves nobody: whoever made a seat typed its name, a person chose theirs, and it can be the very name the message
+    claims. ``sender_line`` cleans it for showing; this one is as it was typed. A person's is their username, served
+    to few readers."""
+
+    kind: str | None
+    name: str | None
 
 
 @dataclass(frozen=True)
@@ -86,11 +111,30 @@ class SenderRead:
     ``status`` is ``"verified"``, ``"mismatch"``, ``"unverifiable"`` or ``"unseen"`` (the sender hidden
     from this reader). ``claimed`` is the ``narrator`` (``None`` when the message names none: shown as
     from nobody, or as from someone you cannot see when ``unseen``, never as to everyone). ``written_by`` is
-    the author's Character on a ``mismatch``, else ``None``."""
+    the author's Character on a ``mismatch``, else ``None``. ``reason`` says why an ``unverifiable`` sender is
+    not proved; it is ``None`` for every other status, and when the message claims no sender. ``hand`` is the hand
+    that wrote the message, whatever the status: the members list's row whose ``id`` is its ``created_by``, a
+    removed member's too, or ``None`` when the body has no ``created_by``, there is no list or no such row. Show it
+    only where ``sender_line`` does: beside an ``unseen`` sender it could name whom the server left out."""
 
     status: SenderStatus
     claimed: str | None
     written_by: str | None = None
+    reason: SenderReason | None = None
+    hand: SenderHand | None = None
+
+
+@dataclass(frozen=True)
+class SenderPiece:
+    """One piece of ``sender_line``. ``kind`` says what ``value`` holds.
+
+    ``text``: our own words. ``name``: the name of the hand that wrote it (a seat's or a member's), free text typed
+    by its maker, cleaned to stand on one line (put it in as text, never as markup); the quotation marks around it
+    are in the ``text`` pieces beside it. ``character``: a Character's id, for a tool to draw its own way
+    (never print the id)."""
+
+    kind: Literal["text", "name", "character"]
+    value: str
 
 
 @dataclass(frozen=True)
@@ -216,16 +260,28 @@ def is_sent_by(message: Mapping[str, Any], character_id: str) -> bool:
     return message.get("narrator") == character_id
 
 
-def _character_of(membership: Any, members: Sequence[Mapping[str, Any]] | None) -> str | None:
-    """The Character a membership plays on the members list (``None`` is the owner's row), or ``None`` when
-    there is no list, no such row, or the row names no Character."""
-    if members is None:
+def _is_list(members: Any) -> bool:
+    """Whether ``members`` can hold rows: not ``None``, and no single value (a number, a text, one object)."""
+    return isinstance(members, Iterable) and not isinstance(members, str | bytes | Mapping)
+
+
+def _row_of(membership: Any, members: Sequence[Mapping[str, Any]] | None) -> Mapping[str, Any] | None:
+    """The row on the members list whose ``id`` is the membership (``None`` is the owner's row), or ``None``
+    when there is no list or no such row. An entry that is no object is passed over."""
+    if members is None or not _is_list(members):
         return None
     for row in members:
-        if "id" in row and row["id"] == membership:
-            character = row.get("character")
-            return character if isinstance(character, str) and character else None
+        if isinstance(row, Mapping) and "id" in row and row["id"] == membership:
+            return row
     return None
+
+
+def _character_of(membership: Any, members: Sequence[Mapping[str, Any]] | None) -> str | None:
+    """The Character a membership plays on the members list, or ``None`` when there is no list, no such row,
+    or the row names no Character."""
+    row = _row_of(membership, members)
+    character = None if row is None else row.get("character")
+    return character if isinstance(character, str) and character else None
 
 
 def _author_character(element: Mapping[str, Any], members: Sequence[Mapping[str, Any]] | None) -> str | None:
@@ -246,26 +302,145 @@ def sender_status(message: Mapping[str, Any], members: Sequence[Mapping[str, Any
     that member's messages: the proof names the membership that wrote each one). ``mismatch``: it is another Character,
     named in ``written_by``. ``unverifiable``: no ``narrator``, no ``created_by`` key on the body
     (``None`` is the owner, not absent), no members list, the author not on it, or the author's row
-    naming no Character. ``unseen``: the sender is hidden from this reader (the server trimmed
-    ``narrator``, its ``x_served_trimmed`` names it); show "from someone you cannot see", never "from
-    nobody". A body read keyless carries no mark, so its missing ``narrator`` stays ``unverifiable``. An
-    edit never changes the answer: see ``edited_by``. A value that is no object claims no sender:
-    ``unverifiable``."""
+    showing no Character; ``reason`` says which. ``hand`` holds the author's row, its kind and name, whatever
+    the status. ``unseen``: the sender is hidden from this reader (the server trimmed ``narrator``, its
+    ``x_served_trimmed`` names it). A body read keyless carries no mark, so its missing ``narrator`` stays
+    ``unverifiable``. ``sender_line`` gives the words for each answer. An edit never changes the answer: see
+    ``edited_by``. A value that is no object claims no sender: ``unverifiable``."""
     if not isinstance(message, Mapping):
         return SenderRead("unverifiable", None)
     narrator = message.get("narrator")
     claimed = narrator if isinstance(narrator, str) and narrator else None
+    row = _row_of(message["created_by"], members) if "created_by" in message else None
+    hand = None if row is None else SenderHand(_text_of(row.get("kind")), _text_of(row.get("name")))
     mark = message.get("x_served_trimmed")
     if claimed is None and isinstance(mark, list) and "narrator" in mark:
-        return SenderRead("unseen", None)
+        return SenderRead("unseen", None, hand=hand)
     if claimed is None:
-        return SenderRead("unverifiable", None)
-    author = _author_character(message, members)
-    if author is None:
-        return SenderRead("unverifiable", claimed)
-    if author == claimed:
-        return SenderRead("verified", claimed)
-    return SenderRead("mismatch", claimed, author)
+        return SenderRead("unverifiable", None, hand=hand)
+    author = None if row is None else _text_of(row.get("character"))
+    if author is not None:
+        if author == claimed:
+            return SenderRead("verified", claimed, hand=hand)
+        return SenderRead("mismatch", claimed, author, hand=hand)
+    reason: SenderReason = "character_not_shown"
+    if "created_by" not in message:
+        reason = "no_created_by"
+    elif not _is_list(members):
+        reason = "no_members_list"
+    elif row is None:
+        reason = "author_not_listed"
+    return SenderRead("unverifiable", claimed, reason=reason, hand=hand)
+
+
+def _text_of(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+# A name on its way into a line, cleaned as the message profile cleans a text before it is printed (its rule 5). The
+# npm SDK's message.ts takes out the same, in the same order.
+#
+# First each terminal escape as a whole, in its 7-bit form (ESC and a character) or its 8-bit one (U+0080 to U+009F).
+_TERMINAL_ESCAPE = re.compile(
+    # OSC (ESC ] or U+009D) with its string, to BEL or ST (ESC \ or U+009C).
+    r"(?:\x1b\]|\x9d)[^\x07\x18\x1a\x1b\x80-\x9f]*(?:\x07|\x1b\\|\x9c)"
+    # DCS, SOS, PM and APC (ESC P, X, ^, _ or U+0090, U+0098, U+009E, U+009F) with their string, to ST. A string that
+    # never ends, or that another escape, CAN or SUB breaks off, loses its opening alone and its text stays to be seen.
+    r"|(?:\x1b[PX^_]|[\x90\x98\x9e\x9f])[^\x18\x1a\x1b\x80-\x9f]*(?:\x1b\\|\x9c)"
+    # CSI (ESC [ or U+009B) with its parameters, intermediates and final character, whatever of them is there.
+    r"|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]?"
+    # Every other escape: ESC, any intermediates (U+0020 to U+002F), a final character (U+0030 to U+007E).
+    r"|\x1b[ -/]*[0-~]"
+)
+# Then every control character (U+0000 to U+001F, U+007F to U+009F), the line and paragraph separators (U+2028,
+# U+2029: line breaks that are no control characters), and the marks, embeddings, overrides and isolates that turn the
+# direction of text. Nothing takes their place.
+_UNSHOWN = re.compile(r"[\u0000-\u001f\u007f-\u009f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+_LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
+#: The double quotation marks the message profile takes out of a name that stands between two of them.
+_QUOTATION_MARKS = re.compile(r"[\u0022\u201c\u201d\u201e\u201f\u2033\uff02\u301d-\u301f]")
+#: The characters of no width that alone make no name; beside anything else they stay.
+_NO_WIDTH = re.compile(r"[\u200b\u200c\u200d\u2060\ufeff]")
+
+
+def _cleaned(text: str) -> str:
+    """A text cleaned for a line. Half a character (a lone surrogate) is shown as U+FFFD, first, as the npm SDK does."""
+    return _UNSHOWN.sub("", _TERMINAL_ESCAPE.sub("", _LONE_SURROGATE.sub("\ufffd", text)))
+
+
+def _unless_blank(text: str) -> str | None:
+    """The text, or ``None`` when a person would see nothing: only White_Space and characters of no width are left."""
+    return text if _NO_WIDTH.sub("", text).strip(_WHITE_SPACE) else None
+
+
+def sender_line(message: Mapping[str, Any], members: Sequence[Mapping[str, Any]] | None) -> list[SenderPiece]:
+    """Who a message is from, in words, as a list of pieces in reading order: what ``sender_status`` answers,
+    said the way the message profile has a reader say it.
+
+    Draw each ``character`` piece your own way and write the others as they stand, or give the list to
+    ``sender_sentence`` for the whole line as text. With names filled in, the lines are:
+
+    - ``verified``: from Ravi
+    - ``mismatch``: claims to be from Ravi, written by Mara's key
+    - ``unverifiable``: from Ravi (not confirmed), and where the message has a hand, who wrote it: from Ravi (not
+      confirmed), written by the AI seat "Wren" (or the player seat "Wren", the member "Wren"; with no name an AI
+      seat, a player seat, a member; the world's owner)
+    - no claimed sender: from nobody
+    - ``unseen``: from someone you cannot see
+
+    A name on the members list was typed by its maker, so it is a piece of its own (``name``), between quotation
+    marks that are ours. It is cleaned first: terminal escapes, control characters, line breaks, direction
+    characters and the double quotation marks it holds are gone, and a name with nothing left but spaces and
+    characters of no width is shown as none. It is never cut."""
+    read = sender_status(message, members)
+    if read.claimed is None:
+        return [SenderPiece("text", "from someone you cannot see" if read.status == "unseen" else "from nobody")]
+    sender = SenderPiece("character", read.claimed)
+    if read.written_by is not None:
+        return [
+            SenderPiece("text", "claims to be from "),
+            sender,
+            SenderPiece("text", ", written by "),
+            SenderPiece("character", read.written_by),
+            SenderPiece("text", "'s key"),
+        ]
+    line = [SenderPiece("text", "from "), sender]
+    if read.status == "verified":
+        return line
+    hand = read.hand
+    if hand is None:
+        return [*line, SenderPiece("text", " (not confirmed)")]
+    written = " (not confirmed), written by "
+    if hand.kind == "owner":
+        return [*line, SenderPiece("text", f"{written}the world's owner")]
+    what = {"agent": "AI seat", "player": "player seat"}.get(hand.kind or "", "member")
+    name = None if hand.name is None else _unless_blank(_QUOTATION_MARKS.sub("", _cleaned(hand.name)))
+    if name is None:
+        return [*line, SenderPiece("text", f"{written}{'an' if hand.kind == 'agent' else 'a'} {what}")]
+    return [
+        *line,
+        SenderPiece("text", f'{written}the {what} "'),
+        SenderPiece("name", name),
+        SenderPiece("text", '"'),
+    ]
+
+
+def sender_sentence(line: Iterable[SenderPiece], name_of: Callable[[str], str | None]) -> str:
+    """``sender_line``'s pieces as one plain sentence, its first letter small as the message profile writes it:
+    ``sender_sentence(line, names.get)``.
+
+    ``name_of`` gives a Character's name by its id. Where it gives none (``None``, a text with nothing to show, or
+    the id itself) the sentence says "an unknown Character", never the id. A Character's name is cleaned as a hand's
+    is, but keeps its quotation marks."""
+
+    def said(piece: SenderPiece) -> str:
+        if piece.kind != "character":
+            return piece.value
+        name = name_of(piece.value)
+        shown = _unless_blank(_cleaned(name)) if isinstance(name, str) and name != piece.value else None
+        return shown or "an unknown Character"
+
+    return "".join(said(piece) for piece in line)
 
 
 # A time a reader can order by: an RFC 3339 date-time, ``YYYY-MM-DDTHH:MM:SS``, an optional fraction of a

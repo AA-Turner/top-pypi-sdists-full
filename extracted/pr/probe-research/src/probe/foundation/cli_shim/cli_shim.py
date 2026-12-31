@@ -39,7 +39,9 @@ import sys
 import time
 
 from probe.foundation.agent_time_left.agent_time_left import get_seconds_left
-from probe.foundation.service_api import paths, start
+from probe.foundation import own_python
+from probe.foundation.cli_shim.command_env import build_command_env
+from probe.foundation.service_api import paths, procid, start
 from probe.foundation.service_api.service_api import Connection, ServiceError
 from probe.foundation.service_api.transports import drop
 from probe.foundation.service_api.vocabularies import Client, CommandStdio, RefusedReason, ShimExit, ShimReason
@@ -254,7 +256,8 @@ def _run_fenced(argv: list[str], version: str) -> int:
     with _explain_closed_sandbox():
         channel = transports.connect(FENCED_ANSWER_WAIT_S, client=Client.CLI, client_version=version)
     parameters = {"argv": list(argv), "argv0": sys.argv[0] if sys.argv else "probe", "cwd": _get_cwd(),
-                  "env": dict(os.environ), "stdio": CommandStdio.CAPTURE, "stdin": ""}
+                  "env": build_command_env(start.get_command_word(argv), MACHINE_COMMANDS),
+                  "stdio": CommandStdio.CAPTURE, "stdin": ""}
     try:
         with _explain_closed_sandbox():  # the request file is written here
             answer = channel.call(Method.CLI_RUN, parameters)
@@ -310,27 +313,12 @@ def choose_service_root(version: str) -> None:
     session and serves only this copy's shims. The machine's install is runtime.json's."""
     if os.environ.get(paths.SERVICE_ROOT_ENV):
         return  # named already: a copy's own command runs `probe` again, or a read-only home's root
-    recorded = start.runtime_python()
-    if recorded is None or is_same_install(recorded):
+    if own_python.owns_record():
         return
-    digest = hashlib.sha256(os.fsencode(os.path.realpath(sys.prefix))).hexdigest()[:COPY_KEY_LEN]
+    digest = hashlib.sha256(os.fsencode(own_python.get_copy_name())).hexdigest()[:COPY_KEY_LEN]
     os.environ[paths.SERVICE_ROOT_ENV] = str(paths.root_dir() / paths.COPIES_DIRNAME / digest)
     paths.private_dir(paths.root_dir())
-    start.write_runtime(sys.executable, version)
-
-
-def is_same_install(python: str) -> bool:
-    """Is `python` (the machine's recorded CLI interpreter) this interpreter, or one of its
-    environment? The path as run, never resolved: two venvs' `bin/python` are links to one
-    base interpreter. A framework build (Homebrew's) runs from a `bin/` outside its
-    `sys.prefix`, so the interpreter's own path counts too."""
-    try:
-        if os.path.abspath(python) == os.path.abspath(sys.executable):
-            return True
-        theirs = os.path.realpath(os.path.dirname(os.path.dirname(os.path.abspath(python))))
-        return theirs == os.path.realpath(sys.prefix)
-    except OSError:
-        return False
+    own_python.write_own_python(version)
 
 
 def _hand_over(argv: list[str], version: str, *, connect=None) -> tuple[socket.socket, Connection, str, int | None]:
@@ -339,7 +327,7 @@ def _hand_over(argv: list[str], version: str, *, connect=None) -> tuple[socket.s
     more try when the service went away before it answered (a restart onto an update). `connect`: `_connect`
     unless named."""
     connect = connect or _connect
-    env = dict(os.environ)
+    env = build_command_env(start.get_command_word(argv), MACHINE_COMMANDS)
     if start.get_command_word(argv) == DOCTOR_COMMAND:
         env[drop.CALLER_DROP_ACCESS_ENV] = drop.get_caller_drop_access()
     parameters = {
@@ -421,7 +409,7 @@ def _connect(version: str, *, is_finishing_uninstall: bool = False) -> Connectio
         pass
     else:
         with contextlib.suppress(OSError):  # before its hello: what answers may be a delivery service
-            _record_install(version)
+            own_python.record_own_python(version)
         return connection
     outcome = _ensure(version, is_finishing_uninstall=is_finishing_uninstall)
     until = _get_agent_start_until()
@@ -483,17 +471,11 @@ def _ensure(version: str, *, is_finishing_uninstall: bool = False, replacing: di
     service older than this shim is stopped and a current one started, else `Ensured.OLDER`.
     `replacing`: the hello of a running service that refused this shim (-32601): replaced while it
     is still that one, whatever its version or runtime.json's says; a successor is used as it is."""
-    _record_install(version)
+    # Before the first request, not only before a start: a delivery service the SDK started steps aside for a CLI only
+    # where an install is recorded, and refuses `cli.run` otherwise (H-3).
+    own_python.record_own_python(version)
     return start.ensure(wait=wait, min_version=version, is_finishing_uninstall=is_finishing_uninstall,
                         replacing=replacing, is_command=True)
-
-
-def _record_install(version: str) -> None:
-    """No install recorded (a pip install, a checkout): this interpreter is the CLI's. Recorded before
-    the first request, not only before a start: a delivery service the SDK started steps aside for a
-    CLI only where an install is recorded, and refuses `cli.run` otherwise (H-3)."""
-    if start.runtime_python() is None and start.uninstall_barrier() is None:
-        start.write_runtime(sys.executable, version)
 
 
 def _explain_silence(exc: TimeoutError) -> str:
@@ -578,6 +560,9 @@ def _wait_for_restart(service_pid: int | None) -> None:
             return
         except OSError:
             break
+        process = procid.proc(service_pid)
+        if process is not None and process.zombie:
+            break  # exited, its parent has not collected it: its lock is free within moments, and a new service waits
         time.sleep(0.05)
     _wait_until_gone()
 

@@ -128,11 +128,11 @@ class Reader:
         return self._client.get_group(group_id)
 
     # -- metrics ------------------------------------------------------------
-    def metrics(self, run: str, *, key=None, kind=None, dimensions=None, labels=None, span_id=None,
+    def metrics(self, run: str, *, key=None, kind=None, dimensions=None, labels=None, timeline_event_id=None,
                 step_from=None, step_to=None, limit=None) -> list[dict]:
         _warn_deprecated()
         return self._client.run_metrics(run, key=key, kind=kind, dimensions=dimensions, labels=labels,
-                                        span_id=span_id, step_from=step_from, step_to=step_to, limit=limit)
+                                        timeline_event_id=timeline_event_id, step_from=step_from, step_to=step_to, limit=limit)
 
     def metrics_grouped(self, run: str, key: str, *, by=None, where=None, agg=None, kind=None, step_bucket=None,
                         step_from=None, step_to=None) -> dict:

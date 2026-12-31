@@ -34,6 +34,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from probe.generated.units import BYTES_PER_KIB
+
 from ...foundation.durable import homedir
 from .settings import get_default_config_path
 
@@ -52,7 +54,7 @@ _WITNESS_HEX_LEN = 32
 
 #: Read bound for a device file: a shared `$HOME` is writable by others, and the id is
 #: 32 chars in tiny JSON, so a huge file is an attack or corruption.
-_MAX_DEVICE_FILE_BYTES = 64 * 1024
+_MAX_DEVICE_FILE_BYTES = 64 * BYTES_PER_KIB
 
 #: Cached only when non-empty; see `_machine_id`.
 _MACHINE_ID_CACHE = ""

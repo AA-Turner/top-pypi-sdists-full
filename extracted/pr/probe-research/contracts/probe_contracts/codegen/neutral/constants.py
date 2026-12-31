@@ -1,4 +1,4 @@
-"""The plain constants (`units.py`, `metric_names.py`) as TypeScript: the same names, each its own export, so a
+"""The plain constants (`units.py`, `metric_names.py`, `analytics/email_link.py`) as TypeScript: the same names, each its own export, so a
 page loads only the ones it uses."""
 
 from __future__ import annotations
@@ -55,3 +55,8 @@ def render_units_typescript(_contracts: Contracts) -> str:
 
 def render_metric_names_typescript(contracts: Contracts) -> str:
     return _render("metric_names.py", "The metric names Probe's own code sends or looks for.", load_metric_names(contracts))
+
+
+def render_email_link_typescript(_contracts: Contracts) -> str:
+    file_name = "analytics/email_link.py"
+    return _render(file_name, "The mark on a link in our emails, after `#`: `from_email=<the email's id>`; and where the dashboard says it was followed.", load_constants(file_name))

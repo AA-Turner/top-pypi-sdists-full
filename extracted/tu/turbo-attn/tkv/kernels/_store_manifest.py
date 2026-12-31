@@ -10,7 +10,17 @@ import hashlib
 import json
 import re
 
-PREFIX = "tkv/v1"
+from tkv.kernels.artifact_format import (  # noqa: F401 -- re-exported
+    RUNS_PLAIN_CUBINS_OF,
+    arch_set_covers,
+    coverage_rank,
+    device_arch_tags,
+    object_key,
+    parse_arch_tag,
+    parse_object_key,
+)
+from tkv.kernels.artifact_format import STORE_PREFIX as PREFIX
+
 MANIFEST_PREFIX = f"{PREFIX}/manifests"
 SCHEMA = "tkv-kernel-store-manifest/1"
 
@@ -29,20 +39,6 @@ NAMESPACE_KEYS: dict[str, dict[str, str]] = {PREFIX: TRUSTED_KEYS}
 
 _NAMESPACE_RE = re.compile(r"^[a-z][a-z0-9-]*/v[0-9]+$")
 _SEGMENT_RE = re.compile(r"^[A-Za-z0-9_+=-][A-Za-z0-9._+=-]*$")
-
-_OBJECT_RE = re.compile(
-    r"^tkv/v1/(?P<gen>[^/]+)/(?P<arch>[^/]+)/(?P<name>.+)-(?P<key>[0-9a-f]{16})\.(?P<ext>[a-z]+)$"
-)
-
-
-def object_key(generation: str, arch_tag: str, module_name: str, key: str, ext: str) -> str:
-    return f"{PREFIX}/{generation}/{arch_tag}/{module_name}-{key}.{ext.lstrip('.')}"
-
-
-def parse_object_key(obj: str) -> dict[str, str] | None:
-    """The parts of an object key, or ``None`` when it is not one."""
-    m = _OBJECT_RE.match(obj)
-    return m.groupdict() if m else None
 
 
 def check_prefix(prefix: str) -> str:
@@ -95,50 +91,6 @@ def index_key(arch_tag: str, objects, prefix: str = PREFIX, now=None) -> str:
     when = now or _dt.datetime.now(_dt.timezone.utc)
     stamp = when.strftime("%Y%m%dT%H%M%SZ")
     return f"{index_dir(arch_tag, prefix)}/{stamp}-{keyset_digest(objects)}.json"
-
-
-def device_arch_tags(archs) -> list[str]:
-    """The index arch tags a process on ``archs`` reads: each arch's own, plus
-    the arch whose plain cubins it runs (:data:`RUNS_PLAIN_CUBINS_OF`)."""
-    tags: list[str] = []
-    for a in archs:
-        for x in (int(a), RUNS_PLAIN_CUBINS_OF.get(int(a))):
-            if x is not None and f"sm{x}" not in tags:
-                tags.append(f"sm{x}")
-    return tags
-
-
-def parse_arch_tag(tag: str) -> frozenset[int] | None:
-    """The archs an arch tag (``sm89``, ``sm86_89``, ``noarch``) covers."""
-    if tag == "noarch":
-        return frozenset()
-    if not tag.startswith("sm"):
-        return None
-    try:
-        return frozenset(int(a) for a in tag[2:].split("_"))
-    except ValueError:
-        return None
-
-
-#: A device arch -> the arch whose PLAIN cubins it runs with the same feature
-#: set, so a build for the latter serves it. CUDA runs an ``sm_X.y`` cubin on
-#: any ``X.z >= y``, but across e.g. 8.6 -> 8.9 a build compiles the newer
-#: arch's ``__CUDA_ARCH__`` paths (fp8) to nothing, so the rule is opted into
-#: per pair rather than applied by major. GB10 (12.1) and consumer Blackwell
-#: (12.0) share one ISA; tkv emits no arch-specific (``sm_120a``) cubin, so
-#: every ``sm120`` build is a plain one.
-RUNS_PLAIN_CUBINS_OF: dict[int, int] = {121: 120}
-
-
-def arch_set_covers(have, want) -> bool:
-    """Whether a build for the archs ``have`` runs on every arch in ``want``."""
-    have = set(have)
-    return all(w in have or RUNS_PLAIN_CUBINS_OF.get(w) in have for w in want)
-
-
-def coverage_rank(have, want) -> tuple[int, int]:
-    "Rank builds that cover the requested architectures."
-    return (0 if set(want) <= set(have) else 1, len(have))
 
 
 def sha256_bytes(data: bytes) -> str:

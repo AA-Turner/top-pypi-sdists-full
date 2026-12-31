@@ -110,9 +110,10 @@ struct Output: packingsolver::Output<Instance, Solution>
             return false;
         case Objective::VariableSizedBinPackingCuttingCost:
             return solution_pool.best().feasible()
-                && !strictly_lesser_cost(
+                && cutting_cost_bound_reached(
                         cutting_cost_bound,
-                        solution_pool.best().cutting_cost());
+                        solution_pool.best().cost(),
+                        solution_pool.best().pattern_cost());
         case Objective::Feasibility:
             return solution_pool.best().feasible();
         default:
@@ -310,6 +311,14 @@ struct OptimizeParameters: packingsolver::Parameters<Instance, Solution, Output>
      * limits the number of iterations.
      */
     Counter sequential_value_correction_maximum_number_of_iterations_without_improvement = 100;
+
+    /**
+     * For the sequential value correction, with the
+     * 'VariableSizedBinPackingCuttingCost' objective, add the copies whose
+     * profit is reduced to the knapsack problems (see
+     * 'SequentialValueCorrectionParameters::fractional_copies').
+     */
+    bool sequential_value_correction_fractional_copies = true;
 
     /**
      * Size of the queue for the pricing knapsack subproblem of the column

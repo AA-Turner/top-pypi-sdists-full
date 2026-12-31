@@ -54,7 +54,7 @@ from .git_args import GIT_ARGUMENTS, apply_git_arguments
 if TYPE_CHECKING:
 
     from ..run.run import Run
-    from ..run.metrics.spans import SpanHandle
+    from ..run.metrics.timeline import TimelineEventHandle
 
 
 def active_run() -> "Run | None":
@@ -517,11 +517,11 @@ def log_artifact(name: str, **kw: Any):
     return binding.run.log_artifact(name, **kw)
 
 
-@guard_function("probe.span", fallback=lambda *_args, **_kw: _make_disabled_span(), run_of=lambda *_args, **_kw: _get_bound_run())
-def span(span_type: str, **kw: Any) -> "SpanHandle":
-    """Open a span on the active run. See :meth:`probe.sdk.run.run.Run.span` — the
+@guard_function("probe.timeline_event", fallback=lambda *_args, **_kw: _make_disabled_event(), run_of=lambda *_args, **_kw: _get_bound_run())
+def timeline_event(event_type: str, **kw: Any) -> "TimelineEventHandle":
+    """Open a span on the active run. See :meth:`probe.sdk.run.run.Run.timeline_event` — the
     returned handle is a context manager."""
-    return _binding().run.span(span_type, **kw)
+    return _binding().run.timeline_event(event_type, **kw)
 
 
 @guard_function("probe.context", fallback=lambda **_ids: FailureContext(None, {}))
@@ -549,10 +549,10 @@ def _get_bound_run() -> "Run | None":
     return found.run if found is not None else None
 
 
-def _make_disabled_span() -> Any:
-    from ..run.disabled import DisabledSpan
+def _make_disabled_event() -> Any:
+    from ..run.disabled import DisabledTimelineEvent
 
-    return DisabledSpan()
+    return DisabledTimelineEvent()
 
 
 from probe.sdk.fluent import bindings as _bindings  # noqa: E402 -- pieces need each other; the front door loads this one first

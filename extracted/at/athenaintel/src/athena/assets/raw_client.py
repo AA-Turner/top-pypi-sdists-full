@@ -24,11 +24,13 @@ from ..errors.gateway_timeout_error import GatewayTimeoutError
 from ..errors.gone_error import GoneError
 from ..errors.internal_server_error import InternalServerError
 from ..errors.not_found_error import NotFoundError
+from ..errors.not_implemented_error import NotImplementedError
 from ..errors.service_unavailable_error import ServiceUnavailableError
 from ..errors.too_many_requests_error import TooManyRequestsError
 from ..errors.unauthorized_error import UnauthorizedError
 from ..errors.unprocessable_entity_error import UnprocessableEntityError
 from ..errors.unsupported_media_type_error import UnsupportedMediaTypeError
+from ..errors.upgrade_required_error import UpgradeRequiredError
 from ..types.activity_clock_range_in import ActivityClockRangeIn
 from ..types.agent_config_response_out import AgentConfigResponseOut
 from ..types.archive_asset_response_out import ArchiveAssetResponseOut
@@ -55,10 +57,13 @@ from ..types.public_session_computer_in import PublicSessionComputerIn
 from ..types.public_skill_config_in import PublicSkillConfigIn
 from ..types.publish_asset_response_out import PublishAssetResponseOut
 from ..types.rename_asset_response_out import RenameAssetResponseOut
+from ..types.replace_content_response_out import ReplaceContentResponseOut
 from ..types.share_asset_response_out import ShareAssetResponseOut
 from ..types.share_recipient import ShareRecipient
 from ..types.studio_token_request_in import StudioTokenRequestIn
 from ..types.studio_token_response_out import StudioTokenResponseOut
+from ..types.unshare_asset_response_out import UnshareAssetResponseOut
+from ..types.unshare_recipient import UnshareRecipient
 from ..types.update_asset_config_response_out import UpdateAssetConfigResponseOut
 from ..types.upload_link_response_out import UploadLinkResponseOut
 from ..types.workspace_access_response_out import WorkspaceAccessResponseOut
@@ -865,6 +870,7 @@ class RawAssetsClient:
         self,
         *,
         source_asset_id: str,
+        include_older_versions: typing.Optional[bool] = OMIT,
         parent_folder_id: typing.Optional[str] = OMIT,
         workspace_id: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
@@ -876,6 +882,9 @@ class RawAssetsClient:
         ----------
         source_asset_id : str
             ID of the asset to duplicate
+
+        include_older_versions : typing.Optional[bool]
+            Copy the file's older versions with it. Applies to pictures, videos, sound files and PDFs; any other asset, and a file with no older version, is copied as it is now. The caller needs edit access to the source, as an older version's file does, and the copy must stay in the source's workspace.
 
         parent_folder_id : typing.Optional[str]
             Optional destination folder for the duplicated asset. The copy is created inside the folder and inherits its sharing. The caller needs edit access to the folder, which must be in the destination workspace.
@@ -895,6 +904,7 @@ class RawAssetsClient:
             "api/v0/assets/duplicate",
             method="POST",
             json={
+                "include_older_versions": include_older_versions,
                 "parent_folder_id": parent_folder_id,
                 "source_asset_id": source_asset_id,
                 "workspace_id": workspace_id,
@@ -2333,17 +2343,25 @@ class RawAssetsClient:
         asset_id: str,
         *,
         access: typing.Optional[CollabTokenRequestAccess] = OMIT,
+        branch: typing.Optional[str] = OMIT,
+        sheet_cells: typing.Optional[int] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[CollabTokenResponse]:
         """
-        Mint a short-lived Keryx capability token for a Generic Doc, a Notepad, a canvas, a text file or a notebook, enabling a live collaborative connection over WebSocket and REST. On a Generic Doc, anyone who can view the asset gets a read-only token; a read-write token is issued only to a workspace admin who can edit it. On a Notepad (asset type `document`), a canvas, a text file (`txt`, `markdown`, `json`, `yaml`, `python`) or a notebook, only a signed-in person's own session is accepted, sent as a bearer token, and API keys are refused with 403: the person gets a read-write token when they can edit it and a read-only one when they can only view it, or when a Notepad takes suggestions only. An HTML file and a file that follows a GitHub repository are refused (403), and an uploaded notebook file answers 409 until someone starts editing it in Athena. A text file's live document holds the file's text once anyone has opened it to edit, this call with `edit` included; before that a read-only token opens an empty document, and the file's text is what the asset's download returns. No other asset type is eligible. The requested access is a ceiling, clamped to what the caller may hold. An asset the caller cannot view answers 404. Limited to 60 mints per person per document per minute (429 with Retry-After).
+        Mint a short-lived Keryx capability token for a Generic Doc, a Notepad, a canvas, a text file, a notebook or a spreadsheet, enabling a live collaborative connection over WebSocket and REST. On a Generic Doc, anyone who can view the asset gets a read-only token; a read-write token is issued to whoever can edit it. On a Notepad (asset type `document`), a canvas, a text file (`txt`, `markdown`, `json`, `yaml`, `python`) or a notebook, only a signed-in person's own session is accepted, sent as a bearer token, and API keys are refused with 403: the person gets a read-write token when they can edit it and a read-only one when they can only view it, or when a Notepad takes suggestions only. An HTML file and a file that follows a GitHub repository are refused (403), and an uploaded notebook file answers 409 until someone starts editing it in Athena. A text file's live document holds the file's text once anyone has opened it to edit, this call with `edit` included; before that a read-only token opens an empty document, and the file's text is what the asset's download returns. A spreadsheet is opened by a signed-in person alone too, and only to read: its token is read-only whatever is asked, for the people who can edit it as well. Its request names the cell format the app's engine reads (`sheet_cells`), and its answer carries the engine's license key. No other asset type is eligible. `branch` (experimental) opens the person's own suggestion on a Notepad in place of its live version. The requested access is a ceiling, clamped to what the caller may hold. An asset the caller cannot view answers 404. Limited to 60 mints per person per document per minute (429 with Retry-After).
 
         Parameters
         ----------
         asset_id : str
 
         access : typing.Optional[CollabTokenRequestAccess]
-            Requested access ceiling. This is a ceiling, not a grant: 'edit' is clamped to read-only unless the caller has edit permission on the asset.
+            Requested access ceiling. This is a ceiling, not a grant: 'edit' is clamped to read-only unless the caller has edit permission on the asset, and always on a spreadsheet.
+
+        branch : typing.Optional[str]
+            Experimental. The branch of the asset to open instead of its live version, by its id (`br_…`). Leave it out for the live version. A Notepad opens the caller's own suggestion on it, which other people see once it is sent for review. A branch that isn't open to the caller here is refused with 404 and `detail.code` `branch_not_open`, never answered with the live version in its place. Check the answer's `branch`: an older Athena ignores this field and answers `main`.
+
+        sheet_cells : typing.Optional[int]
+            Only for a spreadsheet, and required there: the highest cell format the spreadsheet engine in this build of the app reads, a whole number of 1 or more. The @athenaintel/react spreadsheet sends its own. It grants nothing: a spreadsheet in a newer format, and a request that names none, answer 426. Ignored on every other type.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -2358,6 +2376,8 @@ class RawAssetsClient:
             method="POST",
             json={
                 "access": access,
+                "branch": branch,
+                "sheet_cells": sheet_cells,
             },
             headers={
                 "content-type": "application/json",
@@ -2430,6 +2450,17 @@ class RawAssetsClient:
                         ),
                     ),
                 )
+            if _response.status_code == 426:
+                raise UpgradeRequiredError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             if _response.status_code == 429:
                 raise TooManyRequestsError(
                     headers=dict(_response.headers),
@@ -2441,8 +2472,174 @@ class RawAssetsClient:
                         ),
                     ),
                 )
+            if _response.status_code == 501:
+                raise NotImplementedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             if _response.status_code == 503:
                 raise ServiceUnavailableError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def replace_content(
+        self, asset_id: str, *, file: core.File, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[ReplaceContentResponseOut]:
+        """
+        Put a file's content in an asset that exists, in place of what it holds. The asset keeps its id, so links to it, its sharing, its folder and its version history stay, and so does its title. A Document takes a .docx file of up to 100 MB; a spreadsheet takes an .xlsx file of up to 128 MB; a presentation takes a PowerPoint file (.pptx, .pptm, .ppsx, .ppsm, .potx, .potm, .ppt or .pps) of the size POST /api/v0/assets/create-from-file takes. The answer comes once the new content is in, which for a large file can take a few minutes.
+
+        Before anything is replaced, Athena saves a version of the content as it is and answers its id (version_id), so it can be opened and restored from the asset's version history. When that version cannot be saved, nothing is replaced.
+
+        A refusal answers detail {code, message}, and its message says whether anything changed. An asset that takes suggestions only is refused (suggestions_only), and so is a Document with comments people added or changed in Athena, which the file would delete (comments_would_be_lost); a spreadsheet and a presentation keep their comments. If someone edits a Document or a spreadsheet while the file imports, the request stops and changes nothing (edited_meanwhile). One replacement of an asset runs at a time (replace_in_progress). A stored file such as a PDF or an image takes a new version instead (stored_file).
+
+        A spreadsheet's new content is the whole workbook: its sheets, formulas, names, charts and protection are the file's afterwards. Comments written in Athena stay, on the sheet of the same name; those that came with the old file go with it.
+
+        The caller needs edit access, in the asset's own workspace, which need not be the one they have selected. From an agent run (a verified X-Athena-Session-Credential), a Document takes the execute_word_document_code tool policy, a spreadsheet the execute_spreadsheet_code tool policy and a presentation the execute_presentation_code tool policy.
+
+        Parameters
+        ----------
+        asset_id : str
+            ID of the Document, spreadsheet or presentation whose content to replace
+
+        file : core.File
+            See core.File for more documentation
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[ReplaceContentResponseOut]
+            The asset holds the file's content
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"api/v0/assets/{jsonable_encoder(asset_id)}/content",
+            method="POST",
+            data={},
+            files={
+                "file": file,
+            },
+            request_options=request_options,
+            omit=OMIT,
+            force_multipart=True,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ReplaceContentResponseOut,
+                    parse_obj_as(
+                        type_=ReplaceContentResponseOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 413:
+                raise ContentTooLargeError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 502:
+                raise BadGatewayError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 504:
+                raise GatewayTimeoutError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Optional[typing.Any],
@@ -3078,6 +3275,99 @@ class RawAssetsClient:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
+    def unshare(
+        self,
+        asset_id: str,
+        *,
+        recipients: typing.Sequence[UnshareRecipient],
+        include_folder_contents: typing.Optional[bool] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[UnshareAssetResponseOut]:
+        """
+        Take an asset's share away from specific users, by email: the other way of sharing it with them. Needs edit access to the asset. What they have open of it closes. It takes away a person's own share only. Access they have another way stays: through the workspace, a group, a folder the asset is in, or because they created it; read what is left with GET /api/v0/assets/{asset_id}/access. Someone who has no share of their own succeeds, with 'removed' null, so a repeated call is safe. It also works on an asset in the trash. Nobody is notified. To move someone to a lower level, share the asset with them again at that level.
+
+        Parameters
+        ----------
+        asset_id : str
+            Unique identifier of the asset
+
+        recipients : typing.Sequence[UnshareRecipient]
+            The people whose own share of the asset to take away.
+
+        include_folder_contents : typing.Optional[bool]
+            What happens inside a container asset (folder, collection, or project). true: also take away their share of the container's children owned by the current user. false: container only. null (default): a folder also takes it off every child you can access; collections and projects are container-only.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[UnshareAssetResponseOut]
+            What came of each person's share
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"api/v0/assets/{jsonable_encoder(asset_id)}/share",
+            method="DELETE",
+            json={
+                "include_folder_contents": include_folder_contents,
+                "recipients": convert_and_respect_annotation_metadata(
+                    object_=recipients, annotation=typing.Sequence[UnshareRecipient], direction="write"
+                ),
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    UnshareAssetResponseOut,
+                    parse_obj_as(
+                        type_=UnshareAssetResponseOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
     def update_skill_config(
         self,
         asset_id: str,
@@ -3333,6 +3623,406 @@ class RawAssetsClient:
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    @contextlib.contextmanager
+    def read_viewer_copy(
+        self,
+        asset_id: str,
+        *,
+        request: typing.Union[bytes, typing.Iterator[bytes], typing.AsyncIterator[bytes]],
+        reads: typing.Optional[int] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> typing.Iterator[HttpResponse[typing.Iterator[bytes]]]:
+        """
+        Read a presentation as it is shown now, for an app that draws it: one binary update, in the form a Keryx room sends, holding its slides and what is on them. Everyone gets the same copy, the presentation's editors too: no comments, no speaker notes, a hidden slide that keeps its place and holds nothing, and nothing of what was deleted. It changes nothing.
+
+        To follow the presentation, read again: send the name of the copy held (`X-Athena-Copy-Version`) and, as the body, the state of the document it was applied to. The answer is what changed since, or 204 when nothing did. Read about every 3 seconds while it changes, slower while it does not, and not at all while nobody is looking. When a slide or a shape is shown again (no longer hidden, its delete undone) the difference leaves it out: read the copy whole, without a version or a body.
+
+        Only a signed-in person's own session is accepted, sent as a bearer token, with the access they have in Athena. API keys are refused with 403. The `@athenaintel/react` presentation does all of this.
+
+        Parameters
+        ----------
+        asset_id : str
+            The presentation to read
+
+        request : typing.Union[bytes, typing.Iterator[bytes], typing.AsyncIterator[bytes]]
+
+        reads : typing.Optional[int]
+            The newest presentation format the app reads, a whole number of 1 or more. The @athenaintel/react presentation sends its own. It grants nothing: below the format in use here, and left out, the answer is 426.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration. You can pass in configuration such as `chunk_size`, and more to customize the request and response.
+
+        Returns
+        -------
+        typing.Iterator[HttpResponse[typing.Iterator[bytes]]]
+            What the caller lacks of the copy, as one binary update. `X-Athena-Copy-Version` names the copy it leads to. `X-Athena-Copy-Start-Over: 1` says to apply it to an empty document in place of the one held.
+        """
+        with self._client_wrapper.httpx_client.stream(
+            f"api/v0/assets/{jsonable_encoder(asset_id)}/viewer-copy",
+            method="POST",
+            params={
+                "reads": reads,
+            },
+            content=request,
+            headers={
+                "content-type": "application/octet-stream",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        ) as _response:
+
+            def _stream() -> HttpResponse[typing.Iterator[bytes]]:
+                try:
+                    if 200 <= _response.status_code < 300:
+                        _chunk_size = request_options.get("chunk_size", None) if request_options is not None else None
+                        return HttpResponse(
+                            response=_response, data=(_chunk for _chunk in _response.iter_bytes(chunk_size=_chunk_size))
+                        )
+                    _response.read()
+                    if _response.status_code == 403:
+                        raise ForbiddenError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 404:
+                        raise NotFoundError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 409:
+                        raise ConflictError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 413:
+                        raise ContentTooLargeError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 422:
+                        raise UnprocessableEntityError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 426:
+                        raise UpgradeRequiredError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 429:
+                        raise TooManyRequestsError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 503:
+                        raise ServiceUnavailableError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    _response_json = _response.json()
+                except JSONDecodeError:
+                    raise ApiError(
+                        status_code=_response.status_code, headers=dict(_response.headers), body=_response.text
+                    )
+                raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+            yield _stream()
+
+    @contextlib.contextmanager
+    def read_viewer_copy_font(
+        self,
+        asset_id: str,
+        *,
+        characters: str,
+        family: str,
+        weight: typing.Optional[int] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> typing.Iterator[HttpResponse[typing.Iterator[bytes]]]:
+        """
+        Read a font to draw a presentation's viewer copy with, for writing the app's own fonts don't cover: Chinese, Japanese, Korean, Arabic, Hebrew, Thai, the scripts of India and others. A whole font can be many megabytes, so the answer is one cut to the characters named, usually a few kilobytes. More than 600 characters take more than one font. It changes nothing.
+
+        The presentation's id says who may ask, as for the copy: only a signed-in person's own session is accepted, for a presentation they can view. The `@athenaintel/react` presentation does this by itself.
+
+        Parameters
+        ----------
+        asset_id : str
+            The presentation to read
+
+        characters : str
+            The characters the font has to draw, each once, in any order. It holds no others.
+
+        family : str
+            The Noto family of the writing, such as `Noto Sans SC`, `Noto Sans Arabic` or `Noto Sans Thai`
+
+        weight : typing.Optional[int]
+            `700` for the family's bold face, where it has one
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration. You can pass in configuration such as `chunk_size`, and more to customize the request and response.
+
+        Returns
+        -------
+        typing.Iterator[HttpResponse[typing.Iterator[bytes]]]
+            The font, an OpenType or TrueType file.
+        """
+        with self._client_wrapper.httpx_client.stream(
+            f"api/v0/assets/{jsonable_encoder(asset_id)}/viewer-copy/fonts",
+            method="POST",
+            json={
+                "characters": characters,
+                "family": family,
+                "weight": weight,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        ) as _response:
+
+            def _stream() -> HttpResponse[typing.Iterator[bytes]]:
+                try:
+                    if 200 <= _response.status_code < 300:
+                        _chunk_size = request_options.get("chunk_size", None) if request_options is not None else None
+                        return HttpResponse(
+                            response=_response, data=(_chunk for _chunk in _response.iter_bytes(chunk_size=_chunk_size))
+                        )
+                    _response.read()
+                    if _response.status_code == 403:
+                        raise ForbiddenError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 404:
+                        raise NotFoundError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 409:
+                        raise ConflictError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 422:
+                        raise UnprocessableEntityError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 429:
+                        raise TooManyRequestsError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 503:
+                        raise ServiceUnavailableError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    _response_json = _response.json()
+                except JSONDecodeError:
+                    raise ApiError(
+                        status_code=_response.status_code, headers=dict(_response.headers), body=_response.text
+                    )
+                raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+            yield _stream()
+
+    @contextlib.contextmanager
+    def get_viewer_copy_picture(
+        self,
+        asset_id: str,
+        picture_name: str,
+        *,
+        variant: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> typing.Iterator[HttpResponse[typing.Iterator[bytes]]]:
+        """
+        Read one picture a presentation's viewer copy shows, by its file name: the last part of the key the copy names it by (`assets/{id}/media/{picture_name}`). A picture of a hidden slide, one that was deleted and another presentation's answer 404. Only a signed-in person's own session is accepted.
+
+        Parameters
+        ----------
+        asset_id : str
+            The presentation to read
+
+        picture_name : str
+            The picture's file name, as the copy names it
+
+        variant : typing.Optional[str]
+            `thumbnail` or `display` for a smaller copy of a large picture, where there is one. The picture itself is answered otherwise. `X-Pptx-Media-Variant` on the answer says which: the variant's name, or `original`.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration. You can pass in configuration such as `chunk_size`, and more to customize the request and response.
+
+        Returns
+        -------
+        typing.Iterator[HttpResponse[typing.Iterator[bytes]]]
+            The picture.
+        """
+        with self._client_wrapper.httpx_client.stream(
+            f"api/v0/assets/{jsonable_encoder(asset_id)}/viewer-copy/pictures/{jsonable_encoder(picture_name)}",
+            method="GET",
+            params={
+                "variant": variant,
+            },
+            request_options=request_options,
+        ) as _response:
+
+            def _stream() -> HttpResponse[typing.Iterator[bytes]]:
+                try:
+                    if 200 <= _response.status_code < 300:
+                        _chunk_size = request_options.get("chunk_size", None) if request_options is not None else None
+                        return HttpResponse(
+                            response=_response, data=(_chunk for _chunk in _response.iter_bytes(chunk_size=_chunk_size))
+                        )
+                    _response.read()
+                    if _response.status_code == 403:
+                        raise ForbiddenError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 404:
+                        raise NotFoundError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 409:
+                        raise ConflictError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 422:
+                        raise UnprocessableEntityError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 503:
+                        raise ServiceUnavailableError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    _response_json = _response.json()
+                except JSONDecodeError:
+                    raise ApiError(
+                        status_code=_response.status_code, headers=dict(_response.headers), body=_response.text
+                    )
+                raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+            yield _stream()
 
     def get_workbook(
         self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None
@@ -4561,6 +5251,7 @@ class AsyncRawAssetsClient:
         self,
         *,
         source_asset_id: str,
+        include_older_versions: typing.Optional[bool] = OMIT,
         parent_folder_id: typing.Optional[str] = OMIT,
         workspace_id: typing.Optional[str] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
@@ -4572,6 +5263,9 @@ class AsyncRawAssetsClient:
         ----------
         source_asset_id : str
             ID of the asset to duplicate
+
+        include_older_versions : typing.Optional[bool]
+            Copy the file's older versions with it. Applies to pictures, videos, sound files and PDFs; any other asset, and a file with no older version, is copied as it is now. The caller needs edit access to the source, as an older version's file does, and the copy must stay in the source's workspace.
 
         parent_folder_id : typing.Optional[str]
             Optional destination folder for the duplicated asset. The copy is created inside the folder and inherits its sharing. The caller needs edit access to the folder, which must be in the destination workspace.
@@ -4591,6 +5285,7 @@ class AsyncRawAssetsClient:
             "api/v0/assets/duplicate",
             method="POST",
             json={
+                "include_older_versions": include_older_versions,
                 "parent_folder_id": parent_folder_id,
                 "source_asset_id": source_asset_id,
                 "workspace_id": workspace_id,
@@ -6029,17 +6724,25 @@ class AsyncRawAssetsClient:
         asset_id: str,
         *,
         access: typing.Optional[CollabTokenRequestAccess] = OMIT,
+        branch: typing.Optional[str] = OMIT,
+        sheet_cells: typing.Optional[int] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[CollabTokenResponse]:
         """
-        Mint a short-lived Keryx capability token for a Generic Doc, a Notepad, a canvas, a text file or a notebook, enabling a live collaborative connection over WebSocket and REST. On a Generic Doc, anyone who can view the asset gets a read-only token; a read-write token is issued only to a workspace admin who can edit it. On a Notepad (asset type `document`), a canvas, a text file (`txt`, `markdown`, `json`, `yaml`, `python`) or a notebook, only a signed-in person's own session is accepted, sent as a bearer token, and API keys are refused with 403: the person gets a read-write token when they can edit it and a read-only one when they can only view it, or when a Notepad takes suggestions only. An HTML file and a file that follows a GitHub repository are refused (403), and an uploaded notebook file answers 409 until someone starts editing it in Athena. A text file's live document holds the file's text once anyone has opened it to edit, this call with `edit` included; before that a read-only token opens an empty document, and the file's text is what the asset's download returns. No other asset type is eligible. The requested access is a ceiling, clamped to what the caller may hold. An asset the caller cannot view answers 404. Limited to 60 mints per person per document per minute (429 with Retry-After).
+        Mint a short-lived Keryx capability token for a Generic Doc, a Notepad, a canvas, a text file, a notebook or a spreadsheet, enabling a live collaborative connection over WebSocket and REST. On a Generic Doc, anyone who can view the asset gets a read-only token; a read-write token is issued to whoever can edit it. On a Notepad (asset type `document`), a canvas, a text file (`txt`, `markdown`, `json`, `yaml`, `python`) or a notebook, only a signed-in person's own session is accepted, sent as a bearer token, and API keys are refused with 403: the person gets a read-write token when they can edit it and a read-only one when they can only view it, or when a Notepad takes suggestions only. An HTML file and a file that follows a GitHub repository are refused (403), and an uploaded notebook file answers 409 until someone starts editing it in Athena. A text file's live document holds the file's text once anyone has opened it to edit, this call with `edit` included; before that a read-only token opens an empty document, and the file's text is what the asset's download returns. A spreadsheet is opened by a signed-in person alone too, and only to read: its token is read-only whatever is asked, for the people who can edit it as well. Its request names the cell format the app's engine reads (`sheet_cells`), and its answer carries the engine's license key. No other asset type is eligible. `branch` (experimental) opens the person's own suggestion on a Notepad in place of its live version. The requested access is a ceiling, clamped to what the caller may hold. An asset the caller cannot view answers 404. Limited to 60 mints per person per document per minute (429 with Retry-After).
 
         Parameters
         ----------
         asset_id : str
 
         access : typing.Optional[CollabTokenRequestAccess]
-            Requested access ceiling. This is a ceiling, not a grant: 'edit' is clamped to read-only unless the caller has edit permission on the asset.
+            Requested access ceiling. This is a ceiling, not a grant: 'edit' is clamped to read-only unless the caller has edit permission on the asset, and always on a spreadsheet.
+
+        branch : typing.Optional[str]
+            Experimental. The branch of the asset to open instead of its live version, by its id (`br_…`). Leave it out for the live version. A Notepad opens the caller's own suggestion on it, which other people see once it is sent for review. A branch that isn't open to the caller here is refused with 404 and `detail.code` `branch_not_open`, never answered with the live version in its place. Check the answer's `branch`: an older Athena ignores this field and answers `main`.
+
+        sheet_cells : typing.Optional[int]
+            Only for a spreadsheet, and required there: the highest cell format the spreadsheet engine in this build of the app reads, a whole number of 1 or more. The @athenaintel/react spreadsheet sends its own. It grants nothing: a spreadsheet in a newer format, and a request that names none, answer 426. Ignored on every other type.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -6054,6 +6757,8 @@ class AsyncRawAssetsClient:
             method="POST",
             json={
                 "access": access,
+                "branch": branch,
+                "sheet_cells": sheet_cells,
             },
             headers={
                 "content-type": "application/json",
@@ -6126,6 +6831,17 @@ class AsyncRawAssetsClient:
                         ),
                     ),
                 )
+            if _response.status_code == 426:
+                raise UpgradeRequiredError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             if _response.status_code == 429:
                 raise TooManyRequestsError(
                     headers=dict(_response.headers),
@@ -6137,8 +6853,174 @@ class AsyncRawAssetsClient:
                         ),
                     ),
                 )
+            if _response.status_code == 501:
+                raise NotImplementedError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
             if _response.status_code == 503:
                 raise ServiceUnavailableError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def replace_content(
+        self, asset_id: str, *, file: core.File, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[ReplaceContentResponseOut]:
+        """
+        Put a file's content in an asset that exists, in place of what it holds. The asset keeps its id, so links to it, its sharing, its folder and its version history stay, and so does its title. A Document takes a .docx file of up to 100 MB; a spreadsheet takes an .xlsx file of up to 128 MB; a presentation takes a PowerPoint file (.pptx, .pptm, .ppsx, .ppsm, .potx, .potm, .ppt or .pps) of the size POST /api/v0/assets/create-from-file takes. The answer comes once the new content is in, which for a large file can take a few minutes.
+
+        Before anything is replaced, Athena saves a version of the content as it is and answers its id (version_id), so it can be opened and restored from the asset's version history. When that version cannot be saved, nothing is replaced.
+
+        A refusal answers detail {code, message}, and its message says whether anything changed. An asset that takes suggestions only is refused (suggestions_only), and so is a Document with comments people added or changed in Athena, which the file would delete (comments_would_be_lost); a spreadsheet and a presentation keep their comments. If someone edits a Document or a spreadsheet while the file imports, the request stops and changes nothing (edited_meanwhile). One replacement of an asset runs at a time (replace_in_progress). A stored file such as a PDF or an image takes a new version instead (stored_file).
+
+        A spreadsheet's new content is the whole workbook: its sheets, formulas, names, charts and protection are the file's afterwards. Comments written in Athena stay, on the sheet of the same name; those that came with the old file go with it.
+
+        The caller needs edit access, in the asset's own workspace, which need not be the one they have selected. From an agent run (a verified X-Athena-Session-Credential), a Document takes the execute_word_document_code tool policy, a spreadsheet the execute_spreadsheet_code tool policy and a presentation the execute_presentation_code tool policy.
+
+        Parameters
+        ----------
+        asset_id : str
+            ID of the Document, spreadsheet or presentation whose content to replace
+
+        file : core.File
+            See core.File for more documentation
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[ReplaceContentResponseOut]
+            The asset holds the file's content
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"api/v0/assets/{jsonable_encoder(asset_id)}/content",
+            method="POST",
+            data={},
+            files={
+                "file": file,
+            },
+            request_options=request_options,
+            omit=OMIT,
+            force_multipart=True,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    ReplaceContentResponseOut,
+                    parse_obj_as(
+                        type_=ReplaceContentResponseOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 413:
+                raise ContentTooLargeError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 502:
+                raise BadGatewayError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 503:
+                raise ServiceUnavailableError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 504:
+                raise GatewayTimeoutError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Optional[typing.Any],
@@ -6775,6 +7657,99 @@ class AsyncRawAssetsClient:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
+    async def unshare(
+        self,
+        asset_id: str,
+        *,
+        recipients: typing.Sequence[UnshareRecipient],
+        include_folder_contents: typing.Optional[bool] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[UnshareAssetResponseOut]:
+        """
+        Take an asset's share away from specific users, by email: the other way of sharing it with them. Needs edit access to the asset. What they have open of it closes. It takes away a person's own share only. Access they have another way stays: through the workspace, a group, a folder the asset is in, or because they created it; read what is left with GET /api/v0/assets/{asset_id}/access. Someone who has no share of their own succeeds, with 'removed' null, so a repeated call is safe. It also works on an asset in the trash. Nobody is notified. To move someone to a lower level, share the asset with them again at that level.
+
+        Parameters
+        ----------
+        asset_id : str
+            Unique identifier of the asset
+
+        recipients : typing.Sequence[UnshareRecipient]
+            The people whose own share of the asset to take away.
+
+        include_folder_contents : typing.Optional[bool]
+            What happens inside a container asset (folder, collection, or project). true: also take away their share of the container's children owned by the current user. false: container only. null (default): a folder also takes it off every child you can access; collections and projects are container-only.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[UnshareAssetResponseOut]
+            What came of each person's share
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"api/v0/assets/{jsonable_encoder(asset_id)}/share",
+            method="DELETE",
+            json={
+                "include_folder_contents": include_folder_contents,
+                "recipients": convert_and_respect_annotation_metadata(
+                    object_=recipients, annotation=typing.Sequence[UnshareRecipient], direction="write"
+                ),
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    UnshareAssetResponseOut,
+                    parse_obj_as(
+                        type_=UnshareAssetResponseOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
     async def update_skill_config(
         self,
         asset_id: str,
@@ -7030,6 +8005,409 @@ class AsyncRawAssetsClient:
         except JSONDecodeError:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    @contextlib.asynccontextmanager
+    async def read_viewer_copy(
+        self,
+        asset_id: str,
+        *,
+        request: typing.Union[bytes, typing.Iterator[bytes], typing.AsyncIterator[bytes]],
+        reads: typing.Optional[int] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> typing.AsyncIterator[AsyncHttpResponse[typing.AsyncIterator[bytes]]]:
+        """
+        Read a presentation as it is shown now, for an app that draws it: one binary update, in the form a Keryx room sends, holding its slides and what is on them. Everyone gets the same copy, the presentation's editors too: no comments, no speaker notes, a hidden slide that keeps its place and holds nothing, and nothing of what was deleted. It changes nothing.
+
+        To follow the presentation, read again: send the name of the copy held (`X-Athena-Copy-Version`) and, as the body, the state of the document it was applied to. The answer is what changed since, or 204 when nothing did. Read about every 3 seconds while it changes, slower while it does not, and not at all while nobody is looking. When a slide or a shape is shown again (no longer hidden, its delete undone) the difference leaves it out: read the copy whole, without a version or a body.
+
+        Only a signed-in person's own session is accepted, sent as a bearer token, with the access they have in Athena. API keys are refused with 403. The `@athenaintel/react` presentation does all of this.
+
+        Parameters
+        ----------
+        asset_id : str
+            The presentation to read
+
+        request : typing.Union[bytes, typing.Iterator[bytes], typing.AsyncIterator[bytes]]
+
+        reads : typing.Optional[int]
+            The newest presentation format the app reads, a whole number of 1 or more. The @athenaintel/react presentation sends its own. It grants nothing: below the format in use here, and left out, the answer is 426.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration. You can pass in configuration such as `chunk_size`, and more to customize the request and response.
+
+        Returns
+        -------
+        typing.AsyncIterator[AsyncHttpResponse[typing.AsyncIterator[bytes]]]
+            What the caller lacks of the copy, as one binary update. `X-Athena-Copy-Version` names the copy it leads to. `X-Athena-Copy-Start-Over: 1` says to apply it to an empty document in place of the one held.
+        """
+        async with self._client_wrapper.httpx_client.stream(
+            f"api/v0/assets/{jsonable_encoder(asset_id)}/viewer-copy",
+            method="POST",
+            params={
+                "reads": reads,
+            },
+            content=request,
+            headers={
+                "content-type": "application/octet-stream",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        ) as _response:
+
+            async def _stream() -> AsyncHttpResponse[typing.AsyncIterator[bytes]]:
+                try:
+                    if 200 <= _response.status_code < 300:
+                        _chunk_size = request_options.get("chunk_size", None) if request_options is not None else None
+                        return AsyncHttpResponse(
+                            response=_response,
+                            data=(_chunk async for _chunk in _response.aiter_bytes(chunk_size=_chunk_size)),
+                        )
+                    await _response.aread()
+                    if _response.status_code == 403:
+                        raise ForbiddenError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 404:
+                        raise NotFoundError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 409:
+                        raise ConflictError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 413:
+                        raise ContentTooLargeError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 422:
+                        raise UnprocessableEntityError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 426:
+                        raise UpgradeRequiredError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 429:
+                        raise TooManyRequestsError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 503:
+                        raise ServiceUnavailableError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    _response_json = _response.json()
+                except JSONDecodeError:
+                    raise ApiError(
+                        status_code=_response.status_code, headers=dict(_response.headers), body=_response.text
+                    )
+                raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+            yield await _stream()
+
+    @contextlib.asynccontextmanager
+    async def read_viewer_copy_font(
+        self,
+        asset_id: str,
+        *,
+        characters: str,
+        family: str,
+        weight: typing.Optional[int] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> typing.AsyncIterator[AsyncHttpResponse[typing.AsyncIterator[bytes]]]:
+        """
+        Read a font to draw a presentation's viewer copy with, for writing the app's own fonts don't cover: Chinese, Japanese, Korean, Arabic, Hebrew, Thai, the scripts of India and others. A whole font can be many megabytes, so the answer is one cut to the characters named, usually a few kilobytes. More than 600 characters take more than one font. It changes nothing.
+
+        The presentation's id says who may ask, as for the copy: only a signed-in person's own session is accepted, for a presentation they can view. The `@athenaintel/react` presentation does this by itself.
+
+        Parameters
+        ----------
+        asset_id : str
+            The presentation to read
+
+        characters : str
+            The characters the font has to draw, each once, in any order. It holds no others.
+
+        family : str
+            The Noto family of the writing, such as `Noto Sans SC`, `Noto Sans Arabic` or `Noto Sans Thai`
+
+        weight : typing.Optional[int]
+            `700` for the family's bold face, where it has one
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration. You can pass in configuration such as `chunk_size`, and more to customize the request and response.
+
+        Returns
+        -------
+        typing.AsyncIterator[AsyncHttpResponse[typing.AsyncIterator[bytes]]]
+            The font, an OpenType or TrueType file.
+        """
+        async with self._client_wrapper.httpx_client.stream(
+            f"api/v0/assets/{jsonable_encoder(asset_id)}/viewer-copy/fonts",
+            method="POST",
+            json={
+                "characters": characters,
+                "family": family,
+                "weight": weight,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        ) as _response:
+
+            async def _stream() -> AsyncHttpResponse[typing.AsyncIterator[bytes]]:
+                try:
+                    if 200 <= _response.status_code < 300:
+                        _chunk_size = request_options.get("chunk_size", None) if request_options is not None else None
+                        return AsyncHttpResponse(
+                            response=_response,
+                            data=(_chunk async for _chunk in _response.aiter_bytes(chunk_size=_chunk_size)),
+                        )
+                    await _response.aread()
+                    if _response.status_code == 403:
+                        raise ForbiddenError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 404:
+                        raise NotFoundError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 409:
+                        raise ConflictError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 422:
+                        raise UnprocessableEntityError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 429:
+                        raise TooManyRequestsError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 503:
+                        raise ServiceUnavailableError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    _response_json = _response.json()
+                except JSONDecodeError:
+                    raise ApiError(
+                        status_code=_response.status_code, headers=dict(_response.headers), body=_response.text
+                    )
+                raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+            yield await _stream()
+
+    @contextlib.asynccontextmanager
+    async def get_viewer_copy_picture(
+        self,
+        asset_id: str,
+        picture_name: str,
+        *,
+        variant: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> typing.AsyncIterator[AsyncHttpResponse[typing.AsyncIterator[bytes]]]:
+        """
+        Read one picture a presentation's viewer copy shows, by its file name: the last part of the key the copy names it by (`assets/{id}/media/{picture_name}`). A picture of a hidden slide, one that was deleted and another presentation's answer 404. Only a signed-in person's own session is accepted.
+
+        Parameters
+        ----------
+        asset_id : str
+            The presentation to read
+
+        picture_name : str
+            The picture's file name, as the copy names it
+
+        variant : typing.Optional[str]
+            `thumbnail` or `display` for a smaller copy of a large picture, where there is one. The picture itself is answered otherwise. `X-Pptx-Media-Variant` on the answer says which: the variant's name, or `original`.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration. You can pass in configuration such as `chunk_size`, and more to customize the request and response.
+
+        Returns
+        -------
+        typing.AsyncIterator[AsyncHttpResponse[typing.AsyncIterator[bytes]]]
+            The picture.
+        """
+        async with self._client_wrapper.httpx_client.stream(
+            f"api/v0/assets/{jsonable_encoder(asset_id)}/viewer-copy/pictures/{jsonable_encoder(picture_name)}",
+            method="GET",
+            params={
+                "variant": variant,
+            },
+            request_options=request_options,
+        ) as _response:
+
+            async def _stream() -> AsyncHttpResponse[typing.AsyncIterator[bytes]]:
+                try:
+                    if 200 <= _response.status_code < 300:
+                        _chunk_size = request_options.get("chunk_size", None) if request_options is not None else None
+                        return AsyncHttpResponse(
+                            response=_response,
+                            data=(_chunk async for _chunk in _response.aiter_bytes(chunk_size=_chunk_size)),
+                        )
+                    await _response.aread()
+                    if _response.status_code == 403:
+                        raise ForbiddenError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 404:
+                        raise NotFoundError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 409:
+                        raise ConflictError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 422:
+                        raise UnprocessableEntityError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    if _response.status_code == 503:
+                        raise ServiceUnavailableError(
+                            headers=dict(_response.headers),
+                            body=typing.cast(
+                                typing.Optional[typing.Any],
+                                parse_obj_as(
+                                    type_=typing.Optional[typing.Any],  # type: ignore
+                                    object_=_response.json(),
+                                ),
+                            ),
+                        )
+                    _response_json = _response.json()
+                except JSONDecodeError:
+                    raise ApiError(
+                        status_code=_response.status_code, headers=dict(_response.headers), body=_response.text
+                    )
+                raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+            yield await _stream()
 
     async def get_workbook(
         self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None

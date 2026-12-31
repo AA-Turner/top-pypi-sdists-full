@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import threading
 import time
+import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -141,7 +142,7 @@ class VideoEditService:
 
     async def receive_upload(self, project: dict[str, Any], role: str, filename: str, chunks: AsyncIterator[bytes], *,
                              declared_size: int | None, replace: bool = False,
-                             trust_reason: str | None = None) -> dict[str, Any]:
+                             trust_reason: str | None = None, recording_ms: int | None = None) -> dict[str, Any]:
         """Stream ``chunks`` to a temporary file inside the destination folder,
         hashing as it writes, then rename it into place. Refusals carry a
         catalog reason. A failed upload leaves no partial file."""
@@ -169,6 +170,8 @@ class VideoEditService:
             free = shutil.disk_usage(dest_dir).free
             if headroom and free < need:
                 raise UploadRefused(507, "video_disk_full", f"{need} bytes are needed for the recording and its working files; {free} are free.")
+        if recording_ms is not None:
+            name = Path(name).with_suffix(".mp4").name
         stored_name = f"{role}-{name}"
         logical = f"{self.source_dir_logical(project['project'], project['id'])}/{stored_name}"
         if self._writer is not None:
@@ -179,7 +182,7 @@ class VideoEditService:
             final = confine(self._writer.authorize_stream(logical, **auth), dest_dir)
         else:
             final = confine(dest_dir / stored_name, dest_dir)
-        tmp = confine(dest_dir / f".{stored_name}.{os.getpid()}.part", dest_dir)
+        tmp = confine(dest_dir / f".{uuid.uuid4().hex}.part", dest_dir)
         digest = hashlib.sha256()
         size = 0
         try:
@@ -201,6 +204,12 @@ class VideoEditService:
                 raise UploadRefused(415, "video_unreadable", f"{name} could not be read as a video ({fmt or 'no container found'}).")
             if not any(s.get("codec_type") == "video" for s in probe.get("streams") or []):
                 raise UploadRefused(415, "video_unreadable", f"{name} has no video stream.")
+            if recording_ms is not None:
+                if not any(s.get("codec_type") == "audio" for s in probe.get("streams") or []):
+                    raise UploadRefused(415, "video_no_audio", "The recorder did not receive microphone audio.")
+                await self._finish_recording(tmp, recording_ms, max_bytes)
+                size = tmp.stat().st_size
+                digest = await asyncio.to_thread(_file_digest, tmp)
             if existing is not None:
                 await self._trash_source(project, existing)
             os.replace(tmp, final)
@@ -215,6 +224,49 @@ class VideoEditService:
         source = await self.store.add_source(pid=project["id"], role=role, logical_path=logical, original_name=name,
                                              size_bytes=size, sha256=digest.hexdigest())
         return source
+
+    async def _finish_recording(self, path: Path, duration_ms: int, max_bytes: int) -> None:
+        """Only for the recorder. Ordinary imported files must stay byte-for-byte intact.
+
+        Browser blobs can lack a duration and start the mic late. Use the same
+        active clock for both sources. Bound padding so a truncated upload is
+        refused rather than extended into an apparently successful recording.
+        """
+        from agntspace.infra.ffmpeg import ffmpeg_bin
+
+        ff = ffmpeg_bin()
+        if not ff:
+            raise UploadRefused(503, "ffmpeg_missing", "Install FFmpeg to prepare a browser recording.")
+        config = self.config()
+        cfg = config.get("recording") or {}
+        ing = config.get("ingest") or {}
+        if duration_ms <= 0 or duration_ms > int(cfg.get("max_duration_ms") or 43_200_000):
+            raise UploadRefused(400, "video_unreadable", "The recording length is outside the supported range.")
+        seconds = duration_ms / 1000
+        fps = int((config.get("proxy") or {}).get("fps") or 30)
+        rate = int((config.get("audio") or {}).get("master_rate") or 48000)
+        pad = float(cfg.get("end_padding_seconds") or 1)
+        timeout = min(float(ing.get("wall_clock_cap_seconds") or 43200),
+                      seconds * float(ing.get("wall_clock_factor") or 3) + float(ing.get("wall_clock_floor_seconds") or 1800))
+        out = path.with_suffix(".mp4")
+        try:
+            result = await run_ffmpeg([
+                ff, "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-i", str(path),
+                "-map", "0:v:0", "-map", "0:a:0", "-map_metadata", "-1",
+                "-vf", f"fps={fps}:start_time=0,scale=trunc(iw/2)*2:trunc(ih/2)*2,tpad=stop_mode=clone:stop_duration={pad}",
+                "-af", f"aresample={rate}:async=1:first_pts=0,apad=pad_dur={pad}",
+                "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                "-t", str(seconds), *(["-fs", str(max_bytes)] if max_bytes else []), str(out),
+            ], timeout_s=timeout)
+            if out.exists() and max_bytes and out.stat().st_size >= max_bytes:
+                raise UploadRefused(413, "video_too_large", "The prepared recording exceeds the upload limit.")
+            probe = await self._ffprobe_json(out) if result.ok else None
+            streams = {s["codec_type"]: float(s.get("duration") or 0) for s in (probe or {}).get("streams", [])}
+            if any(abs(streams.get(kind, 0) - seconds) > 1 / fps for kind in ("audio", "video")):
+                raise UploadRefused(415, "video_unreadable", "The recording ended early or could not be prepared. Keep the originals and retry.")
+            os.replace(out, path)
+        finally:
+            out.unlink(missing_ok=True)
 
     async def _trash_source(self, project: dict[str, Any], source: dict[str, Any]) -> None:
         from agntspace.vault.file_ops import FileOpError, trash_managed_path
@@ -533,6 +585,11 @@ class VideoEditService:
             return json.loads(res.stdout or "{}")
         except ValueError:
             return None
+
+
+def _file_digest(path: Path) -> Any:
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256")
 
 
 def _short(source: dict[str, Any]) -> str:

@@ -1,5 +1,5 @@
-"""The upload's weights check (RFC-0348 D.4), moved unchanged from
-``upload/model_upload.py``; ``Model`` inherits it.
+"""The upload's weights check (RFC-0348 D.4).
+``Model`` inherits it.
 
 ``check_weights`` is the template: it opens the user's weights file and
 hands it to the framework's load hook (``_load_torch_weights`` or
@@ -20,7 +20,9 @@ from termcolor import colored
 
 from tracebloc.console.logger import say, show_rich
 from tracebloc.exceptions import ModelValidationError
+from tracebloc.raw_mode.declaration import declares_raw_mode
 from tracebloc.raw_mode.fitted_model import load_beside
+from tracebloc.upload.fitted_weights import weights_mismatch
 from tracebloc.utils.errors import (
     format_exception,
     print_error,
@@ -61,6 +63,7 @@ class WeightsCheckMixin:
     weights_path: str
     tmp_dir_path: str
     progress_bar: Any
+    num_feature_points: Any
     failure_reason: str | None
     _bf16_keys: frozenset[str]
     _safetensors_emit_dir: str | None
@@ -155,7 +158,7 @@ class WeightsCheckMixin:
                     ),
                 )
             load_seed_state_dict(self.model, state, seed_excluded_prefixes_for(self))
-            self._bf16_keys = bf16_keys(state)
+            self._bf16_keys = bf16_keys(state, self.model)
         except ModelValidationError:
             raise
         except Exception as error:
@@ -168,15 +171,23 @@ class WeightsCheckMixin:
                 f"PyTorch weights load failed: {format_exception(error)}"
             ) from error
 
+    def _pickled_weights_mismatch(self) -> str | None:
+        """Unpickle the weights file and say why it is not the declared model,
+        fitted; ``None`` when it is. Raises what the unpickle raises."""
+        # The load is scoped to the model file's folder (fitted_model.load_beside).
+        model_path = getattr(self, "_Model__model_path", "")
+        fitted = load_beside(model_path)(self.weights_path)
+        if declares_raw_mode(model_path):
+            return None  # its fitted weights are what runs: the link checks them
+        return weights_mismatch(
+            fitted, self.model, self.framework, getattr(self, "num_feature_points", None)
+        )
+
     def _load_pickled_weights(self) -> None:
-        """sklearn / lifelines / scikit-survival: the pickled fitted model loads."""
-        # Pickle-based frameworks (sklearn + lifelines + scikit_survival):
-        # verify the serialized fitted model loads, scoped to the model
-        # file's folder (see raw_mode.fitted_model.load_beside).
+        """sklearn / lifelines / scikit-survival: the pickled model loads and is
+        the declared model, fitted."""
         try:
-            load_beside(getattr(self, "_Model__model_path", ""))(
-                self.weights_path
-            )
+            mismatch = self._pickled_weights_mismatch()
         except Exception as error:
             text = colored(
                 f"\nWeights upload failed with message: \n{format_exception(error)}",
@@ -186,7 +197,11 @@ class WeightsCheckMixin:
             raise ModelValidationError(
                 f"{self.framework} weights load failed: {format_exception(error)}"
             ) from error
-
+        if mismatch:
+            say(colored(f"\nWeights upload failed: {mismatch}", "red"), "\n", level=logging.ERROR)
+            raise ModelValidationError(
+                f"{self.framework} weights do not match the model: {mismatch}"
+            )
 
     def _assert_safetensors_layout(self, *, expected_layout: str, framework_name: str) -> None:
         """Reject a SafeTensors input whose RFC 0004 envelope declares a

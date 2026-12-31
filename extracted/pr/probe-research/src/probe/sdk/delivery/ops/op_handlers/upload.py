@@ -51,7 +51,7 @@ def _upload_fallback_request(op: dict) -> tuple[str, dict] | None:
         "size_bytes": upload.get("size_bytes"),
         "content_type": upload.get("content_type"),
         "is_reference": True,
-        "span_id": upload.get("span_id"),
+        "timeline_event_id": upload.get("timeline_event_id"),
         "step_index": upload.get("step_index"),
         "coords": upload.get("coords") or None,  # the op's coordinate (#35)
         "labels": upload.get("labels") or None,

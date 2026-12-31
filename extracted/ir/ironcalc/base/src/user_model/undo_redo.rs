@@ -1,9 +1,11 @@
 #![deny(missing_docs)]
 
 use crate::{
+    autofilters::sort::inverse_row_order,
     cf_types::ConditionalFormatting,
     constants::COLUMN_WIDTH_FACTOR,
     expressions::types::Area,
+    model::DefinedNameEntry,
     types::{ArrayKind, Cell, Style},
     UserModel,
 };
@@ -14,6 +16,8 @@ use crate::user_model::history::{Diff, DiffList};
 impl<'a> UserModel<'a> {
     pub(super) fn apply_undo_diff_list(&mut self, diff_list: &DiffList) -> Result<(), String> {
         let mut needs_evaluation = false;
+        // The sheet in which rows or columns were hidden, if any
+        let mut hidden_in_sheet = None;
         for diff in diff_list.iter().rev() {
             match diff {
                 Diff::SetCellValue {
@@ -130,6 +134,9 @@ impl<'a> UserModel<'a> {
                     old_value,
                 } => {
                     self.model.set_column_hidden(*sheet, *column, *old_value)?;
+                    if *old_value {
+                        hidden_in_sheet = Some(*sheet);
+                    }
                 }
                 Diff::SetRowHidden {
                     sheet,
@@ -137,7 +144,12 @@ impl<'a> UserModel<'a> {
                     new_value: _,
                     old_value,
                 } => {
+                    // Functions like SUBTOTAL depend on the hidden rows
+                    needs_evaluation = true;
                     self.model.set_row_hidden(*sheet, *row, *old_value)?;
+                    if *old_value {
+                        hidden_in_sheet = Some(*sheet);
+                    }
                 }
                 Diff::SetRowHeight {
                     sheet,
@@ -248,6 +260,7 @@ impl<'a> UserModel<'a> {
                     row,
                     count: _,
                     old_data,
+                    old_formulas,
                 } => {
                     needs_evaluation = true;
                     self.model
@@ -260,6 +273,7 @@ impl<'a> UserModel<'a> {
                         }
                         worksheet.sheet_data.set_row(r, row_data.data.clone());
                     }
+                    self.model.restore_displaced_formulas(old_formulas)?;
                 }
                 Diff::InsertColumns {
                     sheet,
@@ -274,6 +288,7 @@ impl<'a> UserModel<'a> {
                     column,
                     count: _,
                     old_data,
+                    old_formulas,
                 } => {
                     needs_evaluation = true;
                     self.model
@@ -291,6 +306,7 @@ impl<'a> UserModel<'a> {
                             worksheet.set_column_width_and_style(c, width, hidden, style)?;
                         }
                     }
+                    self.model.restore_displaced_formulas(old_formulas)?;
                 }
                 Diff::SetFrozenRowsCount {
                     sheet,
@@ -368,6 +384,8 @@ impl<'a> UserModel<'a> {
                     name,
                     scope,
                     value: _,
+                    hidden: _,
+                    comment: _,
                 } => {
                     self.model.delete_defined_name(name, *scope)?;
                 }
@@ -375,23 +393,50 @@ impl<'a> UserModel<'a> {
                     name,
                     scope,
                     old_value,
+                    old_hidden,
+                    old_comment,
                 } => {
-                    self.model.new_defined_name(name, *scope, old_value)?;
+                    self.model.new_defined_name(DefinedNameEntry {
+                        name: name.clone(),
+                        scope: *scope,
+                        formula: old_value.clone(),
+                        hidden: *old_hidden,
+                        comment: old_comment.clone(),
+                    })?;
+                }
+                Diff::CreateNamedFunction { function } => {
+                    self.model
+                        .delete_named_function(&function.name, function.scope)?;
+                }
+                Diff::DeleteNamedFunction { function } => {
+                    self.model.insert_named_function(*function.clone())?;
+                }
+                Diff::UpdateNamedFunction { old, new } => {
+                    self.model
+                        .replace_named_function(&new.name, new.scope, *old.clone(), true)?;
                 }
                 Diff::UpdateDefinedName {
                     name,
                     scope,
                     old_formula,
+                    old_hidden,
+                    old_comment,
                     new_name,
                     new_scope,
                     new_formula: _,
+                    new_hidden: _,
+                    new_comment: _,
                 } => {
                     self.model.update_defined_name(
                         new_name,
                         *new_scope,
-                        name,
-                        *scope,
-                        old_formula,
+                        DefinedNameEntry {
+                            name: name.clone(),
+                            scope: *scope,
+                            formula: old_formula.clone(),
+                            hidden: *old_hidden,
+                            comment: old_comment.clone(),
+                        },
                     )?;
                 }
                 Diff::SetSheetState {
@@ -399,6 +444,29 @@ impl<'a> UserModel<'a> {
                     old_value,
                     new_value: _,
                 } => self.model.set_sheet_state(*index, old_value.clone())?,
+                Diff::SetCellNamedStyle {
+                    sheet,
+                    row,
+                    column,
+                    old_value,
+                    new_value: _,
+                } => self
+                    .model
+                    .set_cell_named_style(*sheet, *row, *column, old_value)?,
+                Diff::SetColumnNamedStyle {
+                    sheet,
+                    column,
+                    old_value,
+                    new_value: _,
+                } => self
+                    .model
+                    .set_column_named_style(*sheet, *column, old_value)?,
+                Diff::SetRowNamedStyle {
+                    sheet,
+                    row,
+                    old_value,
+                    new_value: _,
+                } => self.model.set_row_named_style(*sheet, *row, old_value)?,
                 Diff::CellClearFormatting {
                     sheet,
                     row,
@@ -418,7 +486,11 @@ impl<'a> UserModel<'a> {
                         self.model.range_clear_all(&area)?;
                     }
                 }
-                Diff::DeleteSheet { sheet, old_data } => {
+                Diff::DeleteSheet {
+                    sheet,
+                    old_data,
+                    named_functions,
+                } => {
                     needs_evaluation = true;
                     let sheet_name = &old_data.name.clone();
                     let sheet_index = *sheet;
@@ -438,6 +510,11 @@ impl<'a> UserModel<'a> {
                     worksheet.color = old_data.color.clone();
                     worksheet.merged_cells = old_data.merged_cells.clone();
                     worksheet.shared_formulas = old_data.shared_formulas.clone();
+                    // The functions local to the sheet, with its sheet id
+                    self.model
+                        .workbook
+                        .named_functions
+                        .extend(named_functions.iter().cloned());
                     self.model.reset_parsed_structures();
 
                     self.set_selected_sheet(sheet_index)?;
@@ -522,6 +599,18 @@ impl<'a> UserModel<'a> {
                     new_value: _,
                 } => {
                     self.model.set_timezone(old_value)?;
+                }
+                Diff::SetFocusOnOpen {
+                    old_value,
+                    new_value: _,
+                } => {
+                    self.model.workbook.settings.focus_on_open = *old_value;
+                }
+                Diff::SetDateSystem {
+                    old_value,
+                    new_value: _,
+                } => {
+                    self.model.set_date_system(*old_value);
                 }
                 Diff::SetWorkbookName {
                     old_value,
@@ -641,7 +730,39 @@ impl<'a> UserModel<'a> {
                     needs_evaluation = true;
                     self.model.workbook.worksheet_mut(*sheet)?.merged_cells = old_value.clone();
                 }
+                Diff::SetAutoFilter {
+                    sheet,
+                    old_value,
+                    new_value: _,
+                } => {
+                    // SUBTOTAL depends on the rows being hidden by a filter or by hand
+                    needs_evaluation = true;
+                    self.model.workbook.worksheet_mut(*sheet)?.auto_filter =
+                        old_value.as_ref().clone();
+                }
+                Diff::SortRows {
+                    sheet,
+                    row,
+                    first_column,
+                    last_column,
+                    order,
+                } => {
+                    needs_evaluation = true;
+                    // A formula that did not spill before the sort might spill now, and
+                    // arrays cannot be sorted. The evaluation spills them again.
+                    self.model.reset_dynamic_array_spills(*sheet)?;
+                    self.model.permute_rows(
+                        *sheet,
+                        *row,
+                        *first_column,
+                        *last_column,
+                        &inverse_row_order(order),
+                    )?;
+                }
             }
+        }
+        if let Some(sheet) = hidden_in_sheet {
+            self.move_selection_to_visible_cell(sheet)?;
         }
         if needs_evaluation {
             self.evaluate_if_not_paused();
@@ -652,6 +773,8 @@ impl<'a> UserModel<'a> {
     /// Applies diff list
     pub(super) fn apply_diff_list(&mut self, diff_list: &DiffList) -> Result<(), String> {
         let mut needs_evaluation = false;
+        // The sheet in which rows or columns were hidden, if any
+        let mut hidden_in_sheet = None;
         for diff in diff_list {
             match diff {
                 Diff::SetCellValue {
@@ -694,6 +817,9 @@ impl<'a> UserModel<'a> {
                     old_value: _,
                 } => {
                     self.model.set_column_hidden(*sheet, *column, *new_value)?;
+                    if *new_value {
+                        hidden_in_sheet = Some(*sheet);
+                    }
                 }
                 Diff::SetRowHidden {
                     sheet,
@@ -701,7 +827,12 @@ impl<'a> UserModel<'a> {
                     new_value,
                     old_value: _,
                 } => {
+                    // Functions like SUBTOTAL depend on the hidden rows
+                    needs_evaluation = true;
                     self.model.set_row_hidden(*sheet, *row, *new_value)?;
+                    if *new_value {
+                        hidden_in_sheet = Some(*sheet);
+                    }
                 }
                 Diff::SetRowHeight {
                     sheet,
@@ -782,6 +913,29 @@ impl<'a> UserModel<'a> {
                         style_index,
                     )?;
                 }
+                Diff::SetCellNamedStyle {
+                    sheet,
+                    row,
+                    column,
+                    old_value: _,
+                    new_value,
+                } => self
+                    .model
+                    .set_cell_named_style(*sheet, *row, *column, new_value)?,
+                Diff::SetColumnNamedStyle {
+                    sheet,
+                    column,
+                    old_value: _,
+                    new_value,
+                } => self
+                    .model
+                    .set_column_named_style(*sheet, *column, new_value)?,
+                Diff::SetRowNamedStyle {
+                    sheet,
+                    row,
+                    old_value: _,
+                    new_value,
+                } => self.model.set_row_named_style(*sheet, *row, new_value)?,
                 Diff::InsertRows { sheet, row, count } => {
                     self.model.insert_rows(*sheet, *row, *count)?;
                     needs_evaluation = true;
@@ -791,6 +945,7 @@ impl<'a> UserModel<'a> {
                     row,
                     count,
                     old_data: _,
+                    old_formulas: _,
                 } => {
                     self.model.delete_rows(*sheet, *row, *count)?;
                     needs_evaluation = true;
@@ -808,6 +963,7 @@ impl<'a> UserModel<'a> {
                     column,
                     count,
                     old_data: _,
+                    old_formulas: _,
                 } => {
                     self.model.delete_columns(*sheet, *column, *count)?;
                     needs_evaluation = true;
@@ -822,7 +978,7 @@ impl<'a> UserModel<'a> {
                     new_value,
                     old_value: _,
                 } => self.model.set_frozen_columns(*sheet, *new_value)?,
-                Diff::DeleteSheet { sheet, old_data: _ } => {
+                Diff::DeleteSheet { sheet, .. } => {
                     self.model.delete_sheet(*sheet)?;
                     if *sheet > 0 {
                         self.set_selected_sheet(*sheet - 1)?;
@@ -881,27 +1037,57 @@ impl<'a> UserModel<'a> {
                 } => {
                     self.model.workbook.theme = *new_value.clone();
                 }
-                Diff::CreateDefinedName { name, scope, value } => {
-                    self.model.new_defined_name(name, *scope, value)?
-                }
+                Diff::CreateDefinedName {
+                    name,
+                    scope,
+                    value,
+                    hidden,
+                    comment,
+                } => self.model.new_defined_name(DefinedNameEntry {
+                    name: name.clone(),
+                    scope: *scope,
+                    formula: value.clone(),
+                    hidden: *hidden,
+                    comment: comment.clone(),
+                })?,
                 Diff::DeleteDefinedName {
                     name,
                     scope,
                     old_value: _,
+                    old_hidden: _,
+                    old_comment: _,
                 } => self.model.delete_defined_name(name, *scope)?,
+                Diff::CreateNamedFunction { function } => {
+                    self.model.insert_named_function(*function.clone())?
+                }
+                Diff::DeleteNamedFunction { function } => self
+                    .model
+                    .delete_named_function(&function.name, function.scope)?,
+                Diff::UpdateNamedFunction { old, new } => {
+                    self.model
+                        .replace_named_function(&old.name, old.scope, *new.clone(), true)?
+                }
                 Diff::UpdateDefinedName {
                     name,
                     scope,
                     old_formula: _,
+                    old_hidden: _,
+                    old_comment: _,
                     new_name,
                     new_scope,
                     new_formula,
+                    new_hidden,
+                    new_comment,
                 } => self.model.update_defined_name(
                     name,
                     *scope,
-                    new_name,
-                    *new_scope,
-                    new_formula,
+                    DefinedNameEntry {
+                        name: new_name.clone(),
+                        scope: *new_scope,
+                        formula: new_formula.clone(),
+                        hidden: *new_hidden,
+                        comment: new_comment.clone(),
+                    },
                 )?,
                 Diff::SetSheetState {
                     index,
@@ -980,6 +1166,18 @@ impl<'a> UserModel<'a> {
                     new_value,
                 } => {
                     self.model.set_timezone(new_value)?;
+                }
+                Diff::SetFocusOnOpen {
+                    old_value: _,
+                    new_value,
+                } => {
+                    self.model.workbook.settings.focus_on_open = *new_value;
+                }
+                Diff::SetDateSystem {
+                    old_value: _,
+                    new_value,
+                } => {
+                    self.model.set_date_system(*new_value);
                 }
                 Diff::SetWorkbookName {
                     old_value: _,
@@ -1092,9 +1290,33 @@ impl<'a> UserModel<'a> {
                     needs_evaluation = true;
                     self.model.workbook.worksheet_mut(*sheet)?.merged_cells = new_value.clone();
                 }
+                Diff::SetAutoFilter {
+                    sheet,
+                    old_value: _,
+                    new_value,
+                } => {
+                    // SUBTOTAL depends on the rows being hidden by a filter or by hand
+                    needs_evaluation = true;
+                    self.model.workbook.worksheet_mut(*sheet)?.auto_filter =
+                        new_value.as_ref().clone();
+                }
+                Diff::SortRows {
+                    sheet,
+                    row,
+                    first_column,
+                    last_column,
+                    order,
+                } => {
+                    needs_evaluation = true;
+                    self.model
+                        .permute_rows(*sheet, *row, *first_column, *last_column, order)?;
+                }
             }
         }
 
+        if let Some(sheet) = hidden_in_sheet {
+            self.move_selection_to_visible_cell(sheet)?;
+        }
         if needs_evaluation {
             self.evaluate_if_not_paused();
         }

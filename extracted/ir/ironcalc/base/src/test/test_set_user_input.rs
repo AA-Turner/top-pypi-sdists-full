@@ -542,3 +542,57 @@ fn input_dates() {
     model.evaluate();
     assert_eq!(model._get_text("A1"), "8/8/2028");
 }
+
+#[test]
+fn test_grouped_percentage_round_trip() {
+    let mut model = new_empty_model();
+    model._set("A1", "1");
+    model._set("A2", "2");
+
+    for (input, expected) in [
+        ("=(A1+A2)%", 0.03),
+        ("=(A1*A2)%", 0.02),
+        ("=(A1^A2)%", 0.01),
+        ("=(A1+A2)%%", 0.0003),
+        ("=A1+A2%", 1.02),
+        ("=-A2%", -0.02),
+    ] {
+        model._set("B1", input);
+        let saved = model.get_cell_formula(0, 1, 2).unwrap().unwrap();
+        assert_eq!(saved, input);
+        model._set("C1", &saved);
+        model.evaluate();
+        for cell in ["Sheet1!B1", "Sheet1!C1"] {
+            let value = model.get_cell_value_by_ref(cell);
+            assert!(
+                matches!(value, Ok(CellValue::Number(n)) if (n - expected).abs() < 1e-12),
+                "{input} at {cell}: {value:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_grouped_arithmetic_and_comparison_round_trip() {
+    let mut model = new_empty_model();
+    model._set("A1", "1");
+    model._set("A2", "2");
+    model._set("A3", "3");
+
+    for (input, expected) in [
+        ("=(A1&A2)*A3", CellValue::Number(36.0)),
+        ("=A1*(A2&A3)", CellValue::Number(23.0)),
+        ("=A1<(A2<A3)", CellValue::Boolean(true)),
+        ("=(A1&A2)+A3", CellValue::Number(15.0)),
+        ("=(A1=A2)&A3", CellValue::String("FALSE3".to_string())),
+        ("=A1&(A2=A3)", CellValue::String("1FALSE".to_string())),
+    ] {
+        model._set("B1", input);
+        let saved = model.get_cell_formula(0, 1, 2).unwrap().unwrap();
+        assert_eq!(saved, input);
+        model._set("B2", &saved);
+        model.evaluate();
+        assert_eq!(model.get_cell_value_by_ref("Sheet1!B1").unwrap(), expected);
+        assert_eq!(model.get_cell_value_by_ref("Sheet1!B2").unwrap(), expected);
+    }
+}

@@ -79,7 +79,6 @@ class TorchTimeSeriesClassifier(TorchSmokeLoop, Model, TorchChecks):
             message=message,
             classes=classes,
         )
-        self.__weights_path = weights_path
         self.tmp_file_path = ""
         self.device: torch.device = define_device()
         self.loss = None

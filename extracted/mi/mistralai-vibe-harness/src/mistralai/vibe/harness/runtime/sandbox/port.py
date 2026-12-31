@@ -15,6 +15,7 @@ import errno
 import functools
 import json
 import random
+import secrets
 import shlex
 import signal
 import sys
@@ -29,6 +30,7 @@ from ...app_server.session.models.configuration import LARGE_OUTPUT_MAX_BASH_OUT
 from ...core import protocol as core_protocol
 from ...sandbox_helpers import installed as installed_helper
 from ...sandbox_helpers import running_calls
+from ...sandbox_helpers.path_policy import HELPER_FOLDER_NAME
 from ...sandbox_helpers.shell import COMMAND_MARKER_ENV
 from ...session_values import EXPERIMENTAL
 from ..logging import get_logger
@@ -36,6 +38,7 @@ from ..model import RuntimeModel
 from ..sandbox_loss import is_sandbox_lost_error, sandbox_lost_message
 from ..tools.handler import BuiltinToolHandler
 from ..tools.models import (
+    TOOL_EXECUTION_INTERRUPTED_CODE,
     ToolExecutionFailed,
     ToolExecutionResult,
     ToolExecutionResultAdapter,
@@ -56,6 +59,7 @@ from ..tools.sandbox import (
 from .activity_errors import (
     application_error_type,
     is_activity_error,
+    is_cancelled_exception,
 )
 from .partial_results import (
     call_partial_results_target,
@@ -106,7 +110,7 @@ class SandboxTransportSettings(RuntimeModel):
     The default, `MAX_BASH_OUTPUT_BYTES`, rests on a measurement: at 64,000 bytes a stream,
     worst-case JSON escaping of both streams stays under the saved-file and Temporal payload
     limits. The ceiling is the Vibe CLI's own limit, 512 KiB, which an agent that saves large
-    results to files may ask for (`AgentConfig.large_output.max_bash_output_bytes`, see
+    results to files may ask for (`AgentHarnessState.large_output.max_bash_output_bytes`, see
     `agent_sandbox_transport`). Above the default, a result of plain text still fits those
     limits, but one whose two streams are both near the ceiling, or full of characters that JSON
     escapes, may not: its file save then fails, and the model reads Core's inline excerpt
@@ -529,6 +533,7 @@ class SandboxHelperRoute(SandboxToolExecutor):
         replace_sandbox: Callable[[], Awaitable[bool]] | None = None,
         sandbox_generation: Callable[[], int | None] | None = None,
         unnamed_signal_exits: bool = False,
+        runtime_folders: tuple[str, ...] = (),
     ) -> None:
         """``process_reset`` says who stops the commands' processes of a sandbox that can no longer
         start processes: this route only for the Session that owns a sandbox of its own
@@ -538,7 +543,9 @@ class SandboxHelperRoute(SandboxToolExecutor):
         it does not wait for the delete. ``sandbox_generation`` names the sandbox in use, so
         fruitless recoveries count in a row only within one sandbox.
         ``unnamed_signal_exits`` says the sandbox reports a helper killed by a signal as exit code
-        -1 (``SandboxUnnamedSignalExit``)."""
+        -1 (``SandboxUnnamedSignalExit``).
+        ``runtime_folders`` names the folders the sandbox runs from, which the file tools never
+        reach, besides the helper's own (``SandboxRuntimeFolders``)."""
 
         self._sandbox = sandbox
         self._settings = settings
@@ -548,6 +555,7 @@ class SandboxHelperRoute(SandboxToolExecutor):
         self._replace_sandbox = replace_sandbox
         self._sandbox_generation = sandbox_generation or (lambda: None)
         self._unnamed_signal_exits = unnamed_signal_exits
+        self._runtime_folders = runtime_folders
         # One process reset at a time; a call that started before another call's reset ended runs
         # again without one.
         self._reset_lock = asyncio.Lock()
@@ -611,6 +619,12 @@ class SandboxHelperRoute(SandboxToolExecutor):
             **effective_arguments,
             "workspace": workspace,
             "sandbox": True,
+            # Only the file tools read them.
+            **(
+                {"runtime_folders": list(self._runtime_folders)}
+                if self._runtime_folders and request.operation != "bash"
+                else {}
+            ),
             **({"partial_results": True} if partial_results is not None else {}),
             **({"call_key": request.call_key} if request.call_key is not None else {}),
             **(
@@ -677,6 +691,11 @@ class SandboxHelperRoute(SandboxToolExecutor):
                     )
                     if failure is None:
                         raise
+                    if (
+                        request.call_key is not None
+                        and failure.failure.code == TOOL_EXECUTION_INTERRUPTED_CODE
+                    ):
+                        await self._stop_interrupted_call(request.call_key)
                     return failure
         except WorkflowSandboxLostError as error:
             return build_sandbox_lost_failure(
@@ -748,6 +767,29 @@ class SandboxHelperRoute(SandboxToolExecutor):
                 f"{stopped.failure.message}"
             )
         return _StoppedCall.model_validate(stopped.output).call
+
+    async def _stop_interrupted_call(self, call_key: str) -> None:
+        """Stop the bash call `call_key`, answered as interrupted: the worker that ran its helper
+        was lost, and its command may still run, which nothing else would stop. Cancellation
+        propagates; any other failure is logged, never raised, and leaves the command to its time
+        limit."""
+
+        try:
+            outcome = await self.stop_call(call_key)
+        # Any non-cancellation failure: the stop is a cleanup, and the call's answer must still go
+        # back.
+        except Exception as error:  # noqa: BLE001
+            if is_cancelled_exception(error):
+                raise
+            logger.warning(
+                "interrupted_bash_call_not_stopped",
+                call_key=call_key,
+                error_type=type(error).__name__,
+                error=str(error),
+            )
+            return
+        log = logger.warning if outcome == "killed" else logger.info
+        log("interrupted_bash_call_stopped", call_key=call_key, outcome=outcome)
 
     def _tool_result(
         self, request: SandboxToolRequest, result: SandboxExecuteResult
@@ -1292,9 +1334,9 @@ class HelperRequestTransport:
         self._sandbox = sandbox
         self._helper_command = build_helper_run_command()
         self._calls = calls
-        # Built here, so a helper source that does not match its digest fails the Session open,
+        # Verified here, so a helper source that does not match its digest fails the Session open,
         # not a tool call.
-        self._install_command = build_helper_install_command()
+        _encoded_helper_archive()
         # Calls of this transport that find no helper at the same time install it once; another
         # transport on the same sandbox may install concurrently, and the install tolerates that.
         self._install_lock = asyncio.Lock()
@@ -1336,19 +1378,52 @@ class HelperRequestTransport:
 
     async def _install(self, cwd: str) -> None:
         try:
+            plan = _helper_install_plan(staging_name_factory=self._calls.request_file_name)
             # The install asks the helper for no frames, whatever the run it serves asked.
             with show_command_partial_results_at(None):
-                await self._run_host_step(
-                    self._install_command,
-                    cwd,
-                    operation_name=HELPER_INSTALL_OPERATION_NAME,
-                    purpose="install its tool helper",
-                    refused_exit_code=_INSTALL_FAILED_EXIT_CODE,
-                )
+                step_0_started = False
+                cancelled = False
+                try:
+                    for index, command in enumerate(plan.steps):
+                        if index == 0:
+                            step_0_started = True
+                        await self._run_host_step(
+                            command,
+                            cwd,
+                            operation_name=HELPER_INSTALL_OPERATION_NAME,
+                            purpose="install its tool helper",
+                            refused_exit_code=_INSTALL_FAILED_EXIT_CODE,
+                        )
+                except BaseException as error:
+                    if is_cancelled_exception(error) or not isinstance(error, Exception):
+                        cancelled = True
+                    raise
+                finally:
+                    if plan.cleanup is not None and step_0_started and not cancelled:
+                        await self._cleanup_staged_install(plan.cleanup, cwd)
         except (_HelperNotStartedError, _HelperNotInstalledError) as error:
             raise HelperInstallError(error, run=error.result) from None
         except Exception as error:
             raise HelperInstallError(error) from None
+
+    async def _cleanup_staged_install(self, command: str, cwd: str) -> None:
+        if self._sandbox.replacement_pending or not self._sandbox.is_ready:
+            # The file is gone with a lost generation, or was never written because provisioning
+            # failed. Cleanup must not create a sandbox.
+            return
+        # Best effort: the file sits in the sandbox's temporary directory.
+        try:
+            await self._run_host_step(
+                command,
+                cwd,
+                operation_name=HELPER_INSTALL_OPERATION_NAME,
+                purpose="remove staged tool helper archive",
+            )
+        except Exception as error:
+            if is_cancelled_exception(error) or not (
+                is_activity_error(error) or isinstance(error, RuntimeError)
+            ):
+                raise
 
     @contextlib.asynccontextmanager
     async def command(
@@ -1394,11 +1469,11 @@ class HelperRequestTransport:
                 "sandbox could not store a tool request: no file path returned"
             )
         # Size every later chunk for the longest offset, so the chunks do not shift.
-        chunk_bytes = _staging_chunk_bytes(_WRITE_REQUEST_CHUNK, path, str(len(encoded)))
+        chunk_bytes = _staging_chunk_bytes(_WRITE_REQUEST_CHUNK, name, str(len(encoded)))
         for offset in range(len(first), len(encoded), chunk_bytes):
             chunk = encoded[offset : offset + chunk_bytes]
             await self._run_request_step(
-                _python_command(_WRITE_REQUEST_CHUNK, path, str(offset), chunk), cwd
+                _python_command(_WRITE_REQUEST_CHUNK, name, str(offset), chunk), cwd
             )
         return path
 
@@ -1411,7 +1486,9 @@ class HelperRequestTransport:
         try:
             await self._run_request_step(_python_command(_REMOVE_REQUEST_FILE, name), cwd)
         except Exception as error:
-            if not (is_activity_error(error) or isinstance(error, RuntimeError)):
+            if is_cancelled_exception(error) or not (
+                is_activity_error(error) or isinstance(error, RuntimeError)
+            ):
                 raise
 
     async def _run_request_step(self, command: str, cwd: str) -> SandboxExecuteResult:
@@ -1479,6 +1556,7 @@ class SandboxTools:
         replace_sandbox: Callable[[], Awaitable[bool]] | None = None,
         sandbox_generation: Callable[[], int | None] | None = None,
         unnamed_signal_exits: bool = False,
+        runtime_folders: tuple[str, ...] = (),
     ) -> None:
         resolved_settings = settings or SandboxTransportSettings()
         helper = SandboxHelperRoute(
@@ -1491,6 +1569,7 @@ class SandboxTools:
             replace_sandbox=replace_sandbox,
             sandbox_generation=sandbox_generation,
             unnamed_signal_exits=unnamed_signal_exits,
+            runtime_folders=runtime_folders,
         )
         self._handlers = build_sandbox_tool_handlers(helper, bash_guard=bash_guard)
         self._filesystem = SandboxFilesystemHandler(helper)
@@ -1551,44 +1630,173 @@ def build_helper_run_command() -> str:
     return _python_command(_helper_home_script() + _run_helper_script())
 
 
-@functools.cache
-def build_helper_install_command() -> str:
-    """Build the command that installs the helper source in the sandbox, once per helper digest.
+_HELPER_IMAGE_PRESENT_MARKER = "__sandbox_helper_image_present__"
 
-    Built once per process: reading, checking and compressing the helper sources takes about
-    30 ms, inside the Workflow task.
+
+@dataclass(frozen=True)
+class _HelperInstallPlan:
+    steps: tuple[str, ...]
+    cleanup: str | None
+
+
+@functools.cache
+def _encoded_helper_archive() -> str:
+    """Read, verify, and compress the helper sources once per process.
+
+    Reading, checking and compressing the helper sources takes about 30 ms, inside the Workflow
+    task.
     """
 
     bundle = sandbox_helpers.source_bundle()
     if sandbox_helpers.compute_bundle_digest(bundle) != sandbox_helpers.BUNDLE_DIGEST:
         raise RuntimeError("sandbox helper source does not match its declared digest")
-    command = _python_command(
-        _helper_home_script() + _INSTALL_HELPER, sandbox_helpers.encode_source_archive(bundle)
-    )
-    if len(command.encode()) > HELPER_COMMAND_BUDGET_BYTES:
-        raise RuntimeError(
-            f"the sandbox helper install command is {len(command.encode())} bytes, over the "
-            f"{HELPER_COMMAND_BUDGET_BYTES}-byte command budget"
-        )
-    return command
+    return sandbox_helpers.encode_source_archive(bundle)
 
 
 @functools.cache
-def build_helper_preinstall_command() -> str:
-    """Build the command that installs the helper while a provider readies a new sandbox.
+def _helper_install_command_prefix() -> str:
+    return _python_command(_helper_home_script() + _INSTALL_HELPER) + " "
 
-    It does nothing when the image's helper in `IMAGE_HARNESS_DIRECTORY` has this host's digest.
-    It always exits 0. If the install fails, the first tool call installs the helper.
-    It is one shell group, so a command chained before it with `&&` keeps its own failure.
+
+def _helper_install_plan(
+    *,
+    staging_name: str | None = None,
+    staging_name_factory: Callable[[], str] | None = None,
+) -> _HelperInstallPlan:
+    """Build the command(s) that install the helper source within `HELPER_COMMAND_BUDGET_BYTES`.
+
+    When the whole install command fits the budget, it runs inline as one step with no cleanup.
+    Otherwise the compressed archive is streamed into a private temporary file in chunks, each
+    step fitting the budget, and the final step installs from that file (plus any remaining tail
+    bytes) before the host removes the staged file.
+    """
+
+    encoded = _encoded_helper_archive()
+    install_script = _helper_home_script() + _INSTALL_HELPER
+    inline = _python_command(install_script, encoded)
+    if len(inline.encode()) <= HELPER_COMMAND_BUDGET_BYTES:
+        return _HelperInstallPlan(steps=(inline,), cleanup=None)
+
+    name = (
+        staging_name
+        if staging_name is not None
+        else (
+            staging_name_factory()
+            if staging_name_factory is not None
+            else f"helper-archive-{secrets.token_hex(16)}"
+        )
+    )
+    final_base = _python_command(install_script, "--file", name)
+    if len(final_base.encode()) > HELPER_COMMAND_BUDGET_BYTES:
+        raise WorkflowSandboxCommandPreparationError(
+            "sandbox helper install command exceeds command budget"
+        )
+    tail_room = max(0, HELPER_COMMAND_BUDGET_BYTES - len(final_base.encode()) - 1)
+    first_room = _staging_chunk_bytes(_CREATE_REQUEST_FILE, name)
+    steps = [_python_command(_CREATE_REQUEST_FILE, name, encoded[:first_room])]
+    offset = min(first_room, len(encoded))
+    if len(encoded) - offset > tail_room:
+        chunk_room = _staging_chunk_bytes(_WRITE_REQUEST_CHUNK, name, str(len(encoded)))
+        while len(encoded) - offset > tail_room:
+            steps.append(
+                _python_command(
+                    _WRITE_REQUEST_CHUNK,
+                    name,
+                    str(offset),
+                    encoded[offset : offset + chunk_room],
+                )
+            )
+            offset += chunk_room
+    if offset < len(encoded):
+        steps.append(_python_command(install_script, "--file", name, encoded[offset:]))
+    else:
+        steps.append(final_base)
+    cleanup = _python_command(_REMOVE_REQUEST_FILE, name)
+    if len(cleanup.encode()) > HELPER_COMMAND_BUDGET_BYTES:
+        raise WorkflowSandboxCommandPreparationError(
+            "sandbox helper install command exceeds command budget"
+        )
+    return _HelperInstallPlan(steps=tuple(steps), cleanup=cleanup)
+
+
+def build_helper_install_commands(*, staging_name: str | None = None) -> tuple[str, ...]:
+    """Build the command(s) that install the helper source in the sandbox, each within
+    `HELPER_COMMAND_BUDGET_BYTES`."""
+
+    plan = _helper_install_plan(staging_name=staging_name)
+    if plan.cleanup is not None:
+        return (*plan.steps, plan.cleanup)
+    return plan.steps
+
+
+@functools.cache
+def build_helper_image_check_command() -> str:
+    """Build the POSIX shell command that checks whether the image already ships this host's
+    helper version in `IMAGE_HARNESS_DIRECTORY`.
+
+    When the image's helper carries this host's `BUNDLE_DIGEST`, it prints
+    `_HELPER_IMAGE_PRESENT_MARKER` on its own line. It always exits 0, and is one shell group so
+    a command chained before it with `&&` keeps its own failure.
     """
 
     # The line the wheel's build stamps in the image's copy (see `_bundle.build_digest_update`).
     image_helper = f"{IMAGE_HARNESS_DIRECTORY}/mistralai/vibe/harness/sandbox_helpers/__init__.py"
     image_digest = f'BUNDLE_DIGEST = "{sandbox_helpers.BUNDLE_DIGEST}"'
     return (
-        f"{{ {{ grep -qsF {shlex.quote(image_digest)} {shlex.quote(image_helper)}"
-        f" || {build_helper_install_command()}; }} >/dev/null 2>&1; true; }}"
+        f"{{ grep -qsF {shlex.quote(image_digest)} {shlex.quote(image_helper)} 2>/dev/null"
+        f" && printf '\\n%s\\n' {shlex.quote(_HELPER_IMAGE_PRESENT_MARKER)} || true; }}"
     )
+
+
+async def preinstall_helper(
+    run: Callable[[str], Awaitable[int]],
+    *,
+    image_check_stdout: str | None = None,
+) -> bool:
+    """Install the helper while a provider readies a new sandbox, unless the image already ships
+    this host's version.
+
+    Pass the stdout of `build_helper_image_check_command()` as `image_check_stdout` to skip the
+    install when the image already has this digest. Each install step is passed to `run`, which
+    returns its exit code. Preinstall is best-effort: a non-zero exit stops the preinstall and
+    returns `False`, and a non-cancellation `Exception` logs a warning, stops the preinstall, and
+    returns `False` so sandbox creation continues and the first tool call installs the helper on
+    demand. Cancellation (`BaseException` such as `asyncio.CancelledError`, or a Temporal
+    cancelled `ActivityError`) still propagates without running remote cleanup. Staged-file
+    cleanup runs whenever step 0 started (unless cancelled) and suppresses non-cancellation
+    `Exception`s. Returns `True` when all install steps exited 0.
+    """
+
+    if _HELPER_IMAGE_PRESENT_MARKER in (image_check_stdout or "").splitlines():
+        return False
+    plan = _helper_install_plan()
+    step_0_started = False
+    cancelled = False
+    try:
+        for index, command in enumerate(plan.steps):
+            if index == 0:
+                step_0_started = True
+            exit_code = await run(command)
+            if exit_code != 0:
+                return False
+        return True
+    except BaseException as error:
+        if is_cancelled_exception(error) or not isinstance(error, Exception):
+            cancelled = True
+            raise
+        logger.warning(
+            "Sandbox helper preinstall failed; the first tool call will install it",
+            error_type=type(error).__name__,
+            exc_info=error,
+        )
+        return False
+    finally:
+        if plan.cleanup is not None and step_0_started and not cancelled:
+            try:
+                await run(plan.cleanup)
+            except Exception as error:
+                if is_cancelled_exception(error):
+                    raise
 
 
 def _helper_home_script() -> str:
@@ -1613,11 +1821,12 @@ except OSError:
 # (its first `_HELPER_DIGEST_HEX_DIGITS` hex digits), so each helper version gets its own. An
 # install never removes another version's copy: a worker of an earlier build may still run it in
 # the same sandbox. On Windows, `os.getuid` does not exist and `base` has no user suffix.
+# The file tools never reach `base`: `path_policy.helper_folder` names the same folder.
 _HELPER_HOME = (
     _TEMPORARY_DIRECTORY
-    + """\
+    + f"""\
 uid = os.getuid() if hasattr(os, "getuid") else None
-base = os.path.join(tmp, "sandbox-helpers" + ("" if uid is None else f"-{uid}"))
+base = os.path.join(tmp, "{HELPER_FOLDER_NAME}" + ("" if uid is None else f"-{{uid}}"))
 """
 )
 
@@ -1644,6 +1853,11 @@ class _StoppedCall(RuntimeModel):
 # the same way. A timeout or a kill exits with another code,
 # and a later install can succeed.
 _INSTALL_FAILED_EXIT_CODE = 1
+# Exit code when a staged temporary file vanished between steps (for example, because another
+# call replaced the sandbox mid-install). Distinct from `_INSTALL_FAILED_EXIT_CODE`,
+# `_HELPER_NOT_STARTED_EXIT_CODES`, and `OUTPUT_FILES_NOT_CREATED_EXIT_CODE` so `_run_host_step`
+# raises retryable `WorkflowSandboxCommandPreparationError` instead of `_HelperNotInstalledError`.
+_STAGED_FILE_MISSING_EXIT_CODE = 6
 
 
 class _HelperNotInstalledError(WorkflowSandboxCommandPreparationError):
@@ -1747,11 +1961,20 @@ raise SystemExit(installed.run())
 # Otherwise writes them into a new directory and renames it to `home`, so a run never finds a
 # partial helper; a damaged `home` is moved aside first. When another install of the same digest
 # renamed first, its copy wins.
-_INSTALL_HELPER = """
+_INSTALL_HELPER = f"""
 import base64, contextlib, json, shutil, zlib
 from pathlib import Path
 os.makedirs(base, 0o700, exist_ok=True)
-sources = json.loads(zlib.decompress(base64.urlsafe_b64decode(sys.argv[1])))
+if sys.argv[1] == "--file":
+    try:
+        staged = Path(tmp, sys.argv[2]).read_text(encoding="ascii")
+    except FileNotFoundError as error:
+        sys.stderr.write(f"{{error}}\\n")
+        raise SystemExit({_STAGED_FILE_MISSING_EXIT_CODE})
+    encoded = staged + (sys.argv[3] if len(sys.argv) > 3 else "")
+else:
+    encoded = sys.argv[1]
+sources = json.loads(zlib.decompress(base64.urlsafe_b64decode(encoded)))
 def intact():
     try:
         return all(Path(home, p).read_bytes() == s.encode() for p, s in sources.items())
@@ -1801,10 +2024,10 @@ HELPER_COMMAND_BUDGET_BYTES = 120 * 1024
 """The longest command the host sends to the sandbox, in bytes.
 
 Linux caps a single argument at 128 KiB, and some hosts pass the whole command as one
-`bash -c` argument; the install command carries the whole helper source. The budget
-leaves room under that cap for whatever the host wraps around the command. A request
-is inline only while the whole helper command fits; otherwise it is streamed into a
-file with staging commands that also fit.
+`bash -c` argument. The budget leaves room under that cap for whatever the host wraps
+around the command. Both a tool request and the helper install run inline only while
+the whole command fits; otherwise each is streamed into a private temporary file with
+staging commands that also fit.
 """
 
 _HOST_STEP_TIMEOUT_SECONDS = 30
@@ -1829,13 +2052,23 @@ with contextlib.suppress(FileNotFoundError):
     os.unlink(os.path.join(tempfile.gettempdir(), sys.argv[1]))
 """
 
-# Writes one later chunk at its offset, so a retried step does not duplicate it.
-_WRITE_REQUEST_CHUNK = """
-import sys
-with open(sys.argv[1], "r+", encoding="ascii") as handle:
+# Writes one later chunk at its offset in the named temporary file, so a retried step does not
+# duplicate it.
+_WRITE_REQUEST_CHUNK = (
+    _TEMPORARY_DIRECTORY
+    + f"""\
+path = os.path.join(tmp, sys.argv[1])
+flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+try:
+    fd = os.open(path, flags)
+except FileNotFoundError as error:
+    sys.stderr.write(f"{{error}}\\n")
+    raise SystemExit({_STAGED_FILE_MISSING_EXIT_CODE})
+with os.fdopen(fd, "r+", encoding="ascii") as handle:
     handle.seek(int(sys.argv[2]))
     handle.write(sys.argv[3])
 """
+)
 
 
 # Stops the processes the tools' commands started, those whose environment holds `marker`, and
@@ -2051,7 +2284,7 @@ def is_helper_command(command: str) -> bool:
     with, so a command of the agent's own that starts the same way is never taken for a helper.
     """
 
-    if command == build_helper_install_command():
+    if command.startswith(_helper_install_command_prefix()):
         return True
     if command.startswith(f"{build_helper_run_command()} "):
         return True
@@ -2356,9 +2589,11 @@ __all__ = [
     "build_sandbox_command_preparation_failure",
     "sandbox_command_preparation_failure_message",
     "build_sandbox_provisioning_failure",
-    "build_helper_install_command",
+    "build_helper_image_check_command",
+    "build_helper_install_commands",
     "build_helper_run_command",
     "fail_invalid_image_data",
+    "preinstall_helper",
     "raising_file_not_found",
     "request_file_name",
     "sandbox_provisioning_failure_message",

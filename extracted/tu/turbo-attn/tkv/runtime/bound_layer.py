@@ -461,7 +461,11 @@ def _built(step, bind):
 
 
 def _bind_rows(part, rows: int, scratch: torch.Tensor) -> bound.BoundRows:
-    return _built(lambda: part(rows), lambda: bound.bind_rows(part, rows, scratch=scratch))
+    def ready() -> None:  # a store of few rows is another kernel, with buffers of its own
+        for n in {rows, 1}:
+            part(n)
+
+    return _built(ready, lambda: bound.bind_rows(part, rows, scratch=scratch))
 
 
 class BoundLayer:

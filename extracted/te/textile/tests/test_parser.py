@@ -1,0 +1,261 @@
+import platform
+import time
+
+from textile.ast import Document, Element, RawHTMLNode, TextNode
+from textile.parser import TextileParser, normalize_newlines, parse_block_attributes
+
+
+def test_normalize_newlines():
+    assert normalize_newlines('\r\n\n  \nHello\rWorld\r\n\n') == 'Hello\nWorld'
+    assert normalize_newlines('   \n\t\n') == ''
+
+
+def test_parse_empty_document():
+    parser = TextileParser()
+    assert parser.parse_to_ast('') == Document()
+    assert parser.parse('   \n\n  ') == ''
+
+
+def test_parse_paragraphs_and_line_breaks():
+    parser = TextileParser()
+    doc = parser.parse_to_ast('First line\nSecond line\n\nAnother paragraph')
+    assert doc == Document(
+        children=[
+            Element(
+                tag='p',
+                children=[
+                    TextNode('First line'),
+                    Element(tag='br'),
+                    RawHTMLNode('\n'),
+                    TextNode('Second line'),
+                ],
+            ),
+            Element(tag='p', children=[TextNode('Another paragraph')]),
+        ]
+    )
+    assert (
+        parser.parse('First line\nSecond line\n\nAnother paragraph')
+        == '<p>First line<br />\nSecond line</p>\n\n<p>Another paragraph</p>'
+    )
+
+
+def test_parse_inline_empty_line_branch():
+    parser = TextileParser()
+    assert parser.parse_inline('\nhello') == [
+        Element(tag='br'),
+        RawHTMLNode('\n'),
+        TextNode('hello'),
+    ]
+
+
+def test_parse_explicit_paragraph_and_headings():
+    parser = TextileParser()
+    text = 'h1(title#top). Main Heading\n\np{color:blue;margin:30px}[en]. Styled paragraph'
+    html = parser.parse(text)
+    assert html == (
+        '<h1 class="title" id="top">Main Heading</h1>\n\n'
+        '<p lang="en" style="color:blue; margin:30px;">Styled paragraph</p>'
+    )
+
+
+def test_parse_heading_offset_and_clamping():
+    parser = TextileParser(head_offset=2)
+    assert parser.parse('h1. Sub\n\nh5. Clamped') == '<h3>Sub</h3>\n\n<h6>Clamped</h6>'
+
+    neg_parser = TextileParser(head_offset=-5)
+    assert neg_parser.parse('h2. Floor') == '<h1>Floor</h1>'
+
+
+def test_parse_blockquote_and_cite_escaping():
+    parser = TextileParser(restricted=True)
+    text = 'bq.:http://example.com/"onmouseover="alert(1) Quoted text'
+    assert parser.parse(text) == (
+        '<blockquote cite="http://example.com/&quot;onmouseover=&quot;alert(1)">\n'
+        '\t<p>Quoted text</p>\n'
+        '</blockquote>'
+    )
+
+    plain_bq = TextileParser().parse('bq. Simple quote')
+    assert plain_bq == '<blockquote>\n\t<p>Simple quote</p>\n</blockquote>'
+
+
+def test_parse_pre_and_bc_blocks():
+    parser = TextileParser()
+    assert parser.parse('pre. <b>raw</b>\nline2') == '<pre>&lt;b&gt;raw&lt;/b&gt;\nline2</pre>'
+    assert (
+        parser.parse('bc(python). x < y')
+        == '<pre class="python"><code class="python">x &lt; y</code></pre>'
+    )
+
+
+def test_parse_raw_html_pre_and_comments_unrestricted():
+    parser = TextileParser()
+    assert (
+        parser.parse('I am <b>very</b> serious.\n\n<pre>\nI am <b>very</b> serious.\n</pre>')
+        == '<p>I am <b>very</b> serious.</p>\n\n<pre>\nI am &lt;b&gt;very&lt;/b&gt; serious.\n</pre>'
+    )
+    assert (
+        parser.parse('<pre>\n<code>\na.gsub!( /</, "" )\n</code>\n</pre>')
+        == '<pre>\n<code>\na.gsub!( /&lt;/, &quot;&quot; )\n</code>\n</pre>'
+    )
+    assert (
+        parser.parse('<pre><code>x < y</code></pre>')
+        == '<pre><code>x &lt; y</code></pre>'
+    )
+    assert (
+        parser.parse('An ordinary block.\n\n<!-- A comment block -->')
+        == '<p>An ordinary block.</p>\n\n<!-- A comment block -->'
+    )
+    assert (
+        parser.parse('h2. Head\n\n\n\nBody')
+        == '<h2>Head</h2>\n\n\n\n<p>Body</p>'
+    )
+
+
+def test_raw_pre_preserves_blank_lines_and_escapes_code():
+    parser = TextileParser()
+    code = '<pre><code>Line1\n\nLine2</code></pre>'
+    assert parser.parse(code) == code
+    assert parser.parse(
+        'Before\n\n<pre class="sample"><code>x < y\n\n\nh2. literal</code></pre>\n\nAfter'
+    ) == (
+        '<p>Before</p>\n\n<pre class="sample"><code>x &lt; y\n\n\nh2. literal</code></pre>\n\n<p>After</p>'
+    )
+
+
+def test_raw_pre_respects_block_boundaries():
+    parser = TextileParser()
+    blocks = '<pre>a\n\nb</pre>\n\n<pre>c\n\nd</pre>'
+    assert parser.parse(blocks) == blocks
+    assert parser.parse('<pre>open\n\nh2. Title') == '<p><pre>open</p>\n\n<h2>Title</h2>'
+    assert parser.parse('<pre>open\n\n<pre>next</pre>') == '<p><pre>open</p>\n\n<pre>next</pre>'
+    assert parser.parse('bc.. code\n\n<pre>a\n\nh2. Hi\n\n</pre>') == (
+        '<pre><code>code\n\n&lt;pre&gt;a</code></pre>\n\n<h2>Hi</h2>\n\n<p></pre></p>'
+    )
+    assert TextileParser(restricted=True).parse('<pre>x\n\nh2. Title\n\n</pre>') == (
+        '<p>&lt;pre&gt;x</p>\n\n<h2>Title</h2>\n\n<p>&lt;/pre&gt;</p>'
+    )
+
+
+def test_parse_notextile_and_comments():
+    unrestricted = TextileParser()
+    assert unrestricted.parse('notextile. <div class="raw">ok</div>') == '<div class="raw">ok</div>'
+    assert unrestricted.parse('###. hidden comment\n\nVisible') == '<p>Visible</p>'
+
+    restricted = TextileParser(restricted=True)
+    assert restricted.parse('notextile. <script>bad()</script>') == '&lt;script&gt;bad()&lt;/script&gt;'
+
+
+def test_parse_extended_blocks():
+    parser = TextileParser()
+    text = (
+        'p(lead).. First para\n\nSecond para\n\n'
+        'bq.:https://example.org First quote\n\n'
+        'bq.. Quote one\n\nQuote two\n\n'
+        'bc.. line 1\n\nline 2\n\n'
+        '###.. secret 1\n\nsecret 2\n\n'
+        'notextile.. <span>a</span>\n\n<span>b</span>\n\n'
+        'h2.. Heading line 1\n\nHeading line 2'
+    )
+    html = parser.parse(text)
+    assert html == (
+        '<p class="lead">First para</p>\n\n'
+        '<p class="lead">Second para</p>\n\n'
+        '<blockquote cite="https://example.org">\n\t<p>First quote</p>\n</blockquote>\n\n'
+        '<blockquote>\n\t<p>Quote one</p>\n\t<p>Quote two</p>\n</blockquote>\n\n'
+        '<pre><code>line 1\n\nline 2</code></pre>\n\n'
+        '<span>a</span>\n\n<span>b</span>\n\n'
+        '<h2>Heading line 1\n\nHeading line 2</h2>'
+    )
+
+
+def test_parse_extended_bq_with_cite_and_restricted_notextile():
+    parser = TextileParser(restricted=True)
+    assert (
+        parser.parse('bq..:https://example.com Quote A\n\nQuote B')
+        == '<blockquote cite="https://example.com">\n\t<p>Quote A</p>\n\t<p>Quote B</p>\n</blockquote>'
+    )
+    assert parser.parse('notextile.. <a>1</a>\n\n<b>2</b>') == '&lt;a&gt;1&lt;/a&gt;\n\n&lt;b&gt;2&lt;/b&gt;'
+
+
+def test_parse_leading_space_passthrough():
+    unrestricted = TextileParser()
+    assert unrestricted.parse(' <div>kept</div>') == ' <div>kept</div>'
+
+    restricted = TextileParser(restricted=True)
+    assert restricted.parse(' <div>escaped</div>') == ' &lt;div&gt;escaped&lt;/div&gt;'
+
+
+def test_parse_lite_mode():
+    parser = TextileParser(lite=True, html_type='html5')
+    assert parser.parse('h1. Not a heading\n\nbq. Still a quote') == (
+        '<p>h1. Not a heading</p>\n\n<blockquote>\n\t<p>Still a quote</p>\n</blockquote>'
+    )
+    assert parser.parse('line1\nline2') == '<p>line1<br>\nline2</p>'
+
+
+def test_parse_block_attributes_comprehensive():
+    assert parse_block_attributes('') == {}
+    assert parse_block_attributes('{color:red; }') == {'style': 'color:red;'}
+    assert parse_block_attributes('{   }') == {}
+    assert parse_block_attributes('{color:red}', restricted=True) == {}
+
+    assert parse_block_attributes('[en-US]') == {'lang': 'en-US'}
+    assert parse_block_attributes('[en-US]', restricted=True) == {'lang': 'en-US'}
+    assert parse_block_attributes('[bad"lang]', restricted=True) == {}
+    assert parse_block_attributes('[en-US-x-custom]', restricted=True) == {}
+    assert parse_block_attributes('[en-US-x-custom]', restricted=False) == {'lang': 'en-US-x-custom'}
+
+    assert parse_block_attributes('(myclass#myid)') == {'class': 'myclass', 'id': 'myid'}
+    assert parse_block_attributes('(myclass#myid)', include_id=False) == {'class': 'myclass'}
+    assert parse_block_attributes('(onlyclass)') == {'class': 'onlyclass'}
+    assert parse_block_attributes('(#onlyid)') == {'id': 'onlyid'}
+    assert parse_block_attributes('(bad!class)') == {}
+    assert parse_block_attributes('(a#b#c)') == {'class': 'a'}
+    assert parse_block_attributes('(a:b#c)') == {'id': 'c'}
+    assert parse_block_attributes('(a:b)') == {}
+    assert parse_block_attributes('(#bad!id)') == {}
+
+    assert parse_block_attributes('((=^', element='td') == {
+        'style': 'vertical-align:top; padding-left:2em; text-align:center;'
+    }
+    assert parse_block_attributes('))=') == {
+        'style': 'padding-right:2em; text-align:center;'
+    }
+    assert parse_block_attributes('<>') == {'style': 'text-align:justify;'}
+    assert parse_block_attributes('~>', element='td') == {
+        'style': 'vertical-align:bottom; text-align:right;'
+    }
+
+    # Unclosed delimiters and ignored characters do not crash or loop
+    assert parse_block_attributes('{unclosed') == {}
+    assert parse_block_attributes('[unclosed') == {}
+    assert parse_block_attributes('?unknown') == {}
+
+
+def test_parser_linear_time_on_redos_payload():
+    parser = TextileParser()
+    payload = 'p' + '(' * 5000
+    t0 = time.perf_counter()
+    html = parser.parse(payload)
+    dt = time.perf_counter() - t0
+    limit = 5.0 if platform.python_implementation() == 'PyPy' else 1.0
+    assert dt < limit
+    assert html == f'<p>{payload}</p>'
+
+
+def test_textile_parse_to_ast_api():
+    from textile import Textile
+
+    doc = Textile().parse_to_ast('Hello *world*')
+    assert doc == Document(
+        children=[
+            Element(
+                tag='p',
+                children=[
+                    TextNode('Hello '),
+                    Element(tag='strong', children=[TextNode('world')]),
+                ],
+            )
+        ]
+    )

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pyrit
-Version: 1.2.1
+Version: 1.3.0
 Summary: The Python Risk Identification Tool for LLMs (PyRIT) is a library used to assess the robustness of LLMs
 Author-email: Microsoft AI Red Team <airedteam@microsoft.com>
 License-Expression: MIT
@@ -10,15 +10,17 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
-Requires-Python: <3.15,>=3.11
+Classifier: Programming Language :: Python :: 3.15
+Requires-Python: <3.16,>=3.11.5
 Description-Content-Type: text/markdown
 License-File: LICENSE
 License-File: LICENSES/Apache-2.0.txt
 License-File: LICENSES/ComicJailbreak-MIT.txt
 License-File: LICENSES/PromptInject-MIT.txt
 License-File: THIRD_PARTY_NOTICES.txt
-License-File: third_party/garak-provenance.json
-License-File: third_party/promptinject-provenance.json
+License-File: LICENSES/third_party/assert-provenance.json
+License-File: LICENSES/third_party/garak-provenance.json
+License-File: LICENSES/third_party/promptinject-provenance.json
 Requires-Dist: aiofiles<26,>=24
 Requires-Dist: aiohttp>=3.13.4
 Requires-Dist: aioodbc>=0.5.0
@@ -37,8 +39,8 @@ Requires-Dist: colorama>=0.4.6
 Requires-Dist: confusables>=1.2.0
 Requires-Dist: confusable-homoglyphs>=3.3.1
 Requires-Dist: ecoji>=0.1.1
-Requires-Dist: datasets>=4.8.0
-Requires-Dist: fastapi>=0.133.0
+Requires-Dist: datasets>=5.2.0
+Requires-Dist: fastapi>=0.143.1
 Requires-Dist: httpx[http2]>=0.27.2
 Requires-Dist: httpx2<3,>=2.5.0
 Requires-Dist: jinja2>=3.1.6
@@ -46,7 +48,8 @@ Requires-Dist: jsonschema>=4.25.1
 Requires-Dist: markdown-it-py<5,>=4.0.0
 Requires-Dist: mcp<3,>=2.2
 Requires-Dist: numpy>=1.26.0; python_version < "3.14"
-Requires-Dist: numpy>=2.3.0; python_version >= "3.14"
+Requires-Dist: numpy>=2.3.0; python_version == "3.14"
+Requires-Dist: numpy>=2.5.2; python_version >= "3.15"
 Requires-Dist: openai<4,>=3
 Requires-Dist: openpyxl>=3.1.5
 Requires-Dist: opentelemetry-sdk<2,>=1.36
@@ -58,6 +61,7 @@ Requires-Dist: pypdf>=6.10.2
 Requires-Dist: pypinyin>=0.55.0
 Requires-Dist: python-docx>=1.1.0
 Requires-Dist: python-dotenv>=1.2.2
+Requires-Dist: python-multipart>=0.0.22
 Requires-Dist: reportlab>=4.4.4
 Requires-Dist: regex>=2024.11.6
 Requires-Dist: segno>=1.6.6
@@ -68,11 +72,12 @@ Requires-Dist: termcolor>=2.4.0
 Requires-Dist: tenacity>=9.1.2
 Requires-Dist: tinytag>=2.2.1
 Requires-Dist: tqdm>=4.67.1
-Requires-Dist: transformers>=5.0.0rc3
+Requires-Dist: transformers>=5.25.0
 Requires-Dist: treelib>=1.7.1
-Requires-Dist: uvicorn[standard]>=0.32.0
+Requires-Dist: uvicorn[standard]>=0.53.0
 Requires-Dist: websockets>=14.0
 Requires-Dist: wcwidth>=0.2.14
+Requires-Dist: filelock>=4.2.1
 Provides-Extra: huggingface
 Requires-Dist: sentencepiece>=0.2.0; extra == "huggingface"
 Requires-Dist: torch>=2.7.0; extra == "huggingface"
@@ -90,12 +95,15 @@ Provides-Extra: fairness-bias
 Requires-Dist: spacy!=3.8.14,!=3.8.15,>=3.8.13; extra == "fairness-bias"
 Provides-Extra: opencv
 Requires-Dist: opencv-python>=4.11.0.86; extra == "opencv"
+Provides-Extra: presidio
+Requires-Dist: presidio-analyzer>=2.2.0; extra == "presidio"
+Requires-Dist: spacy!=3.8.14,!=3.8.15,>=3.8.13; extra == "presidio"
 Provides-Extra: speech
 Requires-Dist: azure-cognitiveservices-speech>=1.44.0; extra == "speech"
 Provides-Extra: litellm
-Requires-Dist: litellm>=1.104.2; extra == "litellm"
+Requires-Dist: litellm>=1.108.0; extra == "litellm"
 Provides-Extra: github-copilot
-Requires-Dist: github-copilot-sdk<1.0.23,>=1.0.11; extra == "github-copilot"
+Requires-Dist: github-copilot-sdk>=1.0.28; extra == "github-copilot"
 Provides-Extra: a2a
 Requires-Dist: a2a-sdk<2,>=1.1.5; extra == "a2a"
 Provides-Extra: all
@@ -104,20 +112,21 @@ Requires-Dist: accelerate>=1.7.0; extra == "all"
 Requires-Dist: azure-ai-ml>=1.32.0; extra == "all"
 Requires-Dist: azure-cognitiveservices-speech>=1.44.0; extra == "all"
 Requires-Dist: flask>=3.1.3; extra == "all"
-Requires-Dist: github-copilot-sdk<1.0.23,>=1.0.11; extra == "all"
+Requires-Dist: github-copilot-sdk>=1.0.28; extra == "all"
 Requires-Dist: ipykernel>=6.29.5; extra == "all"
 Requires-Dist: jupyter>=1.1.1; extra == "all"
-Requires-Dist: litellm>=1.104.2; extra == "all"
+Requires-Dist: litellm>=1.108.0; extra == "all"
 Requires-Dist: ollama>=0.5.1; extra == "all"
 Requires-Dist: opencv-python>=4.11.0.86; extra == "all"
 Requires-Dist: playwright>=1.49.0; extra == "all"
+Requires-Dist: presidio-analyzer>=2.2.0; extra == "all"
 Requires-Dist: pyarrow>=22.0.0; python_version >= "3.14" and extra == "all"
 Requires-Dist: sentencepiece>=0.2.0; extra == "all"
 Requires-Dist: spacy!=3.8.14,!=3.8.15,>=3.8.13; extra == "all"
 Requires-Dist: torch>=2.7.0; extra == "all"
 Dynamic: license-file
 
-<p align="center"><img src="https://raw.githubusercontent.com/microsoft/PyRIT/releases/v1.2.1/doc/roakey.png" width="150"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/microsoft/PyRIT/main/doc/roakey.png" width="150"></p>
 
 # PyRIT: AI red teaming for models and applications
 
@@ -183,7 +192,7 @@ or [custom targets](https://microsoft.github.io/PyRIT/latest/code/targets/custom
 Read [PyRIT: Democratizing AI Red Teaming Through Open-Source Tooling](https://commandline.microsoft.com/wp-content/uploads/2026/08/PyRIT_Whitepaper_2026.pdf)
 for the design principles and real-world experience behind the toolkit.
 If you use PyRIT in your research, please cite the paper using
-[`CITATION.cff`](https://raw.githubusercontent.com/microsoft/PyRIT/releases/v1.2.1/CITATION.cff).
+[`CITATION.cff`](https://github.com/microsoft/PyRIT/blob/main/CITATION.cff).
 
 ## Security
 

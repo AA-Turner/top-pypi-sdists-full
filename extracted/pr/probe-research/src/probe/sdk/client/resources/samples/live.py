@@ -8,6 +8,14 @@ from collections.abc import Iterable
 from typing import Any
 from urllib.parse import quote
 
+from probe.generated.api_paths import (
+    RUN_SAMPLES_LIVE,
+    RUN_SAMPLES_LIVE_BY_ATTEMPT_ID_CANCEL,
+    RUN_SAMPLES_LIVE_BY_ATTEMPT_ID_RETRY,
+    RUN_SAMPLES_LIVE_BY_ATTEMPT_ID_TURNS,
+    RUN_SAMPLES_LIVE_BY_ATTEMPT_ID_WATCH,
+)
+
 from .....generated.records import CommandKind
 from ...renamed import make_renamed
 
@@ -35,14 +43,14 @@ class LiveSamplesMixin:
         for name, value in (("hung_after", hung_after), ("window", window), ("limit", limit)):
             if value is not None:
                 query[name] = value
-        return self.transport.get(f"/v1/runs/{_quote(run_id)}/samples/live", params=query)
+        return self.transport.get(RUN_SAMPLES_LIVE.format(run_ref=_quote(run_id)), params=query)
 
     def list_live_turns(self, run_id: str, attempt_id: str, *, after: int | None = None,
                         limit: int | None = None) -> dict:  # fmt: skip
         """`GET /v1/runs/{id}/samples/live/{attempt}/turns`: a watched rollout's turns by seq, after ``after``
         (`LiveTurnList`; pass back its `next_after`)."""
         query = {name: value for name, value in (("after", after), ("limit", limit)) if value is not None}
-        return self.transport.get(f"/v1/runs/{_quote(run_id)}/samples/live/{_quote(attempt_id)}/turns",
+        return self.transport.get(RUN_SAMPLES_LIVE_BY_ATTEMPT_ID_TURNS.format(run_ref=_quote(run_id), attempt_id=_quote(attempt_id)),
                                   params=query or None)  # fmt: skip
 
     def ask_rollout_command(self, run_id: str, attempt_id: str, kind: CommandKind, *, note: str | None = None) -> dict:
@@ -56,17 +64,17 @@ class LiveSamplesMixin:
 
     def cancel_live_rollout(self, run_id: str, attempt_id: str, *, note: str | None = None) -> dict:
         """`POST /v1/runs/{id}/samples/live/{attempt}/cancel`: stop it by its framework's safe path."""
-        return self.transport.post(f"/v1/runs/{_quote(run_id)}/samples/live/{_quote(attempt_id)}/cancel",
+        return self.transport.post(RUN_SAMPLES_LIVE_BY_ATTEMPT_ID_CANCEL.format(run_ref=_quote(run_id), attempt_id=_quote(attempt_id)),
                                    _build_ask(note))  # fmt: skip
 
     def retry_live_rollout(self, run_id: str, attempt_id: str, *, note: str | None = None) -> dict:
         """`POST /v1/runs/{id}/samples/live/{attempt}/retry`: a fresh attempt in its slot; the answer names it."""
-        return self.transport.post(f"/v1/runs/{_quote(run_id)}/samples/live/{_quote(attempt_id)}/retry",
+        return self.transport.post(RUN_SAMPLES_LIVE_BY_ATTEMPT_ID_RETRY.format(run_ref=_quote(run_id), attempt_id=_quote(attempt_id)),
                                    _build_ask(note))  # fmt: skip
 
     def watch_live_rollout(self, run_id: str, attempt_id: str, *, note: str | None = None) -> dict:
         """`POST /v1/runs/{id}/samples/live/{attempt}/watch`: its live turns for 10 min (ask again to renew)."""
-        return self.transport.post(f"/v1/runs/{_quote(run_id)}/samples/live/{_quote(attempt_id)}/watch",
+        return self.transport.post(RUN_SAMPLES_LIVE_BY_ATTEMPT_ID_WATCH.format(run_ref=_quote(run_id), attempt_id=_quote(attempt_id)),
                                    _build_ask(note))  # fmt: skip
 
     # The old names, one release (RL agent reads PR1): each warns.

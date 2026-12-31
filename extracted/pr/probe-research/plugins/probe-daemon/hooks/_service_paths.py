@@ -30,6 +30,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import hashlib
+import json
 import os
 import socket
 import stat
@@ -75,7 +76,7 @@ START_LOCK_NAME = "start.lock"
 STARTS_NAME = "starts.json"
 REGISTRY_NAME = "sessions.json"
 LOG_NAME = "service.log"
-#: `{"python": "<abs path>", "cli_version": "..."}`: the CLI's own interpreter,
+#: `{"python": "<abs path>", "cli_version": "...", "manual_flag": true}`: the CLI's own interpreter,
 #: written by the CLI, read by every client that may have to spawn the service.
 RUNTIME_NAME = "runtime.json"
 #: `<action_id>.jsonl` (each action's journal) and `<action_id>.log` (its
@@ -473,6 +474,11 @@ def _claim_key(path: Path) -> bool:
 COPIES_DIRNAME = "copies"
 
 
+#: Set for a command another copy's service runs that acts on the machine's Probe (`cli_shim/command_env.py`): that
+#: service's own root. SERVICE_ROOT_ENV is unset then, so everything the command reads or starts is the machine's.
+HOST_ROOT_ENV = "PROBE_HOST_SERVICE_ROOT"
+
+
 def is_copy_root() -> bool:
     """Is this the service (or a client) of another copy than the machine's install: a
     checkout's or a project venv's `probe`, which runs a service of its own under
@@ -543,6 +549,11 @@ def root_dir() -> Path:
     if named and os.path.isabs(named):
         return Path(named)
     return state_dir() / SERVICE_DIRNAME
+
+
+def get_machine_root() -> Path:
+    """`root_dir()`; from another copy's own (`<machine root>/copies/<key>`, D13), the machine's."""
+    return root_dir().parent.parent if is_copy_root() and not _root_override else root_dir()
 
 
 def service_dir() -> Path:
@@ -732,6 +743,60 @@ def uninstall_plan_path() -> Path:
 
 def fallback_python() -> Path:
     return home().joinpath(*UV_TOOL_PYTHON)
+
+
+#: Beside the `bin` of a small environment that `foundation/own_python` made for a `probe` that `-I` hides: JSON,
+#: whose `package_dir` is the folder that `probe` is in.
+OWN_PYTHON_MARK = "made-by-probe.json"
+#: What pip puts for a folder's first letters when it moves it aside.
+PIP_ASIDE_FILLER = "~-.=%0123456789"
+
+
+def read_own_python_mark(env: Path) -> dict:
+    """`{}` for a folder with no OWN_PYTHON_MARK, or none that can be read."""
+    try:
+        mark = json.loads((env / OWN_PYTHON_MARK).read_text(encoding="utf-8"))
+        return mark if isinstance(mark, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def find_this_machines_python(python: str) -> str:
+    """On a home machines share, runtime.json may name the small environment (OWN_PYTHON_MARK) another one made for a
+    `probe`: the last this machine made for that very `probe`, else for the same user folder's under its own Python
+    release. Else `python` itself."""
+    env = Path(os.path.dirname(os.path.dirname(python)))
+    mark = read_own_python_mark(env)
+    if mark.get("machine") in (None, machine_key()):
+        return python
+    ours = [(other / "bin" / "python", theirs) for other in env.parent.glob("*")
+            if (theirs := read_own_python_mark(other)).get("machine") == machine_key() and (other / "bin" / "python").exists()]
+    for names in (("package_dir", "user_base", "release"), ("user_base",) if mark.get("user_base") else ()):
+        same = [found for found, theirs in ours if names and all(theirs.get(name) == mark.get(name) for name in names)]
+        if same:
+            return str(max(same, key=lambda found: found.lstat().st_mtime))
+    return python
+
+
+def has_its_probe(python: str) -> bool:
+    """False for a small environment (OWN_PYTHON_MARK) whose `probe` was uninstalled: its Python still runs. Or whose
+    folder is another person's by now (`/tmp/packages`, deleted and made again)."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.dirname(python)), OWN_PYTHON_MARK), encoding="utf-8") as handle:
+            mark = json.load(handle)
+        package_dir = mark["package_dir"]
+        os.stat(os.path.join(package_dir, "probe", "__init__.py"))
+        return mark.get("owner") in (None, os.stat(package_dir).st_uid)
+    except FileNotFoundError as exc:
+        if os.path.basename(exc.filename) == OWN_PYTHON_MARK:
+            return True  # any other Python
+    except (OSError, ValueError, KeyError, TypeError):
+        return True  # not this process's to read
+    try:  # a pip replacing it now has it aside (`~robe`)
+        return any(name[:1] == "~" and len(name) == len("probe") and "probe".endswith(name.lstrip(PIP_ASIDE_FILLER))
+                   for name in os.listdir(package_dir))
+    except OSError:
+        return False
 
 
 def _socket_in(folder: Path) -> Path:

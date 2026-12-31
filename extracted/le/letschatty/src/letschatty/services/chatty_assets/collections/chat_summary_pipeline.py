@@ -11,8 +11,7 @@ from datetime import datetime
 from typing import Any, Dict, List
 
 from ....models.chat.chat_summary import (
-    FREE_CONVERSATION_WINDOW, FREE_TEMPLATE_WINDOW, counts_as_incoming_activity, counts_as_outgoing_activity,
-    opens_window,
+    FREE_CONVERSATION_WINDOW, FREE_TEMPLATE_WINDOW, counts_as_incoming_activity, opens_window,
 )
 from ....models.chat.message_summary import (
     IncomingMessageSummary, MessageSummary, OutgoingMessageSummary, _as_utc,
@@ -48,7 +47,7 @@ def summary_update_pipeline(message: ChattyMessage, now: datetime) -> List[Dict[
             if not message.referral.is_default:
                 fields["free_template_window_expire_date"] = _pick(newer, created_at + FREE_TEMPLATE_WINDOW, "free_template_window_expire_date")
 
-    if counts_as_outgoing_activity(message):
+    if message.is_outgoing:
         newer = _is_newer("last_outgoing_message.created_at", created_at)
         fields["last_outgoing_message"] = _pick(newer, OutgoingMessageSummary.from_message(message).to_document(), "last_outgoing_message")
         earlier = {"$or": [

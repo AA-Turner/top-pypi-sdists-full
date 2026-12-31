@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: xinference-client
-Version: 5.1.0.post1
+Version: 5.2.0
 Summary: Client for Xinference
 Home-page: https://github.com/xorbitsai/inference-client
 Author: Qin Xuye
@@ -11,18 +11,18 @@ License: Apache License 2.0
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Topic :: Software Development :: Libraries
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: requests
 Requires-Dist: aiohttp
+Requires-Dist: websockets>=12
 Requires-Dist: typing-extensions
 Requires-Dist: pydantic
 Requires-Dist: openai>=1.40.0
@@ -45,6 +45,9 @@ Dynamic: license-file
 Xinference provides a restful client for managing and accessing models programmatically.
 
 ## Install
+
+Requires Python 3.11 or later.
+
 ```shell
 pip install xinference-client
 ```

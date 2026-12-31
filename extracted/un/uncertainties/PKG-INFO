@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: uncertainties
-Version: 3.2.3
+Version: 3.3.0
 Summary: calculations with values with uncertainties, error propagation
 Author-email: "Eric O. LEBIGOT (EOL)" <eric.lebigot@normalesup.org>
 License: Revised BSD License
@@ -23,6 +23,8 @@ Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: Implementation :: Jython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Classifier: Topic :: Education

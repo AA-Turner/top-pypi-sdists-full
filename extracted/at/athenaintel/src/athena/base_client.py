@@ -27,6 +27,7 @@ if typing.TYPE_CHECKING:
     from .lakehouse_namespaces.client import AsyncLakehouseNamespacesClient, LakehouseNamespacesClient
     from .mcp_servers.client import AsyncMcpServersClient, McpServersClient
     from .meetings.client import AsyncMeetingsClient, MeetingsClient
+    from .monitors.client import AsyncMonitorsClient, MonitorsClient
     from .notebooks.client import AsyncNotebooksClient, NotebooksClient
     from .pull_requests.client import AsyncPullRequestsClient, PullRequestsClient
     from .query.client import AsyncQueryClient, QueryClient
@@ -132,6 +133,7 @@ class BaseAthena:
         self._favorites: typing.Optional[FavoritesClient] = None
         self._recents: typing.Optional[RecentsClient] = None
         self._meetings: typing.Optional[MeetingsClient] = None
+        self._monitors: typing.Optional[MonitorsClient] = None
         self._notebooks: typing.Optional[NotebooksClient] = None
         self._query: typing.Optional[QueryClient] = None
         self._semantic_model: typing.Optional[SemanticModelClient] = None
@@ -294,6 +296,14 @@ class BaseAthena:
         return self._meetings
 
     @property
+    def monitors(self):
+        if self._monitors is None:
+            from .monitors.client import MonitorsClient  # noqa: E402
+
+            self._monitors = MonitorsClient(client_wrapper=self._client_wrapper)
+        return self._monitors
+
+    @property
     def notebooks(self):
         if self._notebooks is None:
             from .notebooks.client import NotebooksClient  # noqa: E402
@@ -450,6 +460,7 @@ class AsyncBaseAthena:
         self._favorites: typing.Optional[AsyncFavoritesClient] = None
         self._recents: typing.Optional[AsyncRecentsClient] = None
         self._meetings: typing.Optional[AsyncMeetingsClient] = None
+        self._monitors: typing.Optional[AsyncMonitorsClient] = None
         self._notebooks: typing.Optional[AsyncNotebooksClient] = None
         self._query: typing.Optional[AsyncQueryClient] = None
         self._semantic_model: typing.Optional[AsyncSemanticModelClient] = None
@@ -610,6 +621,14 @@ class AsyncBaseAthena:
 
             self._meetings = AsyncMeetingsClient(client_wrapper=self._client_wrapper)
         return self._meetings
+
+    @property
+    def monitors(self):
+        if self._monitors is None:
+            from .monitors.client import AsyncMonitorsClient  # noqa: E402
+
+            self._monitors = AsyncMonitorsClient(client_wrapper=self._client_wrapper)
+        return self._monitors
 
     @property
     def notebooks(self):

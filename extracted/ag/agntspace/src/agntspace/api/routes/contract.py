@@ -63,13 +63,36 @@ async def get_structured_contract(request: Request) -> dict:
     all_actions = _discover_all_actions(rules)
 
     # Discover all vault directories grouped by category
+    from agntspace.automation.remediation import annotate_remediation
+    from agntspace.security.private_folders import matches_folder, names_to_warn
+
     vault_dirs = _discover_vault_dirs(vault)
-    # Include dirs from gated_dirs not yet on disk
+    # Include dirs from gated_dirs not yet on disk: with the content folders
+    # when the name is one that has no files yet (collections/contacts
+    # before the first contact), otherwise with the others.
     all_known = set(vault_dirs["user"] + vault_dirs["custom"])
     for d in dict.fromkeys(protected + private):
         if d not in all_known:
-            vault_dirs["custom"].append(d)
+            group = "user" if matches_folder(getattr(vault, "paths", None), d) else "custom"
+            vault_dirs[group].append(d)
+    vault_dirs["user"].sort()
     vault_dirs["custom"].sort()
+
+    # A private-folder name that matches no folder keeps nothing private
+    # (issue #595). The old names finances and contacts still count, as
+    # vault_privacy reads them. Each one is explained from the remediation
+    # catalog, like every other notice the user can act on (Rule 26).
+
+    unmatched_rows = [
+        {"name": name, "reason": "private_folder_no_match"}
+        for name in names_to_warn(getattr(vault, "paths", None), list(rules.gated_dirs))
+    ]
+    annotate_remediation(
+        unmatched_rows,
+        getattr(request.app.state, "remediation_catalog", None),
+        signal_keys=("reason",),
+        error_keys=(),
+    )
 
     return {
         "permissions": {
@@ -82,6 +105,7 @@ async def get_structured_contract(request: Request) -> dict:
             "strictly_private_dirs": private,
             "reserved_private_dirs": [PRIVATE_ROOT],
         },
+        "unmatched_gated_dirs": unmatched_rows,
         "settings": {
             "privacy_mode": rules.privacy_mode,
             "proactivity": rules.proactivity,
@@ -407,12 +431,18 @@ def _discover_all_actions(rules) -> dict[str, str]:
 
 
 def _discover_vault_dirs(vault) -> dict[str, list[str]]:
-    """Return gatable vault directories grouped by category for the contract UI."""
+    """Return gatable vault directories grouped by category for the contract UI.
+
+    ``user``: the folders that hold the user's content, by the names the gate
+    matches (``finance``, ``collections/contacts``). ``custom``: the other
+    folders inside ``agntspace/``."""
+    from agntspace.security.private_folders import content_folders
+
     # Internal dirs (system/, memory/) are agent-managed, not user-facing
     _INTERNAL_NAMES = {"system", "memory"}
 
     vault_dir = vault.vault_dir
-    user_dirs = ["collections/contacts", "finance", "goals", "journal", "projects"]
+    user_dirs = content_folders(getattr(vault, "paths", None))
     custom_dirs = []
 
     for p in vault_dir.iterdir():

@@ -1,6 +1,9 @@
 """report one crash as a PostHog $exception with free text stripped."""
 
 from __future__ import annotations
+
+from collections.abc import Callable
+
 from probe.analytics import core as core
 from probe.analytics.analytics import TelemetryContext
 from probe.analytics.events import EVENT_EXCEPTION
@@ -96,6 +99,8 @@ def report_crash(
     handled: bool = False,
     site: str | None = None,
     is_stale_install: bool = False,
+    on_sent: Callable[[], None] | None = None,
+    may_send: Callable[[], bool] | None = None,
 ) -> None:
     """Emit one `$exception` from `report`, the caller's `diagnostics.build_report(exc)`. Never raises.
 
@@ -112,6 +117,7 @@ def report_crash(
     `surface`: the program that crashed, the context's (S5), so no payload carries it.
     `is_stale_install=True` (sent as `stale_install`): an import that failed because Probe was updated or reinstalled
     mid-command; a property only, so the fingerprint and grouping stay what they were before the tag.
+    `on_sent` runs once it was taken, `may_send` right before it goes (`TelemetryContext.emit`).
     """
     try:
         if base_url is None:
@@ -127,6 +133,8 @@ def report_crash(
         context.emit(
             # PostHog Error Tracking groups on `$exception_list` (the Sentry shape).
             EVENT_EXCEPTION,
+            on_sent=on_sent,
+            may_send=may_send,
             # The swallow LOCATION, the grouping key; once only a local throttle key, so
             # every swallow site arrived as one indistinguishable `surface="sdk"` report.
             site=site,

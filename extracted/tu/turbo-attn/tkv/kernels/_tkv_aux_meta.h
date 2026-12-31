@@ -44,7 +44,7 @@ struct TkvCombineMeta {
 
 // The row matmul (_cuda_rows_matmul.cu): columns of a warp, most threads of a CTA.
 #define TKV_ROWS_MM_COLS 64
-#define TKV_ROWS_MM_THREADS 256
+#define TKV_ROWS_MM_THREADS 512
 #define TKV_ROWS_MM_META_FIELDS(X) X(abi) X(cols) X(threads)
 
 struct TkvRowsMmMeta {
@@ -54,22 +54,29 @@ struct TkvRowsMmMeta {
 };
 
 enum TkvRowsMmRole : int {
-    kRowsMmBf16 = 0,
+    kRowsMmBf16 = 0,  // 16 rows by 64 columns a warp
     kRowsMmFp16,
-    kRowsMmBf16x2,  // two sets of 16 rows a CTA
-    kRowsMmFp16x2,
+    kRowsMmBf16Few,  // 16 by 32
+    kRowsMmFp16Few,
+    kRowsMmBf16Some,  // 32 by 32
+    kRowsMmFp16Some,
+    kRowsMmBf16Many,  // 32 by 64
+    kRowsMmFp16Many,
+    kRowsMmBf16Still,  // 16 by 64 in place, in the spans of the long form
+    kRowsMmFp16Still,
     kRelLogits,  // tkv_rel_logits_kernel
     kRowsMmRoleCount
 };
 
-// How many ways a CTA's warps divide the keys: a function of the matrix alone,
-// because a row's sum, and so its bits, follow it.
+// How many spans the sum over the keys is cut in: a function of the matrix and
+// of whether the step is a long one, because a row's sum, and so its bits, follow it.
 #ifdef __CUDACC__
 __host__ __device__
 #endif
-inline int tkv_rows_mm_parts(int k_dim, int n_dim)
+inline int tkv_rows_mm_parts(int k_dim, int n_dim, bool many)
 {
-    return k_dim >= 128 && k_dim % 32 == 0 && n_dim <= TKV_ROWS_MM_THREADS / 64 * TKV_ROWS_MM_COLS ? 2 : 1;
+    const int parts = many ? 2 : 4;
+    return k_dim >= 128 && k_dim % (16 * parts) == 0 && n_dim <= 4 * TKV_ROWS_MM_COLS ? parts : 1;
 }
 
 // The sparse indexer's selection family (_cuda_sparse_topk.cu): its CTA

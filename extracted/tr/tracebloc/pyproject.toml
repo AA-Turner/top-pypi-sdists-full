@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tracebloc"
-version = "7.2.4"
+version = "7.4.2"
 description = "Build AI with anyone. On data that can't move. SDK for the tracebloc collaborative AI workspace."
 license = "MIT"
 license-files = ["license.txt"]
@@ -40,7 +40,8 @@ dependencies = [
 [project.optional-dependencies]
 pytorch = [
     "numpy",
-    "Pillow",
+    # Below 13.0.0 Pillow carries published advisories; the training images pin 13.0.0.
+    "Pillow>=13.0.0",
     "safetensors>=0.4.3",
     # FLOORS, not exact pins, with ONE exception: torch/torchvision are capped
     # below the next minor, so the torch the SDK validates a model on locally
@@ -60,6 +61,12 @@ pytorch = [
     "torchmetrics>=1.9.0",
     "timm>=1.0.26",
     "pycox>=0.3.0",
+    # pycox needs numba and sets no floor. uv takes the newest numpy first, and
+    # every recent numba caps numpy below it, so without this floor uv walks
+    # back to numba 0.53.1, whose llvmlite does not build on Python 3.10+.
+    # 0.61 is the first numba with Python 3.13 wheels.
+    # tests/test_numba_floor.py holds it.
+    "numba>=0.61",
     "pytorch-forecasting>=1.4.0",
     "transformers>=5.8.0",
     "peft>=0.19.1",
@@ -137,7 +144,7 @@ training = [
     "peft==0.19.1",
     "torchao==0.17.0",
     "scikit-learn==1.9.1",
-    "interpret-core==0.6.10",
+    "interpret-core==0.7.8",
     "catboost==1.2.10",
     "lightgbm==4.7.0",
     "xgboost-cpu==3.2.0; sys_platform == 'linux'",
@@ -284,26 +291,44 @@ pythonVersion = "3.11"
 
 # --- import-linter (layers, tracebloc/backend#9172) -----------------------
 # `make lint` runs `lint-imports`. A layer may import any layer below it, never
-# one above, directly or through a chain; `validation` sits below `convert`, which
-# reads its header rules and rewriter. Each `ignore_imports` entry is an upward
-# import, one per line, sorted, with a trailing `# tracebloc/<repo>#N` comment
-# naming the ticket that removes it (tests/test_pyproject_layout.py); an entry
-# that no longer matches an import fails the contract, so the list only shrinks.
+# one above, directly or through a chain; `a | b` may not import each other either.
+# `exhaustive`: a new module directly under tracebloc/ is red until it has a layer.
+# `convert` and everything below it work offline, so they sit under the HTTP client;
+# `utils` builds its loaders from `datasets`, so `datasets` sits below it. import-linter
+# reads only packages with an `__init__.py` (tests/test_import_layers.py holds that).
+# Each `ignore_imports` entry is an upward import, one per line, sorted, with a trailing
+# `# tracebloc/<repo>#N` comment naming the ticket that removes it
+# (tests/test_pyproject_layout.py); an entry that no longer matches an import fails the
+# contract, so the list only shrinks.
 
 [tool.importlinter]
 root_package = "tracebloc"
 
 [[tool.importlinter.contracts]]
-name = "tracebloc layers: facades on top, utils at the bottom"
+name = "tracebloc layers: entry points on top, console output at the bottom"
 type = "layers"
+containers = ["tracebloc"]
+exhaustive = true
 layers = [
-    "tracebloc.user",
-    "tracebloc.linking",
-    "tracebloc.training",
-    "tracebloc.upload",
-    "tracebloc.convert",
-    "tracebloc.validation",
-    "tracebloc.utils",
+    "checks | notebook",
+    "user",
+    "linking",
+    "training",
+    "upload",
+    "downloads",
+    "fetch | inference",
+    "client",
+    "auth",
+    "api",
+    "config",
+    "convert",
+    "raw_mode",
+    "validation",
+    "utils",
+    "datasets",
+    "compat",
+    "exceptions",
+    "console",
 ]
 unmatched_ignore_imports_alerting = "error"
 ignore_imports = []

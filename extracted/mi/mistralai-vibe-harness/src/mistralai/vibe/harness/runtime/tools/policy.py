@@ -1,7 +1,7 @@
-"""Host resolution of AgentConfig built-ins against what one Host supports.
+"""Host resolution of AgentHarnessState built-ins against what one Host supports.
 
 `resolve_builtin_tool_policy()` resolves sandbox access, background
-processes and the session tools from AgentConfig and the Host's installed
+processes and the session tools from AgentHarnessState and the Host's installed
 handlers. A level the Host
 cannot honor fails before the Session opens. `apply_builtin_tool_policy()`
 removes the handler of every built-in the Session does not expose. The Core
@@ -14,7 +14,7 @@ from collections.abc import Mapping
 
 from ...app_server.session.models.configuration import (
     SANDBOX_ACCESS_RANK,
-    AgentConfig,
+    AgentHarnessState,
     SandboxAccess,
 )
 from ...core import protocol as core_protocol
@@ -83,7 +83,7 @@ def supported_sandbox_access(
 
 
 def resolve_builtin_tool_policy(
-    agent_config: AgentConfig,
+    agent_config: AgentHarnessState,
     *,
     runtime_builtin_tools: Mapping[core_protocol.RuntimeBuiltinToolName, BuiltinToolHandler],
     command_environment: core_protocol.CommandEnvironment,

@@ -11,13 +11,14 @@ import time
 from collections.abc import Callable
 
 from probe.foundation.os_backend import filesystems
+from probe.generated.metric_names import HW_DISK_CHECKPOINT_AVAILABLE_BYTES
 from probe.sdk.artifact.kinds import ArtifactKind, normalize_artifact_kind
 from probe.sdk.run.metrics.values import _log_stamp
 
 logger = logging.getLogger(__name__)
 
 #: Twin: `HW_CHECKPOINT_DISK_AVAILABLE` in app/runs/findings/detectors/hardware.py.
-CHECKPOINT_DISK_KEY = "hw/disk/checkpoint_available_bytes"
+CHECKPOINT_DISK_KEY = HW_DISK_CHECKPOINT_AVAILABLE_BYTES
 
 #: Readings a disk that stopped answering may leave waiting; past it, saves are not read.
 MAX_WAITING_READINGS = 4

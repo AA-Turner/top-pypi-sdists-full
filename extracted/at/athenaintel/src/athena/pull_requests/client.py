@@ -8,6 +8,8 @@ from ..types.pull_request_checks_out import PullRequestChecksOut
 from ..types.pull_request_comment_in import PullRequestCommentIn
 from ..types.pull_request_comment_out import PullRequestCommentOut
 from ..types.pull_request_comments_out import PullRequestCommentsOut
+from ..types.pull_request_commits_out import PullRequestCommitsOut
+from ..types.pull_request_details_out import PullRequestDetailsOut
 from ..types.pull_request_files_out import PullRequestFilesOut
 from ..types.pull_request_readiness_out import PullRequestReadinessOut
 from ..types.pull_request_repositories_out import PullRequestRepositoriesOut
@@ -82,6 +84,44 @@ class PullRequestsClient:
         _response = self._raw_client.list_repositories(
             workspace_id=workspace_id, limit=limit, page_token=page_token, request_options=request_options
         )
+        return _response.data
+
+    def get(
+        self, catalog_asset_id: str, number: int, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> PullRequestDetailsOut:
+        """
+        A pull request itself: its description, state, branches, size, labels, requested reviewers and submitted reviews, at most 100 of each of the last three. Its commits, files, checks, comments and review threads are lists of their own. Runs with the GitHub account the signed-in person connected to this repository, and only while they have **Pull requests in apps** turned on for it in Athena; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        catalog_asset_id : str
+            The GitHub catalog of the repository.
+
+        number : int
+            The pull request's number.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        PullRequestDetailsOut
+            Successful Response
+
+        Examples
+        --------
+        from athena import Athena
+
+        client = Athena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+        client.pull_requests.get(
+            catalog_asset_id="asset_6c1f0a52-0d3b-4f0e-8a44-1f6f1c2f9b10",
+            number=128,
+        )
+        """
+        _response = self._raw_client.get(catalog_asset_id, number, request_options=request_options)
         return _response.data
 
     def list_checks(
@@ -237,6 +277,59 @@ class PullRequestsClient:
         """
         _response = self._raw_client.add_comment(
             catalog_asset_id, number, request=request, request_options=request_options
+        )
+        return _response.data
+
+    def list_commits(
+        self,
+        catalog_asset_id: str,
+        number: int,
+        *,
+        limit: typing.Optional[int] = None,
+        page_token: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> PullRequestCommitsOut:
+        """
+        One page of a pull request's commits, oldest first, each with what its checks come to. GitHub lists at most 250 of them. Runs with the GitHub account the signed-in person connected to this repository, and only while they have **Pull requests in apps** turned on for it in Athena; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        catalog_asset_id : str
+            The GitHub catalog of the repository.
+
+        number : int
+            The pull request's number.
+
+        limit : typing.Optional[int]
+            How many commits.
+
+        page_token : typing.Optional[str]
+            The next_page_token of the page before, for the next one.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        PullRequestCommitsOut
+            Successful Response
+
+        Examples
+        --------
+        from athena import Athena
+
+        client = Athena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+        client.pull_requests.list_commits(
+            catalog_asset_id="asset_6c1f0a52-0d3b-4f0e-8a44-1f6f1c2f9b10",
+            number=128,
+            limit=30,
+        )
+        """
+        _response = self._raw_client.list_commits(
+            catalog_asset_id, number, limit=limit, page_token=page_token, request_options=request_options
         )
         return _response.data
 
@@ -668,6 +761,52 @@ class AsyncPullRequestsClient:
         )
         return _response.data
 
+    async def get(
+        self, catalog_asset_id: str, number: int, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> PullRequestDetailsOut:
+        """
+        A pull request itself: its description, state, branches, size, labels, requested reviewers and submitted reviews, at most 100 of each of the last three. Its commits, files, checks, comments and review threads are lists of their own. Runs with the GitHub account the signed-in person connected to this repository, and only while they have **Pull requests in apps** turned on for it in Athena; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        catalog_asset_id : str
+            The GitHub catalog of the repository.
+
+        number : int
+            The pull request's number.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        PullRequestDetailsOut
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from athena import AsyncAthena
+
+        client = AsyncAthena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+
+
+        async def main() -> None:
+            await client.pull_requests.get(
+                catalog_asset_id="asset_6c1f0a52-0d3b-4f0e-8a44-1f6f1c2f9b10",
+                number=128,
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.get(catalog_asset_id, number, request_options=request_options)
+        return _response.data
+
     async def list_checks(
         self,
         catalog_asset_id: str,
@@ -845,6 +984,67 @@ class AsyncPullRequestsClient:
         """
         _response = await self._raw_client.add_comment(
             catalog_asset_id, number, request=request, request_options=request_options
+        )
+        return _response.data
+
+    async def list_commits(
+        self,
+        catalog_asset_id: str,
+        number: int,
+        *,
+        limit: typing.Optional[int] = None,
+        page_token: typing.Optional[str] = None,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> PullRequestCommitsOut:
+        """
+        One page of a pull request's commits, oldest first, each with what its checks come to. GitHub lists at most 250 of them. Runs with the GitHub account the signed-in person connected to this repository, and only while they have **Pull requests in apps** turned on for it in Athena; no one else's switch counts. The person must be signed in to Athena: an API key is refused.
+
+        Parameters
+        ----------
+        catalog_asset_id : str
+            The GitHub catalog of the repository.
+
+        number : int
+            The pull request's number.
+
+        limit : typing.Optional[int]
+            How many commits.
+
+        page_token : typing.Optional[str]
+            The next_page_token of the page before, for the next one.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        PullRequestCommitsOut
+            Successful Response
+
+        Examples
+        --------
+        import asyncio
+
+        from athena import AsyncAthena
+
+        client = AsyncAthena(
+            session_credential="YOUR_SESSION_CREDENTIAL",
+            api_key="YOUR_API_KEY",
+        )
+
+
+        async def main() -> None:
+            await client.pull_requests.list_commits(
+                catalog_asset_id="asset_6c1f0a52-0d3b-4f0e-8a44-1f6f1c2f9b10",
+                number=128,
+                limit=30,
+            )
+
+
+        asyncio.run(main())
+        """
+        _response = await self._raw_client.list_commits(
+            catalog_asset_id, number, limit=limit, page_token=page_token, request_options=request_options
         )
         return _response.data
 

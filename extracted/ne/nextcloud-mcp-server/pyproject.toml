@@ -1,6 +1,6 @@
 [project]
 name = "nextcloud-mcp-server"
-version = "0.301.1"
+version = "0.312.0"
 description = "Model Context Protocol (MCP) server for Nextcloud integration - enables AI assistants to interact with Nextcloud data"
 readme = "README.md"
 requires-python = ">=3.11,<3.15"
@@ -16,7 +16,7 @@ keywords = [
     "carddav",
 ]
 dependencies = [
-    "nextcloud-client==0.301.1",
+    "nextcloud-client==0.312.0",
     "mcp[cli] (>=2.4,<2.5)",
     "httpx2>=2.5.0",
     "anyio>=4.0",
@@ -137,19 +137,6 @@ testpaths = ["tests"]
 timeout = 180
 timeout_func_only = false
 
-[tool.commitizen]
-name = "cz_conventional_commits"
-tag_format = "v$version"
-version_scheme = "pep440"
-version_provider = "uv"
-update_changelog_on_bump = true
-major_version_zero = true
-version_files = [
-    "packages/nextcloud-client/pyproject.toml:^version",
-    "pyproject.toml:nextcloud-client==",
-]
-pre_bump_hooks = ["uv lock"]
-
 [tool.ruff.lint]
 select = [
     "E4",
@@ -223,7 +210,6 @@ dev = [
     "nextcloud-mcp-server[semantic]",
     "nextcloud-mcp-server[lance]",
     "nextcloud-mcp-sar",
-    "commitizen>=4.8.2",
     "deptry>=0.20.0",
     "ipython>=9.2.0",
     "playwright>=1.49.1",

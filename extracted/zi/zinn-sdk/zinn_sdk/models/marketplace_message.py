@@ -22,6 +22,8 @@ class MarketplaceMessage:
     """
     Attributes:
         id (UUID):
+        conversation_id (UUID): The thread the message belongs to. Report and block are asked of it, on an order's chat
+            too.
         body (str): What the reader sees — the masked form where the policy masked it. The original is always kept in
             the order record and is what a dispute reads; it is not in this payload, because a masked message whose original
             is one call away is not masked.
@@ -43,6 +45,7 @@ class MarketplaceMessage:
     """
 
     id: UUID
+    conversation_id: UUID
     body: str
     mine: bool
     created_at: datetime.datetime
@@ -58,6 +61,8 @@ class MarketplaceMessage:
         from ..models.user_text_translation import UserTextTranslation  # noqa: PLC0415
 
         id = str(self.id)
+
+        conversation_id = str(self.conversation_id)
 
         body = self.body
 
@@ -88,6 +93,7 @@ class MarketplaceMessage:
         field_dict.update(
             {
                 "id": id,
+                "conversation_id": conversation_id,
                 "body": body,
                 "mine": mine,
                 "created_at": created_at,
@@ -114,6 +120,8 @@ class MarketplaceMessage:
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))
+
+        conversation_id = UUID(d.pop("conversation_id"))
 
         body = d.pop("body")
 
@@ -150,6 +158,7 @@ class MarketplaceMessage:
 
         marketplace_message = cls(
             id=id,
+            conversation_id=conversation_id,
             body=body,
             mine=mine,
             created_at=created_at,

@@ -9,7 +9,6 @@ meta device. The dataset's count, when given, is in the header already and wins.
 
 from __future__ import annotations
 
-import re
 import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -39,10 +38,6 @@ FEATURE_COLUMN_TASKS = (
 
 #: The counts this module reads.
 READ_COUNTS = ("vocab_size", "num_feature_points")
-
-#: Name parts of the tables ``input_ids`` do not index: positions, segments.
-NOT_WORD_TABLES = ("pos", "type", "segment", "wpe")
-
 
 
 def tokenizer_size(path: Path | None) -> int | None:
@@ -75,12 +70,13 @@ def word_embedding(model: Any, size: int | None) -> tuple[str, Any] | None:
 
     from tracebloc.utils.nlp_model_probes import (
         _looks_like_word_embedding,  # pyright: ignore[reportPrivateUsage]
+        is_position_or_segment_table,
     )
 
     tables = [
         (name, layer)
         for name, layer in model.named_modules()
-        if isinstance(layer, torch.nn.Embedding) and not _position_or_segment(name)
+        if isinstance(layer, torch.nn.Embedding) and not is_position_or_segment_table(name)
     ]
     named = [t for t in tables if _looks_like_word_embedding(t[0])]
     if named:
@@ -89,12 +85,6 @@ def word_embedding(model: Any, size: int | None) -> tuple[str, Any] | None:
     if sized:
         return sized[0]
     return max(tables, key=lambda t: t[1].num_embeddings) if tables else None
-
-
-def _position_or_segment(name: str) -> bool:
-    """Whether a part of the module's name marks a position or segment table."""
-    parts = re.split(r"[._]", name.lower())
-    return any(part.startswith(word) for part in parts for word in NOT_WORD_TABLES)
 
 
 def vocab_size(model: Any, tokenizer: Path | None) -> SourcedValue | None:

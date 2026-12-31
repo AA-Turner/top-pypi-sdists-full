@@ -24,6 +24,7 @@ from agntspace.agent_runs.learning_agents import fingerprint
 from agntspace.agent_runs.learning_checks import PROFILES
 from agntspace.agent_runs.repeats import fold, job_base, parse_lessons, signature
 from agntspace.automation.lesson_loop_proposer import EXPECTED, KIND_GAP, load_decisions
+from agntspace.infra.atomic_file import read_text_retrying, write_text_atomic
 
 log = logging.getLogger(__name__)
 
@@ -167,8 +168,10 @@ class ContinuousLearning:
         return self.vault / "agntspace" / "system" / "lesson-loop" / "reviewed" / (identity(repo.lower()) + ".json")
 
     def read(self, repo: str) -> dict:
+        # `dashboard()` and `observe()` read outside the lock, so on Windows a
+        # read can meet a save renaming over the file; retried, not raised.
         try:
-            data = json.loads(self.path(repo).read_text(encoding="utf-8"))
+            data = json.loads(read_text_retrying(self.path(repo)))
         except FileNotFoundError:
             return {}
         if data["repo"] != repo.lower():
@@ -192,11 +195,15 @@ class ContinuousLearning:
         return data["lessons"]
 
     def save(self, repo: str, lessons: dict) -> None:
-        path = self.path(repo)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"repo": repo.lower(), "lessons": lessons}, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(path)
+        # A writer-unique temporary file and a bounded retry of the rename:
+        # on Windows a reader holding the file open (`dashboard()` and
+        # `observe()` read outside the lock) or a scanner refuses the rename
+        # for milliseconds (WinError 5 / 32). Once failed a pre-push on
+        # 2026-12-27; see tests/unit/agent_runs/test_continuous_save_retry.py.
+        write_text_atomic(
+            self.path(repo),
+            json.dumps({"repo": repo.lower(), "lessons": lessons}, ensure_ascii=False),
+        )
 
     async def review(self, repo: str, case: str, revision: str, version: int, fields: dict, retire: bool = False) -> dict:
         async with self.lock:

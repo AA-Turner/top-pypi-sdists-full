@@ -1,6 +1,6 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: tuspy
-Version: 1.1.0
+Version: 1.3.0
 Summary: A Python client for the tus resumable upload protocol ->  http://tus.io
 Home-page: http://github.com/tus/tus-py-client/
 Author: Ifedapo Olarewaju
@@ -24,17 +24,35 @@ License-File: AUTHORS
 Requires-Dist: requests>=2.18.4
 Requires-Dist: tinydb>=3.5.0
 Requires-Dist: aiohttp>=3.6.2
+Provides-Extra: crc32c
+Requires-Dist: google-crc32c>=1.0.0; extra == "crc32c"
 Provides-Extra: test
 Requires-Dist: responses>=0.5.1; extra == "test"
-Requires-Dist: aioresponses>=0.6.2; extra == "test"
+Requires-Dist: aiohttp<3.14; extra == "test"
+Requires-Dist: aioresponses<0.7.9,>=0.6.2; python_version < "3.10" and extra == "test"
+Requires-Dist: aioresponses>=0.7.9; python_version >= "3.10" and extra == "test"
 Requires-Dist: coverage>=4.2; extra == "test"
 Requires-Dist: pytest>=3.0.3; extra == "test"
 Requires-Dist: pytest-cov<2.6,>=2.3.1; extra == "test"
 Requires-Dist: parametrize>=0.1.1; extra == "test"
+Requires-Dist: google-crc32c>=1.0.0; extra == "test"
 Provides-Extra: dev
 Requires-Dist: tox>=2.3.1; extra == "dev"
 Requires-Dist: sphinx-autobuild==2021.3.14; extra == "dev"
 Requires-Dist: Sphinx==1.7.1; extra == "dev"
+Dynamic: author
+Dynamic: author-email
+Dynamic: classifier
+Dynamic: description
+Dynamic: description-content-type
+Dynamic: home-page
+Dynamic: license
+Dynamic: license-file
+Dynamic: platform
+Dynamic: provides-extra
+Dynamic: requires-dist
+Dynamic: requires-python
+Dynamic: summary
 
 # tus-py-client [![Build Status](https://github.com/tus/tus-py-client/actions/workflows/CI.yml/badge.svg)](https://github.com/tus/tus-py-client/actions/workflows/CI.yml)
 
@@ -56,6 +74,12 @@ See documentation here: http://tus-py-client.readthedocs.io/en/latest/
 pip install tuspy
 ```
 
+CRC32C checksums require an optional dependency:
+
+```bash
+pip install 'tuspy[crc32c]'
+```
+
 Now you are ready to use the api.
 
 ```python
@@ -72,7 +96,7 @@ my_client.set_headers({'HEADER_NAME': 'HEADER_VALUE'})
 uploader = my_client.uploader('path/to/file.ext', chunk_size=200)
 
 # A file stream may also be passed in place of a file path.
-fs = open('path/to/file.ext', mode=)
+fs = open('path/to/file.ext', mode='rb')
 uploader = my_client.uploader(file_stream=fs, chunk_size=200)
 
 # Upload a chunk i.e 200 bytes.
@@ -89,6 +113,10 @@ uploader.upload()
 
 # Continue uploading chunks till total chunks uploaded reaches 1000 bytes.
 uploader.upload(stop_at=1000)
+
+# Use your own requests session, e.g. for custom adapters or hooks.
+# This is not supported by async_uploader.
+uploader = my_client.uploader('path/to/file.ext', session=requests.Session())
 ```
 
 If the upload url is known and the client headers are not required, uploaders can also be used standalone.
@@ -119,7 +147,7 @@ If you want to work on tus-py-client internally, follow these few steps:
    pytest
    ```
 
-3. Releasing a new version (see https://realpython.com/pypi-publish-python-package/)
+3. Releasing a new version
 
    ```bash
    # Update version in tusclient/__init__.py
@@ -130,18 +158,10 @@ If you want to work on tus-py-client internally, follow these few steps:
 
    pytest
 
-   # Commit and tag
-   git commit -m 'v1.2.3'
-   git tag v1.2.3
-
-   # Build and release
-   pip install build twine
-   python -m build
-   twine check dist/*
-   twine upload dist/*
-
-   # Then: make release on GitHub
+   git commit -am 'v1.2.3'
    ```
+
+   Merge this to main. Then make a release on GitHub with the new tag `v1.2.3`. The [Release workflow](.github/workflows/release.yml) builds the package and publishes it to PyPI.
 
 ## License
 

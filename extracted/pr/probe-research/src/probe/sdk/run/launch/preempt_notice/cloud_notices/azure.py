@@ -9,6 +9,8 @@ import threading
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 
+from probe.generated.units import BYTES_PER_KIB
+
 from ..cloud_notice import CloudName, CloudNotice, PreemptNotice, to_utc
 
 _HEADERS = {"Metadata": "true"}
@@ -18,7 +20,7 @@ REQUEST_SECONDS = 15.0
 #: Reading this VM's name.
 NAME_REQUEST_SECONDS = 2.0
 #: Scheduled Events lists every event of the availability set: more than a short metadata answer.
-SCHEDULED_EVENTS_MAX_BYTES = 64 * 1024
+SCHEDULED_EVENTS_MAX_BYTES = 64 * BYTES_PER_KIB
 PREEMPT = "Preempt"
 
 

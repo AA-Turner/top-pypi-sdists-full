@@ -11,6 +11,7 @@ from typing import Any, Callable
 from .....foundation.signal_safe import get_caller_setup
 from .... import errors
 from ....delivery.transport.deadlines import deadline_scope
+from ....delivery.link_life import LinkLife
 from ...hashing import fingerprint
 from probe.sdk.artifact.storage_handlers.multipart.doors import _grant
 from probe.sdk.artifact.storage_handlers.multipart.staging import _check_staged
@@ -105,18 +106,25 @@ def _send_parts(
     cut_at = deadline if should_cut_mid_part.get() else None
     part_size = int(state["part_size"])
     path = state["staged_path"]
-    for start in range(0, len(numbers), _PART_URL_BATCH):
+    waiting = list(numbers)
+    while waiting:
         if time.monotonic() >= deadline:
             return
+        asked, waiting = waiting[:_PART_URL_BATCH], waiting[_PART_URL_BATCH:]
         grant = _grant(
             client,
             upload,
             state["upload_id"],
-            {"part_numbers": numbers[start : start + _PART_URL_BATCH]},
+            {"part_numbers": asked},
         ) or {}
+        parts, life = list(grant.get("parts") or ()), LinkLife.start(grant.get("expires_in"))
+        first_parts = {int(part["part_number"]) for part in parts[:PARALLEL_PARTS]}
 
         def put(part: dict) -> bool:
             if time.monotonic() >= deadline:
+                return False
+            # An old URL is not started: its part waits for the next ask. The first ones always are, so each ask sends.
+            if life.is_old() and int(part["part_number"]) not in first_parts:
                 return False
             number = int(part["part_number"])
             with deadline_scope(cut_at):
@@ -133,7 +141,7 @@ def _send_parts(
         pool = ThreadPoolExecutor(max_workers=PARALLEL_PARTS, thread_name_prefix="probe-part",
                                   initializer=get_caller_setup())
         try:
-            outcomes = [pool.submit(put, part) for part in grant.get("parts") or ()]
+            outcomes = [pool.submit(put, part) for part in parts]
             if cut_at is not None:
                 # A part stalled in a socket wait (its timeout was set when it started) is not waited for past the
                 # cut: the caller still has the server upload to settle before the kill.
@@ -148,6 +156,7 @@ def _send_parts(
             state["refused_slices"] = 0
             save()
         if not failures:
+            waiting = [int(p["part_number"]) for p, f in zip(parts, outcomes) if not f.result()] + waiting
             continue
         deadline_hit = next((e for e in failures if isinstance(e, errors.DeadlineExceeded)), None)
         if deadline_hit is not None:

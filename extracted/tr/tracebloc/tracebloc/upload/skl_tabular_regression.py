@@ -47,7 +47,7 @@ class SklearnTabularRegressor(SklTabularBase):
         self.model.fit(inputs_np, targets_np)
 
 
-# --- Deprecated aliases (see _deprecation.py) ---
+# --- Deprecated aliases (see compat/deprecation.py) ---
 from tracebloc.compat.deprecation import deprecated_aliases
 
 __getattr__, __dir__ = deprecated_aliases({

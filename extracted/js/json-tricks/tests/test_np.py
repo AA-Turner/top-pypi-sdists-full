@@ -379,6 +379,14 @@ def test_decode_compact_no_inline_compression():
 	assert_equal(data[0], array([[1.0, 2.0], [3.0, 4.0]]))
 
 
+@mark.parametrize('dtype', ['datetime64[D]', 'timedelta64[ns]'])
+def test_compact_temporal_arrays(dtype):
+	data = array([[1, -2], [0, 'NaT']], dtype=dtype)
+	restored = loads(dumps(data, properties={'ndarray_compact': True}))
+	assert restored.dtype == data.dtype
+	assert_equal(restored, data)
+
+
 def test_empty():
 	# issue https://github.com/mverleg/pyjson_tricks/issues/76
 	datas = [
@@ -405,3 +413,15 @@ def test_decode_writeable():
 
     assert reloaded_uncompressed.flags.writeable
     assert reloaded_compressed.flags.writeable
+
+
+@mark.parametrize('arr', (
+	array([1, 'a long enough text to not be a pointer', None], dtype=object),
+	array([[{'a': 1}, [2, 3]], [4.5, True]], dtype=object),
+))
+def test_compact_object_array_is_stored_as_text(arr):
+	json = dumps(arr, properties=dict(ndarray_compact=True))
+	assert json == dumps(arr)
+	back = loads(json, preserve_order=False)
+	assert back.dtype == arr.dtype
+	assert_equal(back, arr)

@@ -7,6 +7,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from probe.generated.api_paths import RUN_ARTIFACTS
+
 from ......generated.held_outputs import SKIPPED
 from ..... import errors
 from .....capture.outputs import OUTPUT_PREFIX, make_ended_row
@@ -45,7 +47,7 @@ def skip_file(client: Any, run: str, path: str, *, why: str | None = None) -> Sk
     left = [hold for hold in named if hold.source.find_ended(client, run_id, [hold])[0] in (None, SKIPPED)]
     if not left:
         raise errors.BadArgument(f"{shown} was sent: it is on the run already", argument="path")
-    client.transport.post(f"/v1/runs/{run_id}/artifacts", make_ended_row(shown, SKIPPED, why=reason))
+    client.transport.post(RUN_ARTIFACTS.format(run_ref=run_id), make_ended_row(shown, SKIPPED, why=reason))
     # Nothing else tells two such files apart, so one command leaves out both: the caller is told.
     file_count = len({hold.sha256 or hold.size for hold in left}) if "<" in shown else 1
     return SkippedFile(run_id, shown, reason, file_count, is_lost=all(hold.source is LOST_OUTPUTS for hold in left))

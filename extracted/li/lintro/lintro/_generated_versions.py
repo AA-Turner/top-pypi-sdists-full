@@ -23,7 +23,7 @@ NPM_VERSIONS: dict[str, str] = {
     "stylelint": "18.3.0",
     "svelte-check": "4.8.2",
     "typescript": "6.0.3",
-    "vue-tsc": "3.4.4",
+    "vue-tsc": "3.4.5",
 }
 
 PYPI_VERSIONS: dict[str, str] = {

@@ -1,42 +1,16 @@
 import textile
-from textile.objects import Block
-
-try:
-    from collections import OrderedDict
-except ImportError:
-    from ordereddict import OrderedDict
 
 
 def test_block():
     t = textile.Textile()
-    result = t.block('h1. foobar baby')
-    expect = '\t<h1>foobar baby</h1>'
-    assert result == expect
-
-    b = Block(t, "bq", "", None, "", "Hello BlockQuote")
-    expect = ('blockquote', OrderedDict(), 'p', OrderedDict(),
-              'Hello BlockQuote')
-    result = (b.outer_tag, b.outer_atts, b.inner_tag, b.inner_atts, b.content)
-    assert result == expect
-
-    b = Block(t, "bq", "", None, "http://google.com", "Hello BlockQuote")
-    expect = ('blockquote', OrderedDict([('cite',
-              '{0.uid}{0.refIndex}:url'.format(t))]), 'p', OrderedDict(),
-              'Hello BlockQuote')
-    result = (b.outer_tag, b.outer_atts, b.inner_tag, b.inner_atts, b.content)
-    assert result == expect
-
-    b = Block(t, "bc", "", None, "", 'printf "Hello, World";')
-    # the content of text will be turned shelved, so we'll asert only the
-    # deterministic portions of the expected values, below
-    expect = ('pre', OrderedDict(), 'code', OrderedDict())
-    result = (b.outer_tag, b.outer_atts, b.inner_tag, b.inner_atts)
-    assert result == expect
-
-    b = Block(t, "h1", "", None, "", "foobar")
-    expect = ('h1', OrderedDict(), '', OrderedDict(), 'foobar')
-    result = (b.outer_tag, b.outer_atts, b.inner_tag, b.inner_atts, b.content)
-    assert result == expect
+    assert t.parse('h1. foobar baby') == '<h1>foobar baby</h1>'
+    assert t.parse('bq. Hello BlockQuote') == '<blockquote>\n\t<p>Hello BlockQuote</p>\n</blockquote>'
+    assert (
+        t.parse('bq.:http://google.com Hello BlockQuote')
+        == '<blockquote cite="http://google.com">\n\t<p>Hello BlockQuote</p>\n</blockquote>'
+    )
+    assert t.parse('bc. printf "Hello, World";') == '<pre><code>printf &quot;Hello, World&quot;;</code></pre>'
+    assert t.parse('h1. foobar') == '<h1>foobar</h1>'
 
 
 def test_block_tags_false():
@@ -50,7 +24,7 @@ def test_block_tags_false():
 
 def test_blockcode_extended():
     input = 'bc.. text\nmoretext\n\nevenmoretext\n\nmoremoretext\n\np. test'
-    expect = '<pre><code>text\nmoretext\n\nevenmoretext\n\nmoremoretext</code></pre>\n\n\t<p>test</p>'
+    expect = '<pre><code>text\nmoretext\n\nevenmoretext\n\nmoremoretext</code></pre>\n\n<p>test</p>'
     t = textile.Textile()
     result = t.parse(input)
     assert result == expect
@@ -67,7 +41,7 @@ def test_blockcode_in_README():
 
 def test_blockcode_comment():
     input = '###.. block comment\nanother line\n\np. New line'
-    expect = '\t<p>New line</p>'
+    expect = '<p>New line</p>'
     t = textile.Textile()
     result = t.parse(input)
     assert result == expect
@@ -96,6 +70,6 @@ yet anothe word</pre>'''
     assert result == expect
 
     text = 'p. text text\n\n\nh1. Hello\n'
-    expect = '\t<p>text text</p>\n\n\n\t<h1>Hello</h1>'
+    expect = '<p>text text</p>\n\n\n<h1>Hello</h1>'
     result = textile.textile(text)
     assert result == expect

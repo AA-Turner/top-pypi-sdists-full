@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: cad
-Version: 0.11.31
+Version: 0.11.32
 Summary: CAD models as Python: the library a model imports, built into documents (.xbf) and the STEP, GLB, STL, 3MF and DXF they declare, with the CAD kernel as its build123d extra; and the cad command, its server and the viewer.
 Author: earthtojake
 License-Expression: MIT

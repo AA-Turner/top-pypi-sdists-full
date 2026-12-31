@@ -21,8 +21,9 @@ from pathlib import Path
 from typing import Protocol
 
 from probe.foundation.skills import root_skills_core as core
+from probe.generated.api_paths import ME_GATED_SKILLS
 
-GATED_SKILLS_PATH = "/v1/me/gated-skills"
+GATED_SKILLS_PATH = ME_GATED_SKILLS
 #: One try, this long at most: a sign-in or a poll never waits longer on it.
 FETCH_TIMEOUT_S = 5.0
 #: A kept answer younger than this is not asked again (well inside `core.GATED_FRESH_S`).

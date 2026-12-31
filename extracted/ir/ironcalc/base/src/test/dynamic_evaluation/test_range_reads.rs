@@ -112,6 +112,9 @@ fn an_ordinary_formula_summing_a_whole_column_needs_no_restart() {
 fn a_whole_column_read_records_one_rectangle() {
     let mut model = new_empty_model();
     model._set("A1", "=SUM(D:D)");
+    // Reads are recorded for an anchor's spill to be checked against: with
+    // no dynamic anchor in the workbook none is kept. This one reads nothing.
+    model._set("F1", "=SEQUENCE(1)");
     model._set("D1", "1");
     model._set("D2", "2");
     model._set("D3", "");
@@ -127,6 +130,47 @@ fn a_whole_column_read_records_one_rectangle() {
     assert_eq!((range.column1, range.column2), (4, 4));
     assert!(range.row1 <= 4);
     assert_eq!(range.row2, crate::constants::LAST_ROW);
+}
+
+// SUBTOTAL reads the cells in three places of its own: for the numbers, for
+// COUNT and for COUNTA. Each clips, down and across, to the used area of the
+// sheet that it reads: it visits the cells of that area and records one
+// rectangle for the rest.
+#[test]
+fn a_subtotal_over_a_whole_column_or_row_records_one_rectangle() {
+    let mut model = new_empty_model();
+    model.new_sheet();
+    // The used area of Sheet2 goes further down than that of Sheet1.
+    model._set("Sheet2!D5", "1");
+    model._set("Sheet2!D6", "2");
+    model._set("Sheet2!D7", "x");
+    for (row, function) in [(1, 9), (2, 2), (3, 3)] {
+        model._set(
+            &format!("A{row}"),
+            &format!("=SUBTOTAL({function},Sheet2!D:D)"),
+        );
+        model._set(
+            &format!("B{row}"),
+            &format!("=SUBTOTAL({function},Sheet2!6:6)"),
+        );
+    }
+    // As above: reads are kept only when there is a dynamic anchor.
+    model._set("F1", "=SEQUENCE(1)");
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), "3");
+    assert_eq!(model._get_text("A2"), "2");
+    assert_eq!(model._get_text("A3"), "3");
+    assert_eq!(model._get_text("B1"), "2");
+    assert_eq!(model._get_text("B2"), "1");
+    assert_eq!(model._get_text("B3"), "1");
+    // the empty cells that were visited: D1:D4 and A6:C6
+    assert_eq!(
+        model.evaluation.seen.len(),
+        7,
+        "{:?}",
+        model.evaluation.seen
+    );
+    assert_eq!(model.evaluation.seen_ranges.len(), 6);
 }
 
 // XLOOKUP clips its whole-column arrays like the others; it has no test
@@ -146,4 +190,51 @@ fn an_xlookup_over_a_whole_column_sees_a_spill_beyond_the_used_area() {
     model.evaluate();
     assert_eq!(model._get_text("A1"), "5");
     assert_eq!(restarts(&model), 0);
+}
+
+// The used area a whole column is clipped to is found once a pass and kept
+// (`Model::used_area`). A spill made later in the pass, beyond it, extends it:
+// H1 clips B:B first and the area found then ends at row 3; J1 then spills to
+// row 50. The formulas after the anchors walk J:J to row 50, not to row 3.
+#[test]
+fn the_used_area_kept_for_the_pass_grows_with_a_later_spill() {
+    let mut model = new_empty_model();
+    model._set("B1", "1");
+    model._set("B2", "2");
+    model._set("B3", "3");
+    model._set("H1", "=SEQUENCE(1,1,COUNT(B:B))");
+    model._set("J1", "=SEQUENCE(50)");
+    model._set("K1", "=COUNT(J:J)");
+    model._set("K2", "=COUNTBLANK(J:J)");
+    model._set("K3", "=MATCH(50,J:J,0)");
+    model._set("K4", "=MAX(J:J)");
+    model.evaluate();
+    assert_eq!(model._get_text("H1"), "3");
+    assert_eq!(model._get_text("K1"), "50");
+    assert_eq!(model._get_text("K2"), "1048526");
+    assert_eq!(model._get_text("K3"), "50");
+    assert_eq!(model._get_text("K4"), "50");
+    assert_eq!(restarts(&model), 0);
+    assert_eq!(model.evaluation.used_areas.get(&0), Some(&(50, 11)));
+
+    // The next evaluation starts from the sheet as it is, spill included.
+    model._set("J1", "=SEQUENCE(20)");
+    model.evaluate();
+    assert_eq!(model._get_text("K1"), "20");
+    assert_eq!(model._get_text("K2"), "1048556");
+}
+
+// A CSE array formula fills its area when it is evaluated; the area kept for
+// the pass takes in those cells too.
+#[test]
+fn the_used_area_kept_for_the_pass_takes_in_a_cse_area() {
+    let mut model = new_empty_model();
+    model._set("B1", "1");
+    model._set("H1", "=SEQUENCE(1,1,COUNT(B:B))");
+    model
+        .set_user_array_formula(0, 1, 10, 1, 30, "=SEQUENCE(30)")
+        .unwrap();
+    model._set("K1", "=COUNT(J:J)");
+    model.evaluate();
+    assert_eq!(model._get_text("K1"), "30");
 }

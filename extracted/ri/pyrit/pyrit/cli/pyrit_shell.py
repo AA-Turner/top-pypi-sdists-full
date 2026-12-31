@@ -98,7 +98,6 @@ class PyRITShell(cmd.Cmd):
         run <scenario> [opts]      - Run a scenario with optional parameters
         scenario-history [N]       - List the last N (default 10) scenario runs
         scenario-results [id]      - Inspect a run: --view overview|attacks|conversations|full
-        print-scenario [id]        - Deprecated alias for 'scenario-results'
         start-server               - Start a local backend server
         stop-server                - Stop the owned backend server
         help [command]             - Show help for a command
@@ -448,15 +447,17 @@ class PyRITShell(cmd.Cmd):
                                             role_play_movie_script:converter.translation_spanish.
                                             Use list-converters to see names.
             --max-concurrency <N>           Maximum concurrent operations
-            --max-retries <N>               Maximum retry attempts
+            --scenario-error-policy <KEY=VALUE> ...
+                                            When to give up because of errors (e.g.,
+                                            max_error_percent=0 to stop at the first)
+            --max-retries <N>               Deprecated: use --scenario-error-policy
             --memory-labels <JSON>          JSON string of labels
             --operation-id <UUID>           Saved Operation ID (see list-operations)
-            --datasets <name[:N|:all]> ...  Select sources and optional caps
-            --max-per-dataset <N|all>       Default per-source cap
-            --max-total <N|all>             Combined attack-group cap
-            --dataset-fetch <policy>       never, if_missing, or always (replace stored data)
-            --dataset-names <name> ...      Deprecated source selection
-            --max-dataset-size <N>          Deprecated total cap
+            --datasets <name> ...           Datasets to draw objectives from
+            --dataset-filters <KEY=VALUE> ...
+                                            Draw only seed groups that match, by harm_categories
+                                            or data_types
+            --max-objectives <N|all>        The most objectives to run, from all of them
             --<scenario-flag> <value>       Scenario-declared parameters (see list-scenarios)
 
         Notes:
@@ -473,8 +474,9 @@ class PyRITShell(cmd.Cmd):
             return
 
         from pyrit.cli._cli_args import (
-            build_dataset_request_fields,
             build_parameters_from_api,
+            build_scenario_error_policy_fields,
+            build_seed_group_query_fields,
             extract_scenario_args,
             parse_run_arguments,
         )
@@ -482,6 +484,7 @@ class PyRITShell(cmd.Cmd):
             print_scenario_result_async,
             print_scenario_run_progress,
             print_scenario_run_summary,
+            print_seed_group_draw_once,
         )
         from pyrit.cli.api_client import CompatibilityError
         from pyrit.cli.pyrit_scan import _is_read_timeout, _print_cli_exception, _print_debug_traceback
@@ -513,7 +516,12 @@ class PyRITShell(cmd.Cmd):
         request_kwargs: dict[str, Any] = {
             "scenario_name": scenario_name,
             "target_name": args.get("target") or "",
+            # The shell polls the stored run, so the start returns before missing datasets load.
+            "prepare_in_background": True,
         }
+        for role in ("scoring", "adversarial"):
+            if args.get(f"{role}_target"):
+                request_kwargs[f"{role}_target_name"] = args[f"{role}_target"]
 
         # Map initializers
         initializers = args.get("initializers")
@@ -539,7 +547,8 @@ class PyRITShell(cmd.Cmd):
         if args.get("max_retries") is not None:
             request_kwargs["max_retries"] = args["max_retries"]
         try:
-            request_kwargs.update(build_dataset_request_fields(args))
+            request_kwargs.update(build_scenario_error_policy_fields(args))
+            request_kwargs.update(build_seed_group_query_fields(args))
         except ValueError as exc:
             print(f"Error: {exc}")
             return
@@ -586,9 +595,11 @@ class PyRITShell(cmd.Cmd):
         # Poll for completion
         import time
 
+        draw_shown = False
         try:
             while True:
                 run = self._run_async(self._api_client.get_scenario_run_async(scenario_result_id=scenario_result_id))
+                draw_shown = print_seed_group_draw_once(run=run, shown=draw_shown)
                 print_scenario_run_progress(run=run)
                 if run.status in {
                     ScenarioRunState.COMPLETED,
@@ -618,7 +629,7 @@ class PyRITShell(cmd.Cmd):
                 detail = self._run_async(
                     self._api_client.get_scenario_run_results_async(scenario_result_id=scenario_result_id)
                 )
-                self._run_async(print_scenario_result_async(result=detail))
+                self._run_async(print_scenario_result_async(result=detail, show_seed_group_draw=False))
             except Exception as exc:
                 print(
                     "\nERROR: The scenario completed, but its detailed results could not be "
@@ -806,27 +817,6 @@ class PyRITShell(cmd.Cmd):
         except Exception as exc:
             _print_shell_exception(exc=exc)
             return
-
-    def do_print_scenario(self, arg: str) -> None:
-        """
-        Print a scenario run's overview (deprecated alias for ``scenario-results``).
-
-        Equivalent to ``scenario-results <id>``, whose default ``overview`` view
-        produces the same output.
-
-        Usage:
-            print-scenario <scenario_result_id>
-        """
-        from pyrit.common import print_deprecation_message
-
-        print_deprecation_message(
-            old_item="print-scenario",
-            new_item="scenario-results",
-            removed_in="1.3.0",
-        )
-        # DeprecationWarning is suppressed by default in the REPL, so also print a visible note.
-        print("Note: 'print-scenario' is deprecated; use 'scenario-results <id>' instead.")
-        self.do_scenario_results(arg.strip())
 
     # ------------------------------------------------------------------
     # Server management

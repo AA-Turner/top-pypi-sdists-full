@@ -27,7 +27,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from agntspace.automation.supplier_follow_up import SupplierCorrespondence
+    from agntspace.security.contract import ContractEnforcer
 
 log = logging.getLogger(__name__)
 
@@ -290,6 +294,29 @@ class MeetingPrepBriefer:
             "medium",
         )
         return "sent"
+
+    async def prepare_supplier_follow_up(
+        self, *, contract: ContractEnforcer, mail: SupplierCorrespondence,
+        event_id: str, max_age: timedelta, template: str,
+    ) -> dict:
+        """Explicit private preparation only. Never enters the briefing delivery loop."""
+        from agntspace.automation.supplier_follow_up import prepare
+
+        if not self.enabled or self._store is None or contract is None:
+            return {"status": "held", "reason": "unavailable", "sent": False}
+        result = await prepare(
+            self._store, contract=contract, mail=mail, event_id=event_id, now=self._now(),
+            max_age=max_age, template=template,
+        )
+        if result.get("changed"):
+            # Keep correspondence and meeting details out of the activity stream.
+            self._log_event(
+                "supplier_preparation_changed",
+                f"Private supplier preparation {result['status']}",
+                {key: result[key] for key in ("id", "revision", "status", "reason", "sent")},
+                importance="low",
+            )
+        return result
 
     # ── context gathering (deterministic; no LLM) ──
 

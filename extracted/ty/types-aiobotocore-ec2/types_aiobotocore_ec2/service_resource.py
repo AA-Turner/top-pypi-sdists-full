@@ -65,6 +65,8 @@ from .literals import (
     InstanceLifecycleTypeType,
     InstanceTypeType,
     KeyTypeType,
+    MultipathResilienceStatusType,
+    NetworkFirewallConnectivityTypeType,
     NetworkInterfaceStatusType,
     NetworkInterfaceTypeType,
     PlacementGroupStateType,
@@ -80,6 +82,7 @@ from .literals import (
     SubnetStateType,
     TenancyType,
     TransferTypeType,
+    TrimOnAttachType,
     VirtualizationTypeType,
     VolumeStateType,
     VolumeTypeType,
@@ -95,6 +98,7 @@ from .type_defs import (
     AssociateAddressResultTypeDef,
     AssociateDhcpOptionsRequestDhcpOptionsAssociateWithVpcTypeDef,
     AssociateDhcpOptionsRequestVpcAssociateDhcpOptionsTypeDef,
+    AssociatedKmsKeyTypeDef,
     AssociateRouteTableRequestRouteTableAssociateWithSubnetTypeDef,
     AttachClassicLinkVpcRequestInstanceAttachClassicLinkVpcTypeDef,
     AttachClassicLinkVpcRequestVpcAttachClassicLinkInstanceTypeDef,
@@ -109,7 +113,7 @@ from .type_defs import (
     AuthorizeSecurityGroupEgressResultTypeDef,
     AuthorizeSecurityGroupIngressRequestSecurityGroupAuthorizeIngressTypeDef,
     AuthorizeSecurityGroupIngressResultTypeDef,
-    BlockDeviceMappingTypeDef,
+    BlockDeviceMappingOutputTypeDef,
     BlockPublicAccessStatesTypeDef,
     CapacityReservationSpecificationResponseTypeDef,
     ConnectionTrackingConfigurationTypeDef,
@@ -204,6 +208,7 @@ from .type_defs import (
     GroupIdentifierTypeDef,
     HibernationOptionsTypeDef,
     IamInstanceProfileTypeDef,
+    IgwFirewallTypeDef,
     ImageAttributeTypeDef,
     ImageCreateTagsRequestTypeDef,
     ImageWatermarkTypeDef,
@@ -234,15 +239,18 @@ from .type_defs import (
     MonitoringTypeDef,
     MonitorInstancesRequestInstanceMonitorTypeDef,
     MonitorInstancesResultTypeDef,
+    MultiAvailabilityZoneVolumeConfigurationOutputTypeDef,
     NetworkAclAssociationTypeDef,
     NetworkAclCreateTagsRequestTypeDef,
     NetworkAclEntryTypeDef,
+    NetworkFirewallAssociationTypeDef,
     NetworkInterfaceAssociationTypeDef,
     NetworkInterfaceAttachmentTypeDef,
     NetworkInterfaceCreateTagsRequestTypeDef,
     NetworkInterfaceIpv6AddressTypeDef,
     NetworkInterfacePrivateIpAddressTypeDef,
     OperatorResponseTypeDef,
+    OwnerOrganizationPathTypeDef,
     PlacementTypeDef,
     PrivateDnsNameOptionsOnLaunchTypeDef,
     PrivateDnsNameOptionsResponseTypeDef,
@@ -278,6 +286,7 @@ from .type_defs import (
     RouteTypeDef,
     RunInstancesRequestServiceResourceCreateInstancesTypeDef,
     RunInstancesRequestSubnetCreateInstancesTypeDef,
+    ScanResultsTypeDef,
     SecurityGroupCreateTagsRequestTypeDef,
     SnapshotCreateTagsRequestTypeDef,
     StartInstancesRequestInstanceStartTypeDef,
@@ -296,6 +305,7 @@ from .type_defs import (
     VolumeAttachmentResponseTypeDef,
     VolumeAttachmentTypeDef,
     VolumeCreateTagsRequestTypeDef,
+    VolumePlacementResponseTypeDef,
     VpcCidrBlockAssociationTypeDef,
     VpcCreateTagsRequestTypeDef,
     VpcEncryptionControlTypeDef,
@@ -646,7 +656,9 @@ class ServiceResourceInstancesCollection(AIOResourceCollection):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/service_resource/#serviceresourceinstancescollection)
         """
 
-    async def monitor(self, *, DryRun: bool = ...) -> list[MonitorInstancesResultTypeDef]:
+    async def monitor(
+        self, *, MetricCategoryIds: Sequence[str] = ..., DryRun: bool = ...
+    ) -> list[MonitorInstancesResultTypeDef]:
         """
         Batch method.
 
@@ -697,7 +709,9 @@ class ServiceResourceInstancesCollection(AIOResourceCollection):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/service_resource/#serviceresourceinstancescollection)
         """
 
-    async def unmonitor(self, *, DryRun: bool = ...) -> list[UnmonitorInstancesResultTypeDef]:
+    async def unmonitor(
+        self, *, MetricCategoryIds: Sequence[str] = ..., DryRun: bool = ...
+    ) -> list[UnmonitorInstancesResultTypeDef]:
         """
         Batch method.
 
@@ -1933,7 +1947,9 @@ class PlacementGroupInstancesCollection(AIOResourceCollection):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/service_resource/#placementgroupinstances)
         """
 
-    async def monitor(self, *, DryRun: bool = ...) -> list[MonitorInstancesResultTypeDef]:
+    async def monitor(
+        self, *, MetricCategoryIds: Sequence[str] = ..., DryRun: bool = ...
+    ) -> list[MonitorInstancesResultTypeDef]:
         """
         Batch method.
 
@@ -1984,7 +2000,9 @@ class PlacementGroupInstancesCollection(AIOResourceCollection):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/service_resource/#placementgroupinstances)
         """
 
-    async def unmonitor(self, *, DryRun: bool = ...) -> list[UnmonitorInstancesResultTypeDef]:
+    async def unmonitor(
+        self, *, MetricCategoryIds: Sequence[str] = ..., DryRun: bool = ...
+    ) -> list[UnmonitorInstancesResultTypeDef]:
         """
         Batch method.
 
@@ -2077,7 +2095,9 @@ class SubnetInstancesCollection(AIOResourceCollection):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/service_resource/#subnetinstances)
         """
 
-    async def monitor(self, *, DryRun: bool = ...) -> list[MonitorInstancesResultTypeDef]:
+    async def monitor(
+        self, *, MetricCategoryIds: Sequence[str] = ..., DryRun: bool = ...
+    ) -> list[MonitorInstancesResultTypeDef]:
         """
         Batch method.
 
@@ -2128,7 +2148,9 @@ class SubnetInstancesCollection(AIOResourceCollection):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/service_resource/#subnetinstances)
         """
 
-    async def unmonitor(self, *, DryRun: bool = ...) -> list[UnmonitorInstancesResultTypeDef]:
+    async def unmonitor(
+        self, *, MetricCategoryIds: Sequence[str] = ..., DryRun: bool = ...
+    ) -> list[UnmonitorInstancesResultTypeDef]:
         """
         Batch method.
 
@@ -2452,7 +2474,9 @@ class VpcInstancesCollection(AIOResourceCollection):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/service_resource/#vpcinstances)
         """
 
-    async def monitor(self, *, DryRun: bool = ...) -> list[MonitorInstancesResultTypeDef]:
+    async def monitor(
+        self, *, MetricCategoryIds: Sequence[str] = ..., DryRun: bool = ...
+    ) -> list[MonitorInstancesResultTypeDef]:
         """
         Batch method.
 
@@ -2503,7 +2527,9 @@ class VpcInstancesCollection(AIOResourceCollection):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/service_resource/#vpcinstances)
         """
 
-    async def unmonitor(self, *, DryRun: bool = ...) -> list[UnmonitorInstancesResultTypeDef]:
+    async def unmonitor(
+        self, *, MetricCategoryIds: Sequence[str] = ..., DryRun: bool = ...
+    ) -> list[UnmonitorInstancesResultTypeDef]:
         """
         Batch method.
 
@@ -3244,7 +3270,7 @@ class Image(AIOBoto3ServiceResource):
     id: str
     platform_details: Awaitable[str]
     usage_operation: Awaitable[str]
-    block_device_mappings: Awaitable[list[BlockDeviceMappingTypeDef]]
+    block_device_mappings: Awaitable[list[BlockDeviceMappingOutputTypeDef]]
     description: Awaitable[str]
     ena_support: Awaitable[bool]
     hypervisor: Awaitable[HypervisorTypeType]
@@ -3269,7 +3295,9 @@ class Image(AIOBoto3ServiceResource):
     free_tier_eligible: Awaitable[bool]
     public_ssm_parameter_name: Awaitable[str]
     image_watermarks: Awaitable[list[ImageWatermarkTypeDef]]
+    scan_results: Awaitable[ScanResultsTypeDef]
     instance_type_specification: Awaitable[InstanceTypeSpecificationTypeDef]
+    owner_organization_paths: Awaitable[list[OwnerOrganizationPathTypeDef]]
     image_id: Awaitable[str]
     image_location: Awaitable[str]
     state: Awaitable[ImageStateType]
@@ -4290,6 +4318,7 @@ class Route(AIOBoto3ServiceResource):
     core_network_arn: Awaitable[str]
     odb_network_arn: Awaitable[str]
     ip_address: Awaitable[str]
+    igw_firewall: Awaitable[IgwFirewallTypeDef]
     meta: EC2ResourceMeta  # type: ignore[override]
 
     async def get_available_subresources(self) -> Sequence[str]:
@@ -4588,6 +4617,7 @@ class Snapshot(AIOBoto3ServiceResource):
     completion_duration_minutes: Awaitable[int]
     completion_time: Awaitable[datetime]
     full_snapshot_size_in_bytes: Awaitable[int]
+    associated_kms_keys: Awaitable[list[AssociatedKmsKeyTypeDef]]
     snapshot_id: Awaitable[str]
     volume_id: Awaitable[str]
     state: Awaitable[SnapshotStateType]
@@ -4716,6 +4746,7 @@ class Subnet(AIOBoto3ServiceResource):
     private_dns_name_options_on_launch: Awaitable[PrivateDnsNameOptionsOnLaunchTypeDef]
     block_public_access_states: Awaitable[BlockPublicAccessStatesTypeDef]
     type: Awaitable[str]
+    network_firewall_connectivity_type: Awaitable[NetworkFirewallConnectivityTypeType]
     subnet_id: Awaitable[str]
     state: Awaitable[SubnetStateType]
     vpc_id: Awaitable[str]
@@ -4852,8 +4883,13 @@ class Volume(AIOBoto3ServiceResource):
     sse_type: Awaitable[SSETypeType]
     operator: Awaitable[OperatorResponseTypeDef]
     volume_initialization_rate: Awaitable[int]
+    volume_placement: Awaitable[VolumePlacementResponseTypeDef]
     volume_arn: Awaitable[str]
     owner_id: Awaitable[str]
+    multi_availability_zone_configuration: Awaitable[
+        MultiAvailabilityZoneVolumeConfigurationOutputTypeDef
+    ]
+    trim_on_attach: Awaitable[TrimOnAttachType]
     volume_id: Awaitable[str]
     size: Awaitable[int]
     snapshot_id: Awaitable[str]
@@ -5001,6 +5037,7 @@ class Vpc(AIOBoto3ServiceResource):
     encryption_control: Awaitable[VpcEncryptionControlTypeDef]
     tags: Awaitable[list[TagTypeDef]]
     block_public_access_states: Awaitable[BlockPublicAccessStatesTypeDef]
+    network_firewall_associations: Awaitable[list[NetworkFirewallAssociationTypeDef]]
     vpc_id: Awaitable[str]
     state: Awaitable[VpcStateType]
     cidr_block: Awaitable[str]
@@ -5224,6 +5261,7 @@ class VpcPeeringConnection(AIOBoto3ServiceResource):
     status: Awaitable[VpcPeeringConnectionStateReasonTypeDef]
     tags: Awaitable[list[TagTypeDef]]
     vpc_peering_connection_id: Awaitable[str]
+    multipath_resilience_status: Awaitable[MultipathResilienceStatusType]
     meta: EC2ResourceMeta  # type: ignore[override]
 
     async def get_available_subresources(self) -> Sequence[str]:

@@ -24,6 +24,8 @@ every host.
 A sleep of the machine gives a call its retries back (see `sleep`), until the call is
 `max_time_with_sleep_seconds` old, asleep time included, and a call whose stream cannot be
 opened or keeps breaking goes on for `retry_seconds_after_sleep` awake seconds after such a sleep.
+A Host waits `temporary_failure_retry_delay_seconds`, then twice as long each time, at most 100 s,
+before it runs a call again after a temporary failure (see `retry.runs_again`).
 
 The policy also bounds how long a stream may stay silent after its first output:
 `stream_idle_timeout_seconds` applies when the agent sets no limit, and an agent
@@ -71,6 +73,10 @@ IMAGE_SOURCE_RETRIES = 2
 
 IMAGE_SOURCE_RETRY_DELAY_SECONDS = 1.0
 """Initial backoff in seconds before retrying a transiently unreadable source image."""
+
+TEMPORARY_FAILURE_RETRY_DELAY_SECONDS = 1.0
+"""The default first wait before a Host runs a model call again after a temporary failure: the
+first wait of the Workflow host's default activity retry policy."""
 
 MAX_CONCURRENT_IMAGE_RESOLUTIONS = 4
 """The default number of source images of one completion read at the same time."""
@@ -146,6 +152,17 @@ class CompletionRequestPolicy(RuntimeModel):
     retry_seconds_after_sleep: Annotated[float, Field(ge=0, allow_inf_nan=False)] = Field(
         default=RETRY_SECONDS_AFTER_SLEEP,
         exclude_if=lambda value: value == RETRY_SECONDS_AFTER_SLEEP,
+    )
+    # First wait in seconds before a Host runs a model call again after a temporary failure
+    # (`completion.retry.runs_again`), doubled for each later attempt, every wait at most 100 s.
+    # Both Hosts wait so: the Workflow host asks its activity retry for each wait, which takes
+    # no zero wait (it would wait its own 1 s instead), so the first wait is at least 1 ms. Left
+    # out of the wire at its default, as above.
+    temporary_failure_retry_delay_seconds: Annotated[
+        float, Field(ge=0.001, allow_inf_nan=False)
+    ] = Field(
+        default=TEMPORARY_FAILURE_RETRY_DELAY_SECONDS,
+        exclude_if=lambda value: value == TEMPORARY_FAILURE_RETRY_DELAY_SECONDS,
     )
     # Seconds a Session credential lookup for the model catalogue may take before the
     # catalogue lookup is skipped. Left out of the wire at its default, as above, and

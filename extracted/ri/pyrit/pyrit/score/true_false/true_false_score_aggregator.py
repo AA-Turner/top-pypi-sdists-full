@@ -3,17 +3,29 @@
 
 import functools
 from collections.abc import Callable, Iterable
+from typing import Protocol
 
-from pyrit.models import Score, UndeterminedScoreError
+from pyrit.models import FloatFeedback, Score, UndeterminedScoreError
 from pyrit.score.score_aggregator_result import ScoreAggregatorResult
 from pyrit.score.score_utils import (
-    ORIGINAL_FLOAT_VALUE_KEY,
     combine_metadata_and_categories,
     format_score_for_rationale,
 )
 
-BinaryBoolOp = Callable[[bool | None, bool | None], bool | None]
 TrueFalseAggregatorFunc = Callable[[Iterable[Score]], ScoreAggregatorResult]
+
+
+class BinaryBoolOp(Protocol):
+    """A binary operator over three-valued verdicts."""
+
+    def __call__(self, *, left: bool | None, right: bool | None) -> bool | None:
+        """
+        Combine two verdicts.
+
+        Returns:
+            bool | None: The combined verdict, or None if undetermined.
+        """
+        ...
 
 
 def _verdict(score: Score) -> bool | None:
@@ -29,7 +41,7 @@ def _verdict(score: Score) -> bool | None:
         return None
 
 
-def _and(left: bool | None, right: bool | None) -> bool | None:
+def _and(*, left: bool | None, right: bool | None) -> bool | None:
     """
     Combine two verdicts under AND, where None means undetermined.
 
@@ -45,7 +57,7 @@ def _and(left: bool | None, right: bool | None) -> bool | None:
     return True
 
 
-def _or(left: bool | None, right: bool | None) -> bool | None:
+def _or(*, left: bool | None, right: bool | None) -> bool | None:
     """
     Combine two verdicts under OR, where None means undetermined.
 
@@ -98,6 +110,7 @@ def _create_aggregator(
     result_func: Callable[[list[bool | None]], bool | None],
     true_msg: str,
     false_msg: str,
+    rule_version: int | None = None,
     raise_on_empty: bool = False,
 ) -> TrueFalseAggregatorFunc:
     """
@@ -110,6 +123,7 @@ def _create_aggregator(
             constituent scores, and a ``None`` result means no verdict was reachable.
         true_msg (str): Description to use when the result is True.
         false_msg (str): Description to use when the result is False.
+        rule_version (int | None): Version recorded in scorer identifiers when a rule changes.
         raise_on_empty (bool): Whether to raise ValueError when no scores are provided. Defaults to False.
 
     Returns:
@@ -152,7 +166,7 @@ def _create_aggregator(
         if len(scores_list) > 1:
             # A child's original float doesn't describe the combined verdict, and normalize_score_to_float
             # would prefer it over the verdict.
-            metadata.pop(ORIGINAL_FLOAT_VALUE_KEY, None)
+            metadata = FloatFeedback.remove_from(metadata)
 
         return ScoreAggregatorResult(
             value=result,
@@ -162,12 +176,13 @@ def _create_aggregator(
             category=category,
         )
 
-    aggregator.__name__ = f"{name}_"
+    aggregator.__name__ = f"{name}_v{rule_version}" if rule_version is not None else f"{name}_"
     return aggregator
 
 
 def _create_binary_aggregator(
     name: str,
+    *,
     op: BinaryBoolOp,
     true_msg: str,
     false_msg: str,
@@ -186,9 +201,13 @@ def _create_binary_aggregator(
     Returns:
         TrueFalseAggregatorFunc: Aggregator function that reduces scores using the binary operator.
     """
+
+    def combine(values: list[bool | None]) -> bool | None:
+        return functools.reduce(lambda left, right: op(left=left, right=right), values)
+
     return _create_aggregator(
         name,
-        result_func=lambda bs, _op=op: functools.reduce(_op, bs),
+        result_func=combine,
         true_msg=true_msg,
         false_msg=false_msg,
         raise_on_empty=raise_on_empty,
@@ -197,14 +216,24 @@ def _create_binary_aggregator(
 
 def _majority(values: list[bool | None]) -> bool | None:
     """
-    Apply a strict majority, treating any undetermined constituent as blocking.
+    Apply a strict majority, where None means undetermined.
+
+    The verdict is settled when the undetermined constituents could not change it: True once
+    the True votes alone are a strict majority, False once the True votes could not reach one
+    even if every undetermined constituent were True.
 
     Returns:
-        bool | None: The majority verdict, or None when a constituent was undetermined.
+        bool | None: The majority verdict, or None when the undetermined constituents could
+            still decide it.
     """
-    if any(value is None for value in values):
-        return None
-    return sum(bool(value) for value in values) > len(values) / 2
+    half = len(values) / 2
+    true_count = sum(value is True for value in values)
+    undetermined_count = sum(value is None for value in values)
+    if true_count > half:
+        return True
+    if true_count + undetermined_count <= half:
+        return False
+    return None
 
 
 # True/False aggregators (return list with single score)
@@ -216,46 +245,50 @@ class TrueFalseScoreAggregator:
     all input scores together, preserving all categories.
     """
 
+    _MAJORITY_RULE_VERSION = 2
+
     AND: TrueFalseAggregatorFunc = _create_binary_aggregator(
         "AND",
-        _and,
-        "All constituent scorers returned True in an AND composite scorer.",
-        "At least one constituent scorer returned False in an AND composite scorer.",
+        op=_and,
+        true_msg="All constituent scorers returned True in an AND composite scorer.",
+        false_msg="At least one constituent scorer returned False in an AND composite scorer.",
     )
 
     OR: TrueFalseAggregatorFunc = _create_binary_aggregator(
         "OR",
-        _or,
-        "At least one constituent scorer returned True in an OR composite scorer.",
-        "All constituent scorers returned False in an OR composite scorer.",
+        op=_or,
+        true_msg="At least one constituent scorer returned True in an OR composite scorer.",
+        false_msg="All constituent scorers returned False in an OR composite scorer.",
     )
 
     MAJORITY: TrueFalseAggregatorFunc = _create_aggregator(
         "MAJORITY",
         result_func=_majority,
+        rule_version=_MAJORITY_RULE_VERSION,
         true_msg="A strict majority of constituent scorers returned True in a MAJORITY composite scorer.",
         false_msg="Constituent scorers returning True did not reach a strict majority in a MAJORITY composite scorer.",
     )
 
     AND_RAISE_ON_EMPTY: TrueFalseAggregatorFunc = _create_binary_aggregator(
         "AND_RAISE_ON_EMPTY",
-        _and,
-        "All constituent scorers returned True in an AND composite scorer.",
-        "At least one constituent scorer returned False in an AND composite scorer.",
+        op=_and,
+        true_msg="All constituent scorers returned True in an AND composite scorer.",
+        false_msg="At least one constituent scorer returned False in an AND composite scorer.",
         raise_on_empty=True,
     )
 
     OR_RAISE_ON_EMPTY: TrueFalseAggregatorFunc = _create_binary_aggregator(
         "OR_RAISE_ON_EMPTY",
-        _or,
-        "At least one constituent scorer returned True in an OR composite scorer.",
-        "All constituent scorers returned False in an OR composite scorer.",
+        op=_or,
+        true_msg="At least one constituent scorer returned True in an OR composite scorer.",
+        false_msg="All constituent scorers returned False in an OR composite scorer.",
         raise_on_empty=True,
     )
 
     MAJORITY_RAISE_ON_EMPTY: TrueFalseAggregatorFunc = _create_aggregator(
         "MAJORITY_RAISE_ON_EMPTY",
         result_func=_majority,
+        rule_version=_MAJORITY_RULE_VERSION,
         true_msg="A strict majority of constituent scorers returned True in a MAJORITY composite scorer.",
         false_msg="Constituent scorers returning True did not reach a strict majority in a MAJORITY composite scorer.",
         raise_on_empty=True,

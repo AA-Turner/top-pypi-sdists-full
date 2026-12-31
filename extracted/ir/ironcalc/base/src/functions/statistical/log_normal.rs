@@ -1,5 +1,4 @@
-use statrs::distribution::{Continuous, ContinuousCDF, LogNormal};
-
+use super::normal::{standard_normal_cdf, standard_normal_density, standard_normal_inverse};
 use crate::expressions::types::CellReferenceIndex;
 use crate::{
     calc_result::CalcResult, expressions::parser::Node, expressions::token::Error, model::Model,
@@ -41,18 +40,13 @@ impl<'a> Model<'a> {
             };
         }
 
-        let dist = match LogNormal::new(mean, std_dev) {
-            Ok(d) => d,
-            Err(_) => {
-                return CalcResult::Error {
-                    error: Error::NUM,
-                    origin: cell,
-                    message: "Invalid parameter for LOGNORM.DIST".to_string(),
-                }
-            }
+        // ln(x) is normal
+        let z = (x.ln() - mean) / std_dev;
+        let result = if cumulative {
+            standard_normal_cdf(z)
+        } else {
+            standard_normal_density(z) / (x * std_dev)
         };
-
-        let result = if cumulative { dist.cdf(x) } else { dist.pdf(x) };
 
         if !result.is_finite() {
             return CalcResult::Error {
@@ -70,8 +64,6 @@ impl<'a> Model<'a> {
         args: &[Node],
         cell: CellReferenceIndex,
     ) -> CalcResult {
-        use statrs::distribution::{ContinuousCDF, LogNormal};
-
         if args.len() != 3 {
             return CalcResult::new_args_number_error(cell);
         }
@@ -98,18 +90,7 @@ impl<'a> Model<'a> {
             };
         }
 
-        let dist = match LogNormal::new(mean, std_dev) {
-            Ok(d) => d,
-            Err(_) => {
-                return CalcResult::Error {
-                    error: Error::NUM,
-                    origin: cell,
-                    message: "Invalid parameter for LOGNORM.INV".to_string(),
-                }
-            }
-        };
-
-        let result = dist.inverse_cdf(p);
+        let result = (mean + std_dev * standard_normal_inverse(p)).exp();
 
         if !result.is_finite() {
             return CalcResult::Error {

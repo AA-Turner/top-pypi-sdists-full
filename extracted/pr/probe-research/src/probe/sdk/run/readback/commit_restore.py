@@ -14,6 +14,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
+from probe.generated.units import BYTES_PER_MIB
+
 from ....generated.code_state import is_safe_repo_path
 from ...capture.code.diff.patch import MAX_PATCH_BYTES
 from ...capture.code.git_remote import build_fetch_env, get_fetchable_remote, is_commit_id, repair_remote
@@ -250,7 +252,7 @@ def _unpack(diff: DownloadedDiff) -> bytes:
     except zlib.error as exc:
         raise RestoreError(f"a stored diff cannot be unpacked: {exc}") from exc
     if len(data) > MAX_PATCH_BYTES:
-        raise RestoreError(f"a stored diff unpacks to more than {MAX_PATCH_BYTES // 1024**2} MB, which no snapshot stores")
+        raise RestoreError(f"a stored diff unpacks to more than {MAX_PATCH_BYTES // BYTES_PER_MIB} MB, which no snapshot stores")
     if not unpacker.eof:
         raise RestoreError("a stored diff cannot be unpacked: it is cut short")
     return data

@@ -22,7 +22,7 @@ _LAZY: dict[str, str] = {
     "CaptureLedger": "capture.capture",
     "CaptureState": "capture.capture",
     "stable_external_key": "capture.capture",
-    "stable_span_id": "capture.capture",
+    "stable_timeline_event_id": "capture.capture",
     "Aligned": "reads.compare",
     "Comparison": "reads.compare",
     "Client": "client.client",
@@ -58,13 +58,13 @@ _LAZY: dict[str, str] = {
     "log": "fluent.fluent",
     "log_artifact": "fluent.fluent",
     "log_hw": "fluent.fluent",
-    "span": "fluent.fluent",
+    "timeline_event": "fluent.fluent",
     "update_config": "fluent.fluent",
     "job_env": "run.job_env",
     "Run": "run.run",
     "Audio": "run.media",
     "Image": "run.media",
-    "SpanHandle": "run.metrics.spans",
+    "TimelineEventHandle": "run.metrics.timeline",
     "FailureContext": "run.context.context",
     "UnitContext": "run.context.context",
     "DeliveryIncomplete": "delivery.outbox.waiter",
@@ -94,7 +94,7 @@ if TYPE_CHECKING:  # eager names for type checkers / IDEs; never executed at run
         CaptureLedger,
         CaptureState,
         stable_external_key,
-        stable_span_id,
+        stable_timeline_event_id,
     )
     from .client.client import Authorship, Client
     from .client import Edit
@@ -111,13 +111,13 @@ if TYPE_CHECKING:  # eager names for type checkers / IDEs; never executed at run
         log,
         log_artifact,
         log_hw,
-        span,
+        timeline_event,
         update_config,
     )
     from .run.job_env import job_env
     from .run.run import Run
     from .run.media import Audio, Image
-    from .run.metrics.spans import SpanHandle
+    from .run.metrics.timeline import TimelineEventHandle
     from .run.context.context import FailureContext, UnitContext
     from .delivery.outbox.waiter import DeliveryIncomplete
 
@@ -153,7 +153,7 @@ __all__ = [
     "Run",
     "Settings",
     "SourceRef",
-    "SpanHandle",
+    "TimelineEventHandle",
     "UnitContext",
     "active_run",
     "context",
@@ -168,8 +168,8 @@ __all__ = [
     "log_hw",
     "resolve",
     "source",
-    "span",
+    "timeline_event",
     "stable_external_key",
-    "stable_span_id",
+    "stable_timeline_event_id",
     "update_config",
 ]

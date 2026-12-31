@@ -9,12 +9,16 @@ if typing.TYPE_CHECKING:
     from .types import (
         SemanticModelExportRequestInFormat,
         SemanticModelExportRequestInOrderItem,
+        SemanticModelExportRequestInWeekStart,
         SemanticModelQueryRequestInOrderItem,
+        SemanticModelQueryRequestInWeekStart,
     )
 _dynamic_imports: typing.Dict[str, str] = {
     "SemanticModelExportRequestInFormat": ".types",
     "SemanticModelExportRequestInOrderItem": ".types",
+    "SemanticModelExportRequestInWeekStart": ".types",
     "SemanticModelQueryRequestInOrderItem": ".types",
+    "SemanticModelQueryRequestInWeekStart": ".types",
 }
 
 
@@ -42,5 +46,7 @@ def __dir__():
 __all__ = [
     "SemanticModelExportRequestInFormat",
     "SemanticModelExportRequestInOrderItem",
+    "SemanticModelExportRequestInWeekStart",
     "SemanticModelQueryRequestInOrderItem",
+    "SemanticModelQueryRequestInWeekStart",
 ]

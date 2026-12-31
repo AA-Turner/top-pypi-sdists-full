@@ -24,6 +24,7 @@ from tkv.runtime._autotune_cache import (
     tuning_source_label,
     warm_start_incumbents,
 )
+from tkv.runtime._autotune_first_use import shape_name
 from tkv.runtime._autotune_mtp_cache import (
     _load_cached_mtp_table,
     _mtp_autotune_fingerprint,
@@ -68,6 +69,7 @@ from tkv.runtime._autotune_sku import (
 from tkv.runtime._autotune_sweep import (
     _AUTOTUNE_SEQ_LEN_BUCKETS,
     _batch_grid,
+    _mtp_batch_grid,
     _run_autotune,
     _run_mtp_autotune,
     batch_in_bucket,
@@ -126,11 +128,88 @@ def _trusted_prior(
 _SCRATCH_BUDGET_BYTES = 1 << 30
 
 
-def _alloc_scratch_kv_cache(wrapper, ref_kv_cache, max_batch: int):
-    "Allocate a scratch KV cache for autotuning."
+#: Shapes a boot sweep could not time within the memory it was given, by name, in the order met.
+#: Decode and verify serve the static split there. A serving engine reads it after the warm.
+LOST_TO_MEMORY: list[str] = []
+
+
+def _note_lost(what: str, lost: set[tuple[int, int]], needed: int) -> None:
+    "Name the cells memory cost a sweep, at ERROR: they serve an untimed split."
+    if not lost:
+        return
+    cells = ", ".join(f"batch {b} at {n} tokens" for b, n in sorted(lost)[:4])
+    more = f" and {len(lost) - 4} more" if len(lost) > 4 else ""
+    said = f"{what}: {len(lost)} of {needed} cells ({cells}{more})"
+    LOST_TO_MEMORY.append(said)
+    logger.error("warm-autotune: out of memory, NOT tuned after smaller scratches: %s", said)
+
+
+def _smaller_scratches(kv_cache, scratch_batch: int, seq_len_buckets):
+    "The page counts to retry a sweep at: halves of the default, down to the least a sweep takes."
+    BS = int(kv_cache.shape[1])
+    pages = _scratch_n_pages(BS, int(kv_cache.shape[2]), scratch_batch, kv_cache.element_size())
+    least = 4 * ((min(seq_len_buckets) + BS - 1) // BS)
+    while pages > least:
+        pages = max(pages // 2, least)
+        yield pages
+
+
+def _sweep_within_memory(
+    wrapper, kv_cache, scratch_batch, needed, table, *, seq_len_buckets, **sweep_kwargs
+) -> dict:
+    """:func:`_run_autotune`, again on a smaller scratch for the cells an OOM cost it.
+
+    Each retry keeps what is timed. A cell that needs more pages than the scratch that fits stays
+    out of the table, and is named.
+    """
+    from tkv.runtime._autotune_sweep import _met_oom
+
+    table = dict(table or {})
+    smaller = _smaller_scratches(kv_cache, scratch_batch, seq_len_buckets)
+    size: tuple[int, ...] = ()
+    while True:
+        oom: list[tuple[int, int]] = []
+        scratch = None
+        try:
+            scratch = _alloc_scratch_kv_cache(wrapper, kv_cache, scratch_batch, *size)
+            table = _run_autotune(
+                wrapper,
+                scratch,
+                seq_len_buckets=seq_len_buckets,
+                existing_table=table,
+                oom_cells=oom,
+                **sweep_kwargs,
+            )
+        except Exception as e:
+            if not _met_oom(e):
+                raise
+            oom.append((0, 0))
+        finally:
+            del scratch
+            torch.cuda.empty_cache()
+        if not oom or not needed - set(table):
+            break
+        pages = next(smaller, None)
+        if pages is None:
+            break
+        logger.warning("warm-autotune: out of memory; again with a scratch of %d pages", pages)
+        size = (pages,)
+    if oom or size:
+        core = wrapper._core
+        _note_lost(
+            f"decode k{getattr(core, '_k_bw', '?')}/v{getattr(core, '_v_bw', '?')} "
+            f"head={getattr(core, '_head_size', '?')}",
+            needed - set(table),
+            len(needed),
+        )
+    return table
+
+
+def _alloc_scratch_kv_cache(wrapper, ref_kv_cache, max_batch: int, n_pages: int = 0):
+    "Allocate a scratch KV cache for autotuning, of ``n_pages`` or the default size."
     BS = ref_kv_cache.shape[1]
     slot_elems = ref_kv_cache.shape[2]
-    n_pages = _scratch_n_pages(BS, slot_elems, max_batch, ref_kv_cache.element_size())
+    n_pages = n_pages or _scratch_n_pages(BS, slot_elems, max_batch, ref_kv_cache.element_size())
     return torch.empty(
         (n_pages, BS, slot_elems),
         dtype=ref_kv_cache.dtype,
@@ -257,6 +336,44 @@ def select_mtp_block_ms(mtp_block_ms, *, block_m_list=None) -> tuple[int, ...]:
     return tuple(m for m in candidates if m in allowed)
 
 
+def _mtp_sweep_within_memory(
+    wrapper, kv_cache, block_m: int, max_num_seqs: int | None, buckets: tuple[int, ...]
+) -> tuple[dict, bool]:
+    """:func:`_run_mtp_autotune`, again on smaller scratches after an OOM: the pass that timed the
+    most cells, whole (one pass has one tile width), and whether memory cost it none."""
+    batches = _mtp_batch_grid(max_num_seqs)
+    smaller = _smaller_scratches(kv_cache, max(batches), buckets)
+    best: dict = {}
+    pages, lost_any = 0, False
+    while True:
+        oom: list[tuple[int, int]] = []
+        table = _run_mtp_autotune(
+            wrapper,
+            kv_cache,
+            block_m,
+            max_num_seqs=max_num_seqs,
+            seq_len_buckets=buckets,
+            oom_cells=oom,
+            scratch_pages=pages,
+        )
+        best = max(best, table, key=len)
+        if not oom:
+            break
+        lost_any = True
+        pages = next(smaller, 0)
+        if not pages:
+            break
+        logger.warning("mtp-autotune: out of memory; again with a scratch of %d pages", pages)
+    if not lost_any:
+        return best, True
+    BS = int(kv_cache.shape[1])
+    hosted = _scratch_n_pages(BS, int(kv_cache.shape[2]), max(batches), kv_cache.element_size())
+    needed = {(b, n) for n in buckets for b in batches if b * ((n + BS - 1) // BS) <= hosted}
+    lost = needed - set(best)
+    _note_lost(f"verify, block width {block_m}", lost, len(needed))
+    return best, not lost
+
+
 def warm_mtp_autotune(
     wrapper,
     kv_cache,
@@ -308,26 +425,24 @@ def warm_mtp_autotune(
                 _mtp_cache_path(fp),
             )
             try:
-                table = _run_mtp_autotune(
-                    mtp_wrapper,
-                    kv_cache,
-                    block_m,
-                    max_num_seqs=max_num_seqs,
-                    seq_len_buckets=buckets,
+                table, whole = _mtp_sweep_within_memory(
+                    mtp_wrapper, kv_cache, block_m, max_num_seqs, buckets
                 )
             except Exception as e:
                 logger.warning(
-                    "warm_autotune: MTP sweep failed for block_m=%s: %s — this shape "
+                    "warm_autotune: MTP sweep failed for %s: %s — this shape "
                     "will serve the closed form; there is no later retry (the pick "
                     "is captured)",
-                    block_m,
+                    shape_name(mtp_wrapper, kv_cache, block_m),
                     e,
                 )
                 continue
             if table:
                 swept += 1
-                _save_cached_mtp_table(fp, table)
-                save_sku_mtp_table(sku_key, table)
+                # A cached table is never topped up, so one that memory cut short is not kept.
+                if whole:
+                    _save_cached_mtp_table(fp, table)
+                    save_sku_mtp_table(sku_key, table)
             logger.info(
                 "[TKV mtp-autotune] block_m=%s: measured %d cells in %.1fs",
                 block_m,
@@ -450,11 +565,14 @@ def warm_autotune(
                 getattr(wrapper._core, "_k_bw", "?"),
                 getattr(wrapper._core, "_v_bw", "?"),
             )
-        if fp in seen or fp in _AUTOTUNE_TABLES:
-            seen.add(fp)
+        if fp in seen:
             continue
         seen.add(fp)
-        table = _load_cached_table(fp)
+        # A table this process already holds is an earlier engine's: it covers that engine's
+        # batches and contexts and says nothing of this one's verify widths, so what is missing
+        # is found below, as for a table read from disk.
+        held = _AUTOTUNE_TABLES.get(fp) or {}
+        table = dict(held) or _load_cached_table(fp)
         # Coverage check (CPU-only math): does the persisted table already
         # hold every cell the sweep would run for THIS deployment's batch
         # cap? If yes → pure cache hit. If partially → incremental top-up
@@ -481,6 +599,8 @@ def warm_autotune(
                 trusted = _trusted_prior(needed, inherited, _meta, prior_gen)
                 if trusted is not None:
                     table, resolution, generation = trusted
+                    # Captured graphs may hold the picks this process already serves.
+                    table = {**table, **held}
                     regime = "trusted-prior"
                     trusted_total += 1
             if regime != "trusted-prior" and not tkv_flags().autotune_force_resweep:
@@ -488,32 +608,32 @@ def warm_autotune(
                 if sku_hit is not None and not (needed - set(sku_hit[0])):
                     table, regime = sku_hit
                     trusted_total += 1
-        if regime not in ("trusted-prior", "sku-disk", "sku-shipped") and (not table or missing):
+        if regime not in ("trusted-prior", "sku-disk") and (not table or missing):
             try:
-                scratch = _alloc_scratch_kv_cache(wrapper, kv_cache, scratch_batch)
                 generation = prior_gen + 1 if inherited else 0
-                table = _run_autotune(
+                table = _sweep_within_memory(
                     wrapper,
-                    scratch,
+                    kv_cache,
+                    scratch_batch,
+                    needed,
+                    table,
                     seq_len_buckets=seq_len_buckets,
-                    existing_table=table,
                     resolution_out=resolution,
                     inherited=inherited,
                 )
-                del scratch
-                torch.cuda.empty_cache()
                 if table:
                     swept += 1
                     _say_swept_despite_bake(wrapper, kv_cache, fp)
             except Exception as e:
                 logger.warning(
-                    "warm_autotune: sweep failed for fp %s: %s — lazy path "
-                    "will retry on first decode",
+                    "warm_autotune: sweep failed for %s (fp %s): %s — it has no split table; "
+                    "the first decode tries again unless TKV_FIRST_USE_TUNING is off",
+                    shape_name(wrapper, kv_cache),
                     _fingerprint_sha8(fp),
                     e,
                 )
                 continue
-        if table and regime in ("cache-hit", "sku-disk", "sku-shipped"):
+        if table and regime in ("cache-hit", "sku-disk"):
             # A disk/SKU hit is served as read, never written back.
             _AUTOTUNE_TABLES[fp] = table
         elif table:

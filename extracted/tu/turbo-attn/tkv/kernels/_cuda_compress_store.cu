@@ -314,7 +314,12 @@ __device__ __forceinline__ __nv_bfloat16 tq_nc_finalize(float cent_ssq, float no
 // pre-transform prologue below -- hands it over without a store and a
 // reload; the kernel loads a stored row with ``tkv_load_row`` among its other
 // reads. ``sc`` is this lane's per-channel scales (``tkv_load_scale``).
-template<int BW, int PKD, int ELPB, int NBOUNDS, bool NORM_CORRECT, bool VQMODE = false>
+// PROBES_FIRST sends every grid-table probe out before any answer is used, which
+// hides the table's latency from a launch of few rows; a prompt chunk's kernel
+// keeps other vectors running meanwhile and settles each pair as it is probed,
+// so it holds no answers. Same codes either way.
+template<int BW, int PKD, int ELPB, int NBOUNDS, bool NORM_CORRECT, bool VQMODE = false,
+         bool PROBES_FIRST = true>
 __device__ __forceinline__ void warp_compress_regs_sc(
     float (&y)[EPT],
     const float* __restrict__ bounds,
@@ -555,25 +560,25 @@ __device__ __forceinline__ void warp_compress_regs_sc(
             const float LUT_SC = (float)LUT_G / (2.0f * LUT_T);
 
             uint32_t miss_pi_mask = 0u;
-            uint32_t c4_arr[EPT / 2];
-
-            // Issue all EPT/2 LUT probes in flight simultaneously to hide L2 latency
-            // across the 256 KiB table before consuming any result.
-            #pragma unroll
-            for (int pi = 0; pi < EPT / 2; pi++) {
-                float p0 = y[2 * pi], p1 = y[2 * pi + 1];
-                float fx = (p0 + LUT_T) * LUT_SC;
-                float fy = (p1 + LUT_T) * LUT_SC;
+            auto probe = [&](int pi) -> uint32_t {
+                float fx = (y[2 * pi] + LUT_T) * LUT_SC;
+                float fy = (y[2 * pi + 1] + LUT_T) * LUT_SC;
                 bool inb = (fx >= 0.0f) & (fx < (float)LUT_G) &
                            (fy >= 0.0f) & (fy < (float)LUT_G);
-                c4_arr[pi] = inb ? __ldg(&vq_lut[(int)fx * LUT_G + (int)fy])
-                                 : VQ2_LUT_EXACT_SCAN;
+                return inb ? __ldg(&vq_lut[(int)fx * LUT_G + (int)fy]) : VQ2_LUT_EXACT_SCAN;
+            };
+            uint32_t c4_arr[EPT / 2];
+            if constexpr (PROBES_FIRST) {
+                #pragma unroll
+                for (int pi = 0; pi < EPT / 2; pi++) c4_arr[pi] = probe(pi);
             }
 
             #pragma unroll
             for (int pi = 0; pi < EPT / 2; pi++) {
                 float p0 = y[2 * pi], p1 = y[2 * pi + 1];
-                uint32_t c4 = c4_arr[pi];
+                uint32_t c4;
+                if constexpr (PROBES_FIRST) c4 = c4_arr[pi];
+                else c4 = probe(pi);
                 if (c4 == VQ2_LUT_EXACT_SCAN) {
                     miss_pi_mask |= (1u << pi);
                     pair_idx[pi] = 0u;
@@ -602,14 +607,16 @@ __device__ __forceinline__ void warp_compress_regs_sc(
             // Hoisted exact-scan fallback outside the unrolled pi loop: keeps
             // one shared copy instead of EPT/2 inlined copies per K/V call so
             // the common 0-miss fast path stays compact (no I-cache bloat).
-            // Warp-cooperative when <=8 lanes miss; fused single-pass scan
-            // when >8 lanes miss so all-miss latency stays bounded too.
-            unsigned int active_pis = miss_pi_mask;
-            #pragma unroll
-            for (int off = 16; off > 0; off >>= 1) {
-                active_pis |= __shfl_xor_sync(0xffffffffu, active_pis, off);
-            }
-            if (active_pis != 0u) {
+            // Warp-cooperative when <=16 lanes miss; fused single-pass scan
+            // when >16 lanes miss so all-miss latency stays bounded too.
+            // One vote settles the common case; the lanes merge their masks only
+            // when one of them has a miss.
+            if (__any_sync(0xffffffffu, miss_pi_mask != 0u)) {
+                unsigned int active_pis = miss_pi_mask;
+                #pragma unroll
+                for (int off = 16; off > 0; off >>= 1) {
+                    active_pis |= __shfl_xor_sync(0xffffffffu, active_pis, off);
+                }
                 uint32_t bulk_pi_mask = 0u;
                 #pragma unroll 1
                 while (active_pis != 0u) {
@@ -617,7 +624,7 @@ __device__ __forceinline__ void warp_compress_regs_sc(
                     active_pis &= active_pis - 1u;
                     const bool need_exact = ((miss_pi_mask >> pi) & 1u) != 0u;
                     unsigned int miss_mask = __ballot_sync(0xffffffffu, need_exact);
-                    if (__popc(miss_mask) > 8) {
+                    if (__popc(miss_mask) > 16) {
                         if (need_exact) bulk_pi_mask |= (1u << pi);
                         continue;
                     }
@@ -666,7 +673,7 @@ __device__ __forceinline__ void warp_compress_regs_sc(
                         }
                     }
                 }
-                // Fused single-pass scan over vq_sm for all bulk-miss (>8 lanes) pairs:
+                // Fused single-pass scan over vq_sm for all bulk-miss (>16 lanes) pairs:
                 // reads each centroid once instead of EPT/2 times and skips NaN pairs
                 // (where d < best_d is always false -> best_j = 0) in 0 iterations.
                 if (bulk_pi_mask != 0u) {

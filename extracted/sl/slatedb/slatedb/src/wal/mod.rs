@@ -245,6 +245,19 @@ pub trait WalWriter: Send {
     /// - Each WAL file that a flush uploads contains at least one row.
     async fn flush(&mut self) -> Result<WalFlushResult, WalError>;
 
+    /// Requests a flush of all appended write batches to durable storage without a WAL file ID.
+    /// This method does not wait for the upload.
+    ///
+    /// Unlike [`WalWriter::flush`], an implementation does not need to cut a WAL file before
+    /// returning. It may defer the cut until the flush runs so writes appended in the meantime
+    /// join the same WAL file.
+    ///
+    /// The returned future completes when all rows appended before the call are durable, or
+    /// returns the flush error.
+    async fn request_flush(&mut self) -> Result<FlushResultFuture, WalError> {
+        Ok(self.flush().await?.completion)
+    }
+
     /// Returns true if the WAL implementation wants to request that the current in-memory
     /// writes be flushed to a new l0. WAL implementations can use this to (1) bound the range
     /// of writes that need to be replayed when SlateDB restarts, and (2) push data to L0s earlier
@@ -280,12 +293,18 @@ pub struct WalRows {
     /// returned wither in this [`WalRows`] or a [`WalRows`] returned by an earlier call to
     /// [`WalIterator::next`]
     pub last_consumed_wal_file_id: u64,
+    /// The epoch ([`WriterManifest::epoch`]) of the writer that wrote [`WalRows::rows`]. All rows in
+    /// one [`WalRows`] must have the same writer epoch. `None` if the WAL did not record an epoch.
+    /// The native WAL returns `None` for zero-byte fence files and for WAL files from SlateDB
+    /// versions that did not record the epoch.
+    pub writer_epoch: Option<u64>,
 }
 
 /// An iterator over rows in some range of the WAL
 #[async_trait]
 pub trait WalIterator: Send + 'static {
     /// Returns the next set of rows. Rows must be returned in sequence and WAL File order.
+    /// Rows from writers with different epochs must be returned in different [`WalRows`].
     /// Returns None when iterator's range is exhausted. Iterators created using an unbounded
     /// end range that have exhausted the current WAL block until new rows are appended and never
     /// return `None`.

@@ -8,6 +8,8 @@ import threading
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
+from probe.generated.units import BYTES_PER_MIB
+
 from .....foundation.safe_warn import safe_warn as _diagnostics
 from .....generated.samples.points import UpdateLevel
 from ....routes import WriteOp, path_for
@@ -18,7 +20,7 @@ if TYPE_CHECKING:
 
 #: Items and bytes per journaled op, the samples ops' caps (the drain merges points ops up to the same).
 OP_MAX_ITEMS = 1_000
-OP_MAX_BYTES = 4 * 1024 * 1024
+OP_MAX_BYTES = 4 * BYTES_PER_MIB
 #: The arguments a `log_metrics_many` row may carry beside its bookkeeping.
 _ROW_ARGUMENTS = frozenset({"sample_key", "key", "metrics", "step", "update", "split", "weights", "agg"})
 

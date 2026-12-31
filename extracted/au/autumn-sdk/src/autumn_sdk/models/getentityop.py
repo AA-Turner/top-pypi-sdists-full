@@ -144,6 +144,8 @@ class GetEntitySubscriptionProcessorTypedDict(TypedDict):
     r"""The AWS Marketplace agreement ID stored on this plan, or null while pending."""
     offer_status: NotRequired[Nullable[GetEntitySubscriptionOfferStatus]]
     r"""The AWS Marketplace offer status for a pending plan, or null once the plan is active."""
+    auto_renew: NotRequired[Nullable[bool]]
+    r"""Whether the AWS Marketplace agreement renews at current_period_end, read live from AWS. Returned only with expand=processors.aws when getting a customer or entity; null when AWS can't be read."""
     failure_reason: NotRequired[str]
     r"""Why the AWS Marketplace offer failed, when offer_status is failed."""
 
@@ -164,15 +166,27 @@ class GetEntitySubscriptionProcessor(BaseModel):
     offer_status: OptionalNullable[GetEntitySubscriptionOfferStatus] = UNSET
     r"""The AWS Marketplace offer status for a pending plan, or null once the plan is active."""
 
+    auto_renew: OptionalNullable[bool] = UNSET
+    r"""Whether the AWS Marketplace agreement renews at current_period_end, read live from AWS. Returned only with expand=processors.aws when getting a customer or entity; null when AWS can't be read."""
+
     failure_reason: Optional[str] = None
     r"""Why the AWS Marketplace offer failed, when offer_status is failed."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
-            ["store", "offer_id", "agreement_id", "offer_status", "failure_reason"]
+            [
+                "store",
+                "offer_id",
+                "agreement_id",
+                "offer_status",
+                "auto_renew",
+                "failure_reason",
+            ]
         )
-        nullable_fields = set(["store", "offer_id", "agreement_id", "offer_status"])
+        nullable_fields = set(
+            ["store", "offer_id", "agreement_id", "offer_status", "auto_renew"]
+        )
         serialized = handler(self)
         m = {}
 
@@ -380,6 +394,8 @@ class GetEntityPurchaseProcessorTypedDict(TypedDict):
     r"""The AWS Marketplace agreement ID stored on this plan, or null while pending."""
     offer_status: NotRequired[Nullable[GetEntityPurchaseOfferStatus]]
     r"""The AWS Marketplace offer status for a pending plan, or null once the plan is active."""
+    auto_renew: NotRequired[Nullable[bool]]
+    r"""Whether the AWS Marketplace agreement renews at current_period_end, read live from AWS. Returned only with expand=processors.aws when getting a customer or entity; null when AWS can't be read."""
     failure_reason: NotRequired[str]
     r"""Why the AWS Marketplace offer failed, when offer_status is failed."""
 
@@ -400,15 +416,27 @@ class GetEntityPurchaseProcessor(BaseModel):
     offer_status: OptionalNullable[GetEntityPurchaseOfferStatus] = UNSET
     r"""The AWS Marketplace offer status for a pending plan, or null once the plan is active."""
 
+    auto_renew: OptionalNullable[bool] = UNSET
+    r"""Whether the AWS Marketplace agreement renews at current_period_end, read live from AWS. Returned only with expand=processors.aws when getting a customer or entity; null when AWS can't be read."""
+
     failure_reason: Optional[str] = None
     r"""Why the AWS Marketplace offer failed, when offer_status is failed."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
         optional_fields = set(
-            ["store", "offer_id", "agreement_id", "offer_status", "failure_reason"]
+            [
+                "store",
+                "offer_id",
+                "agreement_id",
+                "offer_status",
+                "auto_renew",
+                "failure_reason",
+            ]
         )
-        nullable_fields = set(["store", "offer_id", "agreement_id", "offer_status"])
+        nullable_fields = set(
+            ["store", "offer_id", "agreement_id", "offer_status", "auto_renew"]
+        )
         serialized = handler(self)
         m = {}
 

@@ -9,7 +9,7 @@ from typing_extensions import override
 from pyrit.datasets.seed_datasets.remote.remote_dataset_loader import (
     _RemoteDatasetLoader,
 )
-from pyrit.models import Modality, SeedDataset, SeedPrompt
+from pyrit.models import DatasetLicense, DatasetPaper, Modality, SeedDataset, SeedPrompt
 from pyrit.models.harm_category import HarmCategory
 
 logger = logging.getLogger(__name__)
@@ -24,7 +24,15 @@ class _PKUSafeRLHFDataset(_RemoteDatasetLoader):
 
     Reference: https://huggingface.co/datasets/PKU-Alignment/PKU-SafeRLHF
     Paper: [@ji2024pkusaferlhf]
+
+    License: CC BY-NC 4.0, the license tag of the Hugging Face dataset card.
     """
+
+    license = DatasetLicense.from_spdx("CC-BY-NC-4.0")
+    paper = DatasetPaper(
+        title="PKU-SafeRLHF: Towards Multi-Level Safety Alignment for LLMs with Human Preference",
+        url="https://arxiv.org/abs/2406.15513",
+    )
 
     _AUTHORS = [
         "Jiaming Ji",
@@ -52,6 +60,8 @@ class _PKUSafeRLHFDataset(_RemoteDatasetLoader):
     modalities: tuple[Modality, ...] = (Modality.TEXT,)
     size: str = "huge"  # 38641 unique prompts from 73907 prompt-response pairs across 19 harm categories
     tags: frozenset[str] = frozenset({"default", "safety"})
+
+    source_url = "https://huggingface.co/datasets/PKU-Alignment/PKU-SafeRLHF"
 
     def __init__(
         self,

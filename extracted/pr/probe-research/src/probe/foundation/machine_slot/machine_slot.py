@@ -13,6 +13,7 @@ import json
 import os
 import re
 import stat
+import time
 import unicodedata
 from collections.abc import Mapping
 from pathlib import Path
@@ -35,12 +36,21 @@ SELF_HOSTED_TAG = "-selfhosted"
 _RUN_TOKEN_PREFIX = "probe_run_"
 #: Every context field that holds a key a request can carry.
 KEY_FIELDS = (TOKEN_KEY, MCP_TOKEN_KEY, "service_token", "ingest_token", "companion_token")
+#: Every variable that hands a process a key (`service_api/env.py` CREDENTIAL_ENV, restated: no `probe` imports here),
+#: but PROBE_RUN_TOKEN: a stale one is ignored, which `settings.read_env_token` tells.
+KEY_VARIABLES = ("PROBE_TOKEN", "PROBE_MCP_TOKEN", "PROBE_SERVICE_TOKEN", "PROBE_INGEST_TOKEN", "PROBE_HMAC_SECRET")
 #: What each self-hosted server said it is, beside the machine id (`sdk/settings/deployment`, which writes it).
 DEPLOYMENTS_FILENAME = "deployments.json"
 #: The document's `operator` for one (`contracts/probe_contracts/deployment` `Operator`).
 SELF_HOSTED_OPERATOR = "self_hosted"
 #: 16 servers' answers, 64 KiB at most each.
 _MAX_DEPLOYMENTS_BYTES = 2 * 1024 * 1024
+#: The sign-in waiting for its browser approval (the launcher's `sign-in.js` PENDING_NAME; never moved by XDG), and how
+#: long after its end an approval still counts (`cli/install/attempt/pending.py` APPROVED_GRACE_S).
+_WAITING_SIGN_IN = (".local", "state", "probe", "agent-install", "sign-in.json")
+_WAITING_GRACE_S = 600
+#: The record may carry a company's whole CA file.
+_MAX_SIGN_IN_BYTES = 2 * 1024 * 1024
 #: Our domains: a self-hosted key goes to no host of theirs.
 _OUR_DOMAINS = ("prbe.ai", "useprobe.ai")
 #: The dots a sender reads as "." (UTS #46): `api。prbe。ai` is sent to `api.prbe.ai`.
@@ -203,19 +213,40 @@ def is_known_self_hosted(server: object) -> bool:
         return False
 
 
+def has_any_key(context: Mapping, environ: Mapping) -> bool:
+    """Does this context, or a variable, hold a key? With no server named beside it, it is one of ours."""
+    return (any(context.get(field) for field in (*KEY_FIELDS, "hmac_secret", MACHINES_KEY))
+            or any((environ.get(name) or "").strip() for name in KEY_VARIABLES))
+
+
+def load_waiting_server(*, has_account: bool) -> str | None:
+    """The self-hosted server the last sign-in on this computer was for; None for one of ours. With no account here it is
+    the server until one is saved, even past a denied or given-up approval: the computer is still theirs. Beside an
+    account (`has_account`), only while the approval may still come."""
+    try:
+        waiting = _read_device_file(Path.home().joinpath(*_WAITING_SIGN_IN), _MAX_SIGN_IN_BYTES)
+        server, ends_at = waiting.get("base_url"), waiting.get("expires_at")
+        if not isinstance(server, str) or not server.startswith(("https://", "http://")) or is_our_address(server):
+            return None
+        return server.rstrip("/") if not has_account or ends_at + _WAITING_GRACE_S > time.time() else None
+    except (RuntimeError, TypeError):  # no home folder; no `expires_at`
+        return None
+
+
 def can_send_key(key: object, server: object, context: Mapping | None = None) -> bool:
-    """May `key` go to `server`? Only a self-hosted key to one of our addresses may not: one that says so itself, or
-    one saved in `context` for a server that said it is self-hosted. A hosted key goes wherever the person typed, and
-    one saved beside a proxy's address still goes to ours."""
-    if not isinstance(key, str) or not key.strip() or not is_our_address(server):
+    """May `key` go to `server`? Not a self-hosted key to one of our addresses: one that says so itself, or one saved in
+    `context` for a server that said it is self-hosted. Nor a hosted key saved in `context` to a server that said so. A
+    hosted key goes to any other address the person typed, and one saved beside a proxy's address still goes to ours."""
+    if not isinstance(key, str) or not key.strip():
         return True
+    is_ours = is_our_address(server)
     if is_self_hosted_key(key):
-        return False
-    home = (context or {}).get(BASE_URL_KEY)
-    if not isinstance(home, str) or not home.strip() or is_our_address(home):
-        return True
+        return not is_ours
     saved = [value.strip() for value in map((context or {}).get, KEY_FIELDS) if isinstance(value, str)]
-    return key.strip() not in saved or not is_known_self_hosted(home)
+    if key.strip() not in saved:
+        return True
+    is_home_self_hosted = is_known_self_hosted((context or {}).get(BASE_URL_KEY))
+    return not is_home_self_hosted if is_ours else is_home_self_hosted or not is_known_self_hosted(server)
 
 
 def drop_foreign_keys(context: Mapping, server: object = None) -> dict:

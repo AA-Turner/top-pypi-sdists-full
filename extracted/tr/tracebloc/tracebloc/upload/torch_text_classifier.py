@@ -11,7 +11,8 @@ from tracebloc.validation.pytorch_checks import (
     _MAX_VALIDATION_BATCHES,  # pyright: ignore[reportPrivateUsage]
 )
 from tracebloc.utils.device import light_validation_setup
-from tracebloc.utils.declared_classes import declared_classes
+from tracebloc.datasets.declared_classes import declared_classes
+from tracebloc.utils.nlp_model_probes import call_model_with_optional_mask
 from tracebloc.utils.synthetic_text import (
     text_dummy_dataset,
 )
@@ -144,39 +145,19 @@ class TorchTextClassifier(TorchNLPModelerBase):
                 # HF model on the external-loss path (e.g. a custom loss
                 # was forced on, or the built-in-loss probe failed): keep
                 # Long input_ids and pass every tokenizer input via
-                # ``**inputs`` (the float-cast below is only safe for
-                # non-HF models whose first layer may accept float
-                # features). Then apply self.loss to the logits. Mirrors
-                # the token/MLM/causal handlers.
+                # ``**inputs`` (the float cast in ``_edge_input_ids`` is only
+                # for non-HF models without an embedding table). Then apply
+                # self.loss to the logits. Mirrors the token/MLM/causal
+                # handlers.
                 outputs = self.model(**inputs)
                 logits = self._unwrap_probe_logits(outputs)
                 return self.loss(logits, labels)
-            # Determine the dtype of the model's parameters
-            model_dtype = next(self.model.parameters()).dtype
-
-            # Convert input_ids to the right dtype for the model's first
-            # layer. fp32/fp64 represent vocab IDs exactly, so cast to the
-            # model dtype (original behavior). For LOW-precision floats
-            # (bf16/fp16 — bf16 is used by light validation) we must NOT
-            # cast IDs to that dtype: bf16 has 8 mantissa bits and would
-            # round any ID > 256 to the wrong index, corrupting embeddings.
-            # Keep them as Long integer indices (also what nn.Embedding
-            # requires); the model's embedding/first layer handles dtype.
-            if model_dtype in (torch.float32, torch.float64):
-                # Every smoke batch carries input_ids.
-                input_tensor = inputs.get("input_ids").to(  # pyright: ignore[reportOptionalMemberAccess]
-                    device=self.device, dtype=model_dtype
-                )
-            elif model_dtype in (
-                torch.float16,
-                torch.bfloat16,
-                torch.int32,
-                torch.int64,
-            ):
-                input_tensor = inputs.get("input_ids").long().to(self.device)  # pyright: ignore[reportOptionalMemberAccess]
-            else:
-                raise ValueError("Unsupported model dtype")
-            outputs = self.model(input_tensor)
+            # The mask only when forward accepts it, as the edge calls it.
+            outputs = call_model_with_optional_mask(
+                self.model,
+                self._edge_input_ids(inputs["input_ids"]),
+                inputs.get("attention_mask"),
+            )
             # Unwrap via the shared helper: a model may return a bare tensor, an
             # output object (e.g. HF SequenceClassifierOutput), a ``{"logits":
             # ...}`` dict, or a ``(logits, ...)`` tuple/list. A bare
@@ -187,6 +168,25 @@ class TorchTextClassifier(TorchNLPModelerBase):
             return self.loss(logits, labels)  # Use logits and labels for the loss
         outputs = self.model(**inputs, labels=labels)
         return outputs.loss
+
+    def _edge_input_ids(self, input_ids: Any) -> Any:
+        """``input_ids`` in the dtype the training engine gives a non-HF model.
+
+        Mirrors tracebloc-engine ``core/domains/nlp/pytorch_strategy.py``
+        (``train_non_hugging_face``): Long for a model with an
+        ``nn.Embedding``, which takes nothing else, and the model's float
+        dtype for one without. A low-precision model (bf16/fp16; light
+        validation uses bf16) keeps Long ids: bf16 has 8 mantissa bits and
+        would round any id over 256 to another one.
+        """
+        if any(isinstance(m, torch.nn.Embedding) for m in self.model.modules()):
+            return input_ids.long().to(self.device)
+        model_dtype = next(self.model.parameters()).dtype
+        if model_dtype in (torch.float32, torch.float64):
+            return input_ids.to(device=self.device, dtype=model_dtype)
+        if model_dtype in (torch.float16, torch.bfloat16, torch.int32, torch.int64):
+            return input_ids.long().to(self.device)
+        raise ValueError("Unsupported model dtype")
 
     def _run_smoke_training(self, train_loader: Any, loss_exists: bool = True) -> None:
         """Heartbeat variant of the generic loop (text classification only).

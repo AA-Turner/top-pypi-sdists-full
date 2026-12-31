@@ -33,8 +33,8 @@ class SiteStorageOffer:
         prorated (bool):
         can_buy (bool):
         refusal_code (None | str): `not_on_sale`, `on_trial` (a free trial: extra storage comes with a paid plan),
-            `not_in_good_standing`, `not_enforceable`, `no_base_limit`, `unlimited`, `box_full`, `capacity_unknown`, or
-            null.
+            `own_server` (the site runs on the customer's own server and uses its disk), `not_in_good_standing`,
+            `not_enforceable`, `no_base_limit`, `unlimited`, `box_full`, `capacity_unknown`, or null.
         refusal (None | SiteStorageRefusal):
         move_available (bool): True when `box_full` and another server can take the site and the pack.
         move_region (str):

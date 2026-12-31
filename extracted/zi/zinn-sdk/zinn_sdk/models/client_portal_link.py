@@ -8,6 +8,10 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.client_portal_link_ended_by_type_1 import ClientPortalLinkEndedByType1
+from ..models.client_portal_link_ended_by_type_2_type_1 import ClientPortalLinkEndedByType2Type1
+from ..models.client_portal_link_ended_by_type_3_type_1 import ClientPortalLinkEndedByType3Type1
+
 T = TypeVar("T", bound="ClientPortalLink")
 
 
@@ -18,10 +22,14 @@ class ClientPortalLink:
         id (UUID):
         client_id (UUID):
         label (str):
-        url (None | str): `null` once revoked or expired. On the agency's own panel hostname once the edge serves it,
+        url (None | str): `null` once the link has ended. On the agency's own panel hostname once the edge serves it,
             our API host until then.
         live (bool):
-        expires_at (datetime.datetime | None):
+        expires_at (datetime.datetime | None): The end chosen when the link was made.
+        ends_at (datetime.datetime): When the link ends if nobody opens it again: the chosen end or 12 months after the
+            last visit, whichever comes first.
+        ended_by (ClientPortalLinkEndedByType1 | ClientPortalLinkEndedByType2Type1 | ClientPortalLinkEndedByType3Type1 |
+            None): `null` while live. Only an `unused` link can be turned on again.
         revoked_at (datetime.datetime | None):
         views (int):
         last_viewed_at (datetime.datetime | None):
@@ -34,6 +42,10 @@ class ClientPortalLink:
     url: None | str
     live: bool
     expires_at: datetime.datetime | None
+    ends_at: datetime.datetime
+    ended_by: (
+        ClientPortalLinkEndedByType1 | ClientPortalLinkEndedByType2Type1 | ClientPortalLinkEndedByType3Type1 | None
+    )
     revoked_at: datetime.datetime | None
     views: int
     last_viewed_at: datetime.datetime | None
@@ -57,6 +69,18 @@ class ClientPortalLink:
             expires_at = self.expires_at.isoformat()
         else:
             expires_at = self.expires_at
+
+        ends_at = self.ends_at.isoformat()
+
+        ended_by: None | str
+        if isinstance(self.ended_by, ClientPortalLinkEndedByType1):
+            ended_by = self.ended_by.value
+        elif isinstance(self.ended_by, ClientPortalLinkEndedByType2Type1):
+            ended_by = self.ended_by.value
+        elif isinstance(self.ended_by, ClientPortalLinkEndedByType3Type1):
+            ended_by = self.ended_by.value
+        else:
+            ended_by = self.ended_by
 
         revoked_at: None | str
         if isinstance(self.revoked_at, datetime.datetime):
@@ -84,6 +108,8 @@ class ClientPortalLink:
                 "url": url,
                 "live": live,
                 "expires_at": expires_at,
+                "ends_at": ends_at,
+                "ended_by": ended_by,
                 "revoked_at": revoked_at,
                 "views": views,
                 "last_viewed_at": last_viewed_at,
@@ -126,6 +152,49 @@ class ClientPortalLink:
 
         expires_at = _parse_expires_at(d.pop("expires_at"))
 
+        ends_at = datetime.datetime.fromisoformat(d.pop("ends_at"))
+
+        def _parse_ended_by(
+            data: object,
+        ) -> (
+            ClientPortalLinkEndedByType1 | ClientPortalLinkEndedByType2Type1 | ClientPortalLinkEndedByType3Type1 | None
+        ):
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                ended_by_type_1 = ClientPortalLinkEndedByType1(data)
+
+                return ended_by_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                ended_by_type_2_type_1 = ClientPortalLinkEndedByType2Type1(data)
+
+                return ended_by_type_2_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                ended_by_type_3_type_1 = ClientPortalLinkEndedByType3Type1(data)
+
+                return ended_by_type_3_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(
+                ClientPortalLinkEndedByType1
+                | ClientPortalLinkEndedByType2Type1
+                | ClientPortalLinkEndedByType3Type1
+                | None,
+                data,
+            )
+
+        ended_by = _parse_ended_by(d.pop("ended_by"))
+
         def _parse_revoked_at(data: object) -> datetime.datetime | None:
             if data is None:
                 return data
@@ -167,6 +236,8 @@ class ClientPortalLink:
             url=url,
             live=live,
             expires_at=expires_at,
+            ends_at=ends_at,
+            ended_by=ended_by,
             revoked_at=revoked_at,
             views=views,
             last_viewed_at=last_viewed_at,

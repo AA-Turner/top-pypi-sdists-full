@@ -9,6 +9,8 @@ from typing import Any
 
 import anyio
 import anyio.to_thread
+
+from probe.generated.api_paths import HEALTHZ
 from ...foundation.mcp_sdk.mcp_sdk import BaseServer, TransportSecuritySettings
 from ...foundation.compat.compat import StrEnum
 from ...foundation.request_identity.request_identity import (
@@ -170,7 +172,7 @@ def with_auth_and_health(inner: Any, *, mcp_path: str = "/mcp", token_rejected: 
             await inner(scope, receive, send)
             return
         path = scope.get("path")
-        if path == "/healthz":
+        if path == HEALTHZ:
             try:
                 # Cold asset validation stays off the event loop and outside
                 # the tool admission pool, so a saturated reader remains live.

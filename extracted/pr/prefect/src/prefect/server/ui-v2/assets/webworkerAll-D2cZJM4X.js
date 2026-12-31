@@ -1,0 +1,1 @@
+import"./vendor-pixi-CJ-Og8Gm.js";

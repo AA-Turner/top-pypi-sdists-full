@@ -105,7 +105,6 @@ class TkvPool(MHATokenToKVPool):
         v_head_dim: int | None = None,
         start_layer: int | None = None,
         end_layer: int | None = None,
-        enable_alt_stream: bool = True,
         enable_kv_cache_copy: bool = False,
         k_bits: int | None = None,
         v_bits: int | None = None,
@@ -223,7 +222,6 @@ class TkvPool(MHATokenToKVPool):
             v_head_dim=v_head_dim,
             start_layer=start_layer,
             end_layer=end_layer,
-            enable_alt_stream=enable_alt_stream,
             enable_kv_cache_copy=enable_kv_cache_copy,
         )
 

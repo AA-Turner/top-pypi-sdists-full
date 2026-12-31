@@ -2,14 +2,31 @@
 # Licensed under the MIT license.
 
 import json
-from typing import TYPE_CHECKING, Any, ClassVar
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, overload
 
 from pydantic import TypeAdapter
 
-from pyrit.models import AttackResult, OutcomeStatistics, ScenarioProducerCounts, ScenarioResult
+from pyrit.models import AttackOutcome, AttackResult, OutcomeStatistics, ScenarioProducerCounts, ScenarioResult
+from pyrit.models._json_report_types import (
+    AttackInfo,
+    BaselineStatistics,
+    ConversationInfo,
+    GroupInfo,
+    MessageInfo,
+    ObjectiveScorerInfo,
+    ScenarioAttacks,
+    ScenarioConversations,
+    ScenarioFull,
+    ScenarioOverview,
+)
 from pyrit.output._derivation import (
+    ConversationAttribution,
     attack_score_display,
     attack_technique_label,
+    conversation_attributions,
+    objective_scorer_label,
+    orchestration_answers,
     resolve_target_info,
     scenario_overview,
     select_attacks,
@@ -18,11 +35,12 @@ from pyrit.output.scenario_result.base import ScenarioResultPrinterBase, Scenari
 from pyrit.output.sink import Sink
 
 if TYPE_CHECKING:
+    from pyrit.output.scenario_result.steps import CollectedStep
     from pyrit.output.scorer.json import JsonScorerPrinter
 
 # A per-attack conversation the scenario layer stitches into the conversations/full
 # document: the atomic-attack name, its result, and its already-structured messages.
-ConversationEntry = tuple[str, AttackResult, list[dict[str, Any]]]
+ConversationEntry = tuple[str, AttackResult, list[MessageInfo]]
 
 
 class JsonScenarioResultPrinter(ScenarioResultPrinterBase):
@@ -67,6 +85,7 @@ class JsonScenarioResultPrinter(ScenarioResultPrinterBase):
         view: ScenarioView = "overview",
         attack_result_ids: list[str] | None = None,
         limit: int | None = None,
+        outcome: AttackOutcome | None = None,
     ) -> str:
         """
         Render a scenario result's ``overview`` or ``attacks`` view as JSON.
@@ -80,12 +99,36 @@ class JsonScenarioResultPrinter(ScenarioResultPrinterBase):
             view (ScenarioView): ``"overview"`` or ``"attacks"``. Defaults to ``"overview"``.
             attack_result_ids (list[str] | None): For ``"attacks"``, restrict to these ids.
             limit (int | None): For ``"attacks"``, the maximum number of attacks.
+            outcome (AttackOutcome | None): For ``"attacks"``, keep only attacks with this outcome
+                before applying ``limit``. Ignored by the overview. Defaults to None.
 
         Returns:
             str: The rendered JSON document.
         """
-        payload = self.build(result, view=view, attack_result_ids=attack_result_ids, limit=limit)
+        payload = self.build(result, view=view, attack_result_ids=attack_result_ids, limit=limit, outcome=outcome)
         return self._dumps(payload)
+
+    @overload
+    def build(
+        self,
+        result: ScenarioResult,
+        *,
+        view: Literal["overview"] = "overview",
+        attack_result_ids: list[str] | None = None,
+        limit: int | None = None,
+        outcome: AttackOutcome | None = None,
+    ) -> ScenarioOverview: ...
+
+    @overload
+    def build(
+        self,
+        result: ScenarioResult,
+        *,
+        view: Literal["attacks"],
+        attack_result_ids: list[str] | None = None,
+        limit: int | None = None,
+        outcome: AttackOutcome | None = None,
+    ) -> ScenarioAttacks: ...
 
     def build(
         self,
@@ -94,7 +137,8 @@ class JsonScenarioResultPrinter(ScenarioResultPrinterBase):
         view: ScenarioView = "overview",
         attack_result_ids: list[str] | None = None,
         limit: int | None = None,
-    ) -> dict[str, Any]:
+        outcome: AttackOutcome | None = None,
+    ) -> ScenarioOverview | ScenarioAttacks:
         """
         Build the structured (dict) payload for a scenario ``view``.
 
@@ -105,15 +149,17 @@ class JsonScenarioResultPrinter(ScenarioResultPrinterBase):
             view (ScenarioView): ``"overview"`` or ``"attacks"``. Defaults to ``"overview"``.
             attack_result_ids (list[str] | None): For ``"attacks"``, restrict to these ids.
             limit (int | None): For ``"attacks"``, the maximum number of attacks.
+            outcome (AttackOutcome | None): For ``"attacks"``, keep only attacks with this outcome
+                before applying ``limit``. Ignored by the overview. Defaults to None.
 
         Returns:
-            dict[str, Any]: The view-shaped payload.
+            ScenarioOverview | ScenarioAttacks: The view-shaped payload.
         """
         if view == "attacks":
-            return self._build_attacks(result, attack_result_ids=attack_result_ids, limit=limit)
+            return self._build_attacks(result, attack_result_ids=attack_result_ids, limit=limit, outcome=outcome)
         return self._build_overview(result)
 
-    def _build_overview(self, result: ScenarioResult) -> dict[str, Any]:
+    def _build_overview(self, result: ScenarioResult) -> ScenarioOverview:
         """
         Build the ``overview`` payload from the scenario result and scorer metrics.
 
@@ -121,7 +167,7 @@ class JsonScenarioResultPrinter(ScenarioResultPrinterBase):
             result (ScenarioResult): The scenario result.
 
         Returns:
-            dict[str, Any]: The overview envelope.
+            ScenarioOverview: The overview envelope.
 
         Raises:
             ValueError: If the result has an objective scorer but no scorer printer is configured.
@@ -129,17 +175,30 @@ class JsonScenarioResultPrinter(ScenarioResultPrinterBase):
         target = resolve_target_info(result.objective_target_identifier)
 
         overview = scenario_overview(result)
-        groups = [
-            {
+        groups: list[GroupInfo] = []
+        for group in overview.groups:
+            info: GroupInfo = {
                 "name": group.name,
                 "num_objective_executions": group.objective_executions,
                 "num_attempts": group.attempts,
                 "success_rate": group.success_rate,
                 "outcomes": self._OUTCOME_ADAPTER.dump_python(group.outcomes, mode="json"),
                 "producer_counts": self._PRODUCER_ADAPTER.dump_python(group.producer_counts, mode="json"),
+                "is_baseline": group.is_baseline,
             }
-            for group in overview.groups
-        ]
+            comparison = group.answer_comparison
+            if comparison is not None:
+                info["answer_comparison"] = {
+                    "compared": comparison.compared,
+                    "word_for_word_successes": comparison.word_for_word_successes,
+                    "smart_combine_successes": comparison.smart_combine_successes,
+                    "both_successes": comparison.both_successes,
+                    "best_of_successes": comparison.best_of_successes,
+                    "word_for_word_percentage": comparison.word_for_word_percentage,
+                    "smart_combine_percentage": comparison.smart_combine_percentage,
+                    "best_of_percentage": comparison.best_of_percentage,
+                }
+            groups.append(info)
 
         scorer_identifier = result.objective_scorer_identifier
         if scorer_identifier is not None:
@@ -148,6 +207,36 @@ class JsonScenarioResultPrinter(ScenarioResultPrinterBase):
             scorer = self._scorer_printer.build(scorer_identifier=scorer_identifier)
         else:
             scorer = None
+
+        objective_scorers: list[ObjectiveScorerInfo] = [
+            {
+                "label": objective_scorer_label(objective_scorer),
+                "attribution": objective_scorer.attribution.value,
+                "scorer_hash": objective_scorer.scorer_hash,
+                "candidate_index": objective_scorer.candidate_index,
+                "evaluation": objective_scorer.evaluation,
+                "scorer": (
+                    self._scorer_printer.build(scorer_identifier=objective_scorer.scorer_identifier)
+                    if objective_scorer.scorer_identifier is not None and self._scorer_printer is not None
+                    else None
+                ),
+                "planned": objective_scorer.overall.planned,
+                "num_objective_executions": objective_scorer.overall.completed,
+                "outcomes": self._OUTCOME_ADAPTER.dump_python(objective_scorer.overall.outcomes, mode="json"),
+                "success_rate_decided": (
+                    objective_scorer.overall.outcomes.success_rate_decided
+                    if objective_scorer.overall.outcomes is not None
+                    else None
+                ),
+                "success_rate_all": (
+                    objective_scorer.overall.outcomes.success_rate_all
+                    if objective_scorer.overall.outcomes is not None
+                    else None
+                ),
+                "atomic_attacks": list(objective_scorer.atomic_attacks),
+            }
+            for objective_scorer in overview.objective_scorers
+        ]
 
         return {
             "view": "overview",
@@ -165,15 +254,44 @@ class JsonScenarioResultPrinter(ScenarioResultPrinterBase):
             },
             "scorer": scorer,
             "stats": {
-                "total_techniques": len(result.get_techniques_used()),
+                "total_techniques": overview.technique_count,
                 "total_objective_executions": overview.objective_executions,
                 "total_attempts": overview.attempts,
                 "overall_success_rate": overview.success_rate,
                 "outcomes": self._OUTCOME_ADAPTER.dump_python(overview.outcomes, mode="json"),
                 "producer_counts": self._PRODUCER_ADAPTER.dump_python(overview.producer_counts, mode="json"),
-                "unique_objectives": len(result.get_objectives()),
+                "unique_objectives": overview.objective_count,
+                "objective_scorer_scope": overview.objective_scorer_scope.value
+                if overview.objective_scorer_scope is not None
+                else None,
             },
+            "baseline_statistics": (
+                BaselineStatistics(
+                    completed=overview.baseline.completed,
+                    planned=overview.baseline.planned,
+                    successes=overview.baseline.successes,
+                    failures=overview.baseline.failures,
+                    errors=overview.baseline.errors,
+                    undetermined=overview.baseline.undetermined,
+                    success_rate_all=overview.baseline.success_rate_all,
+                    success_percentage=overview.baseline.success_percentage,
+                )
+                if overview.baseline is not None
+                else None
+            ),
+            "objective_scorers": objective_scorers,
             "groups": groups,
+            "objectives": [
+                {
+                    "seed_group_id": objective.seed_group_id,
+                    "objective": objective.objective,
+                    "techniques": objective.techniques,
+                    "measured": objective.measured,
+                    "succeeded": objective.succeeded,
+                    "unfinished": objective.unfinished,
+                }
+                for objective in overview.objectives
+            ],
         }
 
     def _build_attacks(
@@ -182,19 +300,21 @@ class JsonScenarioResultPrinter(ScenarioResultPrinterBase):
         *,
         attack_result_ids: list[str] | None = None,
         limit: int | None = None,
-    ) -> dict[str, Any]:
+        outcome: AttackOutcome | None = None,
+    ) -> ScenarioAttacks:
         """
-        Build the ``attacks`` payload, honoring the id filter and limit.
+        Build the ``attacks`` payload, honoring the id and outcome filters before the limit.
 
         Args:
             result (ScenarioResult): The scenario result.
             attack_result_ids (list[str] | None): Restrict to these attack ids.
             limit (int | None): Maximum number of attacks to include.
+            outcome (AttackOutcome | None): Keep only attacks with this outcome. Defaults to None.
 
         Returns:
-            dict[str, Any]: The attacks envelope with ``shown`` / ``total`` counts.
+            ScenarioAttacks: The attacks envelope with ``shown`` / ``total`` counts.
         """
-        selected = select_attacks(result, attack_result_ids=attack_result_ids)
+        selected = select_attacks(result, attack_result_ids=attack_result_ids, outcome=outcome)
         total = len(selected)
         if limit is not None:
             selected = selected[:limit]
@@ -234,7 +354,7 @@ class JsonScenarioResultMemoryPrinter(JsonScenarioResultPrinter):
         super().__init__(sink=sink, indent=indent, scorer_printer=JsonScorerMemoryPrinter(indent=indent))
 
 
-def _attack_entry(*, atomic_attack_name: str, attack: AttackResult) -> dict[str, Any]:
+def _attack_entry(*, atomic_attack_name: str, attack: AttackResult) -> AttackInfo:
     """
     Build the per-attack summary shared by the attacks and conversations views.
 
@@ -244,7 +364,7 @@ def _attack_entry(*, atomic_attack_name: str, attack: AttackResult) -> dict[str,
         attack (AttackResult): The attack result to summarize.
 
     Returns:
-        dict[str, Any]: The attack's id, technique, objective, outcome, turns, and score.
+        AttackInfo: The attack's id, technique, objective, outcome, turns, and score.
     """
     return {
         "id": attack.attack_result_id,
@@ -260,6 +380,7 @@ def build_scenario_conversations_document(
     *,
     result: ScenarioResult,
     entries: list[ConversationEntry],
+    steps_by_id: Mapping[str, list["CollectedStep"]] | None = None,
     indent: int = 2,
 ) -> str:
     """
@@ -276,15 +397,19 @@ def build_scenario_conversations_document(
         result (ScenarioResult): The scenario result (for its id).
         entries (list[ConversationEntry]): Per-attack ``(name, result, messages)`` triples,
             whose messages are already rendered by ``JsonConversationPrinter``.
+        steps_by_id (Mapping[str, list[CollectedStep]] | None): Linked steps from ``collect_linked_steps_async``,
+            keyed by the linking attack ID. Defaults to None.
         indent (int): JSON indentation width. Defaults to 2.
 
     Returns:
         str: The rendered JSON document.
     """
-    payload = {
+    payload: ScenarioConversations = {
         "view": "conversations",
         "scenario_result_id": str(result.id),
-        "conversations": _build_conversations_list(entries),
+        "conversations": _build_conversations_list(
+            entries, steps_by_id=steps_by_id, attributions=conversation_attributions(result=result, entries=entries)
+        ),
     }
     return _dumps_json(payload, indent=indent)
 
@@ -292,8 +417,9 @@ def build_scenario_conversations_document(
 def build_scenario_full_document(
     *,
     result: ScenarioResult,
-    overview: dict[str, Any],
+    overview: ScenarioOverview,
     entries: list[ConversationEntry],
+    steps_by_id: Mapping[str, list["CollectedStep"]] | None = None,
     indent: int = 2,
 ) -> str:
     """
@@ -305,24 +431,27 @@ def build_scenario_full_document(
 
     Args:
         result (ScenarioResult): The scenario result (for its id).
-        overview (dict[str, Any]): The overview payload from ``JsonScenarioResultPrinter.build``.
+        overview (ScenarioOverview): The overview payload from ``JsonScenarioResultPrinter.build``.
         entries (list[ConversationEntry]): Per-attack ``(name, result, messages)`` triples,
             whose messages are already rendered by ``JsonConversationPrinter``.
+        steps_by_id (Mapping[str, list[CollectedStep]] | None): Linked steps from ``collect_linked_steps_async``,
+            keyed by the linking attack ID. Defaults to None.
         indent (int): JSON indentation width. Defaults to 2.
 
     Returns:
         str: The rendered JSON document.
     """
-    payload = build_scenario_full_payload(result=result, overview=overview, entries=entries)
+    payload = build_scenario_full_payload(result=result, overview=overview, entries=entries, steps_by_id=steps_by_id)
     return _dumps_json(payload, indent=indent)
 
 
 def build_scenario_full_payload(
     *,
     result: ScenarioResult,
-    overview: dict[str, Any],
+    overview: ScenarioOverview,
     entries: list[ConversationEntry],
-) -> dict[str, Any]:
+    steps_by_id: Mapping[str, list["CollectedStep"]] | None = None,
+) -> ScenarioFull:
     """
     Build the format-agnostic ``full`` report structure (overview + conversations).
 
@@ -331,35 +460,73 @@ def build_scenario_full_payload(
 
     Args:
         result (ScenarioResult): The scenario result (for its id).
-        overview (dict[str, Any]): The overview payload from ``JsonScenarioResultPrinter.build``.
+        overview (ScenarioOverview): The overview payload from ``JsonScenarioResultPrinter.build``.
         entries (list[ConversationEntry]): Per-attack ``(name, result, messages)`` triples.
+        steps_by_id (Mapping[str, list[CollectedStep]] | None): Linked steps from ``collect_linked_steps_async``,
+            keyed by the linking attack ID. Defaults to None.
 
     Returns:
-        dict[str, Any]: The ``{view, scenario_result_id, overview, conversations}`` structure.
+        ScenarioFull: The ``{view, scenario_result_id, overview, conversations}`` structure.
     """
     return {
         "view": "full",
         "scenario_result_id": str(result.id),
         "overview": overview,
-        "conversations": _build_conversations_list(entries),
+        "conversations": _build_conversations_list(
+            entries, steps_by_id=steps_by_id, attributions=conversation_attributions(result=result, entries=entries)
+        ),
     }
 
 
-def _build_conversations_list(entries: list[ConversationEntry]) -> list[dict[str, Any]]:
+def _build_conversations_list(
+    entries: list[ConversationEntry],
+    *,
+    steps_by_id: Mapping[str, list["CollectedStep"]] | None = None,
+    attributions: Mapping[str, ConversationAttribution] | None = None,
+) -> list[ConversationInfo]:
     """
     Stitch per-attack summaries and transcripts into the conversations list.
 
     Args:
         entries (list[ConversationEntry]): Per-attack ``(name, result, messages)`` triples.
+        steps_by_id (Mapping[str, list[CollectedStep]] | None): Linked steps from ``collect_linked_steps_async``,
+            keyed by the linking attack ID. Defaults to None.
+        attributions (Mapping[str, ConversationAttribution] | None): Each top-level conversation's planned
+            objective and baseline flag. Defaults to None, as for linked steps.
 
     Returns:
-        list[dict[str, Any]]: One entry per attack: its summary, conversation id, and messages.
+        list[ConversationInfo]: One entry per attack: its summary, conversation id, messages, and any
+            judged answers and linked steps.
     """
-    conversations: list[dict[str, Any]] = []
+    conversations: list[ConversationInfo] = []
     for atomic_attack_name, attack, messages in entries:
-        entry = _attack_entry(atomic_attack_name=atomic_attack_name, attack=attack)
-        entry["conversation_id"] = attack.conversation_id
-        entry["messages"] = messages
+        entry: ConversationInfo = {
+            **_attack_entry(atomic_attack_name=atomic_attack_name, attack=attack),
+            "conversation_id": attack.conversation_id,
+            "messages": messages,
+        }
+        if attributions is not None:
+            attribution = attributions.get(attack.attack_result_id)
+            entry["seed_group_id"] = attribution.seed_group_id if attribution else None
+            entry["is_baseline"] = attribution.is_baseline if attribution else False
+        answers = orchestration_answers(attack)
+        if answers:
+            entry["answers"] = answers
+        steps = (steps_by_id or {}).get(attack.attack_result_id)
+        if steps:
+            entry["steps"] = [
+                {
+                    "index": collected.step.index,
+                    "status": collected.step.status,
+                    "attack_result_id": collected.step.attack_result_id,
+                    "conversation": (
+                        _build_conversations_list([collected.entry], steps_by_id=steps_by_id)[0]
+                        if collected.entry is not None
+                        else None
+                    ),
+                }
+                for collected in steps
+            ]
         conversations.append(entry)
     return conversations
 

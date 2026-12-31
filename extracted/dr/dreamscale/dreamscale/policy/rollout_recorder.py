@@ -793,16 +793,24 @@ class RolloutRecorder:
 
 
 _uploader: ArchivalUploader | None = None
+_uploaders: dict[tuple[str, str, str], ArchivalUploader] = {}
 _uploader_lock = threading.Lock()
 
 
 def ring_uploader(control_plane_url: str, api_key: str, family: str) -> ArchivalUploader:
-    """This process's one uploader for the ring, kept across its sessions: each session begins
-    and ends on it, and what a session leaves keeps uploading behind the next."""
+    """This process's uploaders for the active account, one per family (each in its own
+    account+family-scoped ring dir): each session begins and ends on its family's uploader, and
+    what a session leaves keeps uploading behind the next."""
     global _uploader
+    key = (control_plane_url, api_key, family)
     with _uploader_lock:
         if _uploader is None:
-            _uploader = ArchivalUploader(
+            _uploaders.clear()
+        elif (_uploader.control_plane_url, _uploader.api_key) != (control_plane_url, api_key):
+            raise RingBusyError("this process's archival ring uploads for another account")
+        uploader = _uploaders.get(key)
+        if uploader is None:
+            uploader = ArchivalUploader(
                 ring_dir=rollout_cache_dir(control_plane_url, api_key, family),
                 control_plane_url=control_plane_url,
                 api_key=api_key,
@@ -810,12 +818,11 @@ def ring_uploader(control_plane_url: str, api_key: str, family: str) -> Archival
                 telemetry=None,
             )
             # It paces by, and never drains beside, every session open in this process.
-            open_sessions.attach(_uploader)
-        elif (_uploader.control_plane_url, _uploader.api_key, _uploader.family) != (
-            control_plane_url, api_key, family
-        ):
-            raise RingBusyError("this process's archival ring uploads for another account")
-        return _uploader
+            open_sessions.attach(uploader)
+            _uploaders[key] = uploader
+            if _uploader is None:
+                _uploader = uploader
+        return uploader
 
 
 def start_rollout_recorder(policy: Any, connection: Any) -> RolloutRecorder | None:

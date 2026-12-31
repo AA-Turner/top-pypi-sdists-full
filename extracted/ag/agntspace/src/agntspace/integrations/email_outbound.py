@@ -18,6 +18,7 @@ route, the tool, the CLI) shares:
 
 from __future__ import annotations
 
+import hashlib
 import mimetypes
 import re
 from dataclasses import dataclass, field
@@ -29,7 +30,9 @@ POLICY_FILE = "sending.yaml"
 __all__ = [
     "Attachment",
     "OutboundPolicy",
+    "ReviewedAttachments",
     "load_policy",
+    "prepare_attachment_review",
     "reply_subject",
     "resolve_attachments",
     "split_recipients",
@@ -158,6 +161,44 @@ def resolve_attachments(
         mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
         out.append(Attachment(filename=name, data=data, mime=mime, source=logical))
     return out, None
+
+
+class ReviewedAttachments(list):
+    """Keep the original JSON file references, plus a local snapshot of their identity.
+
+    Only server-side preparation can construct this type. Neither bytes nor
+    internal metadata are inserted into the model's arguments or chat history.
+    """
+
+    def __init__(self, items: list, account: str, mailbox: str, files: list[Attachment]) -> None:
+        super().__init__(items)
+        self.account = account
+        self.mailbox = mailbox
+        self.versions = tuple(
+            (f.source, f.filename, f.mime, f.size, hashlib.sha256(f.data).hexdigest()) for f in files
+        )
+
+    @property
+    def binding(self) -> tuple:
+        return self.account, self.mailbox, self.versions
+
+
+def prepare_attachment_review(executor: Any, arguments: dict) -> dict | None:
+    """Resolve on a worker thread under the same policy the send will check again."""
+    if not arguments.get("attachments"):
+        return None
+    if executor is None:
+        return _refusal("attachment_workspace_unavailable", "Cannot verify the attachments. Nothing was sent.")
+    account, identity, refusal = executor._email_account(arguments)
+    if refusal:
+        return refusal
+    files, refusal = executor._email_attachments(arguments, account)
+    if refusal:
+        return refusal
+    arguments["attachments"] = ReviewedAttachments(
+        arguments["attachments"], identity, executor._mailbox_of(account), files,
+    )
+    return None
 
 
 def reply_subject(subject: str, original_subject: str, prefixes: tuple[str, ...] = ("re",)) -> str:

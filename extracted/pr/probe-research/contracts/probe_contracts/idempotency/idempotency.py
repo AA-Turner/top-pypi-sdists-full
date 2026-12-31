@@ -138,8 +138,8 @@ def _make_thread_write(method: str, pattern: str, why: str) -> ReplaySafeRoute:
 #: Routes off the list on purpose, each safe to send twice: the drain resends them after a lost
 #: reply as it always has. Hot telemetry stays off the list (a key costs a row per request).
 REPLAY_SAFE: tuple[ReplaySafeRoute, ...] = (
-    _make_safe("POST", r"^/v1/runs/[^/]+/(?:metrics|steps|steps/batch|spans|samples/batch|samples/points)$",
-          "points, steps, spans and samples are stored by their own identity (ON CONFLICT DO NOTHING)"),
+    _make_safe("POST", r"^/v1/runs/[^/]+/(?:metrics|steps|steps/batch|timeline/events|samples/batch|samples/points)$",
+          "points, steps, Timeline events and samples are stored by their own identity (ON CONFLICT DO NOTHING)"),
     _make_safe("POST", r"^/ingest/", "the ingest queue stores each item by its own identity (ON CONFLICT DO NOTHING)"),
     _make_safe("POST", r"^/v1/runs/[^/]+/writers/[^/]+/release$", "releasing a released lease changes nothing"),
     _make_safe("POST", r"^/v1/runs/[^/]+/launches/[^/]+/release$",
@@ -217,7 +217,8 @@ def can_wait(method: str, path: str, body: Any = None) -> bool:
 
 def list_links_by_name(body: Any) -> list[str]:
     """The links of a thread write whose text may be another record's later (`_FIXED_LINK`)."""
-    return [link for link in _list_texts(body, "links") if not _FIXED_LINK.fullmatch(link)]
+    comment = body.get("comment") if isinstance(body, dict) else None
+    return [link for link in (*_list_texts(body, "links"), *_list_texts(comment, "links")) if not _FIXED_LINK.fullmatch(link)]
 
 
 def _list_texts(body: Any, field: str) -> list[str]:

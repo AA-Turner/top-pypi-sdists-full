@@ -901,6 +901,22 @@ impl SourceConfig {
         )
     }
 
+    /// Whether `table` of this files source unnests into child tables, as plan reads its `unnest`: listed paths or `"all"`, or under `compat = "dlt"` every list of JSON and NDJSON files; an empty list unnests nothing.
+    pub fn unnests(&self, table: &str, compat: Compat) -> bool {
+        match self
+            .tables
+            .get(table)
+            .and_then(|overrides| overrides.unnest.as_ref())
+        {
+            None => {
+                compat == Compat::Dlt
+                    && matches!(self.format, SourceFormat::Json | SourceFormat::Ndjson)
+            }
+            Some(PathsSetting::Paths(paths)) => !paths.is_empty(),
+            Some(PathsSetting::Word(_)) => true,
+        }
+    }
+
     /// How a files source's files are encoded, with defaults for what is not set; the elements a table's `unnest` paths end in are XML `lists`, so one that appears once still lands in its child table.
     pub fn files_encoding(&self) -> FilesEncoding {
         let mut xml = self.xml.clone().unwrap_or_default();
@@ -1126,6 +1142,9 @@ pub struct TableSettings {
     /// What the dict rows of a Python table or transform do with a NaN or infinite float: keep it where the column holds it and fail where it can't (default), or load it as NULL.
     #[serde(default)]
     pub on_nonfinite: Option<OnNonFinite>,
+    /// What a load does with timestamps holding digits finer than a millisecond that go into an existing ClickHouse `DateTime64(3)` column: fail naming the column and a value (default), or cut the digits.
+    #[serde(default)]
+    pub on_sub_millisecond: Option<OnSubMillisecond>,
     #[serde(default)]
     pub type_change_rebuild: Option<Policy>,
     /// Let a Python table's `replace` (or `--reload`) empty the table when its function yields no rows.
@@ -1401,6 +1420,17 @@ pub enum OnNonFinite {
     Keep,
     /// Load them as NULL.
     Null,
+}
+
+/// What a load does with timestamps holding digits finer than a millisecond that go into an existing ClickHouse `DateTime64(3)` column, which holds milliseconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnSubMillisecond {
+    /// Fail the load, naming the column and a value, before any row is written.
+    #[default]
+    Fail,
+    /// Cut the digits finer than a millisecond, so 10:00:00.123456 loads as 10:00:00.123.
+    Truncate,
 }
 
 /// How far a cursor's `lookback` reads back: a duration on a date or timestamp cursor (`"1d"`), or a number of cursor units on an integer cursor (`1`).

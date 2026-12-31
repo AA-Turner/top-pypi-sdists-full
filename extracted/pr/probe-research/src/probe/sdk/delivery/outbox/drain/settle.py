@@ -164,7 +164,7 @@ _SHAPE_FIELDS_SHOWN = 5
 
 
 def _get_field_name(loc: object) -> str:
-    """A 422 item's `loc` as a field name, a list index as `*` (`body.spans.*.id`): the same field refused in
+    """A 422 item's `loc` as a field name, a list index as `*` (`body.timeline_events.*.id`): the same field refused in
     another element, or in another letter, reads the same, so `probe outbox status` names it once."""
     if not isinstance(loc, (list, tuple)):
         return str(loc)
@@ -500,11 +500,14 @@ class DrainSettleMixin:
             # delivered, with no stall report (no "writes lost" email) and no loss on an open handle.
             self.report.repeated_closes += 1
             return self._settle_already_there(path, op, exc, lane)
-        if errors.names_stale_write_epoch(exc) and not _is_multipart(op):
+        is_superseded = errors.names_stale_write_epoch(exc) and not _is_multipart(op)
+        if is_superseded or isinstance(exc, StaffReportRefused):
             from ..... import analytics as _telemetry
 
-            _send_superseded(op)
-            return self._set_aside(path, op, exc, lane, _telemetry.DiscardReason.SUPERSEDED)
+            if is_superseded:
+                _send_superseded(op)
+            return self._set_aside(path, op, exc, lane, _telemetry.DiscardReason.SUPERSEDED if is_superseded
+                                   else _telemetry.DiscardReason.FEEDBACK_OFF)
         _stamp_trash_refusal(op, exc)
         _stamp_shape_refusal(op, exc)
         _stamp_waits_for_run(op, exc)
@@ -729,6 +732,7 @@ class DrainSettleMixin:
         if refused_fp is not None:
             # A stamped op names its credential, so only that credential's writes stop (#2041 review).
             self._note_refusal_fingerprint(refused_fp, is_scope_only=is_scope_only)
+            self._note_job_key(refused_fp, refused_context, is_ingest=op_credential(op)[1])
             if lane is not None:
                 self.stalled[lane] = LaneStall(op["last_error"], status=getattr(exc, "status", None))
             report.credential_refused += 1
@@ -949,10 +953,7 @@ from probe.sdk.delivery.journal.row_log.row_ops import HAS_ROWS_BEHIND  # noqa: 
 from probe.sdk.delivery.outbox.drain.adoption import AdoptedRouteRefused  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import CredentialNotRead  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import CredentialNotHere  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.outbox.drain.report import LaneStall  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.outbox.drain.report import OpHeldHere  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.outbox.drain.report import OpInProgress  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.outbox.drain.report import UploadReplaced, mark_replaced  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.outbox.drain.report import LaneStall, OpHeldHere, OpInProgress, StaffReportRefused, UploadReplaced, mark_replaced  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import _attempts  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ingest_queue import get_data_pending_points  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.coalesce import _count_producers  # noqa: E402 -- pieces need each other; the front door loads this one first
@@ -967,7 +968,7 @@ from probe.sdk.delivery.ops.op_handler import _upload_fallback_request  # noqa: 
 from probe.sdk.delivery.ops.op_handler import _record_upload_fallback  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.discards import DiscardCounts, TRASH_REFUSAL_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.classify import _redact  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.outbox.drain.credentials import _stamp_fingerprint  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.outbox.drain.credentials import _stamp_fingerprint, op_credential  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.classify import _transient_budget_seconds  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.classify import classify  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.classify import is_write_busy  # noqa: E402 -- pieces need each other; the front door loads this one first

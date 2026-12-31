@@ -18,6 +18,9 @@ the same annotation, and an annotated tool's JSON output becomes a 'result' even
 
 Only step activities are touched (an input without step and session_id passes straight through). Best effort: a
 slow or failing Sutram never delays a step by more than POST_BUDGET_S or fails it. STEP_EVENTS=off disables it.
+
+The same interceptor asks, before a step runs, whether its mission may do what its tool needs
+(guardianhub.agents.abilities): in shadow it only records, and STEP_EVENTS does not turn that off.
 """
 from __future__ import annotations
 
@@ -244,7 +247,7 @@ try:
             self.owner = owner
 
         async def execute_activity(self, input: _worker.ExecuteActivityInput) -> Any:
-            payload = step_input(input.args) if enabled() else None
+            payload = step_input(input.args)
             if payload is None:
                 return await super().execute_activity(input)
             try:
@@ -252,11 +255,21 @@ try:
                 activity_type, attempt = info.activity_type, int(info.attempt or 1)
             except Exception:
                 activity_type, attempt = getattr(input.fn, "__name__", ""), 1
+
+            from guardianhub.agents import abilities
+
+            async def run():
+                # What the mission may do, asked before the step runs; also when the events are off
+                step = payload["step"]
+                refused = await abilities.check_step(tool_of(step, activity_type), meta_for(step, activity_type),
+                                                     str(step["step_id"]), step)
+                return refused if refused is not None else await super(_StepEventsActivity, self).execute_activity(input)
+            if not enabled():
+                return await run()
             from guardianhub.config.settings import settings
             agent = self.owner.agent or settings.service.name
             sutram = self.owner.sutram_url or settings.endpoints.get("SUTRAM_SERVICE_URL")
-            return await around_step(payload, activity_type, lambda: super(_StepEventsActivity, self)
-                                     .execute_activity(input), agent=agent, sutram_url=sutram,
+            return await around_step(payload, activity_type, run, agent=agent, sutram_url=sutram,
                                      specs_dir=self.owner.specs_dir, attempt=attempt)
 except ImportError:                                   # temporalio not installed: the helpers above still work
     StepEventsInterceptor = None  # type: ignore

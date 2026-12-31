@@ -533,6 +533,11 @@ _EMPTY = Artifact(
 _LOADED: tuple[tuple[str, ...], Artifact] | None = None
 
 
+def packaged_artifacts() -> list[Path]:
+    """The decode-tune artifacts the wheel ships. The SKU table beside them has a reader and a schema of its own."""
+    return sorted(PACKAGED_DIR.glob("*.json"))
+
+
 def artifact_search_paths() -> list[Path]:
     "Return paths to configured or packaged artifacts."
     from tkv.config import tkv_flags
@@ -543,9 +548,7 @@ def artifact_search_paths() -> list[Path]:
     if env:
         p = Path(env)
         return sorted(p.glob("*.json")) if p.is_dir() else [p]
-    if PACKAGED_DIR.is_dir():
-        return sorted(PACKAGED_DIR.glob("*.json"))
-    return []
+    return packaged_artifacts()
 
 
 def load_artifact(refresh: bool = False) -> Artifact:

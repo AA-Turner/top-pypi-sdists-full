@@ -1,0 +1,1 @@
+import{T as e}from"./vendor-tanstack-DxuGXbMB.js";import{n as t}from"./css-S8EyvLT4.js";import{o as n}from"./vendor-codemirror-DQgAIVpO.js";var r=n(),i=({workPoolName:n})=>(0,r.jsxs)(e,{to:`/work-pools/work-pool/$workPoolName`,params:{workPoolName:n},className:`flex items-center gap-1`,children:[(0,r.jsx)(t,{id:`Cpu`,className:`size-4`}),n]});export{i as t};

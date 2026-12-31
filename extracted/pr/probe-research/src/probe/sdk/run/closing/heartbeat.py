@@ -12,6 +12,8 @@ import time
 import weakref
 from typing import TYPE_CHECKING, Any
 
+from probe.generated.units import SECONDS_PER_HOUR
+
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ... import errors
 from ..launch import preempt as _preempt
@@ -191,7 +193,7 @@ class _Progress:
     `step()`, an integration's batch-end hook, or `Run.progress()` -- and sent
     on every lease beat for the server's stall detector.
 
-    A span (a step, a rollout, a trial) and an artifact upload count too: a
+    An event (a step, a rollout, a trial) and an artifact upload count too: a
     checkpoint save that uploads is work, not a stall.
 
     Idle is measured on the MONOTONIC clock, so an outage never fakes a stall
@@ -257,7 +259,7 @@ class _Progress:
             self._folded += 1
 
     def _record(self, now: float, gap: float) -> None:
-        hour = int(now // 3600)
+        hour = int(now // SECONDS_PER_HOUR)
         bins, longest = self._hours.get(hour) or ([0] * (self._BINS + 1), 0.0)
         index = 0 if gap <= self._FLOOR else int(math.log(gap / self._FLOOR, self._RATIO)) + 1
         bins[min(index, self._BINS)] += 1
@@ -279,7 +281,7 @@ class _Progress:
                 "progress": self._folded,
                 "progress_idle_seconds": round(now - self._last, 3),
             }
-            live = {h: v for h, v in self._hours.items() if h > int(now // 3600) - self._WINDOW_HOURS}
+            live = {h: v for h, v in self._hours.items() if h > int(now // SECONDS_PER_HOUR) - self._WINDOW_HOURS}
             if live:
                 merged = [0] * (self._BINS + 1)
                 for bins, _ in live.values():

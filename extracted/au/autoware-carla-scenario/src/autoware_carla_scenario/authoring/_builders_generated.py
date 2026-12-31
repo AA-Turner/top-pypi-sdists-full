@@ -39,6 +39,7 @@ __all__ = [
     "build_persistent_condition",
     "build_sticky_condition",
     "build_acceleration_condition",
+    "build_ecu_value_condition",
     "build_entity_existence_condition",
     "build_lane_change_settled_condition",
     "build_waypoint_condition",
@@ -46,6 +47,7 @@ __all__ = [
     "build_off_road_fraction_condition",
     "build_entity_lane_position_condition",
     "build_entity_road_position_condition",
+    "build_relative_heading_condition",
     "build_route_arrival_time_condition",
     "build_route_progress_condition",
     "build_speed_condition",
@@ -100,6 +102,7 @@ __all__ = [
     "build_perception_fault_injection_action",
     "build_traffic_parameters_action",
     "build_communication_loss_action",
+    "build_ecu_send_action",
     "build_emergency_action",
     "build_turn_indicator_action",
     "build_vehicle_lights_action",
@@ -111,6 +114,8 @@ __all__ = [
     "build_set_relative_speed_action",
     "build_set_speed_action",
     "build_spawn_action",
+    "build_speed_cap_action",
+    "build_teleport_action",
     "build_turn_action",
     "build_vehicle_parameters_action",
 ]
@@ -140,6 +145,7 @@ OVERRIDING_ACTIONS: frozenset[str] = frozenset(
         "routing",
         "set_relative_speed",
         "set_speed",
+        "speed_cap",
         "turn",
     }
 )
@@ -170,6 +176,7 @@ ONCE_ACTIONS: frozenset[str] = frozenset(
         "perception_fault_injection",
         "traffic_parameters",
         "communication_loss",
+        "ecu_send",
         "emergency",
         "turn_indicator",
         "vehicle_lights",
@@ -181,6 +188,8 @@ ONCE_ACTIONS: frozenset[str] = frozenset(
         "set_relative_speed",
         "set_speed",
         "spawn",
+        "speed_cap",
+        "teleport",
         "turn",
         "vehicle_parameters",
     }
@@ -300,6 +309,27 @@ def build_acceleration_condition(
         value=params["value"],
         rule=ComparisonRule[str(params["rule"]).upper()],
         direction=AccelerationDirection[str(params["direction"])],
+        tolerance=params["tolerance"],
+        label=compiled.label,
+    )
+
+
+def build_ecu_value_condition(
+    compiled: "CompiledCondition",
+    children: "list[BaseCondition]",
+    ctx: "BuildContext",
+) -> "BaseCondition":
+    """Build an :class:`EcuValueCondition`."""
+    from ..conditions import EcuValueCondition  # noqa: PLC0415
+    from ..conditions import ComparisonRule  # noqa: PLC0415
+
+    params = compiled.params
+    return EcuValueCondition(
+        message=str(params["message"]),
+        field=str(params["field"]),
+        value=str(params["value"]),
+        rule=ComparisonRule[str(params["rule"]).upper()],
+        device=(str(params["device"]) if params["device"] is not None else None),
         tolerance=params["tolerance"],
         label=compiled.label,
     )
@@ -500,6 +530,27 @@ def build_entity_road_position_condition(
         entity_name=str(params["entity"]),
         position=position,
         rules=rules,
+        label=compiled.label,
+    )
+
+
+def build_relative_heading_condition(
+    compiled: "CompiledCondition",
+    children: "list[BaseCondition]",
+    ctx: "BuildContext",
+) -> "BaseCondition":
+    """Build a :class:`RelativeHeadingCondition`."""
+    from ..conditions import RelativeHeadingCondition  # noqa: PLC0415
+    from ..conditions import ComparisonRule  # noqa: PLC0415
+
+    params = compiled.params
+    return RelativeHeadingCondition(
+        entity_name=str(params["entity"]),
+        value=params["value"],
+        rule=ComparisonRule[str(params["rule"]).upper()],
+        lanelet_id=params["lanelet_id"],
+        s=params["s"],
+        tolerance=params["tolerance"],
         label=compiled.label,
     )
 
@@ -1935,6 +1986,29 @@ def build_communication_loss_action(
     )
 
 
+def build_ecu_send_action(
+    compiled: "CompiledAction",
+    condition: "BaseCondition | None",
+    timing: Any,
+    ctx: "BuildContext",
+) -> "BaseAction":
+    """Build an :class:`EcuSendAction`."""
+    from ..actions import EcuSendAction  # noqa: PLC0415
+
+    assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
+    params = compiled.params
+    return EcuSendAction(
+        message=str(params["message"]),
+        fields=str(params["fields"]),
+        device=(str(params["device"]) if params["device"] is not None else None),
+        entity_name=compiled.actor_role,
+        condition=condition,
+        timing=timing,
+        label=compiled.label,
+        once=compiled.node.once,
+    )
+
+
 def build_emergency_action(
     compiled: "CompiledAction",
     condition: "BaseCondition | None",
@@ -2118,13 +2192,13 @@ def build_lane_change_action(
 ) -> "BaseAction":
     """Build a :class:`LaneChangeAction`."""
     from ..actions import LaneChangeAction  # noqa: PLC0415
-    from ..traffic import LaneChangeDirection  # noqa: PLC0415
+    from ..actions import LaneChoice  # noqa: PLC0415
 
     assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
     params = compiled.params
     return LaneChangeAction(
         entity_name=compiled.actor_role,
-        direction=LaneChangeDirection[str(params["direction"]).upper()],
+        direction=LaneChoice[str(params["direction"]).upper()],
         condition=condition,
         timing=timing,
         label=compiled.label,
@@ -2132,6 +2206,7 @@ def build_lane_change_action(
         overrides=compiled.node.overrides,
         start_after_m=params["start_after_m"],
         lane_change_length_m=params["lane_change_length_m"],
+        lanelets_ahead=params["lanelets_ahead"],
     )
 
 
@@ -2226,6 +2301,8 @@ def build_set_relative_speed_action(
         delta_kmh=params["delta_kmh"],
         factor=params["factor"],
         continuous=params["continuous"],
+        max_kmh=params["max_kmh"],
+        otherwise_kmh=params["otherwise_kmh"],
     )
 
 
@@ -2286,6 +2363,59 @@ def build_spawn_action(
         length=params["length"],
         width=params["width"],
         actor_prop=compiled.actor_prop,
+    )
+
+
+def build_speed_cap_action(
+    compiled: "CompiledAction",
+    condition: "BaseCondition | None",
+    timing: Any,
+    ctx: "BuildContext",
+) -> "BaseAction":
+    """Build a :class:`SpeedCapAction`."""
+    from ..actions import SpeedCapAction  # noqa: PLC0415
+
+    assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
+    params = compiled.params
+    return SpeedCapAction(
+        entity_name=compiled.actor_role,
+        relative_to=str(params["relative_to"]),
+        delta_kmh=params["delta_kmh"],
+        factor=params["factor"],
+        condition=condition,
+        timing=timing,
+        label=compiled.label,
+        once=compiled.node.once,
+        overrides=compiled.node.overrides,
+    )
+
+
+def build_teleport_action(
+    compiled: "CompiledAction",
+    condition: "BaseCondition | None",
+    timing: Any,
+    ctx: "BuildContext",
+) -> "BaseAction":
+    """Build a :class:`TeleportAction`."""
+    from ..actions import TeleportAction  # noqa: PLC0415
+    from ..coordinate import Lanelet2Pose  # noqa: PLC0415
+
+    assert compiled.actor_role is not None  # noqa: S101 -- required by the spec
+    params = compiled.params
+    position = Lanelet2Pose(
+        lanelet_id=params["lanelet_id"],
+        s=params["s"],
+        t=params["t"],
+        heading=params["heading"],
+    )
+    return TeleportAction(
+        entity_name=compiled.actor_role,
+        position=position,
+        condition=condition,
+        timing=timing,
+        label=compiled.label,
+        once=compiled.node.once,
+        keep_speed=params["keep_speed"],
     )
 
 

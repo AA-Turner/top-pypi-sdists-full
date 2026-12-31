@@ -152,15 +152,6 @@ class ConflictedSource(CustomException):
         super().__init__(message, status_code=status_code, **context_data)
         self.conflicting_source_id = conflicting_source_id
 
-class RepeatedSourceWord(ConflictedSource):
-    """Two active Instagram comment sources of the same account and publications with the same word: the comment
-    would belong to both."""
-    code = "palabra_repetida"
-
-    def __init__(self, word: str, message="Another source already uses that word", status_code=409, conflicting_source_id:str=None, **context_data):
-        super().__init__(message, status_code=status_code, conflicting_source_id=conflicting_source_id, **context_data)
-        self.word = word
-
 class SourceNotFound(NotFoundError):
     def __init__(self, message="Source not found", status_code=404, **context_data):
         super().__init__(message, status_code=status_code, **context_data)

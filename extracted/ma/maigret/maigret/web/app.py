@@ -6,6 +6,7 @@ from flask import (
     Response,
     flash,
     redirect,
+    session,
     url_for,
 )
 from werkzeug.exceptions import NotFound
@@ -13,8 +14,14 @@ import logging
 import os
 import asyncio
 import json
+import math
+from configparser import ConfigParser
 import queue
+
+import platformdirs
+import secrets
 import uuid
+from urllib.parse import urlparse
 from datetime import datetime
 from threading import Thread
 from typing import Any, Dict
@@ -25,6 +32,11 @@ from maigret.result import MaigretCheckStatus
 from maigret.sites import MaigretDatabase
 from maigret.report import generate_report_context
 from maigret.permutator import Permute
+from maigret.utils import (
+    decode_percent_username,
+    has_dot_segment,
+    report_filename_part,
+)
 
 app = Flask(__name__)
 # Use environment variable for secret key, generate random one if not set
@@ -127,8 +139,21 @@ app.config["MAIGRET_DB_FILE"] = os.path.join(
 )
 app.config["COOKIES_FILE"] = "cookies.txt"
 app.config["UPLOAD_FOLDER"] = 'uploads'
-app.config["REPORTS_FOLDER"] = os.path.abspath('/tmp/maigret_reports')
+# Reports are written here and served with no authentication, so the directory
+# has to belong to this user alone: a fixed path in the shared /tmp let another
+# local user read every scan, and let them pre-create the path as a symlink.
+def default_reports_folder():
+    return os.path.join(platformdirs.user_data_dir("maigret"), "reports")
+
+
+app.config["REPORTS_FOLDER"] = default_reports_folder()
 app.config["SETTINGS_FILE"] = "web_settings.json"
+# Set by the CLI from --proxy, --tor-proxy, --i2p-proxy (or their settings) and
+# --cloudflare-bypass
+app.config["PROXY_URL"] = None
+app.config["TOR_PROXY_URL"] = None
+app.config["I2P_PROXY_URL"] = None
+app.config["CLOUDFLARE_BYPASS"] = False
 
 # Search-wide defaults, editable from the Settings modal (base.html). Persisted
 # to app.config["SETTINGS_FILE"] so they survive a process restart.
@@ -148,13 +173,97 @@ DEFAULT_SETTINGS = {
 }
 
 
+def _valid_saved_settings(saved, path):
+    """Keep only the saved values that have the type the search code expects.
+
+    The file is plain JSON that people edit by hand or an older version wrote.
+    A string timeout reached int() inside every search ("Search failed" each
+    time), a string tag list was iterated character by character as tags, and
+    a stray unknown key leaked into the options. A value with a clear meaning
+    is converted, a bad one falls back to its default and is logged; the rest
+    of the file still applies.
+    """
+    def positive_int(v):
+        # JSON has one number type: a hand-written 15.0 is fine, inf/nan/True are
+        # not. A numeric string is what an older settings file wrote and main
+        # accepted, so it is coerced rather than dropped. An int is checked as an
+        # int: math.isfinite on a 400-digit value raises OverflowError.
+        if isinstance(v, bool):
+            return None
+        if isinstance(v, int):
+            return v if v >= 1 else None
+        if isinstance(v, float):
+            return int(v) if math.isfinite(v) and v >= 1 else None
+        if isinstance(v, str):
+            try:
+                number = int(v)
+            except ValueError:
+                return None
+            return number if number >= 1 else None
+        return None
+
+    def text_list(v):
+        # A comma-separated string is what the settings form takes.
+        if isinstance(v, str):
+            v = v.split(',')
+        if not isinstance(v, list):
+            return None
+        return [str(i).strip() for i in v if str(i).strip()]
+
+    def switch(v):
+        # true/false, 1/0, yes/no, on/off
+        return ConfigParser.BOOLEAN_STATES.get(str(v).lower())
+
+    def text(v):
+        return v if isinstance(v, str) else None
+
+    checks = {
+        'timeout': positive_int,
+        'top_sites': positive_int,
+        'tags': text_list,
+        'excluded_tags': text_list,
+        'site_list': text_list,
+        'proxy': text,
+        'tor_proxy': text,
+        'i2p_proxy': text,
+        'permute': switch,
+        'disable_recursive_search': switch,
+        'disable_extracting': switch,
+        'with_domains': switch,
+    }
+    # The default of these means "no limit" or "no proxy". Falling back to it
+    # would search more sites than asked, or search without the proxy, so an
+    # unusable value stays and the search fails the way it does without this check.
+    restrictive = ('tags', 'excluded_tags', 'site_list', 'proxy', 'tor_proxy', 'i2p_proxy')
+    valid = {}
+    for key, value in saved.items():
+        check = checks.get(key)
+        if check is None:
+            logging.error(f"Ignoring unknown setting {key!r} in {path}")
+            continue
+        checked = check(value)
+        if checked is not None:
+            valid[key] = checked
+        elif key in restrictive and value:
+            # No value in the message: a proxy can carry a password.
+            logging.error(f"Setting {key!r} in {path} has an unusable value")
+            valid[key] = value
+        else:
+            logging.error(f"Ignoring setting {key!r} in {path}: unexpected value {value!r}")
+    return valid
+
+
 def load_settings():
     settings = dict(DEFAULT_SETTINGS)
     path = app.config["SETTINGS_FILE"]
     if os.path.exists(path):
         try:
             with open(path, encoding='utf-8') as f:
-                settings.update(json.load(f))
+                saved = json.load(f)
+            if isinstance(saved, dict):
+                settings.update(_valid_saved_settings(saved, path))
+            else:
+                logging.error(f"Ignoring settings in {path}: expected a JSON object")
         except (json.JSONDecodeError, OSError) as e:
             logging.error(f"Failed to load settings from {path}: {e}")
     return settings
@@ -166,14 +275,19 @@ def save_settings(settings):
 
 
 def parse_settings_form(form):
+    # The form asks for at least 1; a hand-made POST can send anything.
     try:
         timeout = int(form.get('timeout'))
     except (TypeError, ValueError):
+        timeout = DEFAULT_SETTINGS['timeout']
+    if timeout < 1:
         timeout = DEFAULT_SETTINGS['timeout']
 
     try:
         top_sites = int(form.get('top_sites'))
     except (TypeError, ValueError):
+        top_sites = DEFAULT_SETTINGS['top_sites']
+    if top_sites < 1:
         top_sites = DEFAULT_SETTINGS['top_sites']
 
     return {
@@ -192,9 +306,50 @@ def parse_settings_form(form):
     }
 
 
+def get_csrf_token():
+    token = session.get('csrf_token')
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session['csrf_token'] = token
+    return token
+
+
+@app.before_request
+def check_password():
+    """Ask for MAIGRET_WEB_PASSWORD, when it is set, on every page."""
+    password = os.getenv('MAIGRET_WEB_PASSWORD')
+    if not password:
+        return None
+    sent = request.authorization.password if request.authorization else None
+    if sent and secrets.compare_digest(sent.encode(), password.encode()):
+        return None
+    return Response(
+        'Password required',
+        401,
+        {'WWW-Authenticate': 'Basic realm="Maigret", charset="UTF-8"'},
+    )
+
+
+@app.before_request
+def check_csrf_token():
+    if request.method != 'POST':
+        return None
+    expected = session.get('csrf_token')
+    sent = request.form.get('csrf_token') or request.headers.get('X-CSRF-Token')
+    # compare_digest raises TypeError on a str with non-ASCII characters, which
+    # turned a bad token into a 500 instead of the 400 below. Compare bytes.
+    if (
+        not expected
+        or not sent
+        or not secrets.compare_digest(expected.encode(), sent.encode())
+    ):
+        return {'error': 'Missing or invalid CSRF token'}, 400
+    return None
+
+
 @app.context_processor
 def inject_settings():
-    return {'web_settings': load_settings()}
+    return {'web_settings': load_settings(), 'csrf_token': get_csrf_token()}
 
 
 def setup_logger(log_level, name):
@@ -208,7 +363,9 @@ async def maigret_search(username, options, query_notify=None):
     try:
         settings = maigret.settings.Settings()
         settings.load()
-        cf_bypass_config = build_cloudflare_bypass_config(settings)
+        cf_bypass_config = build_cloudflare_bypass_config(
+            settings, force_enable=app.config["CLOUDFLARE_BYPASS"]
+        )
         if cf_bypass_config:
             modules_summary = ", ".join(
                 f"{m.get('name', m.get('method'))}({m.get('url')})"
@@ -283,35 +440,58 @@ async def search_multiple_usernames(usernames, options):
         usernames = [u for u in variants if u not in usernames] + usernames
 
     results = []
+    first_error = None
     for username in usernames:
         try:
             search_results = await maigret_search(username.strip(), options)
             results.append((username.strip(), 'username', search_results))
         except Exception as e:
             logging.error(f"Error searching username {username}: {str(e)}")
+            if first_error is None:
+                first_error = e
+    if first_error is not None and not results:
+        # Every search failed: report the failure instead of an empty, "completed" result page.
+        raise first_error
     return results
+
+
+def ensure_reports_folder() -> str:
+    """Create the reports directory owner-only and return its path.
+
+    The directory is created 0700 and re-tightened if it already exists with a
+    looser mode, so reports stay readable by this user alone even when an older
+    run created the path under a shared location.
+    """
+    folder = app.config["REPORTS_FOLDER"]
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(folder, 0o700)
+    except OSError:
+        # Not ours to change (or a filesystem without modes): the app can still
+        # write there, it just cannot promise the mode.
+        pass
+    return folder
 
 
 def sanitize_username_for_path(username: str) -> str:
     """Remove path separators and dangerous components from username for safe file path usage."""
-    # Replace path separators and null bytes
-    sanitized = username.replace('/', '_').replace('\\', '_').replace('\0', '_')
+    # Same rule as the CLI reports: separators, control characters and the
+    # characters Windows forbids become "_", and over-long names are cut
+    sanitized = report_filename_part(username)
     # Remove . and .. components
     sanitized = sanitized.strip('.')
     # If empty after sanitization, use a fallback
     return sanitized or '_'
 
 
-def build_reports(general_results, usernames, session_key):
+def build_reports(general_results, usernames, session_key, proxy=None):
     """Write per-username CSV/JSON/PDF/HTML reports + combined graph to disk.
 
     Shared by the background /search job and the live SSE /api/scan job, so
     both flows land on the same results.html (report buttons + profile list).
     """
-    os.makedirs(app.config["REPORTS_FOLDER"], exist_ok=True)
-    session_folder = os.path.join(
-        app.config["REPORTS_FOLDER"], f"search_{session_key}"
-    )
+    reports_root = ensure_reports_folder()
+    session_folder = os.path.join(reports_root, f"search_{session_key}")
     os.makedirs(session_folder, exist_ok=True)
 
     graph_path = os.path.join(session_folder, "combined_graph.html")
@@ -323,9 +503,18 @@ def build_reports(general_results, usernames, session_key):
 
     individual_reports = []
     found_count = 0
+    used_filenames = set()
     for username, id_type, results in general_results:
         safe_username = sanitize_username_for_path(username)
-        report_base = os.path.join(session_folder, f"report_{safe_username}")
+        # Sanitization is not injective. Keep every result downloadable, even
+        # on case-insensitive filesystems, rather than overwriting earlier files.
+        filename_stem = safe_username
+        suffix = 2
+        while filename_stem.casefold() in used_filenames:
+            filename_stem = f"{safe_username}_{suffix}"
+            suffix += 1
+        used_filenames.add(filename_stem.casefold())
+        report_base = os.path.join(session_folder, f"report_{filename_stem}")
 
         csv_path = f"{report_base}.csv"
         json_path = f"{report_base}.json"
@@ -341,7 +530,13 @@ def build_reports(general_results, usernames, session_key):
         maigret.report.save_json_report(
             json_path, username, results, report_type='ndjson'
         )
-        maigret.report.save_pdf_report(pdf_path, context)
+        pdf_error = None
+        try:
+            maigret.report.save_pdf_report(pdf_path, context, proxy=proxy)
+        except maigret.report.PdfSupportUnavailable as exc:
+            # PDF is optional; keep the other completed reports usable.
+            logging.warning("PDF report unavailable for %s: %s", username, exc)
+            pdf_error = str(exc)
         maigret.report.save_html_report(html_path, context)
 
         claimed_profiles = []
@@ -349,6 +544,7 @@ def build_reports(general_results, usernames, session_key):
             if (
                 site_data.get('status')
                 and site_data['status'].status == MaigretCheckStatus.CLAIMED
+                and not site_data.get('is_similar')
             ):
                 claimed_profiles.append(
                     {
@@ -366,18 +562,16 @@ def build_reports(general_results, usernames, session_key):
         individual_reports.append(
             {
                 'username': username,
-                'csv_file': os.path.join(
-                    f"search_{session_key}", f"report_{safe_username}.csv"
+                # Used in download links, so always '/' and not os.path.join
+                'csv_file': f"search_{session_key}/report_{filename_stem}.csv",
+                'json_file': f"search_{session_key}/report_{filename_stem}.json",
+                'pdf_file': (
+                    f"search_{session_key}/report_{filename_stem}.pdf"
+                    if pdf_error is None
+                    else None
                 ),
-                'json_file': os.path.join(
-                    f"search_{session_key}", f"report_{safe_username}.json"
-                ),
-                'pdf_file': os.path.join(
-                    f"search_{session_key}", f"report_{safe_username}.pdf"
-                ),
-                'html_file': os.path.join(
-                    f"search_{session_key}", f"report_{safe_username}.html"
-                ),
+                'pdf_error': pdf_error,
+                'html_file': f"search_{session_key}/report_{filename_stem}.html",
                 'claimed_profiles': claimed_profiles,
             }
         )
@@ -385,7 +579,7 @@ def build_reports(general_results, usernames, session_key):
     return {
         'status': 'completed',
         'session_folder': f"search_{session_key}",
-        'graph_file': os.path.join(f"search_{session_key}", "combined_graph.html"),
+        'graph_file': f"search_{session_key}/combined_graph.html",
         'usernames': usernames,
         'individual_reports': individual_reports,
         'found_count': found_count,
@@ -400,7 +594,9 @@ def process_search_task(usernames, options, timestamp):
         general_results = loop.run_until_complete(
             search_multiple_usernames(usernames, options)
         )
-        job_results[timestamp] = build_reports(general_results, usernames, timestamp)
+        job_results[timestamp] = build_reports(
+            general_results, usernames, timestamp, proxy=options.get('proxy')
+        )
 
     except Exception as e:
         logging.error(f"Error in search task for timestamp {timestamp}: {str(e)}")
@@ -420,7 +616,18 @@ def process_search_task(usernames, options, timestamp):
 
 def parse_usernames(form):
     usernames_input = form.get('usernames', '').strip()
-    return [u.strip() for u in usernames_input.replace(',', ' ').split() if u.strip()]
+    usernames = [
+        decode_percent_username(u.strip())
+        for u in usernames_input.replace(',', ' ').split()
+        if u.strip()
+    ]
+    # A name with a "." or ".." segment is resolved as a path step by the HTTP
+    # client, so the request would leave the site's profile path; no account is
+    # named that, so it is dropped before the scan. The %-decode above runs
+    # first, so a pasted "%2E%2E" is caught here too.
+    usernames = [u for u in usernames if not has_dot_segment(u)]
+    # the same name twice would be searched twice and listed twice in the results
+    return list(dict.fromkeys(usernames))
 
 
 def parse_search_options(form):
@@ -433,9 +640,10 @@ def parse_search_options(form):
         'disable_recursive_search': settings['disable_recursive_search'],
         'disable_extracting': settings['disable_extracting'],
         'with_domains': settings['with_domains'],
-        'proxy': settings['proxy'] or None,
-        'tor_proxy': settings['tor_proxy'] or None,
-        'i2p_proxy': settings['i2p_proxy'] or None,
+        # Proxies saved in the web settings win over the command line ones
+        'proxy': settings['proxy'] or app.config["PROXY_URL"] or None,
+        'tor_proxy': settings['tor_proxy'] or app.config["TOR_PROXY_URL"] or None,
+        'i2p_proxy': settings['i2p_proxy'] or app.config["I2P_PROXY_URL"] or None,
         'permute': settings['permute'],
         'tags': settings['tags'],
         'excluded_tags': settings['excluded_tags'],
@@ -446,6 +654,11 @@ def parse_search_options(form):
 async def _stream_search(job, usernames, options):
     q = job['queue']
     general_results = []
+    # The Permute setting applies to the live scan too (the default flow from
+    # the main page), not only to the classic /search job.
+    if options.get('permute') and len(usernames) > 1:
+        variants = Permute({u: 'username' for u in usernames}).gather(method='strict')
+        usernames = list(usernames) + [u for u in variants if u not in usernames]
     for username in usernames:
         if job['cancelled']:
             break
@@ -494,12 +707,21 @@ def run_stream_job(job_id, usernames, options):
     done_event = {'type': 'done'}
     if general_results:
         try:
-            job_results[job_id] = build_reports(general_results, usernames, job_id)
+            job_results[job_id] = build_reports(
+                general_results, usernames, job_id, proxy=options.get('proxy')
+            )
             job_results[job_id]['started_at'] = started_at
             done_event['redirect'] = f"/results/search_{job_id}"
         except Exception as e:
             logging.error(f"Error building reports for live scan {job_id}: {str(e)}")
+            # The browser is told the scan is done either way, so without this
+            # a failed report build read as "Completed — nothing to analyze"
+            # and the results were gone with only a server-side log line.
+            done_event['error'] = str(e)
+    job['done_event'] = done_event
     job['queue'].put(done_event)
+    if job.get('stream_disconnected'):
+        live_jobs.pop(job_id, None)
 
 
 def start_live_job(usernames, options):
@@ -529,17 +751,39 @@ def scan_start():
 def scan_stream(job_id):
     job = live_jobs.get(job_id)
     if not job:
+        result = job_results.get(job_id)
+        if result and result.get('status') == 'completed':
+            # The worker may have finished while the browser was disconnected.
+            event = {
+                'type': 'done',
+                'redirect': f"/results/{result['session_folder']}",
+            }
+            return Response(
+                f"data: {json.dumps(event)}\n\n", mimetype='text/event-stream'
+            )
         return "Unknown job", 404
 
     def gen():
+        job['stream_disconnected'] = False
         try:
             while True:
-                event = job['queue'].get()
+                try:
+                    event = job['queue'].get(timeout=1)
+                except queue.Empty:
+                    # An older connection may have consumed the terminal event
+                    # just before noticing that its browser went away.
+                    event = job.get('done_event')
+                    if event is None:
+                        continue
                 yield f"data: {json.dumps(event)}\n\n"
                 if event.get('type') == 'done':
                     break
         finally:
-            live_jobs.pop(job_id, None)
+            # A disconnected browser must not orphan a still-running scan.
+            # The worker retires detached jobs once its terminal event is queued.
+            job['stream_disconnected'] = True
+            if job.get('done_event'):
+                live_jobs.pop(job_id, None)
 
     return Response(gen(), mimetype='text/event-stream')
 
@@ -553,8 +797,15 @@ def scan_stop(job_id):
     job['cancelled'] = True
     loop = job.get('loop')
     task = job.get('task')
-    if loop and task:
-        loop.call_soon_threadsafe(task.cancel)
+    # The worker closes its loop as soon as the last check returns and only
+    # then builds the reports, so a Stop click during report building reached
+    # a closed loop and answered 500 instead of acknowledging. Cancel only
+    # what is still running, and treat a loop that closes in between as done.
+    if loop and task and not task.done():
+        try:
+            loop.call_soon_threadsafe(task.cancel)
+        except RuntimeError:
+            pass
     return {'ok': True}
 
 
@@ -568,19 +819,34 @@ def api_sites():
     """Site names/URLs for the Filters site-picker datalist, fetched lazily
     from the Settings modal instead of loading the DB on every page render."""
     db = MaigretDatabase().load_from_path(app.config["MAIGRET_DB_FILE"])
-    site_options = []
+    # A set: with 18k sites a list membership test made this endpoint
+    # quadratic and took several seconds.
+    site_options = set()
     for site in db.sites:
-        site_options.append(site.name)
-        if site.url_main and site.url_main not in site_options:
-            site_options.append(site.url_main)
-    return {'sites': sorted(set(site_options))}
+        site_options.add(site.name)
+        if site.url_main:
+            site_options.add(site.url_main)
+    return {'sites': sorted(site_options)}
 
 
 @app.route('/settings', methods=['POST'])
 def settings_update():
     save_settings(parse_settings_form(request.form))
     flash('Settings saved.', 'success')
-    return redirect(request.referrer or url_for('index'))
+    referrer = (request.referrer or '').replace('\\', '/')
+    parsed_referrer = urlparse(referrer)
+    same_site_path = (
+        not parsed_referrer.scheme
+        and not parsed_referrer.netloc
+        and referrer.startswith('/')
+        and not referrer.startswith('//')
+    )
+    if same_site_path or (
+        parsed_referrer.scheme in ('http', 'https')
+        and parsed_referrer.netloc == request.host
+    ):
+        return redirect(referrer)
+    return redirect(url_for('index'))
 
 
 @app.route('/history')
@@ -625,8 +891,8 @@ def search():
         flash('At least one username is required', 'danger')
         return redirect(url_for('index'))
 
-    # Create timestamp for this search session
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    # Use a unique key even when searches start in the same clock tick.
+    timestamp = uuid.uuid4().hex
 
     options = parse_search_options(request.form)
     logging.info(
@@ -705,8 +971,7 @@ def results(session_id):
 
 @app.route('/reports/<path:filename>')
 def download_report(filename):
-    reports_root = app.config["REPORTS_FOLDER"]
-    os.makedirs(reports_root, exist_ok=True)
+    reports_root = ensure_reports_folder()
     try:
         return send_from_directory(reports_root, filename)
     except NotFound:
@@ -717,6 +982,8 @@ def download_report(filename):
 
 
 if __name__ == '__main__':
+    # see main() in maigret.py
+    os.environ['NETRC'] = os.devnull
     logging.basicConfig(
         level=logging.INFO,
         format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',

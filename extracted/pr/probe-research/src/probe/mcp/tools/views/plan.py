@@ -18,8 +18,8 @@ NO_PLAN_NOTE = "No plan saved for this project yet: `probe plan save <file>`."
 #: Stages the card lists; `view="plan"` has every one.
 CARD_STAGES = 12
 #: A stage's fields as the view sends them, in this order.
-_STAGE_FIELDS = ("key", "title", "criterion", "status", "status_source", "criterion_changed", "stale",
-                 "live_run_count", "record_count", "status_counts", "last_activity_at")
+_STAGE_FIELDS = ("key", "title", "stage_type", "criterion", "status", "status_source", "criterion_changed", "stale",
+                 "live_run_count", "record_count", "status_counts", "quiet_counts", "last_activity_at")
 _PLAN_FIELDS = ("revision", "state", "approved_at", "approved_revision", "source", "updated_at")
 _RECORD_FIELDS = ("kind", "id", "name", "status", "status_label", "updated_at", "via")
 
@@ -91,7 +91,7 @@ class PlanViewsMixin:
     def _get_plan_card_block(self, entity: dict) -> dict[str, Any] | None:
         """The card's plan block, or None: an experiment, one card of a multi-ref read (one more request per
         project; `view="plan"` reads it), a server without plan stages, or no plan."""
-        if entity.get("kind") == "experiment":
+        if entity.get("kind") == EntityType.EXPERIMENT:
             return None
         context = current_delivery()
         if context is not None and context.is_batch:

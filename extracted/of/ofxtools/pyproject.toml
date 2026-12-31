@@ -4,12 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ofxtools"
-version = "1.5.0"
+version = "1.6.0"
 description = "Library for working with Open Financial Exchange (OFX) data"
 readme = {file = "README.rst", content-type = "text/x-rst"}
 license = "GPL-3.0-only"
 authors = [{name = "Christopher Singley", email = "csingley@gmail.com"}]
 requires-python = ">=3.11"
+dependencies = ['tzdata; sys_platform == "win32"']
 keywords = ["ofx", "Open Financial Exchange"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
@@ -36,6 +37,7 @@ classifiers = [
 net = ["requests"]
 dev = [
     "pytest",
+    "hypothesis",
     "pytest-cov",
     "coverage",
     "coveralls",
@@ -52,6 +54,7 @@ Homepage = "https://github.com/csingley/ofxtools"
 Documentation = "https://ofxtools.readthedocs.io/"
 Source = "https://github.com/csingley/ofxtools"
 "Bug Tracker" = "https://github.com/csingley/ofxtools/issues"
+Changelog = "https://github.com/csingley/ofxtools/blob/master/CHANGELOG.md"
 
 [project.scripts]
 ofxget = "ofxtools.scripts.ofxget:main"

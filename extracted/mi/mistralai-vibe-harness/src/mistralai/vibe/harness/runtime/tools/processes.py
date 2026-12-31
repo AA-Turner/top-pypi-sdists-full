@@ -23,6 +23,7 @@ from ..processes import (
     apply_process_state_update,
     build_process_start_request,
     orphan,
+    process_start_description,
     reconcile_process_records,
     validate_process_output_page,
 )
@@ -127,10 +128,11 @@ class _StopArguments(RuntimeModel):
 class BackgroundProcessToolHandler(BuiltinToolHandler):
     """Execute all five Core process tools through one Session-scoped gateway.
 
-    With ``report_to_clients``, the Session records when each process started and publishes
-    its process list to clients, in `SessionState.background_processes` and the
-    `background_processes_updated` event. Off by default: a Runtime older than this
-    option cannot restore a Session saved with either.
+    With ``report_to_clients``, the Session records when each process started and the
+    description the model gave it, and publishes its process list to clients, in
+    `SessionState.background_processes` and the `background_processes_updated` event. Off by
+    default so non-reporting Sessions omit unused display metadata and events, and because a
+    Runtime predating `background_processes_updated` cannot restore an outbox carrying it.
     """
 
     def __init__(
@@ -219,6 +221,7 @@ class BackgroundProcessToolHandler(BuiltinToolHandler):
                 command_environment=self._command_environment,
                 limit=self._limit,
             )
+            description = process_start_description(action) if self._report_to_clients else None
         except ValidationError as error:
             return _invalid_arguments(action.call.name, error)
         if self._bash_guard is not None and (
@@ -251,7 +254,9 @@ class BackgroundProcessToolHandler(BuiltinToolHandler):
             return _model_visible_failure(error).model_copy(
                 update={
                     "process_state_update": ProcessStateUpdate(
-                        abandoned_starts=[AbandonedProcessStart(request=request)]
+                        abandoned_starts=[
+                            AbandonedProcessStart(request=request, description=description)
+                        ]
                     )
                 }
             )
@@ -265,6 +270,7 @@ class BackgroundProcessToolHandler(BuiltinToolHandler):
             command=request.command,
             status=result.status,
             exit_code=result.exit_code,
+            description=description,
         )
         return ToolExecutionSucceeded(
             output={"processId": record.process_id, "status": record.status},
@@ -311,6 +317,7 @@ class BackgroundProcessToolHandler(BuiltinToolHandler):
             command=record.command,
             status=result.status,
             exit_code=result.exit_code,
+            description=record.description,
         )
         authoritative = record if record.is_terminal else observed
         return ToolExecutionSucceeded(
@@ -456,6 +463,7 @@ class BackgroundProcessToolHandler(BuiltinToolHandler):
             command=record.command,
             status=result.status,
             exit_code=result.exit_code,
+            description=record.description,
         )
         return ToolExecutionSucceeded(
             output={
@@ -479,6 +487,7 @@ def _build_process_record(
     command: str,
     status: ProcessStatus,
     exit_code: int | None,
+    description: str | None,
 ) -> ProcessRecord:
     try:
         return ProcessRecord(
@@ -486,6 +495,7 @@ def _build_process_record(
             command=command,
             status=status,
             exit_code=exit_code,
+            description=description,
         )
     except ValidationError as error:
         raise BackgroundProcessOperationError(

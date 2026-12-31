@@ -11,6 +11,7 @@ from argparse import (
     _SubParsersAction,
 )
 from collections.abc import Iterable
+from enum import Enum
 from io import StringIO
 from string import Template
 
@@ -29,19 +30,20 @@ from ._common import (
     parent_parser,
     supports_optionals_as_positionals,
 )
-from ._deprecated import HelpFormatterDeprecations
 from ._link_arguments import ActionLink
 from ._namespace import Namespace
-from ._optionals import import_ruamel
+from ._optionals import import_pyyaml, import_ruamel, pyyaml_available
 from ._subcommands import ActionSubCommands, find_action
 from ._type_checking import ArgumentParser, ruamelCommentedMap
 from ._typehints import (
     ActionTypeHint,
     get_optional_arg,
     get_subclass_or_closed_types,
+    is_callable_type,
     is_subclass_spec,
     type_to_str,
 )
+from ._util import get_sentinel_import_path, object_path_serializer
 
 __all__ = ["DefaultHelpFormatter"]
 
@@ -80,7 +82,7 @@ def get_group_titles(parser: "ArgumentParser") -> dict:
             actions = filter_non_parsing_actions(group._group_actions)
             skip_types = (_ActionConfigLoad, ActionConfigFile, ActionSubCommands)
             actions = [a for a in actions if not isinstance(a, skip_types)]
-            keys = {re.sub(r"\.?[^.]+$", "", a.dest) for a in actions if "." in a.dest}
+            keys = {a.dest.rpartition(".")[0] for a in actions if "." in a.dest}
             for key in keys:
                 group_titles[prefix + key] = group.title
     return group_titles
@@ -135,20 +137,23 @@ class YAMLCommentFormatter:
     def __init__(self, help_formatter: HelpFormatter):
         self.help_formatter = help_formatter
 
-    def add_yaml_comments(self, cfg: str) -> str:
-        """Adds help text as yaml comments."""
+    def add_yaml_comments(self, cfg: str, with_help: bool = True, provenance: dict | None = None) -> str:
+        """Adds help text and/or provenance as yaml comments."""
         from ._core import ArgumentParser
 
-        ruyaml = import_ruamel("add_yaml_comments")
+        ruyaml = import_ruamel("dumping YAML with comments")
         yaml = ruyaml.YAML()
         cfg = yaml.load(cfg)
 
         parser = parent_parser.get()
         assert isinstance(parser, ArgumentParser)
         if isinstance(cfg, dict):
-            if parser.description is not None:
-                self.set_yaml_start_comment(parser.description, cfg)
-            self.set_comments(cfg, parser, get_group_titles(parser))
+            if with_help:
+                if parser.description is not None:
+                    self.set_yaml_start_comment(parser.description, cfg)
+                self.set_comments(cfg, parser, get_group_titles(parser))
+            if provenance:
+                _set_provenance_comments(cfg, provenance, key_lines={})
         out = StringIO()
         yaml.dump(cfg, out)
         return out.getvalue()
@@ -178,7 +183,8 @@ class YAMLCommentFormatter:
             if full_key in group_titles and isinstance(value, dict):
                 text = group_titles[full_key]
             elif action is not None and action.help != SUPPRESS:
-                text = self.help_formatter._expand_help(action)
+                # command line aliases don't apply to a config
+                text = self.help_formatter._expand_help(ActionTypeHint.without_colon_aliases(action))
             if isinstance(value, dict):
                 if text:
                     self.set_yaml_group_comment(text, cfg, key, depth)
@@ -312,13 +318,130 @@ class YAMLCommentFormatter:
         cfg.yaml_set_comment_before_after_key(key, before="\n" + text, indent=2 * depth)
 
 
-class DefaultHelpFormatter(HelpFormatterDeprecations, HelpFormatter):
+def _set_provenance_comments(cfg, provenance: dict, key_lines: dict, prefix: str = "", depth: int = 0) -> None:
+    """Adds to each value of a ruamel.yaml object a comment saying where it came from."""
+    for key, value in cfg.items():
+        full_key = prefix + key
+        source = provenance.get(full_key)
+        if source is not None:
+            text = describe_source(source, key_lines)
+            if isinstance(value, str) and "\n" in value:
+                # an end of line comment would be placed after the lines of the string
+                cfg.yaml_set_comment_before_after_key(key, before=text, indent=2 * depth)
+            else:
+                cfg.yaml_add_eol_comment(text, key, column=0)
+        if isinstance(value, dict):
+            _set_provenance_comments(value, provenance, key_lines, full_key + ".", depth + 1)
+        elif isinstance(value, list):
+            for num, item in enumerate(value):
+                if isinstance(item, dict):
+                    _set_provenance_comments(item, provenance, key_lines, f"{full_key}[{num}].", depth + 1)
+
+
+line_number_modes = {"yaml", "omegaconf", "omegaconf+"} | ({"json_or_yaml"} if pyyaml_available else set())
+snippet_width = 80
+
+
+def describe_source(source, cache: dict | None = None) -> str:
+    """Returns a description of where a value came from, including the line number for config files."""
+    text = source.description if source.origin is None else f"{source.description} {_describe_origin(source.origin)}"
+    if source.implied_by is not None:
+        return f"{text}, from {describe_source(source.implied_by, cache)}"
+    if source.selector:
+        text += f"#{source.selector}"
+    position = _find_position(source, {} if cache is None else cache)
+    return text if position is None else f"{text}:{position[0]}"
+
+
+def get_source_snippet(source, cache: dict) -> str | None:
+    """Returns the line of a config file where a value came from, shortened around the key if long."""
+    position = _find_position(source, cache)
+    if position is None:
+        return None
+    line, column, text = position
+    if len(text) > snippet_width:  # e.g. a compact single line json
+        start = max(0, column - 10)
+        end = start + snippet_width
+        text = ("..." if start > 0 else "") + text[start:end] + ("..." if end < len(text) else "")
+    return f"{line} | {text}"
+
+
+def _describe_origin(origin) -> str:
+    """For config files, the path relative to the working directory if given relative, so that it can be opened."""
+    from ._paths import Path, cwd_relative_path
+
+    return cwd_relative_path(origin) if isinstance(origin, Path) else str(origin)
+
+
+def _find_position(source, cache: dict) -> tuple[int, int, str] | None:
+    """Returns the line number, column and line of the config file where a value came from, if known."""
+    from ._loaders_dumpers import get_config_mode
+
+    if source.line is not None:
+        if id(source.origin) not in cache:
+            cache[id(source.origin)] = ({}, source.origin.read_text().removeprefix("\ufeff").splitlines())
+        return source.line, 0, cache[id(source.origin)][1][source.line - 1].rstrip()
+    if source.key is None or get_config_mode(source.origin, source.mode) not in line_number_modes:
+        return None
+    if id(source.origin) not in cache:  # each config file is read only once
+        content = source.origin.read_text().removeprefix("\ufeff")  # as for loading, see load_config_value
+        cache[id(source.origin)] = (_get_config_key_positions(content), content.splitlines())
+    positions, lines = cache[id(source.origin)]
+    key = f"{source.selector}.{source.key}" if source.selector else source.key
+    while key:
+        for candidate in [key, _without_init_args(key)]:  # init_args can be implicit
+            if candidate in positions:
+                line, column = positions[candidate]
+                return line, column, lines[line - 1].rstrip()
+        cut = max(key.rfind("."), key.rfind("["))  # the parent, e.g. "a" for "a.b" or "a[0]"
+        key = key[:cut] if cut > 0 else ""
+    return None
+
+
+def _get_config_key_positions(content: str) -> dict[str, tuple[int, int]]:
+    """Returns the line number and column of each key in a yaml config, composed with the loader used for parsing."""
+    from ._loaders_dumpers import get_yaml_default_loader
+
+    yaml = import_pyyaml("_get_config_key_positions")
+    positions: dict[str, tuple[int, int]] = {}
+    exact_keys: set[str] = set()
+
+    def collect(node, key):
+        if isinstance(node, yaml.MappingNode):
+            children = [(f"{key}.{k.value}" if key else k.value, k, v) for k, v in node.value]
+        elif isinstance(node, yaml.SequenceNode):
+            children = [(f"{key}[{num}]", item, item) for num, item in enumerate(node.value)]
+        else:
+            return
+        for child_key, position_node, value_node in children:  # for duplicate keys the last is kept, as when loading
+            positions[child_key] = (position_node.start_mark.line + 1, position_node.start_mark.column)
+            exact_keys.add(child_key)
+            # also without init_args, so that a key matches when the config has init_args only at some levels
+            alias = _without_init_args(child_key)
+            if alias not in exact_keys:
+                positions[alias] = positions[child_key]
+            collect(value_node, child_key)
+
+    try:
+        node = yaml.compose(content, Loader=get_yaml_default_loader())
+    except yaml.YAMLError:  # e.g. json that yaml does not accept, so positions are unknown
+        pass
+    else:
+        collect(node, "")
+    return positions
+
+
+def _without_init_args(key: str) -> str:
+    return ("." + key).replace(".init_args.", ".")[1:]
+
+
+class DefaultHelpFormatter(HelpFormatter):
     """Help message formatter that includes types, default values and env var names.
 
     This class is an extension of `argparse.HelpFormatter
     <https://docs.python.org/3/library/argparse.html#argparse.HelpFormatter>`_.
     Default values are always included. Furthermore, if the parser is configured
-    with ``default_env=True`` command line options are preceded by ``ARG:`` and
+    with ``default_env=True``, command line options are preceded by ``ARG:`` and
     the respective environment variable name is included preceded by ``ENV:``.
     """
 
@@ -433,6 +556,20 @@ class DefaultHelpFormatter(HelpFormatterDeprecations, HelpFormatter):
                 params["default"] = "null"
             elif isinstance(params["default"], Namespace):
                 params["default"] = params["default"].as_dict()
+            elif isinstance(params["default"], Enum):
+                params["default"] = params["default"].name
+            elif get_sentinel_import_path(params["default"]):
+                params["default"] = get_sentinel_import_path(params["default"])
+            elif (
+                isinstance(action, ActionTypeHint)
+                and is_callable_type(action._typehint)
+                and callable(params["default"])
+            ):
+                try:
+                    params["default"] = object_path_serializer(params["default"])
+                except ValueError:
+                    # kept as is when it can't be imported back, e.g. a closure
+                    pass
         help_str = PercentTemplate(self._get_help_string(action)).safe_substitute(params)
         action.default = orig_default
         return help_str

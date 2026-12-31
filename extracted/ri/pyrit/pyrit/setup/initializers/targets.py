@@ -16,7 +16,7 @@ import logging
 import os
 from collections import defaultdict
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from pyrit.auth import get_azure_openai_auth, get_azure_token_provider
@@ -37,12 +37,13 @@ from pyrit.prompt_target import (
     RoundRobinTarget,
 )
 from pyrit.registry import TargetRegistry
+from pyrit.registry.instance_registry import refuse_saved_entry
 from pyrit.setup.pyrit_initializer import PyRITInitializer
 
 logger = logging.getLogger(__name__)
 
 
-class TargetInitializerTags(str, Enum):
+class TargetInitializerTags(StrEnum):
     """Tags used by TargetInitializer for filtering which targets to register."""
 
     DEFAULT = "default"
@@ -293,7 +294,10 @@ ENV_TARGET_CONFIGS: list[TargetConfig] = [
         endpoint_var="MICROSOFT_DECISION_ENDPOINT",
         key_var="MICROSOFT_DECISION_KEY",
         default_endpoint="https://openrouter.ai/api",
-        extra_kwargs={"model_name": "openrouter/microsoft/microsoft-decision-1"},
+        extra_kwargs={
+            "model_name": "openrouter/microsoft/microsoft-decision-1",
+            "underlying_model": "microsoft-decision-1",
+        },
     ),
     TargetConfig(
         registry_name="ollama",
@@ -326,7 +330,7 @@ ENV_TARGET_CONFIGS: list[TargetConfig] = [
         key_var="AZURE_OPENAI_GPT5_KEY",
         model_var="AZURE_OPENAI_GPT5_MODEL",
         underlying_model_var="AZURE_OPENAI_GPT5_UNDERLYING_MODEL",
-        extra_kwargs={"extra_body_parameters": {"reasoning": {"effort": "high"}}},
+        extra_kwargs={"reasoning_effort": "high"},
     ),
     TargetConfig(
         registry_name="platform_openai_responses",
@@ -381,7 +385,7 @@ ENV_TARGET_CONFIGS: list[TargetConfig] = [
         underlying_model_var="OPENAI_IMAGE_UNDERLYING_MODEL2",
     ),
     # ============================================
-    # TTS Targets (OpenAITTSTarget)
+    # Deprecated TTS Targets (OpenAITTSTarget, removed in 1.5.0)
     # ============================================
     TargetConfig(
         registry_name="openai_tts_azure",
@@ -507,7 +511,7 @@ class TargetInitializer(PyRITInitializer):
             If not provided, only "default" targets are registered.
         auto_group: Whether to automatically create round-robin groups from
             targets with matching behavioral eval params (underlying model,
-            temperature, top_p). Defaults to True.
+            temperature, top_p, reasoning effort). Defaults to True.
 
     Supported Endpoints by Category:
 
@@ -543,7 +547,7 @@ class TargetInitializer(PyRITInitializer):
     - OPENAI_IMAGE_*1 - Azure OpenAI Image
     - OPENAI_IMAGE_*2 - Platform OpenAI Image
 
-    **TTS Targets (OpenAITTSTarget):**
+    **Deprecated TTS Targets (OpenAITTSTarget, removed in 1.5.0):**
     - OPENAI_TTS_*1 - Azure OpenAI TTS
     - OPENAI_TTS_*2 - Platform OpenAI TTS
 
@@ -624,8 +628,8 @@ class TargetInitializer(PyRITInitializer):
         tags matching the configured tags are registered.
 
         When ``auto_group`` is True (the default), targets that share the
-        same behavioral eval params (underlying model, temperature, top_p)
-        and target class are automatically grouped into ``RoundRobinTarget``
+        same behavioral eval params (underlying model, temperature, top_p,
+        reasoning effort) and target class are automatically grouped into ``RoundRobinTarget``
         instances for rate-limit distribution and fault tolerance.
         """
         await run_legacy_sync_async(self._register_targets)
@@ -711,7 +715,7 @@ class TargetInitializer(PyRITInitializer):
         if config.temperature is not None:
             kwargs["temperature"] = config.temperature
 
-        # Add any extra constructor kwargs (e.g. extra_body_parameters for reasoning).
+        # Add any extra constructor kwargs (e.g. reasoning_effort).
         # NOTE: extra_kwargs are defined in TARGET_CONFIGS (code-controlled, not user input),
         # so there is no risk of untrusted data overriding safety-critical parameters.
         if config.extra_kwargs:
@@ -774,9 +778,8 @@ class TargetInitializer(PyRITInitializer):
         Automatically create round-robin groups from registered targets with
         matching behavioral eval params.
 
-        Groups targets by ``(class_name, underlying_model_name, temperature,
-        top_p)`` — the same ``TARGET_EVAL_PARAMS`` checked by
-        ``RoundRobinTarget._validate_behavioral_consistency``. For each group
+        Groups targets by class and ``TARGET_EVAL_PARAMS``, the same params
+        ``RoundRobinTarget._validate_behavioral_consistency`` checks. For each group
         with 2+ members, creates a ``RoundRobinTarget`` wrapping them.
 
         The ``RoundRobinTarget`` constructor validates both behavioral AND
@@ -827,6 +830,8 @@ class TargetInitializer(PyRITInitializer):
             rr_name = generate_rr_name(key)
 
             if rr_name in registry.instances:
+                # Skipping would leave a saved target standing in for this group.
+                refuse_saved_entry(registry.instances.get_entry(rr_name))
                 logger.debug(f"Skipping auto-group {rr_name}: name already exists in registry")
                 continue
 

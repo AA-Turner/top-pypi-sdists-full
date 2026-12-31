@@ -103,7 +103,29 @@ class TiktokShopProductInput(TypedDict, total=False):
     region: NotRequired[str]
     """Two-letter code of the country the product is sold in (e.g. US, GB, FR). Without it we look in the US shop only, and a product sold elsewhere comes back as not found."""
     requireFields: NotRequired[
-        list[Literal["brand", "name", "specifications", "value"] | str]
+        list[
+            Literal[
+                "amountOff",
+                "brand",
+                "couponId",
+                "coupons",
+                "flashSaleEndsUtc",
+                "maxAmountOff",
+                "minimumOrder",
+                "name",
+                "newCustomersOnly",
+                "options",
+                "percentOff",
+                "priceBeforeCoupons",
+                "specifications",
+                "stock",
+                "takenOffPrice",
+                "value",
+                "variantId",
+                "variants",
+            ]
+            | str
+        ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `brand`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a product that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
@@ -637,8 +659,17 @@ class TiktokShopProductData(BaseModel):
         default=None,
         description='Top-level TikTok Shop category, e.g. "Health". Omitted when the serving source does not report it.',
     )
+    coupons: list[TiktokShopProductCoupon] | None = Field(
+        default=None,
+        description="The coupons on the product's price that TikTok Shop offered the visitor `price` is for. `takenOffPrice` says which are already in `price`. Shipping coupons are left out. Empty when there are none, null when the serving source does not report them.",
+    )
     currency: str = Field(
         description="Populated whenever the provider has data for the entity."
+    )
+    flash_sale_ends_utc: float | None = Field(
+        default=None,
+        alias="flashSaleEndsUtc",
+        description="UTC epoch timestamp in seconds (Unix time) when the running flash sale ends. Multiply by 1000 for milliseconds. Null when no flash sale is running or the serving source does not report it.",
     )
     images: list[str] | None = Field(
         default=None,
@@ -646,10 +677,15 @@ class TiktokShopProductData(BaseModel):
     )
     original_price: str = Field(
         alias="originalPrice",
-        description="Populated whenever the provider has data for the entity.",
+        description="The struck-through list price the seller sets, as displayed. Customers usually pay less than this even without a coupon. Populated whenever the provider has data for the entity.",
     )
     price: str = Field(
-        description="Populated whenever the provider has data for the entity."
+        description="The price TikTok Shop showed one visitor for the cheapest variant, as displayed, with the coupons that visitor gets already taken off. That is often a coupon for first-time customers, so it can be well below what others see and can change from call to call. For the price without coupons, read `priceBeforeCoupons`. Populated whenever the provider has data for the entity."
+    )
+    price_before_coupons: float | None = Field(
+        default=None,
+        alias="priceBeforeCoupons",
+        description="What the product costs without any coupon, in `currency`: the price a returning customer without a coupon pays. A running flash sale is included, because everyone gets it. Equal to `price` when no coupon was taken off. For a product with variants it is the lowest of their prices without coupons, which can be another variant than the one `price` belongs to; `variants` has each. Null means unknown, never that there is no coupon: some sources for the US, the UK and Southeast Asia do not report it. Name it in `requireFields` to be served only by a source that does.",
     )
     product_id: str = Field(
         alias="productId",
@@ -682,6 +718,48 @@ class TiktokShopProductData(BaseModel):
         default=None,
         description="Product detail page URL. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
+    variants: list[TiktokShopProductVariant] | None = Field(
+        default=None,
+        description="Every variant of the product, such as one per color and size, each with its own price. A product can have several hundred. Null when the serving source does not report variant prices.",
+    )
+
+
+class TiktokShopProductCoupon(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    amount_off: float | None = Field(
+        default=None,
+        alias="amountOff",
+        description="Fixed amount taken off, in `currency`. Null for a percentage coupon.",
+    )
+    coupon_id: str = Field(
+        alias="couponId", description="TikTok Shop's id of this coupon."
+    )
+    max_amount_off: float | None = Field(
+        default=None,
+        alias="maxAmountOff",
+        description="The most a percentage coupon takes off, in `currency`. Null for a coupon of a fixed amount.",
+    )
+    minimum_order: float | None = Field(
+        default=None,
+        alias="minimumOrder",
+        description="Order value from which the coupon works, in `currency`. Null when there is no minimum.",
+    )
+    new_customers_only: bool | None = Field(
+        default=None,
+        alias="newCustomersOnly",
+        description="True when only first-time TikTok Shop customers can use it, false when everyone can.",
+    )
+    percent_off: float | None = Field(
+        default=None,
+        alias="percentOff",
+        description="Percentage taken off, e.g. 60. Null for a coupon of a fixed amount.",
+    )
+    taken_off_price: bool | None = Field(
+        default=None,
+        alias="takenOffPrice",
+        description="True when this coupon is already taken off `price`, false when it was only offered, for example because the order is below its minimum.",
+    )
 
 
 class TiktokShopProductSpecification(BaseModel):
@@ -689,6 +767,42 @@ class TiktokShopProductSpecification(BaseModel):
 
     name: str = Field(description="Attribute name, e.g. Brand.")
     value: str = Field(description="Attribute value as the seller entered it.")
+
+
+class TiktokShopProductVariant(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    options: list[TiktokShopProductOption] | None = Field(
+        default=None,
+        description="The choices that make up this variant, such as its color and size.",
+    )
+    original_price: float | None = Field(
+        default=None,
+        alias="originalPrice",
+        description="This variant's struck-through list price, in `currency`.",
+    )
+    price: float | None = Field(
+        default=None,
+        description="This variant's price for one visitor in `currency`, with that visitor's coupons already taken off.",
+    )
+    price_before_coupons: float | None = Field(
+        default=None,
+        alias="priceBeforeCoupons",
+        description="This variant's price without any coupon, in `currency`. Equal to `price` when no coupon was taken off. Null means unknown, not that there is no coupon.",
+    )
+    stock: int | None = Field(
+        default=None, description="Units of this variant in stock."
+    )
+    variant_id: str = Field(
+        alias="variantId", description="TikTok Shop's id of this variant."
+    )
+
+
+class TiktokShopProductOption(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    name: str = Field(description="Name of the choice, e.g. Size.")
+    value: str = Field(description="The value chosen, e.g. M.")
 
 
 class TiktokShopProductAffiliatesData(BaseModel):

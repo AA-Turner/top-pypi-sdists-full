@@ -6,6 +6,7 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 """Tests for :mod:`hyperi_ci.memwatch`."""
 
+import os
 import signal
 from pathlib import Path
 from typing import Any
@@ -232,7 +233,12 @@ class TestRecord:
             assert len(warned) == 1
             return
         kept = record.read_text(encoding="utf-8").splitlines()
-        assert [line.partition(" ")[2] for line in kept] == [s.strip() for s in said]
+        machine = (
+            f"memory watch 0s: {os.cpu_count()} CPUs, AMD EPYC 9V45, 16.0 GiB memory,"
+            " image 20261111.635"
+        )
+        lines = [line.partition(" ")[2] for line in kept]
+        assert lines == [machine, *(s.strip() for s in said)]
         assert all(line[10] == "T" and line[19:21] == "Z " for line in kept)
         assert warned == []
 
@@ -277,6 +283,8 @@ class TestRecord:
         rows += [(pid, 10, "t", 1) for pid in tests]
         (tmp_path / "proc").mkdir()
         proc = _proc(tmp_path / "proc", rows)
+        (proc / "cpuinfo").write_text("model name\t: AMD EPYC 9V45\n", encoding="utf-8")
+        monkeypatch.setenv("ImageVersion", "20261111.635")
         for pid in tests:
             _start(proc, pid, 10, pid, "deps/a", "--exact", f"t{pid}", "--nocapture")
         said: list[str] = []
@@ -289,6 +297,8 @@ class TestRecord:
             proc=proc,
             read_stall=_Feed(shares),
             read_refaults=lambda: None,
+            read_available=lambda: 8 << 30,
+            read_total=lambda: 16 << 30,
             record=record,
             kill=lambda _pid, _signum: None,
         )
@@ -490,6 +500,62 @@ class TestWatch:
             "  memory watch 60s: 2.0 GiB available, swap unknown used, no PSI,"
             " refaults unknown, disk 9.0 GiB free; largest: nextest 4.0 GiB,"
             " cargo 0.0 GiB",
+        ]
+
+    @pytest.mark.parametrize(
+        ("files", "said"),
+        [
+            (
+                ("cpu", "io"),
+                [
+                    ", cpu wait 90%, io stall 5%, disk",
+                    ", cpu wait 20%, io stall 100%, disk",
+                ],
+            ),
+            (("cpu",), [", cpu wait 90%, disk", ", cpu wait 20%, disk"]),
+            ((), ["refaults unknown, disk", "refaults unknown, disk"]),
+        ],
+    )
+    def test_says_what_the_whole_machine_waited_on(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        files: tuple[str, ...],
+        said: list[str],
+    ) -> None:
+        """Each line is over the time since the last reading, however long that was."""
+        proc = _proc(tmp_path, [(10, 1, "cargo", 1)])
+        (proc / "pressure").mkdir()
+
+        def _waited(cpu: float, io: float) -> None:
+            some_full = {"cpu": (cpu, 0), "io": (999, io)}
+            for name in files:
+                text = "".join(
+                    f"{kind} avg10=0.00 avg60=0.00 avg300=0.00 total={int(s * 1e6)}\n"
+                    for kind, s in zip(("some", "full"), some_full[name], strict=True)
+                )
+                (proc / "pressure" / name).write_text(text, encoding="utf-8")
+
+        lines: list[str] = []
+        monkeypatch.setattr(memwatch, "info", lines.append)
+        _waited(5, 5)
+        watch = MemoryWatch(
+            WatchSettings(0, 1),
+            proc=proc,
+            read_stall=lambda: None,
+            read_available=lambda: None,
+            read_swap=lambda: None,
+            read_total=lambda: None,
+            read_refaults=lambda: None,
+            clock=iter([100.0, 130.0, 170.0]).__next__,
+        )
+        # 30 s, then 40 s because listing the processes was slow.
+        for beat, (cpu, io) in enumerate([(32, 6.5), (40, 60)], 1):
+            _waited(cpu, io)
+            watch(beat * _HEARTBEAT, 10)
+        assert [text in line for text, line in zip(said, lines, strict=True)] == [
+            True,
+            True,
         ]
 
     @pytest.mark.parametrize(

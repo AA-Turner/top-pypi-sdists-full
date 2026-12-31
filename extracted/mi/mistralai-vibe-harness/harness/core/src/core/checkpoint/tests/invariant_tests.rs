@@ -138,13 +138,11 @@ fn capture_rejects_duplicate_tool_call_identities() {
     let mut duplicate = batch.executions[0].clone();
     duplicate.call.id = "duplicate-call".to_string();
     duplicate.call.name = "duplicate-tool".to_string();
-    duplicate.state = ToolExecutionState::Completed {
-        message: Message::tool_success_text(
-            "duplicate-call".to_string(),
-            "duplicate-tool".to_string(),
-            "done",
-        ),
-    };
+    duplicate.state = ToolExecutionState::completed(Message::tool_success_text(
+        "duplicate-call".to_string(),
+        "duplicate-tool".to_string(),
+        "done",
+    ));
     batch.executions.push(duplicate.clone());
     batch.executions.push(duplicate);
     let mut messages = state.context.messages().to_vec();
@@ -191,7 +189,8 @@ fn capture_rejects_reordered_program_continuations() {
     let ActivePhase::AwaitingToolBatch { batch, .. } = &mut active.phase else {
         panic!("expected tool batch checkpoint");
     };
-    let ToolExecutionState::ProgramPending { execution } = &mut batch.executions[0].state else {
+    let ToolExecutionState::ProgramPending { execution, .. } = &mut batch.executions[0].state
+    else {
         panic!("expected pending program");
     };
     execution.test_swap_pending_operations(0, 1);
@@ -233,7 +232,7 @@ fn capture_rejects_program_source_or_input_that_cannot_come_from_run_typescript(
         let ActivePhase::AwaitingToolBatch { batch, .. } = &mut active.phase else {
             panic!("expected tool batch checkpoint");
         };
-        let ToolExecutionState::ProgramPending { execution } = &mut batch.executions[0].state
+        let ToolExecutionState::ProgramPending { execution, .. } = &mut batch.executions[0].state
         else {
             panic!("expected pending program");
         };

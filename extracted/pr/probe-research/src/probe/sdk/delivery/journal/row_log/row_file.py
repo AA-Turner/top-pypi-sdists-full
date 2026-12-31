@@ -14,6 +14,7 @@ from enum import IntEnum
 from pathlib import Path, PurePosixPath
 
 from probe.foundation.os_backend import os_backend as oscompat
+from probe.generated.units import BYTES_PER_MIB
 
 MAGIC = b"PRBROWS\n"
 #: The format this release reads. A file of a newer one is left alone (`RowFile.is_newer`).
@@ -29,7 +30,7 @@ _ENVELOPE = struct.Struct("<I")
 _ROW = struct.Struct("<IQI")
 #: A header's `queue` for a write of the outbox itself, no credential queue.
 ROOT_QUEUE = "."
-_BUFFER_BYTES = 1024 * 1024
+_BUFFER_BYTES = BYTES_PER_MIB
 _CREDENTIAL_QUEUE = re.compile(r"credential-v1/[0-9a-f]{16}\Z")
 
 

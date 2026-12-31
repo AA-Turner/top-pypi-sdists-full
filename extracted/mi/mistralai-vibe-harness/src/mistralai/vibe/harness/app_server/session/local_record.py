@@ -49,7 +49,7 @@ from .local_store import (
 from .models.base import SessionModel
 from .models.callbacks import CancelledCallbackOutcome, TreeCallback
 from .models.common import EventId, TurnId
-from .models.configuration import AgentConfig
+from .models.configuration import AgentHarnessState
 from .models.events import (
     CallbackResolvedEvent,
     ClientEvent,
@@ -520,7 +520,7 @@ class LocalSessionRecord:
     has_children: bool = False
     creation_order: int = 0
     state: SessionState | None = None
-    agent_config: AgentConfig | None = None
+    agent_config: AgentHarnessState | None = None
     start_params: SessionStartParams | None = None
     # The definition as the application assembled it at start, before a binding added its
     # sandbox; saved, so a reopen rebuilds the Session from it.

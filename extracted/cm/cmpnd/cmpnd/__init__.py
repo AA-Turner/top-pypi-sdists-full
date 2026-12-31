@@ -238,10 +238,11 @@ def auto_instrument() -> CmpndCallback:
     _gepa_patch.patch_gepa()
 
     # Record each dspy.experimental.ReAnchor compile as an optimization run too.
-    from . import _reanchor_patch, _side_questions_patch
+    from . import _proact_tracking, _reanchor_patch, _side_questions_patch
 
     _reanchor_patch.patch_reanchor()
     _side_questions_patch.patch_side_questions()
+    _proact_tracking.patch_proact()
 
     # Persist the compiled-from lineage tag across state-only save/load so a
     # continued optimization still stamps compiled_from_run_id after a disk
@@ -278,11 +279,12 @@ def de_instrument() -> None:
             dspy.configure(callbacks=remaining)
     _auto_instrument_callback = None
 
-    from . import _gepa_patch, _program_patch, _reanchor_patch, _side_questions_patch
+    from . import _gepa_patch, _proact_tracking, _program_patch, _reanchor_patch, _side_questions_patch
 
     _gepa_patch.unpatch_gepa()
     _reanchor_patch.unpatch_reanchor()
     _side_questions_patch.unpatch_side_questions()
+    _proact_tracking.unpatch_proact()
     _program_patch.unpatch_program_state()
 
 

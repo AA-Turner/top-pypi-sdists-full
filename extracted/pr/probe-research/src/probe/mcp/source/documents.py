@@ -3,6 +3,12 @@
 from __future__ import annotations
 import base64
 
+from probe.generated.api_paths import (
+    PROJECT_EXPERIMENT_NOTES_VERSION,
+    PROJECT_NOTES_VERSION,
+    RUN_NOTES_VERSION,
+)
+
 from ...sdk import errors
 from ...shared.reads.search_contract import EntityType, NoteCatalogKind
 from ..delivery.context import current_delivery, document_hint, pin_document, source_changed
@@ -138,20 +144,19 @@ class DocumentReadsMixin:
             version = hint["version"]
             entity_id = entity["id"]
             try:
-                if kind == "project":
-                    saved = self.client.transport.get(f"/v1/projects/{entity_id}/notes/versions/{version}")
-                elif kind == "experiment":
+                if kind == EntityType.PROJECT:
+                    saved = self.client.transport.get(PROJECT_NOTES_VERSION.format(entity_id=entity_id, version=version))
+                elif kind == EntityType.EXPERIMENT:
                     # The experiment API's note history (server X21), under the
                     # project the experiment is filed in -- which its row names.
                     project_id = entity.get("project_id") or entity.get("parent_project_id")
                     if not project_id:
                         project_id = self.client.get_scope(str(entity_id))["project_id"]
                     saved = self.client.transport.get(
-                        f"/v1/projects/{project_id}/experiments/{entity_id}"
-                        f"/notes/versions/{version}"
+                        PROJECT_EXPERIMENT_NOTES_VERSION.format(project_ref=project_id, experiment_ref=entity_id, version=version)
                     )
-                elif kind == "run":
-                    saved = self.client.transport.get(f"/v1/runs/{entity_id}/notes/versions/{version}")
+                elif kind == EntityType.RUN:
+                    saved = self.client.transport.get(RUN_NOTES_VERSION.format(entity_id=entity_id, version=version))
                 else:
                     raise errors.ValidationError("Unsupported notes document kind", status=422)
             except errors.NotFoundError as exc:

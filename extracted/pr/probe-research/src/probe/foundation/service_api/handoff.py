@@ -531,8 +531,10 @@ def ensure_service(*, wait: float = START_WAIT_S, outbox_root=None) -> str:
     """Make sure a service answers here, starting one when none does: this machine's CLI install's
     machine service where there is one (H-3), else a delivery service on this interpreter (plan D9,
     D28). `start.Ensured`'s RUNNING when one answers within `wait`, else why not. Never raises."""
+    from .. import own_python
     from ..durable import removal
     from . import start
+    from .env import is_fence_endpoint_name
 
     watched = removal.get_watched_folder()
     if removal.was_removed() or (watched is not None and removal.is_removed(watched)):
@@ -540,15 +542,13 @@ def ensure_service(*, wait: float = START_WAIT_S, outbox_root=None) -> str:
         return start.Ensured.UNINSTALLING
     try:
         prepare_state_root(outbox_root)
+        own_python.repair_recorded_python()
         python = find_sdk_python()
-        # Its `probe` may sit where `-I` cannot see it (`pip install --user`, PYTHONPATH), so its
-        # folder goes along (H1); the API this SDK writes to is the delivery service's own (M-5).
-        # Its proxies, CA files and config path too (H-2): a container behind an egress proxy, or with a
-        # company CA, reaches the API through them; a fenced caller's calls use these, never its own.
-        from .env import is_fence_endpoint_name
-
+        # Its `probe` may sit where `-I` cannot see it (`pip install --user`, PYTHONPATH), so its folder goes along
+        # (H1); its proxies, CA files and config path too (H-2): a container behind an egress proxy, or with a company
+        # CA, reaches the API through them; a fenced caller's calls use these, never its own.
         starter = {name: value for name, value in os.environ.items() if is_fence_endpoint_name(name)}
-        # An own service writes where this job's SDK does, even one no client started (T1).
+        # An own service writes where this job's SDK does (M-5), even one no client started (T1).
         api = _starter_api[0] if _starter_api else (os.environ.get("PROBE_BASE_URL") if _own_root else None)
         if api:
             starter.update({STARTER_API_ENV: api, "PROBE_BASE_URL": api})

@@ -174,7 +174,8 @@ class DbtDeclaration:
         deliver: TDeliverSpec = {"pipeline_name": pipeline_name}
         full_expose: TExposeSpec = dict(self.job_settings["expose"] or {})  # type: ignore[assignment]
         full_expose.setdefault("category", "pipeline")
-        full_expose["framework"] = self.framework
+        # TODO: set `framework` to `self.framework` when dltHub accepts the key (#491)
+        full_expose.pop("framework", None)
         if function is None:
             name, section = self.name or _job_name(pipeline_name), self.section
             section = section or self.declaring_section

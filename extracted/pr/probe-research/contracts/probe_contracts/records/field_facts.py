@@ -47,6 +47,14 @@ class Unit(StrEnum):
     RATIO = "ratio"
     #: Between 0 and 100.
     PERCENT = "percent"
+    BYTE_PER_SECOND = "byte_per_second"
+    #: Times a second something happened.
+    PER_SECOND = "per_second"
+    WATT = "watt"
+    CELSIUS = "celsius"
+    MEGAHERTZ = "megahertz"
+    #: CPU cores; 0.5 is half of one's time.
+    CORE = "core"
 
 
 @dataclass(frozen=True)
@@ -116,3 +124,10 @@ PUBLIC_OPEN_FIELD = replace(
 def get_field_facts(record: Any, name: str) -> FieldFacts | None:
     """The facts of a record's (or a projection's) field, None when it states none."""
     return next((fact for fact in record.model_fields[name].metadata if isinstance(fact, FieldFacts)), None)
+
+
+def get_label(record: Any, name: str) -> str:
+    """The word for a record's field. A field that states none is a bug in the caller."""
+    if (facts := get_field_facts(record, name)) is None:
+        raise ValueError(f"{record.__name__}.{name} states no word")
+    return facts.label

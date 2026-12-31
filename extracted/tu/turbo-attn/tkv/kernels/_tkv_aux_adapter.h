@@ -298,19 +298,18 @@ struct RowsMmModule : tkv_aux::RowsMmVariant {
             lib.file = file;
             lib.load();
             read_checked_meta(lib, "_Z27tkv_rows_matmul_meta_kernelIJ", &m);
-            // One template, told apart by its element type's mangled name and its row sets.
-            const auto of = [this](const char* type) {
-                return lib.find(
-                    [&](const std::string& nm) {
-                        return nm.find("22tkv_rows_matmul_kernelI" + std::string(type))
-                               != std::string::npos;
-                    },
-                    "tkv_rows_matmul_kernel");
-            };
-            k[kRowsMmBf16] = of("13__nv_bfloat16Li1E");
-            k[kRowsMmFp16] = of("6__halfLi1E");
-            k[kRowsMmBf16x2] = of("13__nv_bfloat16Li2E");
-            k[kRowsMmFp16x2] = of("6__halfLi2E");
+            // One template, told apart by its element type's mangled name and its tiles and row sets.
+            const char* const type[] = {"13__nv_bfloat16", "6__half"};
+            const char* const form[] = {"Li8ELi1E", "Li4ELi1E", "Li4ELi2E", "Li2E", "Li1E"};
+            for (int f = 0; f < 5; ++f)
+                for (int t = 0; t < 2; ++t) {
+                    const std::string name =
+                        (f >= 3 ? "27tkv_rows_matmul_long_kernelI" : "22tkv_rows_matmul_kernelI")
+                        + std::string(type[t]) + form[f];
+                    k[kRowsMmBf16 + 2 * f + t] = lib.find(
+                        [&](const std::string& nm) { return nm.find(name) != std::string::npos; },
+                        "tkv_rows_matmul_kernel");
+                }
             k[kRelLogits] = find_kernel(lib, "tkv_rel_logits_kernel");
         });
         return *this;
@@ -325,8 +324,8 @@ py::object bind_rows_matmul(const std::string& path)
     attrs["__file__"] = path;
     attrs["tkv_rows_matmul"] = py::cpp_function(torch::wrap_pybind_function(
         [mod](torch::Tensor x, torch::Tensor w, torch::Tensor out,
-              c10::optional<torch::Tensor> gate) {
-            tkv_aux::rows_matmul(mod->ready(), x, w, out, gate);
+              c10::optional<torch::Tensor> gate, bool one_order) {
+            tkv_aux::rows_matmul(mod->ready(), x, w, out, gate, one_order);
         }));
     attrs["tkv_rel_logits"] = py::cpp_function(torch::wrap_pybind_function(
         [mod](torch::Tensor factors, torch::Tensor table, torch::Tensor out) {

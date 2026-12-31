@@ -69,7 +69,7 @@ class _PendingRow:
         other: dict[str, Any],
         dims: dict[str, Any],
         labs: dict[str, Any],
-        span_id: str | None,
+        timeline_event_id: str | None,
         agg: str | None,
         wall_clock: str,
         media: dict[str, Any] | None = None,
@@ -87,7 +87,7 @@ class _PendingRow:
                 del self.points[ident]
             self.other.update(other)
         if numeric:
-            shared = (dims, labs, span_id, agg)
+            shared = (dims, labs, timeline_event_id, agg)
             coords = json.dumps(dims, sort_keys=True, default=repr)
             labels = json.dumps(labs, sort_keys=True, default=repr)
             for key, value in numeric.items():
@@ -126,7 +126,7 @@ class PendingRowsMixin:
         other: dict[str, Any],
         dimensions: dict[str, Any] | None,
         labels: dict[str, Any] | None,
-        span_id: str | None,
+        timeline_event_id: str | None,
         agg: str | None,
         wall_clock: str | None,
         strict: bool | None,
@@ -153,7 +153,7 @@ class PendingRowsMixin:
             # Validate NOW (#2025 review): a bad point surfacing at the next,
             # innocent call would lose both that call and this row.
             if numeric:
-                validate_points(PointGroup(numeric, dims, labs, span_id, agg), kind=kind, wall_clock=stamp)
+                validate_points(PointGroup(numeric, dims, labs, timeline_event_id, agg), kind=kind, wall_clock=stamp)
             if self._closed_status is not None and not self._commit_after_finish_warned:
                 self._commit_after_finish_warned = True
                 _diagnostics.warn(
@@ -161,7 +161,7 @@ class PendingRowsMixin:
                     "next log() call on this run, and finish() will not send it.",
                     stacklevel=3,
                 )
-        values = (numeric, other, dims, labs, span_id, agg, stamp, media)
+        values = (numeric, other, dims, labs, timeline_event_id, agg, stamp, media)
         is_auto = step is _UNSET
         flush: _PendingRow | None = None
         row: _PendingRow | None = None

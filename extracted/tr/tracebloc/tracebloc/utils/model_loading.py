@@ -3,6 +3,7 @@ before it, temp-file cleanup and source encoding for upload."""
 
 import base64
 import importlib
+import importlib.util
 import inspect
 import logging
 import os
@@ -10,13 +11,15 @@ import shutil
 import sys
 from functools import wraps
 from importlib.machinery import SourceFileLoader
+from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from tracebloc.utils.entry_point import missing_entry_point_message
 from tracebloc.utils.errors import format_exception
+from tracebloc.utils.staging import remove_staging_dir
 
-# Keeps the logger name these debug messages had before the A.1 split.
-logger = logging.getLogger("tracebloc.utils.general_utils")
+logger = logging.getLogger(__name__)
 
 #: torch's ``CacheArtifactFactory``: an internal class, found by name at run time.
 ArtifactFactory = Any
@@ -152,6 +155,57 @@ def _wrap_cache_artifact_register(factory: ArtifactFactory) -> None:
         )
 
 
+#: The staging folders whose modules may still be in ``sys.modules``: the last
+#: load's. They are dropped when the next load starts, not when their own ends,
+#: because the smoke training pickles the model, which looks its class up there.
+_staged_folders: set[str] = set()
+
+
+def _is_staged(module: ModuleType) -> bool:
+    # ``vars``, not ``getattr``: some libraries' modules raise on a name they lack.
+    file = getattr(module, "__dict__", {}).get("__file__")
+    return isinstance(file, str) and any(
+        os.path.abspath(file).startswith(folder + os.sep) for folder in _staged_folders
+    )
+
+
+def _forget_staged_modules() -> None:
+    """Drop every module an earlier load took from its staging folder, so the next
+    model file and its helpers are read from disk, not answered by the last ones."""
+    staged = [name for name, module in list(sys.modules.items()) if _is_staged(module)]
+    for name in staged:
+        del sys.modules[name]
+    # A folder without ``__init__.py`` has no file to go by: it goes with its last module.
+    for name in staged:
+        while name := name.rpartition(".")[0]:
+            package = sys.modules.get(name)
+            if package is None or getattr(package, "__file__", None):
+                continue
+            if not any(other.startswith(f"{name}.") for other in sys.modules):
+                del sys.modules[name]
+    _staged_folders.clear()
+
+
+def _load_fresh(name: str, path: str, folder: str) -> ModuleType:
+    """The model file at ``path`` as a new module ``name``: nothing an earlier load
+    defined, imported or compiled from a staging folder is reused."""
+    _forget_staged_modules()
+    _staged_folders.add(os.path.abspath(folder))
+    # Python keeps compiled code for a source of the same size and second.
+    for compiled in list(Path(folder).rglob("__pycache__")):
+        shutil.rmtree(compiled, ignore_errors=True)
+    importlib.invalidate_caches()
+    spec = importlib.util.spec_from_file_location(
+        name, path, loader=SourceFileLoader(name, path)
+    )
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Could not create import spec for {path}.")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
 def load_model(
     filename: str = "", update_progress_bar: bool = False, **kwargs: Any
 ) -> UserModel:
@@ -160,7 +214,6 @@ def load_model(
     progress_bar: Any = None
     if update_progress_bar:
         progress_bar = kwargs["progress_bar"]
-    message: str = kwargs["message"]
     # Bound HF Hub network reads before executing the model file so a stalled
     # pretrained-weight download fails fast rather than hanging the upload.
     _bound_hf_download_timeouts()
@@ -173,9 +226,12 @@ def load_model(
     # See #136.
     sys.path.append(tmp_dir_path)
     try:
-        loaded_model = SourceFileLoader(
-            f"{filename}", f"{tmp_model_file_path}"
-        ).load_module()
+        # Named after the file for a caller that passes no name.
+        loaded_model = _load_fresh(
+            filename or os.path.basename(tmp_model_file_path),
+            tmp_model_file_path,
+            tmp_dir_path,
+        )
         if not hasattr(loaded_model, "MyModel"):
             raise AttributeError(
                 missing_entry_point_message(tmp_model_file_path, filename)
@@ -184,9 +240,8 @@ def load_model(
         if update_progress_bar:
             progress_bar.update(1)
         return model
-    except Exception as e:
-        if message == "":
-            message = f"Error loading the model file, {format_exception(e)}"
+    except Exception:
+        _forget_staged_modules()
         raise
     finally:
         try:
@@ -199,10 +254,9 @@ def remove_tmp_file(
     tmp_dir_path: str, update_progress_bar: bool = False, progress_bar: Any = None
 ) -> None:
     """
-    remove temporary model file
+    remove the model's staging folder; any other folder is left alone
     """
-    if os.path.exists(tmp_dir_path):  # pragma: no cover
-        shutil.rmtree(tmp_dir_path)
+    remove_staging_dir(tmp_dir_path)
     if update_progress_bar:
         progress_bar.update(1)
 

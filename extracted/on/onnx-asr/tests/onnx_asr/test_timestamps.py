@@ -106,8 +106,8 @@ def test_tdt_token_intervals(
     model._vocab_size = 3
     model._blank_idx = 0
     model._vocab = {0: "<blk>", 1: "a", 2: " b"}
-    decoder = Mock(side_effect=[(np.eye(3, dtype=np.float32)[token], step, None) for token, step in script])
-    monkeypatch.setattr(model, "_create_state", lambda: None)
+    decoder = Mock(side_effect=[(np.eye(3, dtype=np.float32)[[token]], [step], [None]) for token, step in script])
+    monkeypatch.setattr(model, "_create_state", lambda **_: None)
     monkeypatch.setattr(model, "_decode", decoder)
 
     decoded = next(
@@ -153,8 +153,8 @@ def test_rnnt_token_intervals(
     model._vocab_size = 3
     model._blank_idx = 0
     model._vocab = {0: "<blk>", 1: "a", 2: " b"}
-    decoder = Mock(side_effect=[(np.eye(3, dtype=np.float32)[token], -1, None) for token in script])
-    monkeypatch.setattr(model, "_create_state", lambda: None)
+    decoder = Mock(side_effect=[(np.eye(3, dtype=np.float32)[[token]], None, [None]) for token in script])
+    monkeypatch.setattr(model, "_create_state", lambda **_: None)
     monkeypatch.setattr(model, "_decode", decoder)
 
     decoded = next(model._decoding(np.zeros((1, length, 1), dtype=np.float32), np.array([length])))

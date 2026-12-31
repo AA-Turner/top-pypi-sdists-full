@@ -21,6 +21,7 @@ if typing.TYPE_CHECKING:
     from .unauthorized_error import UnauthorizedError
     from .unprocessable_entity_error import UnprocessableEntityError
     from .unsupported_media_type_error import UnsupportedMediaTypeError
+    from .upgrade_required_error import UpgradeRequiredError
 _dynamic_imports: typing.Dict[str, str] = {
     "BadGatewayError": ".bad_gateway_error",
     "BadRequestError": ".bad_request_error",
@@ -37,6 +38,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "UnauthorizedError": ".unauthorized_error",
     "UnprocessableEntityError": ".unprocessable_entity_error",
     "UnsupportedMediaTypeError": ".unsupported_media_type_error",
+    "UpgradeRequiredError": ".upgrade_required_error",
 }
 
 
@@ -77,4 +79,5 @@ __all__ = [
     "UnauthorizedError",
     "UnprocessableEntityError",
     "UnsupportedMediaTypeError",
+    "UpgradeRequiredError",
 ]

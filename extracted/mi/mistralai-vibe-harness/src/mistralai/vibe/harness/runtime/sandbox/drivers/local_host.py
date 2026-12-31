@@ -9,15 +9,18 @@ redaction) are intentionally not in this skeleton yet.
 import asyncio
 import base64
 import hashlib
+import math
 import os
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Mapping, Sequence
-from contextlib import suppress
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple, Protocol, cast
 
@@ -30,6 +33,7 @@ from ....sandbox_helpers.shell import (
     with_command_shell,
 )
 from ...capabilities.partial_results import ActionResultReporter
+from ...errors import ApplicationFailure
 from ...logging import get_logger
 from ...model import RuntimeModel
 from ..definitions import (
@@ -45,6 +49,8 @@ from ..files import (
     ResolvedFile,
     SandboxWriteFilesRequest,
     SandboxWriteFilesResult,
+    looks_like_a_private_host_folder,
+    make_existing_private_host_folder,
     make_private_host_folder,
     normalized_sandbox_root,
     private_host_folders,
@@ -66,6 +72,7 @@ from ..port import (
     raising_file_not_found,
 )
 from ..process_groups import PROCESS_GROUP_STOP_GRACE_SECONDS
+from . import _posix_spawn
 
 if TYPE_CHECKING:
     from ....sandbox_helpers.processes.windows import ProcessTreeJob
@@ -91,6 +98,9 @@ _COMMAND_GROUPS_LOCK = threading.Lock()
 # How often a stop checks whether the stopped process group has ended, as the sandbox's stop does.
 _STOP_POLL_SECONDS = 0.1
 _ALLOW_ENV = "ALLOW_DANGEROUS_LOCAL_HOST"
+_KEPT_COMMAND_GROUPS_MARKER_NAME = ".kept"
+_kept_command_groups_lock = threading.Lock()
+_kept_command_groups_paths: set[str] = set()
 # The directory the worker imported this harness from, which holds its `mistralai` package.
 _WORKER_HARNESS_DIRECTORY = str(
     Path(sandbox_helpers.__file__).parents[len(sandbox_helpers.__name__.split("."))]
@@ -360,9 +370,12 @@ class LocalHostWriteFilesResult(RuntimeModel):
 async def create_local_host_workspace(request: LocalHostCreateRequest) -> LocalHostCreateResult:
     """Create the sandbox's workspace folder, or reuse it."""
 
-    return LocalHostCreateResult(
-        host_workspace=await asyncio.to_thread(_create_local_host_workspace, request)
-    )
+    host_workspace = await asyncio.to_thread(_create_local_host_workspace, request)
+    if os.name != "nt":
+        await _reap_stale_command_groups(
+            _files_parent() / f"{_stable_slug(request.sandbox_id)}{_COMMAND_GROUPS_SUFFIX}"
+        )
+    return LocalHostCreateResult(host_workspace=host_workspace)
 
 
 def _create_local_host_workspace(request: LocalHostCreateRequest) -> str:
@@ -406,9 +419,11 @@ async def run_local_host_command(
     command_groups = _owned_command_groups(request.command_groups)
     if command_groups is not None:
         try:
-            await asyncio.to_thread(make_private_host_folder, _files_parent())
-            await asyncio.to_thread(make_private_host_folder, command_groups)
-        except (OSError, HostFolderRefusedError) as error:
+            await _posix_spawn.run_in_executor(
+                "captured", make_private_host_folder, _files_parent()
+            )
+            await _posix_spawn.run_in_executor("captured", make_private_host_folder, command_groups)
+        except (OSError, HostFolderRefusedError, _posix_spawn.PosixSpawnBackpressureError) as error:
             logger.warning(
                 "The local host sandbox cannot record its command's process groups",
                 error_type=type(error).__name__,
@@ -417,7 +432,7 @@ async def run_local_host_command(
             command_groups = None
     if command_groups is not None:
         env = {**(env or os.environ), sandbox_helpers.COMMAND_GROUPS_ENV: str(command_groups)}
-    process = await asyncio.create_subprocess_exec(
+    argv = [
         *_host_shell_args(request.shell),
         # The worker's own interpreter runs the helper only from the harness the worker
         # imported, whatever `python3` the login profile puts first and wherever the harness is
@@ -427,13 +442,11 @@ async def run_local_host_command(
         helper_command_on(
             sys.executable, request.command, harness_directory=_WORKER_HARNESS_DIRECTORY
         ),
-        cwd=request.cwd,
-        env=env,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
-        creationflags=process_tree.windows_creation_flags() if os.name == "nt" else 0,
-    )
+    ]
+    try:
+        process = await _spawn_host_command(argv, cwd=request.cwd, env=env)
+    except _posix_spawn.PosixSpawnBackpressureError as error:
+        raise ApplicationFailure(str(error), retryable=False) from error
     job = await _contain_on_windows(process) if os.name == "nt" else None
     assert process.stdout is not None and process.stderr is not None
     stdout = bytearray()
@@ -442,8 +455,18 @@ async def run_local_host_command(
     refreshing: asyncio.Task[None] | None = None
     try:
         if command_groups is not None:
-            with suppress(OSError):
-                await asyncio.to_thread((command_groups / str(process.pid)).touch)
+            try:
+                await _posix_spawn.run_in_executor(
+                    "captured", (command_groups / str(process.pid)).touch
+                )
+            except OSError:
+                pass
+            except _posix_spawn.PosixSpawnBackpressureError as error:
+                logger.debug(
+                    "The local host sandbox's captured executor is saturated: "
+                    "skipping this command's process-group touch record",
+                    error_type=type(error).__name__,
+                )
             refreshing = asyncio.create_task(_refresh_when_shell_ends(process, command_groups))
         async with asyncio.timeout(request.timeout_seconds):
             # Read stderr as it arrives: the helper forwards a running command's output there.
@@ -486,10 +509,22 @@ async def run_local_host_command(
         if refreshing is not None and command_groups is not None:
             recorded_at_exit = refreshing.done() and not refreshing.cancelled()
             refreshing.cancel()
-            with suppress(OSError):
+            try:
                 if not recorded_at_exit and process.returncode is not None:
-                    await asyncio.to_thread(_refresh_command_groups, command_groups, process.pid)
-                await asyncio.to_thread(_refresh_command_groups, command_groups, None)
+                    await _posix_spawn.run_in_executor(
+                        "captured", _refresh_command_groups, command_groups, process.pid
+                    )
+                await _posix_spawn.run_in_executor(
+                    "captured", _refresh_command_groups, command_groups, None
+                )
+            except OSError:
+                pass
+            except _posix_spawn.PosixSpawnBackpressureError as error:
+                logger.debug(
+                    "The local host sandbox's captured executor is saturated: "
+                    "skipping command-group bookkeeping at command end",
+                    error_type=type(error).__name__,
+                )
     return SandboxExecuteResult(
         stdout=_decode(bytes(stdout)),
         stderr=sandbox_helpers.partial_result_frames.remove_frames(_decode(bytes(stderr))),
@@ -524,7 +559,16 @@ async def _read_into(stream: asyncio.StreamReader, output: bytearray) -> None:
         output += chunk
 
 
-async def _contain_on_windows(process: asyncio.subprocess.Process) -> "ProcessTreeJob | None":
+_HostProcess = _posix_spawn.HostProcess
+
+
+async def _spawn_host_command(
+    argv: Sequence[str], *, cwd: str, env: dict[str, str] | None
+) -> _HostProcess:
+    return await _posix_spawn.spawn_host_command(argv, cwd=cwd, env=env)
+
+
+async def _contain_on_windows(process: _HostProcess) -> "ProcessTreeJob | None":
     """Put the suspended shell in a job that every process it starts joins, then resume it."""
 
     def refused(error: OSError) -> None:
@@ -545,9 +589,7 @@ async def _contain_on_windows(process: asyncio.subprocess.Process) -> "ProcessTr
         raise
 
 
-async def _stop_command(
-    process: asyncio.subprocess.Process, job: "ProcessTreeJob | None" = None
-) -> None:
+async def _stop_command(process: _HostProcess, job: "ProcessTreeJob | None" = None) -> None:
     """Stop the shell and every process it started, such as the sandbox helper and its command.
 
     The shell leads its own process group (``start_new_session``), but the helper runs the agent's
@@ -607,9 +649,7 @@ def _kill_process_group(group: int) -> None:
         )
 
 
-async def _stop_windows_process_tree(
-    process: asyncio.subprocess.Process, job: "ProcessTreeJob | None"
-) -> None:
+async def _stop_windows_process_tree(process: _HostProcess, job: "ProcessTreeJob | None") -> None:
     # Windows has no process group to signal, and killing the shell alone would leave the helper
     # and the agent's command running.
     try:
@@ -629,7 +669,9 @@ def _owned_command_groups(folder: str | None) -> Path | None:
         return None
     path = Path(folder)
     if path.parent != _files_parent() or not path.name.endswith(_COMMAND_GROUPS_SUFFIX):
-        raise RuntimeError(f"refusing to use unexpected local host command groups folder {path}")
+        raise HostFolderRefusedError(
+            f"refusing to use unexpected local host command groups folder {path}"
+        )
     return path
 
 
@@ -642,23 +684,56 @@ class _Process(NamedTuple):
 def _list_processes() -> list[_Process] | None:
     """Every process of the host, or None when `ps` cannot list them."""
 
-    try:
-        listed = subprocess.run(  # noqa: S603
-            ["ps", "-A", "-o", "pid=,pgid=,lstart="],  # noqa: S607
-            capture_output=True,
-            text=True,
-            timeout=_PS_TIMEOUT_SECONDS,
-            check=True,
-            env={**os.environ, "LC_ALL": "C"},
-        )
-    except (OSError, subprocess.SubprocessError) as error:
-        logger.warning(
-            "Listing the host's processes failed: leftover command processes are not tracked",
-            error_type=type(error).__name__,
-        )
-        return None
+    env = {**os.environ, "LC_ALL": "C"}
+    stdout_text: str | None = None
+    if _posix_spawn.posix_spawn_usable():
+        ps = shutil.which("ps")
+        if ps is not None:
+            try:
+                posix_result = _posix_spawn.run_posix_captured(
+                    [ps, "-A", "-o", "pid=,pgid=,lstart="],
+                    env=env,
+                    timeout=_PS_TIMEOUT_SECONDS,
+                )
+            except NotImplementedError:
+                pass
+            except OSError as error:
+                logger.warning(
+                    "Listing the host's processes failed: "
+                    "leftover command processes are not tracked",
+                    error_type=type(error).__name__,
+                )
+                return None
+            else:
+                if posix_result is None or posix_result[0] != 0:
+                    logger.warning(
+                        "Listing the host's processes failed: "
+                        "leftover command processes are not tracked",
+                        error_type="TimeoutExpired"
+                        if posix_result is None
+                        else "CalledProcessError",
+                    )
+                    return None
+                stdout_text = posix_result[1].decode("utf-8", errors="replace")
+    if stdout_text is None:
+        try:
+            listed = subprocess.run(  # noqa: S603
+                ["ps", "-A", "-o", "pid=,pgid=,lstart="],  # noqa: S607
+                capture_output=True,
+                text=True,
+                timeout=_PS_TIMEOUT_SECONDS,
+                check=True,
+                env=env,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            logger.warning(
+                "Listing the host's processes failed: leftover command processes are not tracked",
+                error_type=type(error).__name__,
+            )
+            return None
+        stdout_text = listed.stdout
     processes: list[_Process] = []
-    for line in listed.stdout.splitlines():
+    for line in stdout_text.splitlines():
         fields = line.split()
         if len(fields) > 2 and fields[0].isdigit() and fields[1].isdigit():
             processes.append(_Process(int(fields[0]), int(fields[1]), " ".join(fields[2:])))
@@ -771,14 +846,23 @@ def _refresh_command_groups_locked(folder: Path, ended: int | None) -> None:
                 path.unlink()
 
 
-def _proven_groups(folder: Path) -> dict[int, list[_Process]]:
+def _proven_groups(folder: Path) -> dict[int, list[_Process]] | None:
+    """The folder's recorded groups still proven running, or None when `ps` fails.
+
+    Mirrors `_still_proven`'s convention: `ps` failing is distinct from `ps`
+    succeeding with nothing proven (`{}`), so a caller can keep the prior known
+    state instead of treating a transient `ps` failure as "all groups ended".
+    """
+
     with _COMMAND_GROUPS_LOCK:
         return _proven_groups_locked(folder)
 
 
-def _proven_groups_locked(folder: Path) -> dict[int, list[_Process]]:
+def _proven_groups_locked(folder: Path) -> dict[int, list[_Process]] | None:
     processes = _list_processes()
-    if processes is None or not folder.is_dir():
+    if processes is None:
+        return None
+    if not folder.is_dir():
         return {}
     groups: dict[int, list[_Process]] = {}
     for name in os.listdir(folder):
@@ -798,36 +882,269 @@ def _proven_groups_locked(folder: Path) -> dict[int, list[_Process]]:
     return groups
 
 
-async def _stop_command_groups(folder: Path) -> None:
-    """Stop what the sandbox's commands left running, as a timeout stops a command.
+async def _run_captured_or_none[T](fn: Callable[..., T], *args: object) -> T | None:
+    try:
+        return await _posix_spawn.run_in_executor("captured", fn, *args)
+    except _posix_spawn.PosixSpawnBackpressureError as error:
+        logger.warning(
+            "The local host sandbox's captured executor is saturated: "
+            "skipping this round of process-group bookkeeping",
+            error_type=type(error).__name__,
+        )
+        return None
 
-    Only a group a recorded member still proves is the command's is signalled, before each signal.
+
+class _TeardownDiscoveryTimedOutError(Exception):
+    pass
+
+
+async def _discover_for_teardown[T](fn: Callable[..., T], *args: object) -> T:
+    loop = asyncio.get_running_loop()
+    cf_future = _posix_spawn.submit_teardown(fn, *args)
+    timeout = _posix_spawn.executor_limits().teardown_discovery_timeout_s
+    try:
+        return await asyncio.wait_for(asyncio.wrap_future(cf_future, loop=loop), timeout=timeout)
+    except TimeoutError as error:
+        raise _TeardownDiscoveryTimedOutError from error
+
+
+def _kept_marker(folder: Path) -> Path:
+    return folder / _KEPT_COMMAND_GROUPS_MARKER_NAME
+
+
+_command_groups_folder_locks: dict[str, asyncio.Lock] = {}
+_command_groups_folder_lock_refcounts: dict[str, int] = {}
+
+
+@asynccontextmanager
+async def _locked_command_groups_folder(folder: Path) -> AsyncIterator[None]:
+    key = os.path.realpath(folder)
+    lock = _command_groups_folder_locks.setdefault(key, asyncio.Lock())
+    _command_groups_folder_lock_refcounts[key] = (
+        _command_groups_folder_lock_refcounts.get(key, 0) + 1
+    )
+    try:
+        async with lock:
+            yield
+    finally:
+        _command_groups_folder_lock_refcounts[key] -= 1
+        if _command_groups_folder_lock_refcounts[key] <= 0:
+            del _command_groups_folder_lock_refcounts[key]
+            _command_groups_folder_locks.pop(key, None)
+
+
+def kept_command_groups_count() -> int:
+    """How many command-groups folders a sweep still keeps on disk.
+
+    A diagnostic for a log line, not a gate on what a caller may touch: it only reads each
+    sibling folder's own mode, through ``looks_like_a_private_host_folder``, rather than making
+    it private, so counting the kept folders next to one a caller is reusing never changes modes
+    those unrelated folders already had.
     """
 
-    groups = await asyncio.to_thread(_proven_groups, folder)
-    stopped = len(groups)
-    for group in groups:
-        with suppress(ProcessLookupError, PermissionError):
-            os.killpg(group, signal.SIGTERM)
-    with suppress(TimeoutError):
-        async with asyncio.timeout(_STOP_GRACE_SECONDS):
-            while groups:
-                await asyncio.sleep(0.1)
-                still = await asyncio.to_thread(_still_proven, groups)
-                groups = groups if still is None else still
-    if groups:
-        groups = await asyncio.to_thread(_still_proven, groups) or {}
-    for group in groups:
-        with suppress(ProcessLookupError, PermissionError):
-            os.killpg(group, signal.SIGKILL)
-    if stopped:
-        logger.debug(
-            "Stopped the process groups a local host sandbox's commands left running",
-            stopped=stopped,
-            killed=len(groups),
+    parent = _files_parent()
+    try:
+        if not parent.is_dir():
+            return 0
+        names = os.listdir(parent)
+    except OSError:
+        return 0
+    count = 0
+    for name in names:
+        if not name.endswith(_COMMAND_GROUPS_SUFFIX):
+            continue
+        folder = parent / name
+        try:
+            if not folder.is_dir():
+                continue
+        except OSError:
+            continue
+        if (
+            _kept_marker(folder).exists()
+            and looks_like_a_private_host_folder(parent)
+            and looks_like_a_private_host_folder(folder)
+        ):
+            count += 1
+    return count
+
+
+def _kept_marker_time(folder: Path) -> float | None:
+    try:
+        return float(_kept_marker(folder).read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+
+
+def _write_kept_marker(marker: Path, kept_at: float) -> None:
+    descriptor, temporary_name = tempfile.mkstemp(
+        dir=marker.parent, prefix=f"{marker.name}.", suffix=".tmp"
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(str(kept_at))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, marker)
+    finally:
+        with suppress(OSError):
+            temporary.unlink()
+
+
+def _mark_command_groups_kept(folder: Path, *, is_retry: bool) -> None:
+    """Record that `folder` is kept pending proof its groups have ended.
+
+    `is_retry` is whether this call is a later sweep's retry of a cutoff it already established
+    (`_reap_stale_command_groups` passing its own `kept_before` back into `_stop_command_groups`),
+    rather than a fresh teardown call (`kept_before=None`). On a retry, keep the marker's original
+    time instead of moving it forward: that time is the cutoff a later sweep preserves a group
+    against (`_groups_not_kept_before`), and moving it forward on every inconclusive retry would
+    let a command that started after the original cutoff, but before the new one, be swept as if
+    it predated the folder being kept. A fresh teardown call always writes the current time, even
+    over a marker a previous kept/reused cycle left behind: that marker's cutoff is stale for this
+    new teardown, and keeping it would spare a command this teardown should treat as a leftover.
+    """
+
+    key = str(folder)
+    with _kept_command_groups_lock:
+        newly_kept = key not in _kept_command_groups_paths
+        _kept_command_groups_paths.add(key)
+    marker = _kept_marker(folder)
+    kept_at = _kept_marker_time(folder) if is_retry else None
+    if kept_at is None:
+        if is_retry:
+            try:
+                kept_at = marker.stat().st_mtime
+            except FileNotFoundError:
+                kept_at = time.time()
+            except OSError:
+                kept_at = None
+        else:
+            kept_at = time.time()
+        if kept_at is not None:
+            with suppress(OSError):
+                _write_kept_marker(marker, kept_at)
+    if newly_kept:
+        logger.error(
+            "Keeping a local host sandbox's command-groups folder on disk until a later sweep "
+            "proves its recorded groups have ended",
+            folder=key,
         )
+
+
+def _mark_command_groups_swept(folder: Path) -> None:
+    with _kept_command_groups_lock:
+        _kept_command_groups_paths.discard(str(folder))
     with suppress(OSError):
-        await asyncio.to_thread(remove_tree, folder)
+        _kept_marker(folder).unlink()
+
+
+def _groups_not_kept_before(
+    groups: dict[int, list[_Process]], kept_before: float
+) -> dict[int, list[_Process]]:
+    preserved: dict[int, list[_Process]] = {}
+    for group, members in groups.items():
+        started = [_started_at(process) for process in members]
+        if not members or any(at is None or at >= kept_before for at in started):
+            preserved[group] = members
+    return preserved
+
+
+async def _stop_command_groups(folder: Path, *, kept_before: float | None = None) -> None:
+    async with _locked_command_groups_folder(folder):
+        is_retry = kept_before is not None
+        try:
+            proven = await _discover_for_teardown(_proven_groups, folder)
+        except _TeardownDiscoveryTimedOutError:
+            logger.error(
+                "Teardown could not discover a local host sandbox's process groups in time: "
+                "keeping its folder instead of reporting no groups to stop",
+            )
+            _mark_command_groups_kept(folder, is_retry=is_retry)
+            return
+        if proven is None:
+            logger.error(
+                "Teardown could not list processes to discover a local host sandbox's process "
+                "groups: keeping its folder instead of reporting no groups to stop",
+            )
+            _mark_command_groups_kept(folder, is_retry=is_retry)
+            return
+        groups = proven
+        preserved = {} if kept_before is None else _groups_not_kept_before(groups, kept_before)
+        groups = {group: members for group, members in groups.items() if group not in preserved}
+        stopped = len(groups)
+        for group in groups:
+            with suppress(ProcessLookupError, PermissionError):
+                os.killpg(group, signal.SIGTERM)
+        with suppress(TimeoutError):
+            async with asyncio.timeout(_STOP_GRACE_SECONDS):
+                while groups:
+                    await asyncio.sleep(0.1)
+                    still = await _run_captured_or_none(_still_proven, groups)
+                    groups = groups if still is None else still
+        if groups:
+            try:
+                rechecked = await _discover_for_teardown(_still_proven, groups)
+            except _TeardownDiscoveryTimedOutError:
+                logger.error(
+                    "Teardown could not re-check a local host sandbox's process groups in time: "
+                    "keeping its folder instead of reporting no groups to stop",
+                )
+                _mark_command_groups_kept(folder, is_retry=is_retry)
+                return
+            if rechecked is None:
+                logger.error(
+                    "Teardown could not re-list processes to re-check a local host sandbox's "
+                    "process groups: keeping its folder instead of reporting its groups ended",
+                )
+                _mark_command_groups_kept(folder, is_retry=is_retry)
+                return
+            groups = rechecked
+        for group in groups:
+            with suppress(ProcessLookupError, PermissionError):
+                os.killpg(group, signal.SIGKILL)
+        if stopped:
+            logger.debug(
+                "Stopped the process groups a local host sandbox's commands left running",
+                stopped=stopped,
+                killed=len(groups),
+            )
+        if preserved:
+            return
+        with suppress(OSError):
+            await asyncio.to_thread(remove_tree, folder)
+        _mark_command_groups_swept(folder)
+
+
+async def _reap_stale_command_groups(folder: Path) -> None:
+    async with _locked_command_groups_folder(folder):
+        if not _kept_marker(folder).exists():
+            return
+        if not private_host_folders((_files_parent(), folder), set()):
+            return
+        kept_at = _kept_marker_time(folder)
+    if kept_at is None:
+        logger.warning(
+            "Sparing a local host sandbox's kept command-groups folder: its marker's time "
+            "could not be parsed",
+            folder=str(folder),
+            kept_command_groups=await asyncio.to_thread(kept_command_groups_count),
+        )
+        return
+    await _stop_command_groups(folder, kept_before=math.floor(kept_at) - 1)
+    if _kept_marker(folder).exists():
+        logger.warning(
+            "Sparing a local host sandbox's kept command-groups folder: "
+            "its recorded groups are not yet provably old enough",
+            folder=str(folder),
+            kept_command_groups=await asyncio.to_thread(kept_command_groups_count),
+        )
+    else:
+        logger.warning(
+            "Reaped a local host sandbox's kept command-groups folder on reuse",
+            folder=str(folder),
+            kept_command_groups=await asyncio.to_thread(kept_command_groups_count),
+        )
 
 
 def _still_proven(groups: dict[int, list[_Process]]) -> dict[int, list[_Process]] | None:
@@ -842,18 +1159,26 @@ def _still_proven(groups: dict[int, list[_Process]]) -> dict[int, list[_Process]
     return {group: members for group, members in proven.items() if members}
 
 
-async def _refresh_when_shell_ends(
-    process: asyncio.subprocess.Process, command_groups: Path
-) -> None:
+async def _refresh_when_shell_ends(process: _HostProcess, command_groups: Path) -> None:
     """Record the command's groups once its shell is reaped: ``wait()`` also waits for its pipes."""
 
     while process.returncode is None:
         await asyncio.sleep(_SHELL_EXIT_POLL_SECONDS)
-    with suppress(OSError):
-        await asyncio.to_thread(_refresh_command_groups, command_groups, process.pid)
+    try:
+        await _posix_spawn.run_in_executor(
+            "captured", _refresh_command_groups, command_groups, process.pid
+        )
+    except OSError:
+        pass
+    except _posix_spawn.PosixSpawnBackpressureError as error:
+        logger.debug(
+            "The local host sandbox's captured executor is saturated: "
+            "skipping the command-group refresh after its shell ended",
+            error_type=type(error).__name__,
+        )
 
 
-def _returncode(process: asyncio.subprocess.Process) -> int:
+def _returncode(process: _HostProcess) -> int:
     returncode = process.returncode
     assert returncode is not None
     return returncode
@@ -878,18 +1203,15 @@ def _read_file(request: LocalHostReadFileRequest) -> bytes:
     """Read the file, after the checks of a folder of written files, in the same call, so no
     wait comes between them."""
 
+    request_path = Path(request.path)
     file_root = next(
-        (
-            root
-            for root in request.file_roots
-            if request.path == root or request.path.startswith(f"{root}/")
-        ),
+        (root for root in request.file_roots if request_path.is_relative_to(Path(root))),
         None,
     )
     if file_root is None:
         host_folder, sandbox_folder = Path(request.host_workspace), request.workspace
     else:
-        host_folder, sandbox_folder = _private_file_folder(file_root), file_root
+        host_folder, sandbox_folder = _existing_private_file_folder(file_root), file_root
     return read_host_workspace_file(host_folder, sandbox_folder, request.path, request.max_bytes)
 
 
@@ -977,20 +1299,22 @@ def _deletable_workspace(host_workspace: str, caller_workspace: str | None) -> P
     folder = Path(host_workspace)
     if caller_workspace is None:
         if folder.parent != _workspaces_parent() or folder.name == "..":
-            raise RuntimeError(f"refusing to delete unexpected local host workspace {folder}")
+            raise HostFolderRefusedError(
+                f"refusing to delete unexpected local host workspace {folder}"
+            )
         return folder
     if not Path(caller_workspace).is_absolute():
-        raise ValueError(
+        raise HostFolderRefusedError(
             f"refusing to delete the relative local host workspace {caller_workspace!r}; "
             "pass an absolute path or delete_on_cleanup=False"
         )
     if folder != Path(os.path.abspath(caller_workspace)):  # noqa: PTH100
-        raise RuntimeError(f"refusing to delete unexpected local host workspace {folder}")
+        raise HostFolderRefusedError(f"refusing to delete unexpected local host workspace {folder}")
     resolved = folder.resolve()
     if Path.home().resolve().is_relative_to(resolved) or Path.cwd().resolve().is_relative_to(
         resolved
     ):
-        raise ValueError(
+        raise HostFolderRefusedError(
             f"refusing to delete the local host workspace {folder}: it contains the home folder "
             "or the working folder; pass delete_on_cleanup=False"
         )
@@ -1002,18 +1326,29 @@ def _owned_file_folder(host_folder: str) -> Path:
 
     folder = Path(host_folder)
     if folder.parent.parent != _files_parent() or ".." in (folder.parent.name, folder.name):
-        raise RuntimeError(f"refusing to use unexpected local host file folder {folder}")
+        raise HostFolderRefusedError(f"refusing to use unexpected local host file folder {folder}")
     return folder
 
 
 def _private_file_folder(host_folder: str) -> Path:
     """Refuse a folder of written files this driver did not create, or one that cannot be made
-    private at any level below the files parent: a read or a write must not use a folder another
-    user could have made or changed."""
+    private at any level below the files parent: a write must not use a folder another user could
+    have made or changed."""
 
     folder = _owned_file_folder(host_folder)
     for level in (folder.parent.parent, folder.parent, folder):
         make_private_host_folder(level)
+    return folder
+
+
+def _existing_private_file_folder(host_folder: str) -> Path:
+    """Refuse a folder of written files this driver did not create, or one that cannot be made
+    private at any existing level below the files parent; raise ``FileNotFoundError`` without
+    recreating a level that was removed."""
+
+    folder = _owned_file_folder(host_folder)
+    for level in (folder.parent.parent, folder.parent, folder):
+        make_existing_private_host_folder(level)
     return folder
 
 

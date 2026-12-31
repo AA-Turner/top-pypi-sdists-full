@@ -317,14 +317,16 @@ _FAILURE_MESSAGES: Final[dict[SessionDirectoryErrorCode, str]] = {
     "cursor_invalid": "The cursor is not valid for this call. Read again without `cursor`.",
     "sessions_unavailable": "The Session service did not answer. Try again later.",
     "caller_not_verified": "This agent cannot read Sessions in this deployment.",
+    "caller_not_allowed": "This Session is not allowed to list or read Sessions.",
 }
 """The model-facing message of each failure code. The adapter's own message is for operators:
 it can name hosts or procedures that the model must not see, so it goes to the log only."""
 
 _EXPECTED_REFUSALS: Final[frozenset[str]] = frozenset(
-    {"session_not_found", "cursor_invalid", "content_encrypted"}
+    {"session_not_found", "cursor_invalid", "content_encrypted", "caller_not_allowed"}
 )
-"""Refusals that a model's own call causes; logged at INFO, the others at WARNING."""
+"""Refusals that a model's own call or the Host's access policy causes, not a fault; logged at
+INFO, the others at WARNING."""
 
 _LOGGED_SESSION_ID_CHARS: Final = 64
 """The most characters of a model-given Session id that a log line keeps: a Session id is a

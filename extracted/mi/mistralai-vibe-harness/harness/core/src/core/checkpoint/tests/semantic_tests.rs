@@ -274,7 +274,8 @@ fn derived_identities_are_absent_from_json_and_reconstructed_exactly() {
     let crate::core::ActivePhase::AwaitingToolBatch { batch, .. } = &active.phase else {
         panic!("expected program tool batch");
     };
-    let crate::core::ToolExecutionState::ProgramPending { execution } = &batch.executions[0].state
+    let crate::core::ToolExecutionState::ProgramPending { execution, .. } =
+        &batch.executions[0].state
     else {
         panic!("expected pending program execution");
     };
@@ -545,8 +546,11 @@ fn a_tool_execution_keeps_the_fields_a_newer_build_wrote_on_it() {
     let crate::core::ActivePhase::AwaitingToolBatch { batch, .. } = &active.phase else {
         panic!("expected tool batch");
     };
+    let crate::core::ToolExecutionState::Direct(pending) = &batch.executions[0].state else {
+        panic!("expected a direct call");
+    };
     assert_eq!(
-        batch.executions[0].unknown.execution,
+        *pending.stage.unknown(),
         std::collections::BTreeMap::from([("attempt".to_string(), json!(2))]),
         "the execution keeps exactly the field a newer build wrote"
     );
@@ -578,8 +582,11 @@ fn a_tool_execution_keeps_its_run_time_apart_from_the_fields_a_newer_build_wrote
     let crate::core::ActivePhase::AwaitingToolBatch { batch, .. } = &active.phase else {
         panic!("expected tool batch");
     };
+    let crate::core::ToolExecutionState::Direct(pending) = &batch.executions[0].state else {
+        panic!("expected a direct call");
+    };
     assert_eq!(
-        batch.executions[0].unknown.execution,
+        *pending.stage.unknown(),
         std::collections::BTreeMap::from([("attempt".to_string(), json!(2))]),
         "the run time is a known field, not one a newer build wrote"
     );

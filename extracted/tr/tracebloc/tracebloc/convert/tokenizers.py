@@ -18,8 +18,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Sequence, cast
 
-from tracebloc.convert.interfaces import CheckFinding, ConversionRefusedError
-from tracebloc.convert.interfaces import RefusalCause
+from tracebloc.convert.folder_tokenizer import folder_reference
+from tracebloc.convert.interfaces import CheckFinding, ConversionRefusedError, RefusalCause
 from tracebloc.convert.padding import declared_padding, designate_padding
 from tracebloc.utils.constants import _StringEnum  # pyright: ignore[reportPrivateUsage]
 from tracebloc.utils.errors import format_exception
@@ -138,7 +138,9 @@ def read_vocabulary(source: Path) -> Vocabulary:
 def _read_folder(folder: Path) -> Vocabulary:
     config_path = folder / "tokenizer_config.json"
     try:
-        raw: object = json.loads(config_path.read_text()) if config_path.is_file() else {}
+        raw: object = {}
+        if config_path.is_file():
+            raw = json.loads(config_path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             raise ValueError(f"it holds a {type(raw).__name__}")
     except ValueError as error:
@@ -358,12 +360,17 @@ def _character_reference(characters: Sequence[str]) -> Encode:
 def _references(vocabulary: Vocabulary) -> tuple[list[_Reference], list[str]]:
     """The original tokenizer's encoders, and its tokens: an implementation
     without ``tokenizers`` where one exists (ESM's and BERT's in pure Python,
-    ``sentencepiece``), and a character tokenizer's rule, as it ships as code."""
+    ``sentencepiece``), a folder's ``tokenizer.json`` with its config applied, and
+    a character tokenizer's rule, as it ships as code."""
     if vocabulary.kind is VocabularyKind.TOKENIZER_JSON:
         path = vocabulary.files["tokenizer"]
-        loaded = _from_file(path)
+        name, loaded = path.name, _from_file(path)
+        tokens = list(loaded.get_vocab())
+        if vocabulary.source.is_dir():
+            folder, config = vocabulary.source, vocabulary.config
+            name, loaded, tokens = folder_reference(folder, config, loaded, _CONFIGS)
         encode: Callable[[str], list[int]] = lambda text: list(loaded.encode(text))  # noqa: E731
-        return [(path.name, encode, True)], list(loaded.get_vocab())
+        return [(name, encode, True)], tokens
     if vocabulary.kind is VocabularyKind.CHARACTER:
         characters = _characters(vocabulary)
         reference = ("the character rule", _character_reference(characters), True)

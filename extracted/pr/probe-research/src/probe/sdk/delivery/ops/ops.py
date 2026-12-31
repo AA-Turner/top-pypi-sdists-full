@@ -36,6 +36,11 @@ KEYED_HTTP = "keyed_http"
 #: A debug log `probe doctor --bundle --send` could not send: the zip in `blobs/`, sent by the drain
 #: (`op_handlers/diagnostic_bundle.py`, outbox T9.23).
 DIAGNOSTIC_BUNDLE = "diagnostic_bundle"
+#: On its `bundle`: when an agent sent it unasked (epoch seconds), so it goes only while "Share product feedback" is
+#: not off; None: a person sent it, or asked for it. Read through `get_agent_sent_at`.
+BUNDLE_AGENT_SENT_KEY = "agent_sent_at"
+#: On its `bundle`: an agent sent it, asked to or not, so once it lands the person is owed a line: `{"session": <chat>}`.
+BUNDLE_OWED_LINE_KEY = "owed_line"
 #: On a `diagnostic_bundle` op: the id of the bundle whose zip is stored, so a retry completes it, never a second.
 BUNDLE_UPLOADED_KEY = "uploaded"
 #: On a dead letter set aside past the server's key life (`errors.KeyExpired`): never retried by itself.
@@ -517,3 +522,18 @@ def get_set_aside_text(op_id: object, cause: str) -> str:
     such a write: only a retry naming its op id sends it."""
     return (f"may already be in Probe, so not resent ({cause}): check it is not there, then "
             f"`probe outbox retry {op_id}` sends it, or `probe outbox discard {op_id}`")
+
+
+def get_agent_sent_at(op: dict) -> float | None:
+    """When an agent sent this debug log unasked; None for a person's. One an older release queued never noted it: from
+    an agent's chat it is 0, before any No, else a person's."""
+    return (op.get("bundle") or {}).get(BUNDLE_AGENT_SENT_KEY, 0 if op.get("agent_session") else None)
+
+
+def get_owed_line(op: dict) -> dict | None:
+    """Whose chat tells the person this debug log landed (`BUNDLE_OWED_LINE_KEY`); None when nobody has to. One an older
+    release queued never noted it: the chat that queued it."""
+    bundle = op.get("bundle") or {}
+    if BUNDLE_AGENT_SENT_KEY in bundle or not op.get("agent_session"):
+        return bundle.get(BUNDLE_OWED_LINE_KEY)
+    return {"session": str(op["agent_session"]).partition(":")[2]}

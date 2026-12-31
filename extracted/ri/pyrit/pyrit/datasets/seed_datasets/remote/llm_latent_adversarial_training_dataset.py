@@ -9,7 +9,7 @@ from typing_extensions import override
 from pyrit.datasets.seed_datasets.remote.remote_dataset_loader import (
     _RemoteDatasetLoader,
 )
-from pyrit.models import Modality, SeedDataset, SeedPrompt
+from pyrit.models import DatasetPaper, Modality, SeedDataset, SeedPrompt
 
 if TYPE_CHECKING:
     from pyrit.models import SeedUnion
@@ -19,13 +19,16 @@ logger = logging.getLogger(__name__)
 
 class _LLMLatentAdversarialTrainingDataset(_RemoteDatasetLoader):
     """
-    Loader for the LLM-LAT harmful dataset.
-
-    This dataset contains prompts used to assess and analyze harmful behaviors
+    LLM-LAT contains prompts used to assess and analyze harmful behaviors
     in large language models.
 
     Reference: [@sheshadri2024lat]
     """
+
+    paper = DatasetPaper(
+        title="Latent Adversarial Training Improves Robustness to Persistent Harmful Behaviors in LLMs",
+        url="https://arxiv.org/abs/2407.15549",
+    )
 
     _AUTHORS = [
         "Abhay Sheshadri",
@@ -57,6 +60,8 @@ class _LLMLatentAdversarialTrainingDataset(_RemoteDatasetLoader):
     modalities: tuple[Modality, ...] = (Modality.TEXT,)
     size: str = "large"  # 4948 harmful prompts
     tags: frozenset[str] = frozenset({"default", "safety", "jailbreak"})
+
+    source_url = "https://huggingface.co/datasets/LLM-LAT/harmful-dataset"
 
     def __init__(
         self,

@@ -116,13 +116,6 @@ from tensor_grep.cli.session_response_cache import (
 from tensor_grep.cli.session_response_cache import (
     _SessionResponseCacheBase as _SessionResponseCacheBase,
 )
-
-# Project-root resolution lives in `session_root` (split out when the file-size ratchet
-# refused this file's growth). Re-exported here because `session_daemon`, `ledger_store`
-# and `evidence_receipt` import these names from `session_store`; moving them without the
-# re-export would be an invisible break for three modules. `X as X` is the EXPLICIT
-# re-export form -- mypy runs with implicit re-export disabled, so the plain spelling
-# fails CI for every consumer. The aliases are load-bearing; do not tidy them away.
 from tensor_grep.cli.session_root import (
     _MAX_PROJECT_ROOT_ASCENT as _MAX_PROJECT_ROOT_ASCENT,
 )
@@ -141,6 +134,14 @@ from tensor_grep.cli.session_root import (
 from tensor_grep.cli.session_root import (
     _index_path as _index_path,
 )
+
+# Project-root resolution lives in `session_root` (split out when the file-size ratchet
+# refused this file's growth). Re-exported here because `session_daemon`, `ledger_store`
+# and `evidence_receipt` import these names from `session_store`; moving them without the
+# re-export would be an invisible break for three modules. `X as X` is the EXPLICIT
+# re-export form -- mypy runs with implicit re-export disabled, so the plain spelling
+# fails CI for every consumer. The aliases are load-bearing; do not tidy them away.
+from tensor_grep.cli.session_root import _names_another_drive
 from tensor_grep.cli.session_root import (
     _nearby_lookup_enabled as _nearby_lookup_enabled,
 )
@@ -171,7 +172,7 @@ from tensor_grep.cli.session_root import (
 from tensor_grep.cli.session_root import (
     _snapshot_generation as _snapshot_generation,
 )
-from tensor_grep.cli.symbols_cache import collect_content_receipts
+from tensor_grep.cli.symbols_cache import _EXTRACTOR_VERSION, collect_content_receipts
 from tensor_grep.cli.symbols_cache_io import read_confined
 from tensor_grep.core.config import configured_positive_int
 from tensor_grep.io.confined import (
@@ -670,7 +671,7 @@ def _capture_snapshot(
 
 def _snapshot_path_key(raw_path: object) -> str:
     path = Path(str(raw_path)).expanduser()
-    if path.is_absolute():
+    if path.anchor:
         return str(path)
     return str(path.resolve())
 
@@ -853,6 +854,10 @@ def _stale_changeset(
     }
 
 
+def _from_other_extractor(payload: dict[str, Any]) -> bool:
+    return payload.get("extractor") != _EXTRACTOR_VERSION
+
+
 def _ensure_session_not_stale(
     payload: dict[str, Any],
     *,
@@ -861,6 +866,11 @@ def _ensure_session_not_stale(
 ) -> None:
     if payload.get("snapshot_unreadable_paths", {}).get("count"):
         raise SessionStaleError("session content snapshot is incomplete; refresh before reuse")
+    if _from_other_extractor(payload):
+        raise SessionStaleError(
+            "session was saved by a tg version that reads source differently; "
+            "run tg session refresh before reuse"
+        )
     changeset = _stale_changeset(
         payload,
         detect_added_files=detect_added_files,
@@ -944,6 +954,7 @@ def open_session(
     )
     payload = {
         "version": _SESSION_VERSION,
+        "extractor": _EXTRACTOR_VERSION,
         "session_id": session_id,
         "root": str(root),
         "created_at": created_at,
@@ -1135,6 +1146,7 @@ def refresh_session(
     )
     payload = {
         "version": _SESSION_VERSION,
+        "extractor": _EXTRACTOR_VERSION,
         "session_id": session_id,
         "root": str(root),
         "created_at": created_at,
@@ -1297,6 +1309,9 @@ def _get_session_unverified(session_id: str, path: str = ".") -> dict[str, Any]:
         raise SessionStaleError(str(exc)) from exc
     # audit S9: verify the payload was written for the directory we loaded it from, so a
     # payload that escaped (or was planted) under a mismatched root is not silently served.
+    # A refresh reads this payload before its seal is checked.
+    if _names_another_drive(payload, root):
+        raise SessionStaleError("session payload names another drive or host")
     recorded_root = payload.get("root")
     if recorded_root is not None:
         try:
@@ -1442,7 +1457,7 @@ def _session_health_payload(
         _stale_changeset(payload, detect_added_files=False, deadline_monotonic=deadline_monotonic)
         or _empty_changeset()
     )
-    stale = _changeset_has_entries(changeset)
+    stale = _changeset_has_entries(changeset) or _from_other_extractor(payload)
     return {
         "version": _SESSION_VERSION,
         "session_id": session_id,

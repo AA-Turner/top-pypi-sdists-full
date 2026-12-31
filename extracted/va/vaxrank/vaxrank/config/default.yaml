@@ -282,6 +282,43 @@ vaccine_peptides:
   min_antigen_length_aa: null
   max_antigen_length_aa: null
 
+  # ---- Vaccine safety avoidance, auditing & near-self screening (vaxrank#311) ----
+  # mode: 'avoid' (default: conservative avoidance of Hitlist MS-validated MHC
+  # ligands from highly expressed OncoRef essential-tissue genes; shifts/trims
+  # windows without dropping candidates or requiring extra MHC predictions, and
+  # cleanly no-ops when local Hitlist data is absent), 'off' (disabled), 'audit'
+  # (counterfactual report without altering selection), or 'enforce' (strict
+  # predicted near-self gating, exclusion, and fail-closed construct rescanning).
+  safety:
+    mode: "avoid"
+    essential_tissue_tiers: [vital]
+    min_essential_ntpm: 50.0
+    min_ms_observations: 1
+    match_patient_alleles: true
+    min_target_score_fraction: 0.95
+    hitlist_release_path: null
+    binding_percentile_max: 1.0
+    presentation_percentile_max: 1.0
+    model_combination: union          # union (any) | intersection (all)
+    min_distance: 2                   # Hamming 0 or 1 fails
+    conservative_min_distance: 3      # Hamming 2 fails on conservative substitution
+    conservative_blosum62_min_score: 2
+    additional_conservative_pairs: []
+    allow_shift: true
+    allow_trim: true
+    max_shift_aa: null
+    min_repaired_length_aa: 15
+    preserve_required_safe_targets: true
+    rescan_final_construct: true
+    cta_set: screened                 # screened | unfiltered
+    additional_cta_gene_ids: []
+    force_negative_gene_ids: []
+    tissue_groups: null               # null = all OncoRef HPA safety tissue groups
+    additional_tissues: []
+    excluded_tissues: []
+    ihc_levels: [High, Medium]
+    ihc_reliabilities: [Approved, Enhanced, Supported]
+
 
 # ----------------------------------------------------------------------
 # Per-modality construct-assembly sections.
@@ -342,28 +379,36 @@ peptide:
   # peptide-only report sections when --vaccine-type doesn't
   # include 'peptide'.
   manufacturability:
-    # ---- Numeric thresholds (passed to the rule functions) ----
+    # ---- SPPS process profile & calibrated risk threshold ----
+    # Preset string (gmp_batch_wang | gmp_batch_2ctc | gmp_batch_rink |
+    # fast_flow_afps | jpt_spot | screening_crude) OR a mapping overriding
+    # any SppsProcessProfile field (synthesis_mode, resin, coupling,
+    # purity_spec_percent, formulation, use_pseudoprolines,
+    # use_backbone_asp_protection, use_his_boc, max_failure_probability).
+    # Null defaults to gmp_batch_wang.
+    process_profile: null
+    # Optional cutoff in (0, 1] for flagging high-risk peptides (null uses 0.50).
+    max_failure_probability: null
+
+    # ---- Numeric thresholds (used by openvax-v1 / legacy GRAVY rules) ----
     max_c_terminal_hydropathy: 1.5
     min_kmer_hydropathy: 0.0
     max_kmer_hydropathy_low_priority: 1.5
     max_kmer_hydropathy_high_priority: 2.5
 
-    # Ordered list of synthesis-difficulty rules. The order below
-    # matches the legacy hard-coded tie-break order (preserved
-    # byte-for-byte). 'n_terminal_methionine' is registered but not
-    # in the legacy default — uncomment to enable.
+    # Ordered list of synthesis-difficulty rules (or preset string 'default'
+    # or 'openvax-v1'). The default set below is derived from pepsynth v0.5.0
+    # empirical failure models and orthogonal mechanistic axes. Pass
+    # ``rules: openvax-v1`` (or ``--config builtin:openvax-v1``) to reproduce
+    # the historical 2017 10-rule tie-break order.
     rules:
-      - cysteine_count
-      - cterm_hydropathy
-      - max_hydropathy_high
-      - difficult_n_terminal
-      - c_terminal_cysteine
-      - c_terminal_proline
-      - n_terminal_asparagine
-      # - n_terminal_methionine
-      - aspartate_proline
-      - max_hydropathy_low
-      - min_hydropathy
+      - hard_stop_cliff
+      - risk_tier
+      - predicted_failure_probability
+      - chiral_risk
+      - purification_risk
+      - synthesis_risk
+      - stability_risk
 
 
 mrna:

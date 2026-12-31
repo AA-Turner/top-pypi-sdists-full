@@ -20,14 +20,23 @@ from typing import IO, Any, cast
 
 from ..process_tree import merge_env_case_insensitive
 from ..shell import windows_shell_args
-from .backend import ProcessBackend, ProcessHandle
+from .backend import (
+    ProcessBackend,
+    ProcessHandle,
+    build_windows_batch_command_line,
+    is_windows_batch_script,
+    resolve_direct_program,
+)
 from .protocol import (
+    CLEAN_ENV_NETWORK_NAMES,
     PROCESS_STOP_GRACE_SECONDS,
     STDERR_TAIL_BYTES,
+    WINDOWS_CLEAN_ENV_NAMES,
     ProcessCommandEnvironment,
     ProcessEnvBase,
     ProcessProtocolError,
     ProcessStdio,
+    direct_argv,
 )
 
 CONTROL_BYTES = {
@@ -843,11 +852,11 @@ def _read_available(pipe: IO[bytes], max_bytes: int) -> bytes | None:
 
 class WindowsProcessBackend(ProcessBackend):
     command_environments: frozenset[ProcessCommandEnvironment] = frozenset(
-        {"git_bash", "powershell"}
+        {"git_bash", "powershell", "direct"}
     )
-    # No `clean` base yet: a Windows child needs more than PATH and HOME (SystemRoot,
-    # COMSPEC...), and no stdio MCP server runs on Windows today.
-    env_bases: frozenset[ProcessEnvBase] = frozenset({"inherit"})
+    # A `clean` child gets `WINDOWS_CLEAN_ENV_NAMES` rather than the POSIX base: a Windows
+    # child needs more than PATH and HOME (SystemRoot, COMSPEC...).
+    env_bases: frozenset[ProcessEnvBase] = frozenset({"inherit", "clean"})
 
     def configure_process_server(self) -> None:
         pass
@@ -900,9 +909,15 @@ class WindowsProcessBackend(ProcessBackend):
         env_base: ProcessEnvBase = "inherit",
         stdio: ProcessStdio = "terminal",
     ) -> WindowsProcessHandle:
-        del env_base  # Only `inherit`: see `env_bases`.
-        child_env = merge_env_case_insensitive(os.environ if base_env is None else base_env, env)
-        argv = _command_argv(command_environment, command, env=base_env)
+        if env_base == "clean":
+            child_env = merge_env_case_insensitive(clean_environment(), env)
+        else:
+            child_env = merge_env_case_insensitive(
+                os.environ if base_env is None else base_env, env
+            )
+        argv = _command_argv(
+            command_environment, command, cwd=cwd, env=base_env, child_env=child_env
+        )
         job = _JobObject.create()
         process: subprocess.Popen[bytes] | None = None
         try:
@@ -1092,17 +1107,48 @@ def _read_directory_security(handle: int) -> ctypes.Array[ctypes.c_char]:
     return descriptor
 
 
+def clean_environment() -> dict[str, str]:
+    env = {
+        name.upper(): value
+        for name in (*WINDOWS_CLEAN_ENV_NAMES, *CLEAN_ENV_NETWORK_NAMES)
+        if (value := os.environ.get(name))
+    }
+    if "PATH" in env:
+        env["PATH"] = os.pathsep.join(
+            entry
+            for entry in env["PATH"].split(os.pathsep)
+            if (stripped := entry.strip('"'))
+            and os.path.isabs(stripped)
+            and os.path.splitdrive(stripped)[0]
+        )
+    return env
+
+
 def _command_argv(
     command_environment: ProcessCommandEnvironment,
     command: str,
     *,
-    env: Mapping[str, str] | None = None,
-) -> list[str]:
+    cwd: str,
+    env: Mapping[str, str] | None,
+    child_env: Mapping[str, str],
+) -> list[str] | str:
     if command_environment == "unix":
         raise ProcessProtocolError(
             "unsupported_command_environment",
             f"Windows does not support the {command_environment} command environment",
         )
+    if command_environment == "direct":
+        program, *arguments = direct_argv(command)
+        path = next((value for name, value in child_env.items() if name.upper() == "PATH"), "")
+        pathext = next(
+            (value for name, value in child_env.items() if name.upper() == "PATHEXT"), None
+        )
+        resolved = resolve_direct_program(program, cwd=cwd, path=path, pathext=pathext)
+        if is_windows_batch_script(resolved):
+            return build_windows_batch_command_line(
+                resolved, arguments, comspec=_system_executable("cmd.exe")
+            )
+        return [resolved, *arguments]
     # A background process keeps its stdin pipe open for `process.write`, so the
     # model can answer its prompts: no `-NonInteractive` (the local runtime does
     # the same for its background processes).

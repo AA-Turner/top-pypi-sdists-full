@@ -16,6 +16,9 @@ BACKGROUND_PROCESS_CHANGE_WAIT_MS = 30_000
 
 type ProcessStatus = Literal["running", "completed", "failed", "stopped", "orphaned"]
 type ProcessDisposalTarget = Literal["running_record", "abandoned_start"]
+# Mirrors `sandbox_helpers.processes.protocol.ProcessCommandEnvironment` for shell-backed
+# `process.*` starts. `ProcessStartRequest.direct` selects the `direct` environment on the
+# wire, so the saved `command_environment` enum keeps its shape for older builds.
 type ProcessCommandEnvironment = Literal["unix", "git_bash", "powershell"]
 # Mirrors `sandbox_helpers.processes.protocol.ProcessStdio`, which explains the modes.
 type ProcessStdio = Literal["terminal", "pipes"]
@@ -56,6 +59,9 @@ class ProcessRecord(RuntimeModel):
     started_at_unix_ms: Annotated[int | None, Field(ge=0)] = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    description: Annotated[str | None, Field(min_length=1)] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @property
     def is_terminal(self) -> bool:
@@ -74,6 +80,7 @@ class ProcessRecord(RuntimeModel):
 
 class _ProcessStartArguments(RuntimeModel):
     command: Annotated[str, Field(min_length=1)]
+    description: str | None = None
     cwd: str = ""
     env: dict[str, str] = Field(default_factory=dict)
 
@@ -93,6 +100,7 @@ class ProcessStartRequest(RuntimeModel):
         default="inherit", exclude_if=lambda env_base: env_base == "inherit"
     )
     owner: ProcessOwner = _owner_field()
+    direct: bool = Field(default=False, exclude_if=lambda direct: not direct)
     limit: Annotated[int, Field(ge=1)] = DEFAULT_BACKGROUND_PROCESS_LIMIT
 
     @property
@@ -214,6 +222,10 @@ class ProcessDisposeResult(RuntimeModel):
 
 class AbandonedProcessStart(RuntimeModel):
     request: ProcessStartRequest
+    # Kept apart from `request`, which goes to a process server that may reject unknown fields.
+    description: Annotated[str | None, Field(min_length=1)] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @property
     def action_id(self) -> str:
@@ -343,12 +355,18 @@ def build_process_start_request(
     )
 
 
+def process_start_description(action: core_protocol.RuntimeBuiltinToolCallAction) -> str | None:
+    description = _ProcessStartArguments.model_validate(action.call.arguments).description
+    return description.strip() or None if description is not None else None
+
+
 def build_abandoned_process_start(
     action: core_protocol.RuntimeBuiltinToolCallAction,
     *,
     session_id: str,
     command_environment: core_protocol.CommandEnvironment,
     limit: int,
+    with_description: bool,
 ) -> AbandonedProcessStart | None:
     if action.call.name != "process.start":
         return None
@@ -361,7 +379,8 @@ def build_abandoned_process_start(
         )
     except ValidationError:
         return None
-    return AbandonedProcessStart(request=request)
+    description = process_start_description(action) if with_description else None
+    return AbandonedProcessStart(request=request, description=description)
 
 
 def reconcile_process_records(
@@ -396,9 +415,9 @@ def reconcile_process_records(
             updates.append(orphan(current))
             continue
         _validate_matching_record(current.command, server_record)
-        # The start time is the Runtime's own bookkeeping; the process server never reports it.
-        if server_record.model_dump(exclude={"started_at_unix_ms"}) != current.model_dump(
-            exclude={"started_at_unix_ms"}
+        fields_the_server_never_reports = {"started_at_unix_ms", "description"}
+        if server_record.model_dump(exclude=fields_the_server_never_reports) != current.model_dump(
+            exclude=fields_the_server_never_reports
         ):
             updates.append(server_record)
 
@@ -414,7 +433,7 @@ def reconcile_process_records(
             continue
         _validate_matching_record(abandoned.request.command, server_record)
         if server_record.process_id not in records:
-            updates.append(server_record)
+            updates.append(server_record.model_copy(update={"description": abandoned.description}))
         resolved.append(action_id)
 
     return ProcessStateUpdate(
@@ -448,8 +467,9 @@ def apply_process_state_update(
             # delivery; restoring it would submit its notification again.
             continue
         started_at = existing.started_at_unix_ms if existing is not None else recorded_at_unix_ms
+        description = existing.description if existing is not None else incoming.description
         merged_records[incoming.process_id] = incoming.model_copy(
-            update={"started_at_unix_ms": started_at}, deep=True
+            update={"started_at_unix_ms": started_at, "description": description}, deep=True
         )
     for action_id in update.resolved_start_action_ids:
         merged_starts.pop(action_id, None)
@@ -524,6 +544,7 @@ __all__ = [
     "background_process_id",
     "build_abandoned_process_start",
     "build_process_start_request",
+    "process_start_description",
     "orphan",
     "reconcile_process_records",
     "validate_process_output_page",

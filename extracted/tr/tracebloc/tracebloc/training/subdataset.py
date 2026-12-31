@@ -110,14 +110,14 @@ def whole_class_error(request: Any, class_names: Any) -> Optional[str]:
     )
     if partial:
         return (
-            f"trainingClasses: {', '.join(partial)} can only be requested whole: "
+            f"training_classes: {', '.join(partial)} can only be requested whole: "
             f'on patient data their count is "{BELOW_FLOOR}" in at least one '
             f'secure environment. Give "{BELOW_FLOOR}" for each to train on all of '
             f"its data items.\n"
         )
     if misplaced:
         return (
-            f"trainingClasses: {', '.join(misplaced)} have a count, so give a "
+            f"training_classes: {', '.join(misplaced)} have a count, so give a "
             f'number of data items for each: "{BELOW_FLOOR}" requests a whole '
             f"class whose count is too small to show.\n"
         )
@@ -156,7 +156,7 @@ def labelled_size_error(class_names: Any) -> str:
     names = sorted(str(k) for k in _as_dict(class_names) or ())
     example = ", ".join(f"'{name}': 30" for name in names[:2]) or "'<class>': 30"
     return (
-        f"trainingSize: training_size() is for datasets without class labels. "
+        f"training_size: training_size() is for datasets without class labels. "
         f"This dataset's classes are: {', '.join(names) or '(none listed)'}. "
         f"Pick a number of data items per class with "
         f"training_classes({{{example}}}) instead, or call "
@@ -195,14 +195,14 @@ def no_size_error(class_names: Any, total_images: Any) -> Optional[str]:
         return labelled_size_error(class_names)
     if is_held(class_names[UNLABELLED_CLASS]):
         return (
-            f'trainingSize: on patient data this dataset\'s count is "{BELOW_FLOOR}" '
+            f'training_size: on patient data this dataset\'s count is "{BELOW_FLOOR}" '
             f"in at least one secure environment, so it can only be used whole. "
             f"Call reset_training_plan(), then start() without training_size().\n"
         )
     bounds = _size_bounds(class_names, total_images)
     if bounds is not None and bounds[0] > bounds[1]:
         return (
-            f"trainingSize: this dataset holds only {bounds[1]} data items, too "
+            f"training_size: this dataset holds only {bounds[1]} data items, too "
             f"few to sub-set. Train on the whole dataset: call "
             f"reset_training_plan(), then start() without training_size().\n"
         )
@@ -219,13 +219,13 @@ def size_error(size: Any, class_names: Any, total_images: Any) -> Optional[str]:
     """
     if isinstance(size, bool) or not isinstance(size, numbers.Integral):
         return (
-            f"trainingSize: the number of data items must be an integer, "
+            f"training_size: the number of data items must be an integer, "
             f"got {type(size).__name__}\n"
         )
     bounds = _size_bounds(class_names, total_images)
     if bounds is not None and not bounds[0] <= int(size) <= bounds[1]:
         return (
-            f"trainingSize: please provide a number of data items from "
+            f"training_size: please provide a number of data items from "
             f"{bounds[0]} to {bounds[1]}, got {int(size)}\n"
         )
     return None
@@ -248,7 +248,7 @@ def resolved_error(data_per_edge: Any, request: Any) -> Optional[str]:
     if resolved > 0 or requested <= 0:
         return None
     return (
-        f"trainingClasses: the platform found none of the {requested} data "
+        f"training_classes: the platform found none of the {requested} data "
         f"items requested on this dataset's edges, so this sub-dataset cannot be "
         f"applied. Call reset_training_plan() to train on the whole dataset.\n"
     )
@@ -366,23 +366,23 @@ def _unsatisfiable_message(
     minimum = sum(floors.values())
     if impossible:
         return (
-            f"trainingClasses: this dataset cannot be sub-set. "
+            f"training_classes: this dataset cannot be sub-set. "
             f"{'; '.join(impossible)} — so no request can satisfy that class "
             f"at all. "
             f"Use the whole dataset instead: call reset_training_plan() to clear "
-            f"this failed attempt, then start() without calling trainingClasses "
+            f"this failed attempt, then start() without calling training_classes "
             f"at all."
         )
     if minimum <= record_total:
         return None
     parts = ", ".join(f"{name} >= {floor}" for name, floor in sorted(floors.items()))
     return (
-        f"trainingClasses: this dataset cannot be sub-set. Every class needs at "
+        f"training_classes: this dataset cannot be sub-set. Every class needs at "
         f"least its own floor ({parts}), totalling {minimum}, but the dataset "
         f"holds only {record_total} data items — so no combination of per-class "
         f"counts can satisfy both. Lowering the numbers cannot help. Use the "
         f"whole dataset instead: call reset_training_plan() to clear this failed "
-        f"attempt, then start() without calling trainingClasses at all — or ask "
+        f"attempt, then start() without calling training_classes at all — or ask "
         f"for a dataset with more data items per class."
     )
 
@@ -414,13 +414,13 @@ def class_set_error(request: Any, class_names: Any) -> Optional[str]:
         # No class to name: the one class is unnamed. Point at the call that
         # needs no name (tracebloc-py-package#766).
         return (
-            f"trainingClasses: this dataset has no class labels, so there is "
+            f"training_classes: this dataset has no class labels, so there is "
             f"no class {', '.join(repr(k) for k in unknown) or 'to pick'}. To "
             f"train on part of it, use training_size(n) with the number of "
             f"data items, e.g. training_size(300).\n"
         )
     known = ", ".join(sorted(str(k) for k in classes))
-    parts = ["trainingClasses: the request must name exactly this dataset's classes."]
+    parts = ["training_classes: the request must name exactly this dataset's classes."]
     if unknown:
         parts.append(
             f"Not a class in this dataset: {', '.join(unknown)}."
@@ -491,7 +491,7 @@ def record_total_error(request: Any, total_images: Any) -> Optional[str]:
     if requested <= record_total:
         return None
     return (
-        f"trainingClasses: requested per-class counts total {requested}, which "
+        f"training_classes: requested per-class counts total {requested}, which "
         f"exceeds the {record_total} data items this dataset holds. A selection "
         f"is drawn in whole data items, so a total above the item count cannot "
         f"be satisfied and the platform refuses it. The per-class figures shown "

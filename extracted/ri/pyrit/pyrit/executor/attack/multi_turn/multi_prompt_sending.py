@@ -5,9 +5,9 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 
-from pyrit.common import REQUIRED_VALUE, apply_defaults, get_kwarg_param
+from pyrit.common import REQUIRED_VALUE, apply_defaults, get_kwarg_param, print_deprecation_message
 from pyrit.exceptions import ComponentRole, execution_context
 from pyrit.executor.attack.component import ConversationManager, PrependedConversationConfig
 from pyrit.executor.attack.core.attack_config import (
@@ -46,7 +46,7 @@ class MultiPromptSendingAttackParameters(AttackParameters):
     Parameters for MultiPromptSendingAttack.
 
     Extends AttackParameters to include user_messages field for multi-turn attacks.
-    Seed preparation accepts objective, user_messages, memory_labels, and expectation, and carries the
+    Seed preparation accepts objective, user_messages, memory_labels, operation_id, and expectation, and carries the
     seed group's harm categories into targeted_harm_categories.
     """
 
@@ -54,42 +54,66 @@ class MultiPromptSendingAttackParameters(AttackParameters):
 
     @classmethod
     async def from_seed_group_async(
-        cls: type[MultiPromptSendingAttackParameters],
+        cls,
         seed_group: AttackSeedGroup,
         *,
         adversarial_chat: PromptTarget | None = None,
         objective_scorer: TrueFalseScorer | None = None,
+        objective_target: PromptTarget | None = None,
         **overrides: Any,
-    ) -> MultiPromptSendingAttackParameters:
+    ) -> Self:
         """
         Create parameters from a SeedGroup, extracting user messages.
+
+        Turns before the first user turn become the prepended conversation; the user turns are sent in order.
 
         Args:
             seed_group: The seed group to extract parameters from.
             adversarial_chat: Not used by this attack type.
-            objective_scorer: Not used by this attack type.
+            objective_scorer: Deprecated and unused. The attack's own scoring configuration judges it.
+            objective_target: Not used by this attack type.
             **overrides: Field overrides to apply.
 
         Returns:
             MultiPromptSendingAttackParameters instance.
 
         Raises:
-            ValueError: If seed_group has no objective, no user messages, or if overrides contain invalid fields.
+            ValueError: If seed_group has no objective or no user messages, if a non-user turn follows the
+                first user turn, or if overrides contain invalid fields.
         """
+        if objective_scorer is not None:
+            print_deprecation_message(
+                old_item=f"{cls.__name__}.from_seed_group_async(objective_scorer=...)",
+                new_item="the attack's AttackScoringConfig",
+                removed_in="1.5.0",
+            )
         # Extract objective (required)
         if seed_group.objective is None:
             raise ValueError("SeedGroup must have an objective")
 
         # Extract messages from seed group (required)
-        user_messages = seed_group.user_messages
-        if not user_messages:
+        messages = seed_group.user_messages
+        first_user_index = next((i for i, message in enumerate(messages) if message.api_role == "user"), None)
+        if first_user_index is None:
             raise ValueError(
                 "SeedGroup must have user_messages for MultiPromptSendingAttack. "
                 "This attack requires multi-turn message sequences."
             )
 
+        # Turns before the first user turn, such as a system prompt, are history. Every turn from
+        # the first user turn on is sent and answered live, so a scripted reply there can't be honored.
+        prepended_conversation = messages[:first_user_index] or None
+        user_messages = messages[first_user_index:]
+        for message in user_messages:
+            if message.api_role != "user":
+                raise ValueError(
+                    f"MultiPromptSendingAttack sends every turn after the first user turn as a live request, "
+                    f"so the {message.api_role} turn at sequence {message.get_piece().sequence} can't be sent. "
+                    "Move it before the first user turn to use it as history."
+                )
+
         # Validate overrides only contain valid fields
-        valid_fields = {"objective", "user_messages", "memory_labels", "expectation"}
+        valid_fields = {"objective", "user_messages", "memory_labels", "operation_id", "expectation"}
         invalid_fields = set(overrides.keys()) - valid_fields
         if invalid_fields:
             raise ValueError(
@@ -98,9 +122,11 @@ class MultiPromptSendingAttackParameters(AttackParameters):
 
         # Retain execution criteria separately from the messages sent to the target.
         return cls(
-            objective=seed_group.objective.value,
+            objective=overrides.get("objective", seed_group.objective.value),
             memory_labels=overrides.get("memory_labels", {}),
-            user_messages=user_messages,
+            operation_id=overrides.get("operation_id"),
+            user_messages=overrides.get("user_messages", user_messages),
+            prepended_conversation=prepended_conversation,
             expectation=AttackParameters._resolve_seed_expectation(seed_group=seed_group, overrides=overrides),
             targeted_harm_categories=list(seed_group.harm_categories),
         )
@@ -132,9 +158,9 @@ class MultiPromptSendingAttack(MultiTurnAttackStrategy[MultiTurnAttackContext[An
     # conversation state between them. History-squash adaptation would collapse
     # them into one message and silently break the attack's sequencing
     # semantics. Declare MULTI_TURN as ``native_required`` so adaptation is
-    # rejected at construction time.
+    # rejected at construction time. The final response is what gets scored.
     TARGET_REQUIREMENTS = TargetRequirements(
-        native_required=frozenset({CapabilityName.MULTI_TURN}),
+        native_required=frozenset({CapabilityName.MULTI_TURN, CapabilityName.RESPONSES}),
     )
 
     FIXED_PARAMS_TYPE = MultiPromptSendingAttackParameters
@@ -181,6 +207,7 @@ class MultiPromptSendingAttack(MultiTurnAttackStrategy[MultiTurnAttackContext[An
 
         self._auxiliary_scorers = attack_scoring_config.auxiliary_scorers
         self._objective_scorer = attack_scoring_config.objective_scorer
+        self._validate_objective_scorer(scorer=self._objective_scorer)
 
         # Initialize prompt normalizer and conversation manager
         self._prompt_normalizer = prompt_normalizer or PromptNormalizer()

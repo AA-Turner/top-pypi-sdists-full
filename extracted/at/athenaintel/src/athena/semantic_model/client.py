@@ -12,7 +12,9 @@ from ..types.semantic_model_token_response_out import SemanticModelTokenResponse
 from .raw_client import AsyncRawSemanticModelClient, RawSemanticModelClient
 from .types.semantic_model_export_request_in_format import SemanticModelExportRequestInFormat
 from .types.semantic_model_export_request_in_order_item import SemanticModelExportRequestInOrderItem
+from .types.semantic_model_export_request_in_week_start import SemanticModelExportRequestInWeekStart
 from .types.semantic_model_query_request_in_order_item import SemanticModelQueryRequestInOrderItem
+from .types.semantic_model_query_request_in_week_start import SemanticModelQueryRequestInWeekStart
 
 # this is used as the default value for optional parameters
 OMIT = typing.cast(typing.Any, ...)
@@ -49,6 +51,8 @@ class SemanticModelClient:
         rows_below: typing.Optional[typing.Sequence[SemanticModelExportRowIn]] = OMIT,
         sheet_name: typing.Optional[str] = OMIT,
         time_dimensions: typing.Optional[typing.Sequence[typing.Dict[str, typing.Optional[typing.Any]]]] = OMIT,
+        time_zone: typing.Optional[str] = OMIT,
+        week_start: typing.Optional[SemanticModelExportRequestInWeekStart] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> typing.Iterator[bytes]:
         """
@@ -94,6 +98,12 @@ class SemanticModelClient:
         time_dimensions : typing.Optional[typing.Sequence[typing.Dict[str, typing.Optional[typing.Any]]]]
             Optional Cube time dimension configs, e.g. [{"dimension": "orders.created_at", "granularity": "month", "dateRange": ["2026-01-01", "2026-06-30"]}]. The camelCase spelling "timeDimensions" (Cube's own, and the one the rest of Athena uses) is accepted as well.
 
+        time_zone : typing.Optional[str]
+            A tz database name (e.g. "America/New_York") whose calendar says which day today is, for date ranges in words. The range is still the UTC days it names. With this or "week_start", words such as "this week", "last 7 days" and "from 6 days ago to now" are read into dates, and a word that cannot be read is refused.
+
+        week_start : typing.Optional[SemanticModelExportRequestInWeekStart]
+            The day a week begins on for date ranges in words. Monday when omitted.
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration. You can pass in configuration such as `chunk_size`, and more to customize the request and response.
 
@@ -130,6 +140,8 @@ class SemanticModelClient:
             rows_below=rows_below,
             sheet_name=sheet_name,
             time_dimensions=time_dimensions,
+            time_zone=time_zone,
+            week_start=week_start,
             request_options=request_options,
         ) as r:
             yield from r.data
@@ -210,6 +222,8 @@ class SemanticModelClient:
         limit: typing.Optional[int] = OMIT,
         order: typing.Optional[typing.Sequence[SemanticModelQueryRequestInOrderItem]] = OMIT,
         time_dimensions: typing.Optional[typing.Sequence[typing.Dict[str, typing.Optional[typing.Any]]]] = OMIT,
+        time_zone: typing.Optional[str] = OMIT,
+        week_start: typing.Optional[SemanticModelQueryRequestInWeekStart] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> SemanticModelQueryResponseOut:
         """
@@ -236,6 +250,12 @@ class SemanticModelClient:
 
         time_dimensions : typing.Optional[typing.Sequence[typing.Dict[str, typing.Optional[typing.Any]]]]
             Optional Cube time dimension configs, e.g. [{"dimension": "orders.created_at", "granularity": "month", "dateRange": ["2026-01-01", "2026-06-30"]}]. The camelCase spelling "timeDimensions" (Cube's own, and the one the rest of Athena uses) is accepted as well.
+
+        time_zone : typing.Optional[str]
+            A tz database name (e.g. "America/New_York") whose calendar says which day today is, for date ranges in words. The range is still the UTC days it names. With this or "week_start", words such as "this week", "last 7 days" and "from 6 days ago to now" are read into dates, and a word that cannot be read is refused.
+
+        week_start : typing.Optional[SemanticModelQueryRequestInWeekStart]
+            The day a week begins on for date ranges in words. Monday when omitted.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -266,6 +286,8 @@ class SemanticModelClient:
             limit=limit,
             order=order,
             time_dimensions=time_dimensions,
+            time_zone=time_zone,
+            week_start=week_start,
             request_options=request_options,
         )
         return _response.data
@@ -302,6 +324,8 @@ class AsyncSemanticModelClient:
         rows_below: typing.Optional[typing.Sequence[SemanticModelExportRowIn]] = OMIT,
         sheet_name: typing.Optional[str] = OMIT,
         time_dimensions: typing.Optional[typing.Sequence[typing.Dict[str, typing.Optional[typing.Any]]]] = OMIT,
+        time_zone: typing.Optional[str] = OMIT,
+        week_start: typing.Optional[SemanticModelExportRequestInWeekStart] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> typing.AsyncIterator[bytes]:
         """
@@ -347,6 +371,12 @@ class AsyncSemanticModelClient:
         time_dimensions : typing.Optional[typing.Sequence[typing.Dict[str, typing.Optional[typing.Any]]]]
             Optional Cube time dimension configs, e.g. [{"dimension": "orders.created_at", "granularity": "month", "dateRange": ["2026-01-01", "2026-06-30"]}]. The camelCase spelling "timeDimensions" (Cube's own, and the one the rest of Athena uses) is accepted as well.
 
+        time_zone : typing.Optional[str]
+            A tz database name (e.g. "America/New_York") whose calendar says which day today is, for date ranges in words. The range is still the UTC days it names. With this or "week_start", words such as "this week", "last 7 days" and "from 6 days ago to now" are read into dates, and a word that cannot be read is refused.
+
+        week_start : typing.Optional[SemanticModelExportRequestInWeekStart]
+            The day a week begins on for date ranges in words. Monday when omitted.
+
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration. You can pass in configuration such as `chunk_size`, and more to customize the request and response.
 
@@ -391,6 +421,8 @@ class AsyncSemanticModelClient:
             rows_below=rows_below,
             sheet_name=sheet_name,
             time_dimensions=time_dimensions,
+            time_zone=time_zone,
+            week_start=week_start,
             request_options=request_options,
         ) as r:
             async for _chunk in r.data:
@@ -488,6 +520,8 @@ class AsyncSemanticModelClient:
         limit: typing.Optional[int] = OMIT,
         order: typing.Optional[typing.Sequence[SemanticModelQueryRequestInOrderItem]] = OMIT,
         time_dimensions: typing.Optional[typing.Sequence[typing.Dict[str, typing.Optional[typing.Any]]]] = OMIT,
+        time_zone: typing.Optional[str] = OMIT,
+        week_start: typing.Optional[SemanticModelQueryRequestInWeekStart] = OMIT,
         request_options: typing.Optional[RequestOptions] = None,
     ) -> SemanticModelQueryResponseOut:
         """
@@ -514,6 +548,12 @@ class AsyncSemanticModelClient:
 
         time_dimensions : typing.Optional[typing.Sequence[typing.Dict[str, typing.Optional[typing.Any]]]]
             Optional Cube time dimension configs, e.g. [{"dimension": "orders.created_at", "granularity": "month", "dateRange": ["2026-01-01", "2026-06-30"]}]. The camelCase spelling "timeDimensions" (Cube's own, and the one the rest of Athena uses) is accepted as well.
+
+        time_zone : typing.Optional[str]
+            A tz database name (e.g. "America/New_York") whose calendar says which day today is, for date ranges in words. The range is still the UTC days it names. With this or "week_start", words such as "this week", "last 7 days" and "from 6 days ago to now" are read into dates, and a word that cannot be read is refused.
+
+        week_start : typing.Optional[SemanticModelQueryRequestInWeekStart]
+            The day a week begins on for date ranges in words. Monday when omitted.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -552,6 +592,8 @@ class AsyncSemanticModelClient:
             limit=limit,
             order=order,
             time_dimensions=time_dimensions,
+            time_zone=time_zone,
+            week_start=week_start,
             request_options=request_options,
         )
         return _response.data

@@ -118,6 +118,7 @@ from .literals import (
     PolicyValidationModeType,
     PrincipalMatchOperatorType,
     PrivilegeModeType,
+    PromptCachingModeType,
     PropagatedHeadersEncodingType,
     ProviderType,
     RegistryAuthorizerTypeType,
@@ -958,6 +959,7 @@ __all__ = (
     "PrivateKeyJwtConfigTypeDef",
     "PrivateKeyJwtConfigUnionTypeDef",
     "PrivateKeySourceTypeDef",
+    "PromptCachingConfigurationTypeDef",
     "ProtocolConfigurationTypeDef",
     "ProviderPrefixTypeDef",
     "PutResourcePolicyRequestTypeDef",
@@ -1360,6 +1362,10 @@ class InferenceConfigurationOutputTypeDef(TypedDict):
     temperature: NotRequired[float]
     topP: NotRequired[float]
     stopSequences: NotRequired[list[str]]
+
+
+class PromptCachingConfigurationTypeDef(TypedDict):
+    mode: PromptCachingModeType
 
 
 class InferenceConfigurationTypeDef(TypedDict):
@@ -4043,12 +4049,14 @@ class BedrockEvaluatorModelConfigOutputTypeDef(TypedDict):
     modelId: str
     inferenceConfig: NotRequired[InferenceConfigurationOutputTypeDef]
     additionalModelRequestFields: NotRequired[dict[str, Any]]
+    promptCachingConfig: NotRequired[PromptCachingConfigurationTypeDef]
 
 
 class BedrockEvaluatorModelConfigTypeDef(TypedDict):
     modelId: str
     inferenceConfig: NotRequired[InferenceConfigurationTypeDef]
     additionalModelRequestFields: NotRequired[Mapping[str, Any]]
+    promptCachingConfig: NotRequired[PromptCachingConfigurationTypeDef]
 
 
 class BrowserNetworkConfigurationOutputTypeDef(TypedDict):
@@ -5198,6 +5206,7 @@ class OpenResponsesEvaluatorModelConfigTypeDef(TypedDict):
     temperature: NotRequired[float]
     topP: NotRequired[float]
     reasoning: NotRequired[ReasoningConfigurationTypeDef]
+    promptCachingConfig: NotRequired[PromptCachingConfigurationTypeDef]
 
 
 class PolicyDefinitionTypeDef(TypedDict):

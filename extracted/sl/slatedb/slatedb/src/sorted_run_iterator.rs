@@ -6,7 +6,6 @@ use crate::iter::{IterationOrder, RowEntryIterator};
 use crate::sst_iter::{SstIterator, SstIteratorOptions, SstTracingContext, SstView};
 use crate::tablestore::TableStore;
 use crate::types::RowEntry;
-use async_trait::async_trait;
 use bytes::Bytes;
 use std::collections::VecDeque;
 use std::ops::{Bound, RangeBounds};
@@ -404,7 +403,6 @@ impl<'a> SortedRunIterator<'a> {
     }
 }
 
-#[async_trait]
 impl RowEntryIterator for SortedRunIterator<'_> {
     async fn init(&mut self) -> Result<(), SlateDBError> {
         if !self.initialized {
@@ -1119,8 +1117,11 @@ mod tests {
     ) -> SortedRun {
         let mut ssts = Vec::<SsTableView>::new();
         for _ in 0..n {
-            let mut writer =
-                table_store.table_writer(SsTableId::from(ulid::Ulid::new()), Some(Bytes::new()));
+            let mut writer = table_store.table_writer(
+                SsTableId::from(ulid::Ulid::new()),
+                Some(Bytes::new()),
+                crate::db_state::SstEpoch::Compactor(0),
+            );
             for _ in 0..keys_per_sst {
                 let entry =
                     RowEntry::new_value(key_gen.next().as_ref(), val_gen.next().as_ref(), 0);

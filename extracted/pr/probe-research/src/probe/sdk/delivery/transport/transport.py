@@ -509,12 +509,11 @@ class Transport(_TransportParts):
         attribution = _attribution_override.get() or self.attribution
         if attribution is Attribution.AMBIENT:
             headers.update(_session_headers())
-            # When the work happened, and whether a run process did it, for the session's
-            # effort (R2, R41): only with a session to date, so a backfill or plain shell
-            # sends nothing new.
+            # When the work happened, for the session's effort (R2): only with a session to
+            # date. Who made it: a run process (R41), or a person with no session.
             if AGENT_SESSION_HEADER in headers:
                 headers.update(_event_at_header())
-                headers.update(_write_origin_header(headers))
+            headers.update(_write_origin_header(headers))
         else:
             # Said out loud, not only implied by missing session headers: the server stamps
             # `driven_by`, which is how #probe-usage tells an import from the person's own

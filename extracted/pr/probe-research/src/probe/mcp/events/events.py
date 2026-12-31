@@ -16,6 +16,8 @@ import httpx
 from probe.foundation.mcp_sdk.mcp_sdk import ToolError
 from mcp.types import CallToolResult, TextContent
 
+from probe.generated.api_paths import LIVE_EVENTS_POLL
+
 from ...foundation.request_identity.surface import tool_scope
 from ...foundation.token_budget.token_budget import Budget, serialize
 from ...generated.live import LiveEvent, LivePoll
@@ -24,7 +26,7 @@ from ...sdk.events.query import make_poll_query, make_query, to_query_parameters
 from ..delivery import accounting
 
 #: The live long-poll route (CONTRACT.md "Live events").
-POLL_PATH = "/v1/live/events/poll"
+POLL_PATH = LIVE_EVENTS_POLL
 #: Waits one process holds at once; past it a call is refused at once. `CAPACITY_ENV` overrides it.
 EVENTS_CAPACITY = 64
 CAPACITY_ENV = "PROBE_MCP_EVENTS_CAPACITY"

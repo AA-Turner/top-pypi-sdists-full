@@ -25,7 +25,9 @@ from ..serializers.profile import UserSerializer
 from ..services import OTPService
 from ..services.otp_service import OTPRequestResult
 from ..services.otp_service.types import ConsentCapture
+from ..models.sign_in_count import SignInStep
 from ..services.sign_in import sign_in
+from ..services.sign_in_totals import CountsSignIns, count
 
 logger = logging.getLogger(__name__)
 
@@ -61,11 +63,17 @@ EXPLICIT_CONSENT_COUNTRIES = frozenset({
 
 
 
-class OTPViewSet(CacheOutageMixin, viewsets.GenericViewSet):
+class OTPViewSet(CountsSignIns, CacheOutageMixin, viewsets.GenericViewSet):
     """OTP authentication ViewSet with nested router support."""
+
+    sign_in_way = "code"
 
     permission_classes = [permissions.AllowAny]
     serializer_class = OTPRequestSerializer  # Default serializer for the viewset
+
+    @property
+    def counts_as(self):
+        return SignInStep.ASKED if self.action == "request_otp" else None
 
     def get_serializer_class(self):  # type: ignore[override]
         """Return the appropriate serializer class based on the action."""
@@ -248,7 +256,7 @@ class OTPViewSet(CacheOutageMixin, viewsets.GenericViewSet):
         otp: str = serializer.validated_data["otp"]  # type: ignore[index]
         source_url: str | None = serializer.validated_data.get("source_url")  # type: ignore[union-attr]
 
-        ip_address = request.META.get('REMOTE_ADDR', 'Unknown')
+        ip_address = get_client_ip(request)  # the same source as the record of a sign-in, never a header that anybody can write
         user = OTPService.verify_otp(
             identifier,
             otp,
@@ -261,6 +269,8 @@ class OTPViewSet(CacheOutageMixin, viewsets.GenericViewSet):
         )
 
         if user:
+            if user.just_registered:
+                count(SignInStep.ACCOUNT_MADE, self.sign_in_way, request=request)
             body = sign_in(user, request, type(self))
             person = UserSerializer(user, context={"request": request}).data if body["access"] else None
             return Response({**body, "user": person, "is_new_user": user.just_registered}, status=status.HTTP_200_OK)
@@ -276,12 +286,10 @@ class OTPViewSet(CacheOutageMixin, viewsets.GenericViewSet):
             # Too many wrong codes lock the address. Saying so tells nothing about the account: failures are counted
             # for any address, registered or not. Without it every later code, the right one too, came back as a
             # plain "Authentication failed" for the whole lockout.
-            from ..services.brute_force_service import CodeGuessLimit, OTPVerifyThrottle
+            from ..services.known_networks import closed
 
             cleaned = get_user_model().objects.clean_email(identifier) or identifier
-            locked, retry_after = OTPVerifyThrottle.is_locked(cleaned)
-            paused, until_tomorrow = CodeGuessLimit.used_up(cleaned)
-            locked, retry_after = locked or paused, max(retry_after, until_tomorrow)
+            locked, retry_after = closed(cleaned, ip_address)
             if locked:
                 response = Response(
                     {

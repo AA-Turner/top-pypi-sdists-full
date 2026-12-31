@@ -8,6 +8,8 @@ import os
 import shlex
 from typing import Any
 
+from probe.generated.api_paths import RUN_ARTIFACTS
+
 from .......generated.held_outputs import ALLOW_FILE, REPLACED, fold_held_rows
 from ...... import errors
 from ......keep_secrets import KEEP_SECRETS_ENV
@@ -78,7 +80,7 @@ class OutputHolds(HoldSource):
         is_being_checked = upload_output(client, run_id, name, file, meta)
         place = {**meta, "host": hold.host, "source_path": hold.local_path}
         ended = make_ended_row(hold.path, ALLOW_FILE, sha256=hold.sha256, size=hold.size, meta=place)
-        client.transport.post(f"/v1/runs/{run_id}/artifacts", ended)
+        client.transport.post(RUN_ARTIFACTS.format(run_ref=run_id), ended)
         return SentFile(name, is_being_checked=is_being_checked)
 
     def save_allowance(
@@ -109,7 +111,7 @@ def upload_output(client: Any, run_id: str, name: str, file: LocalFile, meta: di
     kind = kind_to_send(artifact_kind_for(name, checkpoints=False))
     if file.size > multipart.threshold_bytes() and client.supports_feature(multipart.FEATURE):
         row = multipart.upload_now(
-            client, run_id=run_id, name=name, src=full, kind=kind, content_type=None, meta=meta, span_id=None,
+            client, run_id=run_id, name=name, src=full, kind=kind, content_type=None, meta=meta, timeline_event_id=None,
             step_index=None, sha256=file.sha256,
         )
         return row.get("state") == "verifying"

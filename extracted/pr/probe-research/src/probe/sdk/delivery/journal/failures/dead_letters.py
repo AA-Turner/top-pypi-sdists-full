@@ -80,7 +80,7 @@ def get_refusal_reason(exc: BaseException) -> str:
 
 
 def get_op_route(op: dict | None) -> str:
-    """An op's own route (``"POST /v1/runs/{run}/spans"``), or its kind when it is not one
+    """An op's own route (``"POST /v1/runs/{run}/timeline/events"``), or its kind when it is not one
     request (an upload)."""
     op = op if isinstance(op, dict) else {}
     if op.get("method") and op.get("path"):
@@ -131,7 +131,7 @@ def _is_page_text_refusal(op: dict, exc: BaseException) -> bool:
 
 
 def get_cause_key(record: dict) -> str:
-    """``"<status|none> <METHOD> <route> <reason>"``, e.g. ``"404 POST /v1/runs/{run}/spans
+    """``"<status|none> <METHOD> <route> <reason>"``, e.g. ``"404 POST /v1/runs/{run}/timeline/events
     foreign_run_write"``. A record an older release wrote names neither route nor reason."""
     status = record.get("status") or "none"
     route = record.get("route") or "unknown"

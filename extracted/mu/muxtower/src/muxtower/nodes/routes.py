@@ -127,7 +127,9 @@ async def join_hub(body: JoinHub, request: Request, device: CurrentDevice, hub: 
         audit.record(device.name, "hub-joined", detail=body.url)
         return status
 
-    if (asked := waits(request, device, CliAction.JOIN_HUB, f"join the hub at {body.url}", join)) is not None:
+    # In a thread: it tells the owner, and a push service may take its time.
+    what = f"join the hub at {body.url}"
+    if (asked := await asyncio.to_thread(waits, request, device, CliAction.JOIN_HUB, what, join)) is not None:
         return asked
     if is_cli(device) and hub.store.now() is not None:  # the hub before is told, once the new one took the code
         return await asyncio.to_thread(join, partial(request.app.state.command_notices.at_once, CliAction.JOIN_HUB))
@@ -189,34 +191,42 @@ async def node_link(ws: WebSocket) -> None:
         mark(ws.scope, FailureKind.NODE_TOKEN if token.strip() else NotAGuess.NO_CREDENTIAL)
         await ws.close(code=protocol.CLOSE_REVOKED, reason="unknown node")
         return
-    # First, so a node this hub refuses below knows which version to install (`nodes/update.py`).
-    await ws.send_text(
-        protocol.event(
-            "hub",
-            {
-                "version": __version__,
-                "protocol": protocol.PROTOCOL,
-                "oldest": protocol.OLDEST,
-                "accounts": True,
-                "launch_prefs": True,
-            },
-        )
-    )
-    # Whether its machine reads its plans (`subscriptions/`): a node reads none until its hub says so.
-    await ws.send_text(protocol.event("plan_usage", {"enabled": ws.app.state.settings.plan_usage.enabled}))
-    # Which choice of a plan Approve picks there (`approval/plans.py`); an older node ignores it.
-    await ws.send_text(protocol.event("plan_approval", {"pick": ws.app.state.settings.approval.plan}))
     try:
+        # First, so a node this hub refuses below knows which version to install (`nodes/update.py`).
+        await ws.send_text(
+            protocol.event(
+                "hub",
+                {
+                    "version": __version__,
+                    "protocol": protocol.PROTOCOL,
+                    "oldest": protocol.OLDEST,
+                    "accounts": True,
+                    "launch_prefs": True,
+                },
+            )
+        )
+        # Whether its machine reads its plans (`subscriptions/`): a node reads none until its hub says so.
+        await ws.send_text(protocol.event("plan_usage", {"enabled": ws.app.state.settings.plan_usage.enabled}))
+        # Which choice of a plan Approve picks there (`approval/plans.py`); an older node ignores it.
+        await ws.send_text(protocol.event("plan_approval", {"pick": ws.app.state.settings.approval.plan}))
         first = parse(await asyncio.wait_for(ws.receive_text(), HELLO_SECONDS)) or {}
         hello = protocol.Hello.model_validate(first.get("data") if first.get("event") == "hello" else {})
-    except (TimeoutError, ValidationError, WebSocketDisconnect):
+    except WebSocketDisconnect:  # gone already: there is no one to close it to
+        return
+    except (TimeoutError, ValidationError):
         await ws.close(code=protocol.CLOSE_INCOMPATIBLE, reason="expected hello")
         return
     if protocol.agree(hello.protocol, hello.oldest) is None:
         spoken = f"{protocol.OLDEST}..{protocol.PROTOCOL}"
         await ws.close(code=protocol.CLOSE_INCOMPATIBLE, reason=f"protocol {spoken} only")
         return
-    link = NodeLink(name, ws.send_text, lambda code: ws.close(code=code))
+
+    async def hang_up(code: int) -> None:
+        if code == protocol.CLOSE_REVOKED:  # removed here (`Nodes.revoke`): this link's token was right
+            mark(ws.scope, NotAGuess.REMOVED)
+        await ws.close(code=code)
+
+    link = NodeLink(name, ws.send_text, hang_up)
     watched = nodes.take(name, link, hello)
     # Beside the reading, not before it: uvicorn stops reading a socket while a frame waits unread, so a
     # welcome waiting on the database (or on the node's answers, which only this loop reads) would leave the

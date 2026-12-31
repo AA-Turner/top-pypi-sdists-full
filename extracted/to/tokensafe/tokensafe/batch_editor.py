@@ -162,6 +162,42 @@ def _rel_segments(path: str, base: str) -> List[str]:
     return [part for part in rel.replace("\\", "/").split("/") if part and part != "."]
 
 
+_CONV_ID_RE = re.compile(r"^[0-9a-fA-F-]{8,64}$")
+
+
+def _is_allowed_agent_scratch_file(real_rep: str) -> bool:
+    """Allow replacement_file inside ~/.gemini/antigravity/brain/<conv_id>/scratch/."""
+    try:
+        brain_root = os.path.realpath(
+            os.path.join(os.path.expanduser("~"), ".gemini", "antigravity", "brain")
+        )
+        if os.path.commonpath([brain_root, real_rep]) != brain_root:
+            return False
+        rel = os.path.relpath(real_rep, brain_root)
+        parts = rel.split(os.sep)
+        if len(parts) < 3:
+            return False
+        conv_id, subdir = parts[0], parts[1]
+        return subdir == "scratch" and bool(_CONV_ID_RE.match(conv_id))
+    except (OSError, ValueError):
+        return False
+
+
+def _catalog_edit_hint(rel_path: str) -> str:
+    """When an edit fails on a string catalog, point directly at `dict` helper."""
+    try:
+        from tokensafe.format_parsers.i18n_strings import StringCatalogReducer
+        if rel_path and StringCatalogReducer.is_string_catalog(rel_path):
+            return (
+                " This is a string catalog: use "
+                "run_helper(action='dict', command='apply --locale <l> --patch @patch.json') "
+                "after --dry-run instead of inline hunks."
+            )
+    except Exception:
+        pass
+    return ""
+
+
 def _vcs_segment(path: str, base: str) -> str:
     for part in _rel_segments(path, base):
         if part in _VCS_STATE_SEGMENTS:
@@ -248,23 +284,43 @@ def validate_verify_command(
         # mvnw/gradlew, vendor/bin/phpunit). Both are proven by realpath
         # containment; the allowlist check below then sees the basename.
         real_base = os.path.realpath(os.path.abspath(base_dir or "."))
-        candidate = os.path.realpath(
+        raw_abs = os.path.abspath(
             raw_exe if os.path.isabs(raw_exe) else os.path.join(real_base, raw_exe)
         )
+        raw_dir_real = os.path.realpath(os.path.dirname(raw_abs))
+        candidate = os.path.realpath(raw_abs)
         runner = os.path.basename(candidate).lower()
         if runner.endswith(".exe"):
             runner = runner[:-4]
-        local_bin = os.path.join(real_base, "node_modules", ".bin")
+        raw_runner = os.path.basename(raw_abs).lower()
+        for _suf in (".exe", ".cmd", ".bat"):
+            if raw_runner.endswith(_suf):
+                raw_runner = raw_runner[: -len(_suf)]
+                break
+        node_modules_root = os.path.join(real_base, "node_modules")
+        local_bin = os.path.join(node_modules_root, ".bin")
         inside = candidate == real_base or candidate.startswith(real_base + os.sep)
+        inside_node_modules = (
+            candidate == node_modules_root
+            or candidate.startswith(node_modules_root + os.sep)
+        )
         # node_modules and .git are dependency/VCS trees, not the project's own
         # scripts; everything else inside the workspace is project code the
         # project itself would run (same trust level as the `make` target).
-        excluded = (os.path.join(real_base, "node_modules"), os.path.join(real_base, ".git"))
+        excluded = (node_modules_root, os.path.join(real_base, ".git"))
         inside_project = inside and not any(
             candidate == root or candidate.startswith(root + os.sep) for root in excluded
         )
         executable = os.name == "nt" or os.access(candidate, os.X_OK)
-        node_runner = os.path.dirname(candidate) == local_bin and runner in _VERIFY_LOCAL_RUNNERS
+        # Symlinked runners in node_modules/.bin/ (e.g. vitest -> ../vitest/vitest.mjs)
+        # resolve outside .bin, so check raw_dir_real against local_bin (handles
+        # /var -> /private/var on macOS) while pinning the real target inside node_modules.
+        node_runner = (
+            (raw_dir_real == local_bin or os.path.dirname(candidate) == local_bin)
+            and inside_node_modules
+            and os.path.isfile(candidate)
+            and (raw_runner in _VERIFY_LOCAL_RUNNERS or runner in _VERIFY_LOCAL_RUNNERS)
+        )
         workspace_script = inside_project and os.path.isfile(candidate) and executable
         workspace_runner = workspace_script and (
             runner in _VERIFY_PYTHON_RUNNERS
@@ -1399,8 +1455,12 @@ def _normalize_hunks(
                 inside = os.path.commonpath([effective_base, real_rep]) == effective_base
             except ValueError:
                 inside = False
-            if not inside:
-                return f"replacement_file '{file_path}' escapes workspace root '{effective_base}'."
+            if not inside and not _is_allowed_agent_scratch_file(real_rep):
+                return (
+                    f"replacement_file '{file_path}' escapes workspace root '{effective_base}'. "
+                    "Write the snippet inside the workspace (e.g. '.tokensafe_tmp_patch.txt') "
+                    "or your conversation scratch/ directory and pass that path."
+                )
             try:
                 from tokensafe.mcp.read_tools import is_sensitive_credential_basename
                 if is_sensitive_credential_basename(real_rep) or is_sensitive_credential_basename(file_path):
@@ -1777,6 +1837,7 @@ def _execute_batch_edits_impl(
             continue
 
         # Hunk edit mode
+        _cat_hint = _catalog_edit_hint(rel_path)
         if isinstance(hunks, str):
             # A JSON string here means the host lost the array while parsing the
             # payload; the generic "non-empty hunks array" message read as if the
@@ -1787,6 +1848,7 @@ def _execute_batch_edits_impl(
                     "'hunks' arrived as a string, not an array: the JSON payload was not parsed "
                     "cleanly. Retry with one small hunk as a real array "
                     "(hunks=[{start_line, end_line, replacement:[...]}])."
+                    + _cat_hint
                 ),
             })
             continue
@@ -1797,6 +1859,7 @@ def _execute_batch_edits_impl(
                     "Must specify either 'create' string or non-empty 'hunks' array. "
                     "Example: {\"path\": \"" + rel_path + "\", \"hunks\": [{\"start_line\": 1, \"end_line\": 1, "
                     "\"replacement\": [\"...\"]}]} (or pass replacement_file for multi-line/regex edits)."
+                    + _cat_hint
                 ),
             })
             continue
@@ -1944,9 +2007,11 @@ def _execute_batch_edits_impl(
                         f"Hunk #{hunk_idx+1} is not a valid dictionary "
                         "(received null — host/JSON parse drop or malformed hunk). "
                         "Next: do NOT resend backslash/regex-heavy text inline — write the "
-                        "replacement snippet to a temp file and pass replacement_file with "
-                        "start_line/end_line (or use delete_range/move_range/rename_symbol "
-                        "when no replacement text is needed)."
+                        "replacement snippet to a temporary file inside the workspace "
+                        "(e.g. '.tokensafe_tmp_patch.txt') or your conversation scratch/ directory "
+                        "and pass replacement_file with start_line/end_line "
+                        "(or use delete_range/move_range/rename_symbol when no replacement text is needed)."
+                        + _cat_hint
                     )
                 else:
                     msg = f"Hunk #{hunk_idx+1} is not a valid dictionary (got {type(hunk).__name__})."

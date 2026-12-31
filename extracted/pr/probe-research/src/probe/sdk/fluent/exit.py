@@ -364,7 +364,7 @@ def _close_bound_at_exit(binding: _Binding) -> None:
     # the delivery barrier, so a span written behind it races a closed run.
     # Both swallow unconditionally -- neither can stop the run being closed.
     if _exit_code:
-        _write_exit_span(run, _exit_code, _exit_via, _exit_status)
+        _write_exit_event(run, _exit_code, _exit_via, _exit_status)
     if _exit_exception is not None:
         from .. import diagnostics
 
@@ -447,7 +447,7 @@ from probe.sdk.fluent.at_exit import (  # noqa: E402 -- pieces need each other; 
     _finish_at_exit,
     _launcher_finalizes,
     _warn_not_closed_at_exit,
-    _write_exit_span,
+    _write_exit_event,
 )
 from probe.sdk.fluent.bindings import (  # noqa: E402 -- pieces need each other; the front door loads this one first
     _Binding,

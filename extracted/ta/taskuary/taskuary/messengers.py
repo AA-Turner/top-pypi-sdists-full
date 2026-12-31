@@ -97,6 +97,7 @@ def chat_pictures(store, channel: str, chat: str, c, got, missed: list, message_
     pairs = [(a['name'], base64.b64decode(a['contentBytes'])) if isinstance(a, dict) else a for a in got or ()]
     if missed:
         from . import remote_assistant
+        remote_assistant.owner_spoke(store, channel, chat)
         try: remote_assistant.send(store, channel, chat, f"{unread_what(missed)} in that message could not be read - send it again, or say "
                                                          f"what it shows.", c.get('ConnectorId'))
         except Exception as e: logger.warning(f'{channel}: could not say a picture was unreadable - {e}')
@@ -584,9 +585,10 @@ def _tg_hear(store, c, chat: str, v: dict, mid=None) -> str:
     if not got:
         _unheard(store, 'telegram', chat, c, 'it could not be downloaded from Telegram', mid); return ''
     data, name, mime = got
-    try: return str(voice.transcribe(store, data, mime, name)['text'] or '').strip()
+    try: said = str(voice.transcribe(store, data, mime, name)['text'] or '').strip()
     except Exception as e:
         _unheard(store, 'telegram', chat, c, e, mid); return ''
+    return said
 
 
 def _hear(store, c, jid: str, m: dict) -> str:
@@ -594,12 +596,13 @@ def _hear(store, c, jid: str, m: dict) -> str:
     owner is told so in that same chat, instead of the note simply never arriving."""
     import os
     from . import voice
-    data = _read_media(m.get('audio'))
-    if data is None: return ''
+    data = _read_media(m['audio']) if m.get('audio') else None
+    if data is None: _unheard(store, 'whatsapp', jid, c, 'its recording did not arrive', m.get('id')); return ''
     mime = (m.get('mime') or 'audio/ogg').split(';')[0]
-    try: return str(voice.transcribe(store, data, mime, os.path.basename(m['audio']))['text'] or '').strip()
+    try: said = str(voice.transcribe(store, data, mime, os.path.basename(m['audio']))['text'] or '').strip()
     except Exception as e:
         _unheard(store, 'whatsapp', jid, c, e, m.get('id')); return ''
+    return said
 
 
 def poll_whatsapp(store, c, sources: list, llm=None, file_only=False) -> int:
@@ -690,7 +693,8 @@ def poll_whatsapp(store, c, sources: list, llm=None, file_only=False) -> int:
         # the Assistant's own chat is not an inbound source: dropped without a trace, while the same note in a
         # group was transcribed and filed (the owner, 2026-09-24: "i sent whatsapp voice note to taskuary ...
         # nothing came through to the assistant").
-        if not text and m.get('audio') and jid in {x for x in (assistant_chat, notify_chat) if x}:
+        # ...one the bridge could not fetch at all (`missed`) with it: his note all the same, and said as not heard
+        if m.get('fromMe') and not text and (m.get('audio') or 'voice note' in (m.get('missed') or ())) and jid in {x for x in (assistant_chat, notify_chat) if x}:
             text, heard = _hear(store, c, jid, m), True
             if not text:
                 took.append(m.get('id')); continue
@@ -705,7 +709,7 @@ def poll_whatsapp(store, c, sources: list, llm=None, file_only=False) -> int:
         # A natural message the owner types in their designated private chat goes to the SAME
         # guide conversation as the desktop bubble. Bridge-stamped Taskuary output is swallowed
         # here too, so a notification or answer can never loop back as a fresh question.
-        if (text or m.get('image') or m.get('doc')) and remote_assistant.intercept(
+        if (text or m.get('image') or m.get('doc') or m.get('missed')) and remote_assistant.intercept(
                 store, 'whatsapp', jid, text, from_me=bool(m.get('fromMe')),
                 connector=c, message_id=m.get('id'), poll=bool(m.get('poll')), arrived=m.get('ts'), heard=heard, closed=closed,
                 images=lambda m=m, jid=jid: chat_pictures(store, 'whatsapp', jid, c, *_wa_files(m), m.get('id'))):

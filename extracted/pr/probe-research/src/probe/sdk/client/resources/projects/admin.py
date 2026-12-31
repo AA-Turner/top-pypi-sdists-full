@@ -4,6 +4,8 @@ applied each filter and write (twin: app/projects)."""
 from __future__ import annotations
 from collections.abc import Iterator
 
+from probe.generated.api_paths import PROJECT, PROJECTS
+
 from .... import errors
 from ....values.tags import canonical_tags
 from ....delivery.transport.transport import Page
@@ -92,7 +94,7 @@ class ProjectAdminMixin:
         tags = canonical_tags(tags) if tags else None
         if tags:
             query["tags"] = tags
-        page = self.transport.get_page("/v1/projects", params=query or None)
+        page = self.transport.get_page(PROJECTS, params=query or None)
         if tags and page.items:
             self._verify_tags_filter(tags, page.items, "GET /v1/projects")
         if parent_id is not None and page.items:
@@ -192,11 +194,11 @@ class ProjectAdminMixin:
             body["expected_group"] = expected_group
         _put_authorship(body, authored_by)
         if can_queue:
-            row = self.write("PATCH", f"/v1/projects/{project_id}", body)
+            row = self.write("PATCH", PROJECT.format(project_ref=project_id), body)
             if row is None:
                 return None
         else:
-            row = self.transport.patch(f"/v1/projects/{project_id}", body)
+            row = self.transport.patch(PROJECT.format(project_ref=project_id), body)
         if document is not None:
             self._verify_entity_markdown_written(
                 "project",
@@ -278,8 +280,8 @@ class ProjectAdminMixin:
         :meth:`update_project`'s.
         """
         if can_queue:
-            return self.write("PATCH", f"/v1/projects/{project_id}", {"workspace_id": workspace_id})
-        return self.transport.patch(f"/v1/projects/{project_id}", {"workspace_id": workspace_id})
+            return self.write("PATCH", PROJECT.format(project_ref=project_id), {"workspace_id": workspace_id})
+        return self.transport.patch(PROJECT.format(project_ref=project_id), {"workspace_id": workspace_id})
 
     def delete_project(
         self, project_id: str, *, recursive: bool = False, dry_run: bool = False
@@ -305,7 +307,7 @@ class ProjectAdminMixin:
         }
         resp = self.transport.request(
             "DELETE",
-            f"/v1/projects/{project_id}",
+            PROJECT.format(project_ref=project_id),
             params=params or None,
             idempotent=True,
         )

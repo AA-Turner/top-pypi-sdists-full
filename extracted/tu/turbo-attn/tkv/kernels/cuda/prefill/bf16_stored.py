@@ -16,7 +16,7 @@ from tkv.calibrate_online import fp16_grid
 from tkv.core import codec_table_revision
 from tkv.kernels.persistent_pool import persistent_pool
 
-HEAD_DIMS = (64, 128, 256)
+HEAD_DIMS = (64, 128, 256, 512)
 BIT_WIDTHS = (2, 3, 4, 5, 6, 7, 8)
 PAIR_BIT_WIDTHS = (2, 3, 4)
 
@@ -101,9 +101,12 @@ class StoredRows:
         return (self.k_norm, self.v_norm, k_tab, v_tab, k_lut, v_lut, *fresh)
 
 
-#: The build whose work groups decode stored keys themselves: warps that only decode, key and value tiles in shared
-#: memory at a time, and work groups to an SM.
-DECODE_BUILD = (4, 4, 1)
+def decode_build(head_dim: int) -> tuple[int, int, int]:
+    """The build whose work groups decode stored keys themselves: warps that only decode, key and value tiles in
+    shared memory at a time, and work groups to an SM.
+
+    At head dim 512 the warps that multiply take all registers of an SM, so they decode as well."""
+    return (0, 3, 1) if head_dim == 512 else (4, 4, 1)
 
 
 def unsupported_reason(

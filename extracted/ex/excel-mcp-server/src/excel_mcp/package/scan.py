@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass
 from html import unescape
 from xml.parsers import expat
+from xml.sax.saxutils import escape
 
 from excel_mcp.errors import WorkbookError
 
@@ -20,6 +21,9 @@ _NAME = re.compile(r"<([^\s>/]+)")
 _DECLARED = re.compile(r"xmlns(?::([\w.-]+))?\s*=\s*\"([^\"]*)\"")
 _ATTRIBUTE = re.compile(r"""([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 _REL_ATTRIBUTE = re.compile(r"""(?<=[\s"'])([\w.-]+):([\w.-]+)(\s*=\s*)(["'])([^"']*)\4""")
+
+
+_IN_ATTRIBUTE = {'"': "&quot;", "\n": "&#10;", "\r": "&#13;", "\t": "&#9;"}
 
 
 @dataclass(frozen=True)
@@ -35,7 +39,9 @@ class Child:
 
 @dataclass(frozen=True)
 class Scan:
-    data: bytes
+    """``namespaces`` are escaped, ready to be declared again on what is cut out of the document."""
+
+    data: bytes | bytearray
     uri: str
     local: str
     namespaces: dict[str, str]
@@ -47,7 +53,7 @@ class Scan:
         return self.data[child.start : child.end].decode("utf-8")
 
 
-def scan(data: bytes, skip: str | None = None) -> Scan:
+def scan(data: bytes | bytearray, skip: str | None = None) -> Scan:
     """Locate the root element and each of its children.
 
     ``skip`` names a child (``sheetData``) to jump over instead of parsing: it can be
@@ -57,12 +63,12 @@ def scan(data: bytes, skip: str | None = None) -> Scan:
     root = _START_TAG.match(data, first.start()) if first else None
     closing = data.rfind(f"</{skip}>".encode()) if skip else -1
     if root is None or closing < 0:
-        return _scan(data, data, 0)
+        return _scan(data, bytes(data) if isinstance(data, bytearray) else data, 0)
     tail = closing + len(skip or "") + 3
-    return _scan(data, data[: root.end()] + data[tail:], tail - root.end())
+    return _scan(data, bytes(data[: root.end()]) + bytes(data[tail:]), tail - root.end())
 
 
-def _scan(data: bytes, document: bytes, shift: int) -> Scan:
+def _scan(data: bytes | bytearray, document: bytes, shift: int) -> Scan:
     parser = expat.ParserCreate(namespace_separator=" ")
     namespaces: dict[str, str] = {}
     children: list[Child] = []
@@ -70,7 +76,7 @@ def _scan(data: bytes, document: bytes, shift: int) -> Scan:
 
     def declaration(prefix: str | None, uri: str | None) -> None:
         if state["depth"] == 0:
-            namespaces[prefix or ""] = uri or ""
+            namespaces[prefix or ""] = declared_uri(uri)
 
     def start(name: str, _attributes: dict[str, str]) -> None:
         index = parser.CurrentByteIndex
@@ -89,19 +95,30 @@ def _scan(data: bytes, document: bytes, shift: int) -> Scan:
         elif state["depth"] == 0:
             state["close"] = index + shift
 
-    def reject_dtd(*_: object) -> None:
-        raise WorkbookError("XML documents with a DOCTYPE declaration are not supported.")
-
     parser.StartNamespaceDeclHandler = declaration
     parser.StartElementHandler = start
     parser.EndElementHandler = end
+    parse_xml(parser, document)
+    uri, _, local = state["root"].rpartition(" ")
+    return Scan(data, uri, local, namespaces, state["root_tag"], state["close"], children)
+
+
+def declared_uri(uri: str | None) -> str:
+    """A namespace as it is written in the attribute that declares it."""
+    return escape(uri or "", _IN_ATTRIBUTE)
+
+
+def parse_xml(parser: expat.XMLParserType, document: bytes) -> None:
+    """Parse a workbook part using the supplied element handlers."""
+
+    def reject_dtd(*_: object) -> None:
+        raise WorkbookError("XML documents with a DOCTYPE declaration are not supported.")
+
     parser.StartDoctypeDeclHandler = reject_dtd
     try:
         parser.Parse(document, True)
     except (expat.ExpatError, LookupError, ValueError) as error:  # or an unknown encoding
         raise WorkbookError(f"A part of the workbook is not well-formed XML ({error}).") from None
-    uri, _, local = state["root"].rpartition(" ")
-    return Scan(data, uri, local, namespaces, state["root_tag"], state["close"], children)
 
 
 def start_tag(data: bytes, index: int) -> re.Match[bytes]:
@@ -133,30 +150,32 @@ def used_prefixes(xml: str) -> set[str]:
 
 def with_namespaces(xml: str, namespaces: dict[str, str]) -> str:
     """Declare, on the element's own start tag, the prefixes it uses but does not declare."""
-    declared = {prefix for prefix, _ in _DECLARED.findall(xml)}
-    name = _NAME.match(xml)
-    if name is None:
-        raise WorkbookError("Preserved content is not an XML element.")
+    tag = start_tag(xml.encode(), 0)[0].decode()
+    declared = {prefix for prefix, _ in _DECLARED.findall(tag)}
     required = " ".join(re.findall(r'Requires="([^"]*)"', xml)).split()
     wanted = used_prefixes(xml) | set(required)
     missing = sorted(p for p in wanted if p in namespaces and p not in declared)
     declarations = "".join(f' xmlns{":" + p if p else ""}="{namespaces[p]}"' for p in missing)
-    return xml.replace(name[0], name[0] + declarations, 1) if declarations else xml
+    closing = len(tag) - (2 if tag.endswith("/>") else 1)
+    return xml[:closing] + declarations + xml[closing:] if declarations else xml
 
 
 def relationship_ids(xml: str, scope: dict[str, str]) -> set[str]:
     """Values of the attributes in the relationships namespace (``r:id``, ``r:embed``, ...)."""
     prefixes = _relationship_prefixes(xml, scope)
-    return {m[5] for m in _REL_ATTRIBUTE.finditer(xml) if _names_relationship(m, prefixes)}
+    return {
+        unescape(m[5]) for m in _REL_ATTRIBUTE.finditer(xml) if _names_relationship(m, prefixes)
+    }
 
 
 def remap_relationship_ids(xml: str, mapping: dict[str, str], scope: dict[str, str]) -> str:
     prefixes = _relationship_prefixes(xml, scope)
 
     def replace(match: re.Match[str]) -> str:
-        if not _names_relationship(match, prefixes) or match[5] not in mapping:
+        key = unescape(match[5])
+        if not _names_relationship(match, prefixes) or key not in mapping:
             return match[0]
-        return f"{match[1]}:{match[2]}{match[3]}{match[4]}{mapping[match[5]]}{match[4]}"
+        return f"{match[1]}:{match[2]}{match[3]}{match[4]}{mapping[key]}{match[4]}"
 
     return _REL_ATTRIBUTE.sub(replace, xml)
 

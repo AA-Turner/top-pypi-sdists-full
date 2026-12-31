@@ -30,7 +30,14 @@ from .epitope_config_args import add_epitope_prediction_args
 from .help import HelpArgumentParser
 from .isovar_config_args import ISOVAR_CONFIG_FIELDS
 from .vaccine_config_args import add_vaccine_peptide_args
-from ..config.defaults import PRIMARY_OUTPUT_FLAGS as _PRIMARY_OUTPUT_FLAGS
+from ..config.defaults import (
+    PRIMARY_OUTPUT_FLAGS as _PRIMARY_OUTPUT_FLAGS,
+    SPPS_COUPLINGS,
+    SPPS_FORMULATIONS,
+    SPPS_PROCESS_PROFILE_NAMES,
+    SPPS_RESINS,
+    SPPS_SYNTHESIS_MODES,
+)
 from ..modalities import known_modalities
 from ..version import __version__
 
@@ -53,17 +60,31 @@ def _linker_arg(value):
 
 
 def _concise_error(parser, message):
-    """Exit 2 with the error and a pointer to --help, not the whole usage block.
+    """Exit 2 with the error and a pointer to the full option reference.
 
     The default argparse error repeats the complete usage string, which for
     vaxrank is over 150 lines and pushes the one line that matters off screen.
+    Because ``vaxrank --help`` renders the compact activity overview rather than
+    every option, flag-first / ``run`` / import errors point to
+    ``vaxrank help all`` (or a parser-specific ``_help_command`` such as
+    ``vaxrank help replay``) (#1406).
     """
     note = getattr(parser, "_mode_note", "")
-    parser.exit(2, "%s: error: %s\n%sRun '%s --help' to see every option.\n"
-                % (parser.prog, message, note, parser.prog))
+    help_cmd = getattr(parser, "_help_command", None)
+    if not help_cmd:
+        help_cmd = (
+            "%s help all" % parser.prog
+            if parser.prog == "vaxrank"
+            else "%s --help" % parser.prog
+        )
+    parser.exit(2, "%s: error: %s\n%sRun '%s' to see every option.\n"
+                % (parser.prog, message, note, help_cmd))
 
 
 class _ConciseErrorParser(HelpArgumentParser):
+    _help_command: str | None = None
+    _mode_note: str = ""
+
     def error(self, message):
         _concise_error(self, message)
 
@@ -81,7 +102,7 @@ _VARIANT_GROUP_OPTIONS = frozenset({
     "--sv-max-scanned-records",
 })
 
-_GLOBAL_OPTIONS = frozenset({"-h", "--help", "--version", "-v", "--verbose"})
+_GLOBAL_OPTIONS = frozenset({"-h", "--help", "--version"})
 
 
 def register_topic_groups(parser, topic, groups):
@@ -135,57 +156,12 @@ def _classify_isovar_groups(parser):
         register_topic_groups(parser, topic, [group])
 
 
-class _MhcArgGroupAdapter:
-    """Remap mhctools's unprefixed --num-workers to --mhc-num-workers (mhctools#947)."""
-
-    def __init__(self, group, *, allow_unprefixed_num_workers: bool):
-        self._group = group
-        self._allow_unprefixed = allow_unprefixed_num_workers
-
-    def add_argument(self, *option_strings, **kwargs):
-        if "--num-workers" in option_strings:
-            remapped = tuple(
-                opt
-                for opt in option_strings
-                if opt != "--num-workers" or self._allow_unprefixed
-            )
-            if "--mhc-num-workers" not in remapped:
-                remapped = ("--mhc-num-workers", *remapped)
-            if kwargs.get("dest") in (None, "num_workers"):
-                kwargs["dest"] = "mhc_num_workers"
-            return self._group.add_argument(*remapped, **kwargs)
-        return self._group.add_argument(*option_strings, **kwargs)
-
-    def __getattr__(self, name):
-        return getattr(self._group, name)
-
-
-class _MhcParserAdapter:
-    def __init__(self, parser, *, allow_unprefixed_num_workers: bool):
-        self._parser = parser
-        self._allow_unprefixed = allow_unprefixed_num_workers
-
-    def add_argument_group(self, *args, **kwargs):
-        group = self._parser.add_argument_group(*args, **kwargs)
-        return _MhcArgGroupAdapter(
-            group, allow_unprefixed_num_workers=self._allow_unprefixed
-        )
-
-    def __getattr__(self, name):
-        return getattr(self._parser, name)
-
-
 def add_vaxrank_mhc_args(arg_parser, *, predictor_required=True):
-    """Register mhctools CLI options without colliding with Isovar's --num-workers (mhctools#947)."""
-    has_isovar_workers = any(
-        "--num-workers" in getattr(action, "option_strings", ())
-        for action in getattr(arg_parser, "_actions", ())
+    """Use the embedded parser so --num-workers remains an Isovar option."""
+    return add_mhc_args(
+        arg_parser, predictor_required=predictor_required,
+        predictor_list_command="vaxrank list-predictors",
     )
-    adapter = _MhcParserAdapter(
-        arg_parser,
-        allow_unprefixed_num_workers=not has_isovar_workers,
-    )
-    return add_mhc_args(adapter, predictor_required=predictor_required)
 
 
 def make_vaxrank_arg_parser():
@@ -200,12 +176,6 @@ def make_vaxrank_arg_parser():
     )
     _classify_isovar_groups(arg_parser)
     arg_parser.add_argument('--version', action='version', version='Vaxrank %s' % (__version__,))
-    arg_parser.add_argument(
-        "--verbose", "-v",
-        action="store_true",
-        default=False,
-        help="Print debug-level log messages to the console (by default only "
-             "INFO and above are printed; DEBUG is always written to the log file).")
 
     rna_group = capture_topic_groups(arg_parser, "isovar", enable_multi_bam_args)
     capture_topic_groups(arg_parser, "isovar", add_normal_rna_args)
@@ -252,6 +222,7 @@ def make_vaxrank_arg_parser():
     add_external_rescoring_args(arg_parser, config_group=config_group)
     capture_topic_groups(arg_parser, "predict", add_vaxrank_mhc_args)
     capture_topic_groups(arg_parser, "design", add_vaccine_peptide_args)
+    add_safety_enforcement_args(arg_parser)
     capture_topic_groups(arg_parser, "predict", add_epitope_prediction_args)
     add_advanced_args(arg_parser)
     output_group, annotation_group = add_output_args(arg_parser)
@@ -291,6 +262,7 @@ def cached_run_arg_parser():
     add_hitlist_args(annotation_group)
     add_optional_output_args(arg_parser, output_group)
     add_supplemental_report_args(arg_parser)
+    arg_parser._help_command = "vaxrank help replay"
     return arg_parser
 
 
@@ -687,6 +659,12 @@ def add_output_args(arg_parser):
         default="python.log",
         help="File path to write the vaxrank Python log to (default: python.log)")
     output_args_group.add_argument(
+        "--verbose", "-v",
+        action="store_true",
+        default=False,
+        help="Print debug-level log messages to the console (by default only "
+             "INFO and above are printed; DEBUG is always written to the log file).")
+    output_args_group.add_argument(
         "--output-tumor-board-report",
         "--output-tumor-board-dossier",
         dest="output_tumor_board_dossier",
@@ -779,8 +757,16 @@ def add_output_args(arg_parser):
     design_group.add_argument("--longitudinal-min-regions", type=int, help="Minimum distinct positive biological regions.")
     design_group.add_argument("--longitudinal-carry-forward", action=BooleanOptionalAction, default=None,
                               help="Allow an earlier positive when the latest visit lacks the required measurement.")
-    design_group.add_argument("--longitudinal-unknown-handling", choices=("exclude", "retain_lower_tier"))
-    design_group.add_argument("--longitudinal-conflict-handling", choices=("exclude", "retain_with_flag"))
+    design_group.add_argument(
+        "--longitudinal-unknown-handling",
+        choices=("exclude", "retain_lower_tier"),
+        help="How to handle targets with missing/unknown longitudinal measurements: "
+             "'exclude' (default) or 'retain_lower_tier' for review below measured positives.")
+    design_group.add_argument(
+        "--longitudinal-conflict-handling",
+        choices=("exclude", "retain_with_flag"),
+        help="How to handle targets with conflicting longitudinal measurements across "
+             "assays or regions: 'exclude' (default) or 'retain_with_flag' for review.")
     design_group.add_argument(
         "--clonality-input",
         action="append",
@@ -1210,6 +1196,273 @@ def add_peptide_output_args(group):
              "peptides across (e.g. 4 for clinical SLP multi-site pooling). "
              "When >1, separates peptides competing for the same MHC allele "
              "and balances cysteine count, GRAVY, and net charge. Default: 1.")
+    group.add_argument(
+        "--peptide-process-profile",
+        default=None,
+        choices=list(SPPS_PROCESS_PROFILE_NAMES),
+        help="SPPS synthesis and formulation process profile preset used for "
+             "chemistry-parameterized risk assessment, advisories, and "
+             "portfolio delivery forecasting (e.g. gmp_batch_wang, "
+             "gmp_batch_2ctc, fast_flow_afps, jpt_spot). Individual chemistry "
+             "knobs below override fields on the selected preset. Default: "
+             "peptide.manufacturability.process_profile or gmp_batch_wang.")
+    group.add_argument(
+        "--peptide-synthesis-mode",
+        default=None,
+        choices=list(SPPS_SYNTHESIS_MODES),
+        help="Override SPPS synthesis mode on the active process profile "
+             "(batch_fmoc, microwave_fmoc, fast_flow_afps, spot_cellulose).")
+    group.add_argument(
+        "--peptide-resin",
+        default=None,
+        choices=list(SPPS_RESINS),
+        help="Override solid-phase synthesis resin on the active process "
+             "profile (wang, 2ctc, rink_amide, cellulose_ester).")
+    group.add_argument(
+        "--peptide-coupling",
+        default=None,
+        choices=list(SPPS_COUPLINGS),
+        help="Override activation/coupling chemistry on the active process "
+             "profile (uronium_base, carbodiimide_oxyma, pyaop).")
+    group.add_argument(
+        "--peptide-formulation",
+        default=None,
+        choices=list(SPPS_FORMULATIONS),
+        help="Override formulation storage mode on the active process profile "
+             "(lyophilized, aqueous_acidic, aqueous_neutral).")
+    group.add_argument(
+        "--peptide-pseudoprolines",
+        action=BooleanOptionalAction,
+        default=None,
+        help="Enable/disable Ser/Thr pseudoproline dipeptide mitigation for "
+             "on-resin beta-sheet aggregation on the active process profile.")
+    group.add_argument(
+        "--peptide-backbone-asp-protection",
+        action=BooleanOptionalAction,
+        default=None,
+        help="Enable/disable Asp(OMpe)/Dmb backbone protection against "
+             "aspartimide formation on the active process profile.")
+    group.add_argument(
+        "--peptide-his-boc",
+        action=BooleanOptionalAction,
+        default=None,
+        help="Enable/disable Fmoc-His(Boc)-OH protection against C-terminal "
+             "and internal histidine epimerization on the active process profile.")
+    group.add_argument(
+        "--peptide-max-failure-probability",
+        default=None,
+        type=float,
+        help="Calibrated failure-probability cutoff in (0, 1] for tagging "
+             "peptides as high_risk (default: 0.50).")
+    group.add_argument(
+        "--peptide-manufacturability-rules",
+        default=None,
+        help="Manufacturability window-selection rule preset ('default' for "
+             "data-grounded pepsynth rules, 'openvax-v1' for the historical "
+             "2017 10-rule tuple) or comma-separated rule names from "
+             "MANUFACTURABILITY_RULE_REGISTRY.")
+
+
+def add_safety_enforcement_args(arg_parser):
+    """Add CLI flags for vaccine safety avoidance, auditing, enforcement, and reports."""
+    group = arg_parser.add_argument_group(
+        "Safety screening",
+        "Default conservative avoidance of Hitlist MS-validated MHC ligands from "
+        "highly expressed OncoRef essential-tissue genes, plus opt-in counterfactual "
+        "auditing and strict predicted near-self enforcement.",
+    )
+    register_topic_groups(arg_parser, "safety", [group])
+    group.add_argument(
+        "--safety-mode",
+        choices=("off", "avoid", "audit", "enforce"),
+        default=None,
+        help="Vaccine safety mode: 'avoid' (default: avoid encoding Hitlist "
+             "MS-validated self MHC ligands from highly expressed OncoRef essential "
+             "tissues by shifting/trimming windows without dropping candidates), "
+             "'off' (disabled), 'audit' (counterfactual safety report without "
+             "changing selection), or 'enforce' (strict predicted near-self gating, "
+             "exclusion, and fail-closed construct rescanning).",
+    )
+    group.add_argument(
+        "--safety-essential-tissue-tier",
+        dest="safety_essential_tissue_tiers",
+        action="append",
+        choices=("vital", "protected", "manageable", "disposable"),
+        default=None,
+        metavar="TIER",
+        help="OncoRef tissue_tiers severity tier treated as essential in 'avoid' "
+             "mode (repeatable; default: vital).",
+    )
+    group.add_argument(
+        "--safety-min-essential-ntpm",
+        type=float,
+        default=None,
+        metavar="NTPM",
+        help="Minimum OncoRef HPA consensus RNA expression (nTPM) in an essential "
+             "tissue for a gene to count as highly expressed in 'avoid' mode "
+             "(default: 50.0).",
+    )
+    group.add_argument(
+        "--safety-min-ms-observations",
+        type=int,
+        default=None,
+        metavar="COUNT",
+        help="Minimum Hitlist MS-eluted MHC ligand observations required per "
+             "validated self peptide in 'avoid' mode (default: 1).",
+    )
+    group.add_argument(
+        "--safety-match-patient-alleles",
+        action=BooleanOptionalAction,
+        default=None,
+        help="Restrict Hitlist validated self ligands to observations compatible "
+             "with the patient's MHC alleles when alleles are provided (default: enabled).",
+    )
+    group.add_argument(
+        "--safety-min-target-score-fraction",
+        type=float,
+        default=None,
+        metavar="FRACTION",
+        help="Preferred fraction of baseline target-epitope score retained when "
+             "shifting/trimming windows to avoid validated self epitopes (default: 0.95).",
+    )
+    group.add_argument(
+        "--safety-hitlist-release",
+        dest="safety_hitlist_release_path",
+        default=None,
+        metavar="DIR",
+        help="Optional path to a local Hitlist v2 release or v1 dataset bundle "
+             "directory for validated self-ligand lookup (default: auto-discover "
+             "local HITLIST_DATA_DIR without downloading).",
+    )
+    group.add_argument(
+        "--safety-binding-percentile-max",
+        type=float,
+        default=None,
+        help="Maximum MHC binding percentile rank (0..100] counted as an emitted or "
+             "vital-organ risk ligand (default: 1.0).",
+    )
+    group.add_argument(
+        "--safety-presentation-percentile-max",
+        type=float,
+        default=None,
+        help="Maximum MHC presentation percentile rank (0..100] counted as an emitted or "
+             "vital-organ risk ligand (default: 1.0).",
+    )
+    group.add_argument(
+        "--safety-model-combination",
+        choices=("union", "any", "intersection", "all"),
+        default=None,
+        help="How binding and presentation rank thresholds combine: 'union'/'any' "
+             "(default) or 'intersection'/'all'.",
+    )
+    group.add_argument(
+        "--safety-min-distance",
+        type=int,
+        default=None,
+        help="Minimum non-conservative Hamming distance from a vital-organ risk "
+             "ligand required to pass (default: 2; distance 0 or 1 fails).",
+    )
+    group.add_argument(
+        "--safety-conservative-min-distance",
+        type=int,
+        default=None,
+        help="Minimum Hamming distance required when any differing residue pair is "
+             "conservative (default: 3; conservative distance 2 such as Leu/Ile fails).",
+    )
+    group.add_argument(
+        "--safety-conservative-blosum62-min-score",
+        type=int,
+        default=None,
+        help="BLOSUM62 score threshold classifying a substitution as conservative "
+             "(default: 2; includes Leu/Ile).",
+    )
+    group.add_argument(
+        "--safety-conservative-pair",
+        dest="safety_additional_conservative_pairs",
+        action="append",
+        default=None,
+        metavar="AA1AA2",
+        help="Extra symmetric residue pair treated as conservative (e.g. DE; repeatable).",
+    )
+    group.add_argument(
+        "--safety-allow-shift",
+        action=BooleanOptionalAction,
+        default=None,
+        help="Enable/disable fixed-length window shifts during safety repair (default: enabled).",
+    )
+    group.add_argument(
+        "--safety-allow-trim",
+        action=BooleanOptionalAction,
+        default=None,
+        help="Enable/disable shorter trimmed windows when no safe shift exists (default: enabled).",
+    )
+    group.add_argument(
+        "--safety-max-shift-aa",
+        type=int,
+        default=None,
+        help="Optional maximum shift distance in amino acids during window repair (default: unbounded).",
+    )
+    group.add_argument(
+        "--safety-min-repaired-length-aa",
+        type=int,
+        default=None,
+        help="Minimum amino-acid length allowed when trimming an unsafe window (default: 15).",
+    )
+    group.add_argument(
+        "--safety-rescan-final-construct",
+        action=BooleanOptionalAction,
+        default=None,
+        help="Rescan final peptide SLPs and translated mRNA ORFs after assembly (default: enabled).",
+    )
+    group.add_argument(
+        "--safety-cta-set",
+        choices=("screened", "unfiltered"),
+        default=None,
+        help="OncoRef CTA gene set excluded from negative vital-organ source proteins: "
+             "'screened' (default) or 'unfiltered'.",
+    )
+    group.add_argument(
+        "--safety-tissue-group",
+        dest="safety_tissue_groups",
+        action="append",
+        default=None,
+        metavar="GROUP",
+        help="OncoRef HPA safety tissue group to include (repeatable; default: all groups).",
+    )
+    group.add_argument(
+        "--safety-additional-tissue",
+        dest="safety_additional_tissues",
+        action="append",
+        default=None,
+        metavar="TISSUE",
+        help="Extra source-native HPA tissue name added to vital-organ risk screening (repeatable).",
+    )
+    group.add_argument(
+        "--safety-excluded-tissue",
+        dest="safety_excluded_tissues",
+        action="append",
+        default=None,
+        metavar="TISSUE",
+        help="Source-native HPA tissue name excluded from vital-organ risk screening (repeatable).",
+    )
+    group.add_argument(
+        "--output-safety-exclusions-html",
+        default=None,
+        metavar="HTML",
+        help="Destination path for the counterfactual safety-exclusion HTML report.",
+    )
+    group.add_argument(
+        "--output-safety-exclusions-csv",
+        default=None,
+        metavar="CSV",
+        help="Destination path for the counterfactual safety-exclusion CSV table.",
+    )
+    group.add_argument(
+        "--output-safety-audit-json",
+        default=None,
+        metavar="JSON",
+        help="Destination path for the full counterfactual safety-audit JSON artifact.",
+    )
 
 
 def add_supplemental_report_args(arg_parser):
@@ -1640,7 +1893,10 @@ def add_external_rescoring_args(arg_parser, *, config_group=None):
     )
     cta = arg_parser.add_argument_group('Patient CTA expression input')
     register_topic_groups(arg_parser, "cta", [cta])
-    cta.add_argument('--cta-expression-level', choices=('gene', 'transcript'))
+    cta.add_argument(
+        '--cta-expression-level',
+        choices=('gene', 'transcript'),
+        help="Measurement level of the patient CTA expression table: 'gene' or 'transcript'.")
     for name, help_text in (
         ('id-column', 'Identifier column: human Ensembl IDs, or NCBI Gene/versioned RefSeq IDs for a mapped species reference.'),
         ('value-column', 'Patient expression measurement column.'),
@@ -1718,9 +1974,6 @@ def external_input_arg_parser():
         '--version',
         action='version',
         version='Vaxrank %s' % (__version__,))
-    arg_parser.add_argument(
-        "--verbose", "-v", action="store_true", default=False,
-        help="Print debug-level log messages to the console.")
     config_group = arg_parser.add_argument_group("Configuration & host reference")
     register_topic_groups(arg_parser, "config", [config_group])
     config_group.add_argument(
@@ -1756,6 +2009,7 @@ def external_input_arg_parser():
     # keeps, and how it is scored are all vaccine-design decisions, not
     # properties of where the predictions came from.
     capture_topic_groups(arg_parser, "design", add_vaccine_peptide_args)
+    add_safety_enforcement_args(arg_parser)
     # Template reports (ASCII / HTML / PDF) work on this path too once
     # transcripts are resolved (#268). The supplemental + optional groups
     # contribute the namespace shape ``TemplateDataCreator`` expects

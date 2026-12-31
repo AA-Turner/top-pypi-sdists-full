@@ -207,7 +207,7 @@ def announce(event: str, *, env: Mapping[str, str] | None = None, **fields: Any)
 @contextlib.contextmanager
 def launch_command(argv: list[str] | None) -> Iterator[None]:
     """Name the command a run is opened for (`probe exec`), for its "run started"
-    message. Scrubbed like the process span: a token on the command line must
+    message. Scrubbed like the process event: a token on the command line must
     not reach the daemon's queue."""
     command = None
     if argv:

@@ -16,6 +16,14 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any
 
+from probe.generated.metric_names import (
+    ACTOR_DISTILLATION_LOSS,
+    ACTOR_ENTROPY_LOSS,
+    ACTOR_KL_LOSS,
+    ACTOR_PG_LOSS,
+    CRITIC_VF_LOSS,
+)
+
 from probe.sdk.run.samples.points import (
     PointsSender, TrainingGuard, UpdateLog, UpdatePlace, get_optimizer_step, to_float, watch_import,
 )
@@ -188,7 +196,7 @@ class VerlTraining:
         rank, ranks = place
         config = _get_loss_config(worker.loss_fn)
         if role == CRITIC:
-            coefficients = {"critic/vf_loss": 0.5}  # `vf_loss = 0.5 * agg_loss(clipped_vf_losses)` (`:2175`)
+            coefficients = {CRITIC_VF_LOSS: 0.5}  # `vf_loss = 0.5 * agg_loss(clipped_vf_losses)` (`:2175`)
             self.critic_sender.start(f"{CRITIC_PRODUCER_PREFIX}{rank}")
             self._send_critic_plan(worker, rank, None)
         else:
@@ -336,15 +344,15 @@ def get_actor_coefficients(loss_function: Any) -> dict[str, float]:
     `distillation/losses.py:241-259`) its term is x `distillation_loss_coef` with task rewards, else x 1, and the
     policy terms are zeroed without task rewards (computed under `use_policy_gradient`, else not at all)."""
     config = _get_loss_config(loss_function)
-    found = {"actor/pg_loss": 1.0, "actor/entropy_loss": -float(getattr(config, "entropy_coeff", 0.0))}
+    found = {ACTOR_PG_LOSS: 1.0, ACTOR_ENTROPY_LOSS: -float(getattr(config, "entropy_coeff", 0.0))}
     if getattr(config, "use_kl_loss", False):
-        found["actor/kl_loss"] = float(config.kl_loss_coef)
+        found[ACTOR_KL_LOSS] = float(config.kl_loss_coef)
     settings = _get_distillation_settings(loss_function)
     if settings is None:
         return found
     if not settings.use_task_rewards:
         found = dict.fromkeys(found, 0.0) if settings.use_policy_gradient else {}
-    found["actor/distillation/loss"] = float(settings.distillation_loss_coef) if settings.use_task_rewards else 1.0
+    found[ACTOR_DISTILLATION_LOSS] = float(settings.distillation_loss_coef) if settings.use_task_rewards else 1.0
     return found
 
 

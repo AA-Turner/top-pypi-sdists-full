@@ -268,7 +268,7 @@ class StickyWorkerSession:
             # running() forgot the dead worker's queue, so this asks a live worker for its own.
             try:
                 async with self.running():
-                    await call_activity(activity, request)
+                    await uncarried(call_activity(activity, request))
             except WorkflowSandboxLostError:
                 logger.warning(
                     "sandbox_delete_skipped_worker_lost",

@@ -223,10 +223,11 @@ REVIVED_STALE_NOTICE = (
     "changes may be missing, so check them before continuing. Running processes are gone; restart "
     "what you need."
 )
-# Also told when the Session never had a sandbox: no checkpoint found cannot tell that apart.
+# Also told when the Session never had a sandbox: no checkpoint found cannot tell that apart, so
+# the wording stays conditional ("if any") instead of claiming earlier files existed.
 REVIVED_EMPTY_NOTICE = (
-    "Your sandbox was replaced by an empty one: files you created or changed, and running "
-    "processes, are gone; check before continuing."
+    "Your sandbox started empty: files you created or changed earlier, if any, and "
+    "any running processes are not there; check before continuing."
 )
 
 

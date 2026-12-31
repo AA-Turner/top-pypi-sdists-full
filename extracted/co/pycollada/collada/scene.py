@@ -70,6 +70,10 @@ class SceneNode(DaeObject):
 def makeRotationMatrix(x, y, z, angle):
     """Build and return a transform 4x4 matrix to rotate `angle` radians
     around (`x`,`y`,`z`) axis."""
+    # The formula below only gives a rotation for an axis of length 1.
+    length = numpy.sqrt(x * x + y * y + z * z)
+    if length > 0:
+        x, y, z = x / length, y / length, z / length
     c = numpy.cos(angle)
     s = numpy.sin(angle)
     t = (1 - c)
@@ -116,6 +120,12 @@ class TranslateTransform(Transform):
         """ElementTree representation of the transform."""
         if xmlnode is None:
             self.xmlnode = E.translate(' '.join([str(x), str(y), str(z)]))
+
+    def save(self):
+        """Update the matrix and XML from the current x, y and z coordinates."""
+        self.matrix = numpy.identity(4, dtype=numpy.float32)
+        self.matrix[:3, 3] = [self.x, self.y, self.z]
+        self.xmlnode.text = ' '.join(map(str, (self.x, self.y, self.z)))
 
     @staticmethod
     def load(collada, node):
@@ -167,6 +177,11 @@ class RotateTransform(Transform):
         if xmlnode is None:
             self.xmlnode = E.rotate(' '.join([str(x), str(y), str(z), str(angle)]))
 
+    def save(self):
+        """Update the matrix and XML from the current axis and angle."""
+        self.matrix = makeRotationMatrix(self.x, self.y, self.z, self.angle * numpy.pi / 180.0)
+        self.xmlnode.text = ' '.join(map(str, (self.x, self.y, self.z, self.angle)))
+
     @staticmethod
     def load(collada, node):
         try:
@@ -216,6 +231,14 @@ class ScaleTransform(Transform):
         if xmlnode is None:
             self.xmlnode = E.scale(' '.join([str(x), str(y), str(z)]))
 
+    def save(self):
+        """Update the matrix and XML from the current scale factors."""
+        self.matrix = numpy.identity(4, dtype=numpy.float32)
+        self.matrix[0, 0] = self.x
+        self.matrix[1, 1] = self.y
+        self.matrix[2, 2] = self.z
+        self.xmlnode.text = ' '.join(map(str, (self.x, self.y, self.z)))
+
     @staticmethod
     def load(collada, node):
         try:
@@ -249,11 +272,15 @@ class MatrixTransform(Transform):
         """The resulting transformation matrix. This will be a numpy.array of size 4x4."""
         if len(self.matrix) != 16:
             raise DaeMalformedError('Corrupted matrix transformation node')
-        self.matrix.shape = (4, 4)
+        self.matrix = self.matrix.reshape((4, 4))
         self.xmlnode = xmlnode
         """ElementTree representation of the transform."""
         if xmlnode is None:
             self.xmlnode = E.matrix(' '.join(map(str, self.matrix.flat)))
+
+    def save(self):
+        """Write the current matrix, including in-place edits, back to XML."""
+        self.xmlnode.text = ' '.join(map(str, self.matrix.flat))
 
     @staticmethod
     def load(collada, node):
@@ -296,21 +323,30 @@ class LookAtTransform(Transform):
         if len(eye) != 3 or len(interest) != 3 or len(upvector) != 3:
             raise DaeMalformedError('Corrupted lookat transformation node')
 
-        self.matrix = numpy.identity(4, dtype=numpy.float32)
+        self._updateMatrix()
         """The resulting transformation matrix. This will be a numpy.array of size 4x4."""
-
-        front = toUnitVec(numpy.subtract(eye, interest))
-        side = numpy.multiply(-1, toUnitVec(numpy.cross(front, upvector)))
-        self.matrix[0, 0:3] = side
-        self.matrix[1, 0:3] = upvector
-        self.matrix[2, 0:3] = front
-        self.matrix[3, 0:3] = eye
 
         self.xmlnode = xmlnode
         """ElementTree representation of the transform."""
         if xmlnode is None:
             self.xmlnode = E.lookat(' '.join(map(str,
                                                  numpy.concatenate((self.eye, self.interest, self.upvector)))))
+
+    def save(self):
+        """Update the camera pose and XML from the current look-at vectors."""
+        self._updateMatrix()
+        self.xmlnode.text = ' '.join(map(str, numpy.concatenate((self.eye, self.interest, self.upvector))))
+
+    def _updateMatrix(self):
+        self.matrix = numpy.identity(4, dtype=numpy.float32)
+        front = toUnitVec(numpy.subtract(self.eye, self.interest))
+        side = numpy.multiply(-1, toUnitVec(numpy.cross(front, self.upvector)))
+        up = numpy.cross(front, side)
+        # Scene nodes store the camera pose, whose inverse is the view matrix.
+        self.matrix[0:3, 0] = side
+        self.matrix[0:3, 1] = up
+        self.matrix[0:3, 2] = front
+        self.matrix[0:3, 3] = self.eye
 
     @staticmethod
     def load(collada, node):
@@ -420,6 +456,7 @@ class Node(SceneNode):
         else:
             self.matrix = numpy.identity(4, dtype=numpy.float32)
             for t in self.transforms:
+                t.save()
                 self.matrix = numpy.dot(self.matrix, t.matrix)
 
         for child in self.children:
@@ -430,17 +467,10 @@ class Node(SceneNode):
         if self.name is not None:
             self.xmlnode.set('name', self.name)
 
-        for t in self.transforms:
-            if t.xmlnode not in self.xmlnode:
-                self.xmlnode.append(t.xmlnode)
-        for c in self.children:
-            if c.xmlnode not in self.xmlnode:
-                self.xmlnode.append(c.xmlnode)
-        xmlnodes = [c.xmlnode for c in self.children]
-        xmlnodes.extend([t.xmlnode for t in self.transforms])
-        for n in self.xmlnode:
-            if n not in xmlnodes:
-                self.xmlnode.remove(n)
+        # Transform order determines the matrix, and transforms must precede instances.
+        # Replace the sequence as a whole so edits and removals work on both XML backends.
+        self.xmlnode[:] = ([t.xmlnode for t in self.transforms] +
+                           [c.xmlnode for c in self.children])
 
     @staticmethod
     def load(collada, node, localscope):
@@ -621,7 +651,7 @@ class GeometryNode(SceneNode):
             if m.xmlnode not in matparent:
                 matparent.append(m.xmlnode)
         xmlnodes = [m.xmlnode for m in self.materials]
-        for n in matparent:
+        for n in list(matparent):
             if n not in xmlnodes:
                 matparent.remove(n)
 
@@ -1047,7 +1077,7 @@ class Scene(DaeObject):
             if node.xmlnode not in self.xmlnode:
                 self.xmlnode.append(node.xmlnode)
         xmlnodes = [n.xmlnode for n in self.nodes]
-        for node in self.xmlnode:
+        for node in list(self.xmlnode):
             if node not in xmlnodes:
                 self.xmlnode.remove(node)
 

@@ -95,7 +95,7 @@ class SiteSecurity:
                 *nothing* to report as a site nothing has ever attacked. Showing "no attacks detected" over the first case is a
                 clean bill of health nobody earned.
 
-                ⛔ **Every other field is absent when `available` is false**, deliberately: a `total` of `0` is a number about a
+                ⛔ **Every number is absent when `available` is false**, deliberately: a `total` of `0` is a number about a
                 measurement that never happened, and a zero is exactly what a reader — human or model — turns into "your site is
                 quiet".
 

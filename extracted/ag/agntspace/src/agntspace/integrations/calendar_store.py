@@ -117,6 +117,15 @@ CREATE TABLE IF NOT EXISTS calendar_prep_log (
     sent_at TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (event_id, occurrence_key)
 );
+-- WFL1-10: one receipt per delegated sent request. Never retain the message
+-- bodies or create a delivery record for a private preparation.
+CREATE TABLE IF NOT EXISTS calendar_supplier_preparations (
+    request_key TEXT PRIMARY KEY,
+    revision TEXT NOT NULL,
+    status TEXT NOT NULL,
+    reply_id TEXT NOT NULL,
+    checked_at TEXT NOT NULL
+);
 -- P4: subscribed ICS feeds. One row per remote calendar the user follows.
 -- `last_status` / `last_error` are load-bearing rather than diagnostic: a feed
 -- that has been quietly failing for a week looks exactly like a calendar with
@@ -898,6 +907,13 @@ class CalendarStore:
         # is never paginated, so the count is always the true total.
         return {"items": items, "total": len(items), "has_more": False}
 
+    async def count_incomplete_feeds(self) -> int:
+        """Count pending, failed or partial refreshes without loading private feed URLs."""
+        async with self._db_read.execute(
+            "SELECT COUNT(*) FROM calendar_feeds WHERE enabled=1 AND last_status <> 'ok'"
+        ) as cur:
+            return (await cur.fetchone())[0]
+
     async def update_feed_status(
         self, feed_id: str, *, status: str, error: str = "", event_count: int | None = None,
     ) -> bool:
@@ -945,6 +961,28 @@ class CalendarStore:
         return removed
 
     # ── meeting-prep bookkeeping (P5) ──
+
+    async def record_supplier_preparation(
+        self, *, request_key: str, revision: str, status: str, reply_id: str, checked_at: str,
+    ) -> tuple[dict, bool]:
+        """A reply is terminal. A retry or stale poll cannot reopen that request."""
+        cursor = await self._db.execute(
+            """INSERT INTO calendar_supplier_preparations
+               (request_key, revision, status, reply_id, checked_at) VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(request_key) DO UPDATE SET
+                   revision=excluded.revision, status=excluded.status,
+                   reply_id=excluded.reply_id, checked_at=excluded.checked_at
+               WHERE status <> 'withdrawn' AND revision <> excluded.revision
+                 AND (excluded.status='withdrawn' OR excluded.checked_at >= checked_at)""",
+            (request_key, revision, status, reply_id, checked_at),
+        )
+        await self._db.commit()
+        async with self._db.execute(
+            "SELECT revision, status, reply_id FROM calendar_supplier_preparations WHERE request_key=?",
+            (request_key,),
+        ) as read:
+            row = dict(await read.fetchone())
+        return row, cursor.rowcount == 1 and row["revision"] == revision
 
     async def prep_already_sent(self, event_id: str, occurrence_key: str = "") -> bool:
         """True if a prep brief was already delivered for this OCCURRENCE.
@@ -1404,7 +1442,17 @@ async def build_calendar_snapshot(
     day_list = [
         {"date": day, "events": buckets[day]} for day in sorted(buckets)
     ]
-    return {"available": True, "days": day_list, "total": window["total"]}
+    # A cached window can be readable even when its upstream feeds failed.
+    # Keep known events and report that uncertainty separately from their count.
+    try:
+        incomplete_feeds = await store.count_incomplete_feeds()
+    except Exception:  # noqa: BLE001 — preserve the event window on a failed status read
+        log.warning("calendar feed status unavailable", exc_info=True)
+        incomplete_feeds = None
+    return {
+        "available": True, "days": day_list, "total": window["total"],
+        "incomplete_feeds": incomplete_feeds,
+    }
 
 
 def render_calendar_context(snapshot: dict) -> str:
@@ -1413,10 +1461,21 @@ def render_calendar_context(snapshot: dict) -> str:
     phrases the user-facing briefing in the output language). Empty
     string when there is nothing to say.
     """
-    if not snapshot.get("available") or not snapshot.get("days"):
+    if not snapshot.get("available"):
         return ""
     lines: list[str] = []
-    for day in snapshot["days"]:
+    incomplete = snapshot.get("incomplete_feeds", 0)
+    if incomplete is None or incomplete:
+        reason = (
+            "Feed status unavailable." if incomplete is None
+            else f"Enabled feeds without a complete refresh: {incomplete}."
+        )
+        lines.append(
+            f"Calendar coverage incomplete. {reason} Events may be missing or out of date. "
+            "Gaps in the calendar do not establish availability."
+        )
+    days = snapshot.get("days") or []
+    for day in days:
         lines.append(f"{day['date']}:")
         for ev in day["events"]:
             start = ev.get("start") or ""
@@ -1433,7 +1492,7 @@ def render_calendar_context(snapshot: dict) -> str:
                 piece += " [agent-created]"
             lines.append(piece)
     total = snapshot.get("total", 0)
-    shown = sum(len(d["events"]) for d in snapshot["days"])
+    shown = sum(len(d["events"]) for d in days)
     if total > shown:
         lines.append(f"  (+{total - shown} more not shown)")
     return "\n".join(lines)

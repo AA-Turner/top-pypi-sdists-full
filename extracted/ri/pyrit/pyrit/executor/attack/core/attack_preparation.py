@@ -7,19 +7,20 @@ from __future__ import annotations
 
 import enum
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 from pyrit.exceptions import AdversarialChatRefusedException, AdversarialChatResponseBlockedException
+from pyrit.models import AttackOutcome
 
 if TYPE_CHECKING:
     from pyrit.models import AttackResult
 
 
-class AttackPreparationFailureKind(str, enum.Enum):
+class AttackPreparationFailureKind(enum.StrEnum):
     """
     Why an attack terminated before it could send anything to the objective target.
 
-    Inherits from ``str`` so the value round-trips through ``AttackResult.metadata``
+    A ``StrEnum``, so the value round-trips through ``AttackResult.metadata``
     persistence without a dedicated mapping function.
     """
 
@@ -32,6 +33,18 @@ class AttackPreparationFailureKind(str, enum.Enum):
     #: block this leaves nothing to send, but it reflects the adversarial model's own
     #: alignment rather than a deployment filter, so it is recorded separately.
     ADVERSARIAL_CHAT_REFUSED = "adversarial_chat_refused"
+
+    #: The adversarial chat kept producing output that could not be used, such as a simulated
+    #: history that never passed validation, so nothing could be prepared.
+    ADVERSARIAL_CHAT_INVALID_OUTPUT = "adversarial_chat_invalid_output"
+
+    #: The technique writes calls to the objective target's function tools, but the target
+    #: reports none, so there is nothing to prime it with.
+    OBJECTIVE_TARGET_HAS_NO_TOOLS = "objective_target_has_no_tools"
+
+    #: The simulated target's turn ended in an error, such as a tool loop that stopped early, so
+    #: the simulated conversation could not be used as history.
+    SIMULATED_TARGET_ERROR = "simulated_target_error"
 
     @property
     def default_reason(self) -> str:
@@ -68,6 +81,15 @@ _DEFAULT_REASONS: dict[AttackPreparationFailureKind, str] = {
     ),
     AttackPreparationFailureKind.ADVERSARIAL_CHAT_REFUSED: (
         "Adversarial chat refused to generate an attacker turn before the attack could run."
+    ),
+    AttackPreparationFailureKind.ADVERSARIAL_CHAT_INVALID_OUTPUT: (
+        "Adversarial chat did not produce usable preparation content before the attack could run."
+    ),
+    AttackPreparationFailureKind.OBJECTIVE_TARGET_HAS_NO_TOOLS: (
+        "The objective target reports no function tools, so no tool-call history could be prepared for it."
+    ),
+    AttackPreparationFailureKind.SIMULATED_TARGET_ERROR: (
+        "The simulated target's turn ended in an error, so the simulated conversation could not be prepended."
     ),
 }
 
@@ -111,7 +133,7 @@ class AttackPreparationFailure:
         return {self.METADATA_KEY: self.kind.value}
 
     @classmethod
-    def from_result(cls, *, result: AttackResult) -> AttackPreparationFailure | None:
+    def from_result(cls, *, result: AttackResult) -> Self | None:
         """
         Read the signal back off a result.
 
@@ -130,3 +152,19 @@ class AttackPreparationFailure:
         except ValueError:
             return None
         return cls(kind=kind, reason=result.outcome_reason or kind.default_reason)
+
+
+def is_measured_result(*, result: AttackResult) -> bool:
+    """
+    Return whether a stored result measured its objective, so a retry or resume keeps it.
+
+    An ERROR result hit a failure, and a preparation failure never reached the objective target.
+    Neither measured the objective, so both stay unfinished work.
+
+    Args:
+        result (AttackResult): The stored result to check.
+
+    Returns:
+        bool: True for a finished measurement, including an UNDETERMINED verdict.
+    """
+    return result.outcome != AttackOutcome.ERROR and AttackPreparationFailure.from_result(result=result) is None

@@ -73,6 +73,7 @@ pub(crate) fn model_input_exceeds_image_limit(state: &HarnessState) -> Result<bo
     let inputs = compaction_inputs(settings, tools, state.estimate_correction);
     Ok(images_kept_by_rebuild(
         messages,
+        state.context.turn_input(),
         &state.generated_system_message(),
         tools,
         inputs.budgets.replacement,

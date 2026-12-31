@@ -1,13 +1,21 @@
 """The values the static reader builds and passes around: wrappers, per-module facts and one read setting."""
 
 import ast
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple, Optional, Union
 
-from deprecate._static.consts import _DEPRECATE_MODULES, _Factory
-from deprecate._static.scope import _dotted, _globals_rebinds, _NameBinding, _scope_events, _single
+from deprecate._gaps import _INNER_DEPRECATION
+from deprecate._static.consts import _DEPRECATE_MODULES, _TYPE_CHECKING_FLAGS, _Factory
+from deprecate._static.scope import (
+    _direct_bindings,
+    _dotted,
+    _globals_rebinds,
+    _NameBinding,
+    _scope_events,
+    _single,
+)
 from deprecate._types import DeprecationConfig
 from deprecate.audit import DeprecationWrapperInfo
 from deprecate.audit._version import _absolute_import
@@ -129,6 +137,68 @@ class _SourceWrapper:
     source_file: Optional[str] = None
     #: First line of that definition, its first decorator included; ``None`` with no ``source_file`` and for a module.
     source_line: Optional[int] = None
+    policy_api_types: tuple[str, ...] = ()
+    #: Retain the binding at decoration time. Further assignments can replace the original name.
+    wrapped: "_Value" = None
+    stacked: bool = False
+    #: The class statement's name, for a proxy a decorator built over a class nested in another class body.
+    nested_name: Optional[str] = None
+    unresolved_input: Optional[str] = None
+    #: Proxy routing facts. None means the source does not settle the corresponding choice.
+    skip_if: Optional[bool] = False
+    target_binding: "_Value" = None
+    target_type: Optional[type] = None
+    fallback_attrs: Optional[set[str]] = field(default_factory=set)
+
+
+class _InnerLayers(NamedTuple):
+    """The schedules below a wrapper's own, and what the source leaves open about them."""
+
+    schedules: tuple[DeprecationConfig, ...]
+    #: Why a layer may be missing, which every rule has to know.
+    reason: Optional[str]
+    #: Why the start of a listed schedule is unknown, each distinct reason once; it matters to the grace window alone.
+    start_reason: Optional[str]
+
+
+def _inner_layers(wrapper: _SourceWrapper, resolve: Callable[["_Value"], tuple["_Value", bool]]) -> _InnerLayers:
+    """Return the readable inner deadlines and the reasons any schedule remains incomplete.
+
+    A computed start leaves grace unknown, but expiry still needs the literal deadline.
+    A decorator may drop a link entirely, and the innermost layer may wrap an object the source does not settle.
+    *resolve* follows in-tree import references.
+
+    Examples:
+        >>> outer = _SourceWrapper("pkg", False, "callable", DeprecationConfig(remove_in="4"))
+        >>> outer.wrapped = _SourceWrapper("pkg", False, "callable", DeprecationConfig(remove_in="2"))
+        >>> layers = _inner_layers(outer, resolve=lambda value: (value, False))
+        >>> [config.remove_in for config in layers.schedules], layers.reason, layers.start_reason
+        (['2'], None, None)
+        >>> outer.wrapped.unresolved_input = "_old if flag else new"
+        >>> _inner_layers(outer, resolve=lambda value: (value, False)).reason
+        'factory input `_old if flag else new` is not resolved'
+
+    """
+    layers: list[DeprecationConfig] = []
+    reason = _INNER_DEPRECATION if wrapper.stacked else None
+    start_reasons: dict[str, None] = {}
+    seen = {id(wrapper)}
+    innermost = wrapper
+    value, _ = resolve(wrapper.wrapped)
+    while isinstance(value, _SourceWrapper) and id(value) not in seen:
+        seen.add(id(value))
+        innermost = value
+        if value.stacked or "remove_in" in value.unresolved:
+            reason = _INNER_DEPRECATION
+        elif "deprecated_in" in value.unresolved:
+            found = f"inner deprecation: {value.unresolved['deprecated_in']}"
+            start_reasons[found] = None
+        if "remove_in" not in value.unresolved:
+            layers.append(value.config)
+        value, _ = resolve(value.wrapped)
+    if reason is None and value is None and innermost.unresolved_input:
+        reason = f"factory input `{innermost.unresolved_input}` is not resolved"
+    return _InnerLayers(schedules=tuple(layers), reason=reason, start_reason="; ".join(start_reasons) or None)
 
 
 #: A definition the source shows and the import scan places a wrapper at.
@@ -154,11 +224,33 @@ def _first_line(node: _Definition) -> int:
 
 @dataclass(eq=False)
 class _PlainClass:
-    """A plain class: its own member bindings (``None`` for a member that is not deprecated) and its bases."""
+    """A plain class with its bases, nested classes, wrappers, module aliases and other members (``None``)."""
 
     module: str
-    members: dict[str, Optional[_SourceWrapper]]
+    members: dict[str, Union[_SourceWrapper, "_PlainClass", "_ModuleRef", None]]
     bases: list[ast.expr]
+    is_dataclass: bool = False
+    own_name: str = ""
+    #: ``@dataclass(init=False)`` leaves the initializer of a base in place.
+    generates_init: bool = False
+    #: Bases captured at class definition, including bindings from the enclosing class body.
+    local_bases: dict[ast.expr, Union["_PlainClass", str]] = field(default_factory=dict)
+    #: Names whose first local assignment might leave an inherited member visible.
+    conditional_members: set[str] = field(default_factory=set)
+    #: Unadorned methods with no other binding, for narrowing an unread-base gap.
+    plain_methods: set[str] = field(default_factory=set)
+    #: An unknown class decorator can discard every member, even when another decorator is a dataclass.
+    may_be_replaced: bool = False
+    #: Field validation needs the original annotations and explicit constructor parameters.
+    definition: Optional[ast.ClassDef] = None
+    field_names: set[str] = field(default_factory=set)
+    field_layers: list[_SourceWrapper] = field(default_factory=list)
+    #: A property may have several schedules even though the ordinary scan reports only one.
+    properties: dict[str, dict[str, Optional[_SourceWrapper]]] = field(default_factory=dict)
+    #: Any metaclass but ``ABCMeta`` can make the class statement build another object.
+    metaclass_may_replace: bool = False
+    #: Attribute writes after class creation can replace a generated descriptor.
+    changed_attrs: set[Optional[str]] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -169,7 +261,29 @@ class _ImportRef:
     name: str
 
 
-_Value = Union[_SourceWrapper, _PlainClass, _ImportRef, None]
+@dataclass(frozen=True)
+class _PlainFunction:
+    """Keep the original identity copied by a wrapper even across aliases and star re-exports."""
+
+    module: str
+    name: str
+
+
+@dataclass(frozen=True)
+class _PlainValue:
+    """Keep the origin of a bound name with no wrapper, distinct from a missing name during import resolution."""
+
+    module: str
+
+
+@dataclass(frozen=True)
+class _ModuleRef:
+    """An in-tree module that can supply a qualified factory input after re-export."""
+
+    module: str
+
+
+_Value = Union[_SourceWrapper, _PlainClass, _PlainFunction, _PlainValue, _ModuleRef, _ImportRef, None]
 
 
 @dataclass
@@ -181,10 +295,18 @@ class _ModuleFacts:
     gaps: list[str]
     #: Each in-tree ``from X import *`` as ``(X, statement position)``, in statement order.
     star_sources: list[tuple[str, int]]
+    #: A conditional first binding may leave the name absent from an implicit star export.
+    possibly_absent: set[str]
     #: Names bound to a configured factory, for importers that apply it as a decorator.
     configured: dict[str, tuple["_Factory", "_FactorySettings"]] = field(default_factory=dict)
     #: The statement position of each name's last module-level binding, so a star import binds in statement order.
     positions: dict[str, int] = field(default_factory=dict)
+    #: Every readable value a name was bound to, in statement order; a circular import may have copied any of them.
+    history: dict[str, list[_Value]] = field(default_factory=dict)
+    #: Names imported from the module's own package whose value at import time the source does not settle.
+    uncertain_imports: dict[str, _ImportRef] = field(default_factory=dict)
+    #: Each class a module-level statement may publish in a way the reader does not follow, with the line that reads it.
+    published: list[tuple[_PlainClass, int]] = field(default_factory=list)
 
 
 class _ParsedModule(NamedTuple):
@@ -239,6 +361,7 @@ class _FactoryCallArgs(NamedTuple):
     given: dict[str, ast.expr]
     #: How the unresolved splat reads in source, ``*args`` or ``**kwargs``; ``None`` when every argument is spelled.
     splat: Optional[str]
+    duplicate: bool = False
 
 
 class _SettingValue(NamedTuple):
@@ -263,6 +386,8 @@ class _FactorySettings(NamedTuple):
     args_mapping: _SettingValue
     attrs_mapping: _SettingValue
     target: _SettingValue
+    target_binding: _Value
+    skip_if: Optional[bool]
 
 
 def _display(path: Path) -> str:
@@ -285,6 +410,80 @@ class _ModuleScope(NamedTuple):
     unsettled: bool
     #: Whether a star import may bind names the reader cannot list (pyDeprecate's own star imports aside).
     foreign_star: bool
+    direct: set[ast.AST]
+    #: Ids of the ``if TYPE_CHECKING:`` statements at any depth, whose bodies type checkers read but no import runs.
+    dead: frozenset[int]
+
+
+def _class_shadowed(scope: ast.ClassDef, flags: Mapping[int, str]) -> set[int]:
+    """Return the ids of the *flags* blocks in a class body that may read a flag the class bound before them."""
+    events = _scope_events(scope.body)
+    if events.keys().isdisjoint(flags.values()):
+        return set()
+    shadowed: set[int] = set()
+    # the flag says whether a loop encloses the statement, whose next round sees a binding that follows it
+    pending: list[tuple[ast.AST, bool]] = [(stmt, False) for stmt in scope.body]
+    while pending:
+        node, looped = pending.pop()
+        # a method or nested class does not see the names of the class around it
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            continue
+        if (
+            isinstance(node, ast.If)
+            and id(node) in flags
+            and any(
+                # only a binding whose position is known to follow the block leaves the import visible
+                looped or not isinstance(event.value, (ast.stmt, ast.expr)) or event.value.lineno < node.lineno
+                for event in events.get(flags[id(node)], [])
+            )
+        ):
+            shadowed.add(id(node))
+        looped = looped or isinstance(node, (ast.For, ast.AsyncFor, ast.While))
+        pending += [(child, looped) for child in ast.iter_child_nodes(node)]
+    return shadowed
+
+
+def _type_checking_blocks(parsed: _ParsedModule, events: Mapping[str, list[_NameBinding]]) -> frozenset[int]:
+    r"""Return the ids of the ``if TYPE_CHECKING:`` statements that read the flag imported at module level.
+
+    A block counts at any depth. A function that binds the name of the flag itself hides the import from its body, so a
+    block in there may run and is left out. A class does so only from the binding on, and never for its methods.
+
+    Examples:
+        >>> source = "from typing import TYPE_CHECKING\n{}\n    if TYPE_CHECKING: pass"
+        >>> scopes = ("class C:", "def f():", "def f(TYPE_CHECKING):", "class C:\n    TYPE_CHECKING = True")
+        >>> modules = [_ParsedModule("m", Path("m.py"), ast.parse(source.format(scope))) for scope in scopes]
+        >>> [len(_type_checking_blocks(parsed, _scope_events(parsed.tree.body))) for parsed in modules]
+        [1, 1, 0, 0]
+        >>> late = "from typing import TYPE_CHECKING\nclass C:\n    if TYPE_CHECKING: pass\n    TYPE_CHECKING = True"
+        >>> module = _ParsedModule("m", Path("m.py"), ast.parse(late))
+        >>> len(_type_checking_blocks(module, _scope_events(module.tree.body)))
+        1
+
+    """
+    # Resolve only imported flags. A local object can share the spelling.
+    imported = {name for name, bindings in events.items() if len(bindings) == 1 and bindings[0].kind == "import"}
+    flags = {
+        id(node): root
+        for node in ast.walk(parsed.tree)
+        if isinstance(node, ast.If)
+        and (root := (_dotted(node.test) or "").partition(".")[0]) in imported
+        and _qualified_name(parsed, events, node.test) in _TYPE_CHECKING_FLAGS
+    }
+    for scope in ast.walk(parsed.tree) if flags else ():
+        if not isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(scope, ast.ClassDef):
+            shadowed = _class_shadowed(scope, flags)
+            flags = {block: root for block, root in flags.items() if block not in shadowed}
+            continue
+        bound = {node.arg for node in ast.walk(scope.args) if isinstance(node, ast.arg)}.union(
+            _scope_events(scope.body)
+        )
+        if not bound.isdisjoint(flags.values()):
+            shadowed = {id(node) for node in ast.walk(scope) if flags.get(id(node)) in bound}
+            flags = {block: root for block, root in flags.items() if block not in shadowed}
+    return frozenset(flags)
 
 
 def _module_scope(parsed: _ParsedModule) -> _ModuleScope:
@@ -301,13 +500,16 @@ def _module_scope(parsed: _ParsedModule) -> _ModuleScope:
     for node in ast.walk(parsed.tree):  # a function's ``global name`` may rebind it at runtime
         for name in node.names if isinstance(node, ast.Global) else ():
             events.setdefault(name, []).append(_NameBinding("other"))
-    rebinds = _globals_rebinds(parsed.tree)
+    dead = _type_checking_blocks(parsed, events)
+    rebinds = _globals_rebinds(parsed.tree, dead=dead)
     for name in rebinds or ():  # as may ``globals()["NAME"] = ...``
         events.setdefault(name, []).append(_NameBinding("other"))
+    if rebinds:  # such a write can set the flag itself, and its blocks then run
+        dead = _type_checking_blocks(parsed, events)
     foreign_star = any(
         isinstance(node, ast.ImportFrom)
         and any(alias.name == "*" for alias in node.names)
         and _absolute_import(parsed.name, parsed.is_package, node) not in _DEPRECATE_MODULES
         for node in parsed.tree.body
     )
-    return _ModuleScope(events, rebinds is None, foreign_star)
+    return _ModuleScope(events, rebinds is None, foreign_star, _direct_bindings(parsed.tree.body), dead)

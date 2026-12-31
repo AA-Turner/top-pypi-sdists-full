@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: vaxrank
-Version: 4.0.3
+Version: 4.4.0
 Summary: Mutant peptide ranking for personalized cancer vaccines
 Author-email: Alex Rubinsteyn <alex@openvax.org>, Julia Kodysh <julia@openvax.org>
 License-Expression: Apache-2.0
@@ -30,10 +30,10 @@ Requires-Dist: osteosarc<0.16,>=0.15.18
 Requires-Dist: hitlist<3,>=2.151.0
 Requires-Dist: pyensembl<3.0.0,>=2.48.2
 Requires-Dist: varcode<16,>=15.21.5
-Requires-Dist: isovar<3,>=2.36.2
+Requires-Dist: isovar<3,>=2.41.1
 Requires-Dist: mhcgnomes<4.0.0,>=3.104.1
-Requires-Dist: mhctools<5,>=4.52.0
-Requires-Dist: topiary<7.0.0,>=6.54.0
+Requires-Dist: mhctools<5,>=4.55.0
+Requires-Dist: topiary<7.0.0,>=6.70.0
 Requires-Dist: oncoref<2.0.0,>=1.67.18
 Requires-Dist: orfdata<1.0.0,>=0.85.0
 Requires-Dist: serializable<3.0.0,>=2.0.0
@@ -95,7 +95,7 @@ dependencies, Apple Silicon library paths, and companion package versions.
 
 | Starting from | Entry point | Guide |
 |---|---|---|
-| Somatic VCF + tumor RNA-seq BAM | `--vcf`, `--bam`, `--mhc-predictor`, `--mhc-alleles` | [Input workflows](https://openvax.github.io/vaxrank/input-workflows/) |
+| Somatic VCF + tumor RNA-seq BAM | `--vcf`, `--bam`, `--predictor`, `--alleles` | [Input workflows](https://openvax.github.io/vaxrank/input-workflows/) |
 | Scored report (LENS, pVACseq, Topiary, Exacto, or saved Vaxrank evidence) | `--external-input FILE` | [Input workflows](https://openvax.github.io/vaxrank/input-workflows/) |
 | RNA fusion calls (Arriba, STAR-Fusion, generic TSV, or Isovar JSON) | `--fusions FILE` | [Unified antigen workflow](https://openvax.github.io/vaxrank/unified-antigen-workflow/) |
 | Resolved antigens or CTA expression tables (experimental) | `--input-antigens` or `--gene-expression` | [Antigen inputs](https://openvax.github.io/vaxrank/antigen-inputs/) |
@@ -113,8 +113,8 @@ vaxrank \
     --download-reference-genome-data \
     --vcf tests/data/b16.f10/b16.vcf \
     --bam tests/data/b16.f10/b16.combined.bam \
-    --mhc-predictor random \
-    --mhc-alleles 'H2-Kb,H2-Db' \
+    --predictor random \
+    --alleles 'H2-Kb,H2-Db' \
     --output-ascii-report vaccine-peptides.txt
 ```
 
@@ -137,15 +137,15 @@ Below the summary, the report lists the selection policy, ranked antigen
 windows with their scored epitopes, per-source outcomes, and provenance. Add
 `--output-pdf-report vaccine-peptides.pdf` for a PDF report, or `--output-dir
 vaccine_out/` to write peptide and/or mRNA construct FASTAs, manifests,
-`ranked_candidates.csv`, and replayable `candidate_predictions.tsv`. See
+`ranked_candidates.csv`, and replayable `candidate_predictions.parquet`. See
 [Vaccine designs](https://openvax.github.io/vaxrank/vaccine-designs/) and
 [Analysis outputs](https://openvax.github.io/vaxrank/outputs/) for file formats
 and ranking interpretation.
 
 For a real VCF + RNA run, replace the test inputs with your somatic `--vcf`,
-tumor RNA-seq `--bam`, a biological `--mhc-predictor` such as NetMHCpan or
+tumor RNA-seq `--bam`, a biological `--predictor` such as NetMHCpan or
 MHCflurry ([available predictors](https://openvax.github.io/vaxrank/mhc-predictors/)),
-and quoted patient `--mhc-alleles` (for example `'HLA-A*02:01,HLA-B*07:02'`;
+and quoted patient `--alleles` (for example `'HLA-A*02:01,HLA-B*07:02'`;
 quotes prevent shells from expanding `*`). For an offline canine DNA/RNA
 replay, see the
 [WLOS_0001 TP53 example](https://github.com/openvax/vaxrank/tree/main/examples/wlos0001_tp53).
@@ -155,9 +155,10 @@ replay, see the
 `vaxrank` runs a design directly from flags (`vaxrank --vcf ... --bam ...`,
 `vaxrank --external-input ...`, `vaxrank --fusions ...`; `vaxrank run FLAGS` is
 equivalent). Run `vaxrank --help` for a one-screen summary, `vaxrank help
-TOPIC` for one option group (`variants`, `isovar`, `cta`, `predict`, `design`,
-`peptide`, `mrna`, `annotation`, `output`, `advanced`), `vaxrank help all` for
-every flag, and `vaxrank --version` for the installed release.
+TOPIC` for one option group (`variants`, `isovar`, `imports`, `cta`, `predict`,
+`design`, `peptide`, `mrna`, `annotation`, `output`, `config`, `advanced`,
+`replay`), `vaxrank help all` for every flag, and `vaxrank --version` for the
+installed release.
 
 Additional subcommands cover post-design analysis and local data:
 `vaxrank audit` (construct cleavage, half-life, and opt-in safety inventories),
@@ -186,7 +187,7 @@ Full documentation: <https://openvax.github.io/vaxrank/>.
 - [Vaccine designs](https://openvax.github.io/vaxrank/vaccine-designs/) and
   [Analysis outputs](https://openvax.github.io/vaxrank/outputs/):
   peptide pools, mRNA CDS and junction optimization, reports, tumor-board
-  dossiers, `vaxrank compare`, and `vaxrank audit`.
+  reports, `vaxrank compare`, and `vaxrank audit`.
 - [Configuration](https://openvax.github.io/vaxrank/configuration/) and
   [MHC binding predictors](https://openvax.github.io/vaxrank/mhc-predictors/):
   YAML config, Topiary scoring DSL, MHC allele-status masking, and predictors.

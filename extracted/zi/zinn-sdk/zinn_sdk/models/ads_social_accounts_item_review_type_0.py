@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.ads_social_accounts_item_review_type_0_not_judged import AdsSocialAccountsItemReviewType0NotJudged
+
 if TYPE_CHECKING:
     from ..models.ads_social_accounts_item_review_type_0_findings_item import (
         AdsSocialAccountsItemReviewType0FindingsItem,
@@ -26,6 +28,7 @@ class AdsSocialAccountsItemReviewType0:
         creatives (int):
         waste_micros (int):
         needs_permission (bool):
+        not_judged (AdsSocialAccountsItemReviewType0NotJudged): Why nothing was judged; empty when something was.
         held (bool):
         proposed (int):
         applied (int):
@@ -38,6 +41,7 @@ class AdsSocialAccountsItemReviewType0:
     creatives: int
     waste_micros: int
     needs_permission: bool
+    not_judged: AdsSocialAccountsItemReviewType0NotJudged
     held: bool
     proposed: int
     applied: int
@@ -56,6 +60,8 @@ class AdsSocialAccountsItemReviewType0:
         waste_micros = self.waste_micros
 
         needs_permission = self.needs_permission
+
+        not_judged = self.not_judged.value
 
         held = self.held
 
@@ -78,6 +84,7 @@ class AdsSocialAccountsItemReviewType0:
                 "creatives": creatives,
                 "waste_micros": waste_micros,
                 "needs_permission": needs_permission,
+                "not_judged": not_judged,
                 "held": held,
                 "proposed": proposed,
                 "applied": applied,
@@ -106,6 +113,8 @@ class AdsSocialAccountsItemReviewType0:
 
         needs_permission = d.pop("needs_permission")
 
+        not_judged = AdsSocialAccountsItemReviewType0NotJudged(d.pop("not_judged"))
+
         held = d.pop("held")
 
         proposed = d.pop("proposed")
@@ -126,6 +135,7 @@ class AdsSocialAccountsItemReviewType0:
             creatives=creatives,
             waste_micros=waste_micros,
             needs_permission=needs_permission,
+            not_judged=not_judged,
             held=held,
             proposed=proposed,
             applied=applied,

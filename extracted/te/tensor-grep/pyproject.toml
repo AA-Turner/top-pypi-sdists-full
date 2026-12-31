@@ -196,7 +196,7 @@ template_dir = "scripts/release-templates"
 
 [project]
 name = "tensor-grep"
-version = "2.1.36"
+version = "2.1.39"
 description = "Fast local code search, symbol navigation, and token-budgeted AI context (Rust + tree-sitter + MCP; zero API key required, GPU experimental)"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -242,7 +242,7 @@ dependencies = [
 # transitive (fsspec via torch/cudf/huggingface-hub; multidict via aiohttp/yarl). Their floors are
 # declared in every extra that pulls them, not only in `[tool.uv] constraint-dependencies` (which is
 # lock-only, never published) -- the same A69 rule as aiohttp below.
-gpu = ["cudf-cu12", "kvikio-cu12", "torch>=2.0", "filelock>=4.3.0", "setuptools>=84.1.0; python_version >= '3.12'", "pyarrow>=23.0.1", "fsspec>=2026.6.0"]
+gpu = ["cudf-cu12", "kvikio-cu12", "torch>=2.0", "filelock>=4.3.0", "setuptools>=84.1.0; python_version >= '3.12'", "pyarrow>=26.0.1", "fsspec>=2026.6.0"]
 gpu-win = ["torch>=2.0", "filelock>=4.3.0", "setuptools>=84.1.0; python_version >= '3.12'", "fsspec>=2026.6.0"]
 # aiohttp is declared HERE, not only in `[tool.uv] constraint-dependencies`, on purpose.
 # `constraint-dependencies` governs LOCAL resolution (this repo's uv.lock) only -- it is NOT
@@ -277,7 +277,7 @@ semantic = ["model2vec>=0.5", "filelock>=4.3.0", "numpy>=1.26", "fsspec>=2026.6.
 rerank = ["tensor-grep[semantic]", "onnxruntime>=1.20", "tokenizers>=0.21"]
 dev = [
   "pytest>=9.0.3", "pytest-cov>=5.0", "pytest-mock>=3.14",
-  "pytest-asyncio>=0.24", "pytest-snapshot>=0.9",
+  "pytest-asyncio>=0.24", "pytest-snapshot>=0.9", "pytest-xdist>=3.8",
   "hypothesis>=6.100", "mutmut>=3.0",
   "ruff==0.15.20", "mypy==1.19.1",
   "numpy>=1.26.0",

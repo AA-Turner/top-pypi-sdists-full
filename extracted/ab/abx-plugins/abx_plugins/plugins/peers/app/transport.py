@@ -8,6 +8,17 @@ from ipaddress import ip_address
 from urllib.parse import urlsplit
 
 
+def private_host(host):
+    # Only literal LAN addresses can opt out of the public DNS/IP checks.
+    try:
+        ip = ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_private and not (
+        ip.is_link_local or ip.is_reserved or ip.is_unspecified
+    )
+
+
 def read(
     url,
     body=None,
@@ -17,6 +28,8 @@ def read(
     token=None,
     method=None,
     tracker=False,
+    response_timeout=None,
+    limit=2 * 1024 * 1024,
 ):
     # Resolve once and connect to that exact address. No redirects, proxy
     # credentials or cookies can cross the boundary to a discovered server.
@@ -75,11 +88,15 @@ def read(
             json.dumps(body) if body else None,
             headers,
         )
+        # Some catalogs compute a full-text result before sending headers.
+        # Keep the shorter connection and TLS limits for unreachable hosts.
+        if response_timeout is not None:
+            conn.sock.settimeout(response_timeout)
         reply = conn.getresponse()
         if reply.status not in (200, 202):
             raise ValueError("Server unavailable.")
         # Bound a page of snapshot metadata before decoding JSON.
-        return reply.read(2 * 1024 * 1024)
+        return reply.read(limit)
     finally:
         conn.close()
 

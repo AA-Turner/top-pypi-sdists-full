@@ -1,7 +1,8 @@
-"""Local CLIP preprocessing, tokenizer, model-loading, and inference API. The tokenizer and vocabulary are distributed under the OpenAI CLIP MIT license noted below."""
+"""Local CLIP preprocessing, tokenization, model loading, and inference.
 
-# CLIP tokenizer implementation and vocabulary are distributed under the
-# OpenAI CLIP MIT license in LICENSE-OpenAI-CLIP.
+The tokenizer and vocabulary use the OpenAI CLIP MIT license in THIRD_PARTY_NOTICES.md.
+"""
+
 import gzip
 import html
 import os
@@ -101,10 +102,8 @@ def _whitespace_clean(text):
 
 
 class SimpleTokenizer:
+    """Byte-pair tokenizer for the packaged CLIP vocabulary."""
 
-    """Byte-pair tokenizer that encodes and decodes text using the packaged CLIP vocabulary.
-
-    """
     def __init__(self, bpe_path=default_bpe()):
         """Initialize the simple tokenizer and configure its layers, parameters, and optional pretrained state.
 
@@ -207,10 +206,8 @@ _tokenizer = SimpleTokenizer()
 
 
 class _OpenAIClipModel(nn.Module):
+    """Thin wrapper exposing the local CLIP model to the OpenAI-compatible API."""
 
-    """Thin module wrapper exposing the local CLIP model through the OpenAI-compatible inference API.
-
-    """
     def __init__(self, model):
         """Initialize the open aiclip model and configure its layers, parameters, and optional pretrained state.
 

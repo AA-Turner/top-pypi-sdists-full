@@ -4,7 +4,9 @@ server. Raised only for loss or a definite stall, never for slowness; the writes
 from __future__ import annotations
 
 from probe.sdk import errors
+from probe.sdk.delivery.outbox.drain.credentials import render_job_key
 from probe.sdk.delivery.outbox.waiter.outcome import SET_ASIDE_WHY, WaitOutcome, WaitResult
+from probe.sdk.settings.settings import TOKEN_ENV
 
 #: What to do next, per outcome (the message's last sentence).
 _NEXT = {
@@ -23,7 +25,7 @@ _NEXT = {
     WaitOutcome.WORKER_CRASH_LOOP: "see the outbox's drainer.log; `{command}` sends them in the foreground",
     WaitOutcome.NO_SENDER: "`{command}` sends them where a Probe service can run (it starts one)",
     WaitOutcome.KEY_NOT_HANDED: (
-        "to send them, run `PROBE_TOKEN=<that key> probe outbox drain` with PROBE_OUTBOX_DIR={outbox}{server} "
+        "to send them, run `{key} probe outbox drain` with PROBE_OUTBOX_DIR={outbox}{server} "
         "where a Probe service can run (it starts one), before this container or job exits; where none can, "
         "copy that folder to a machine with Probe first"
     ),
@@ -76,6 +78,7 @@ def describe(result: WaitResult, *, minutes: int = 10) -> str:
         service_version=result.service_version or "unknown version",
     )
     next_step = _NEXT.get(result.outcome, "see `probe outbox status`")
+    key = result.key or render_job_key([TOKEN_ENV], whose="that")
     if result.outcome == WaitOutcome.REFUSED and result.unsent:  # the rest kept unsent: say them too
         why = f"{why}, and " + _WHY[WaitOutcome.UNSENT].format(unsent=result.unsent)
         next_step = f"{next_step}; for the ones kept unsent, {_NEXT[WaitOutcome.UNSENT]}"
@@ -89,7 +92,7 @@ def describe(result: WaitResult, *, minutes: int = 10) -> str:
         f"run {result.run_ref}: {left} write(s) not {'confirmed ' if result.outcome == WaitOutcome.UNSENT else ''}"
         f"delivered: {why}{error}. "
         f"They are kept on disk; "
-        f"{next_step.format(outbox=result.outbox or '<the outbox>', server=server, newer_service_advice=_get_newer_service_advice(), command=result.drain_command or 'probe outbox drain')}."
+        f"{next_step.format(outbox=result.outbox or '<the outbox>', server=server, key=key, newer_service_advice=_get_newer_service_advice(), command=result.drain_command or 'probe outbox drain')}."
     )
 
 

@@ -10,6 +10,8 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any
 
+from probe.generated.units import BYTES_PER_MIB
+
 from .....generated.code_state import describe_files_left_out, is_data_reference
 from ....held_files import mask_path
 
@@ -17,7 +19,7 @@ ADDED, MODIFIED, DELETED, RENAMED = "added", "modified", "deleted", "renamed"
 
 #: How much of such larger text files one snapshot compares, submodules included, the smallest first: 10 MB cost a run's start 0.3 s, and 2 s
 #: when every line moved (DESIGN.md).
-MAX_LARGE_TEXT_BYTES = 10 * 1024 * 1024
+MAX_LARGE_TEXT_BYTES = 10 * BYTES_PER_MIB
 #: What those files may cost the run's start in all: git's line diff can take minutes on one that repeats its lines (class
 #: labels, 0/1 predictions).
 LARGE_TEXT_SECONDS = 1.5

@@ -11,6 +11,8 @@ from __future__ import annotations
 import inspect
 import threading
 from typing import Any
+
+from probe.generated.units import SECONDS_PER_DAY, SECONDS_PER_WEEK
 from ..delivery.transport.protocols import observe_with
 from ..delivery.delivery import Delivery
 # The same rule for the crash reports' ring buffer, which hears every request. Transport sits
@@ -18,7 +20,7 @@ from ..delivery.delivery import Delivery
 from .. import diagnostics as _request_log
 from ...foundation.compose.compose import compose
 from ...foundation.request_identity.surface import Surface
-from ...generated.models import Authorship as Authorship  # re-export: probe.Authorship
+from ...generated.enums import Authorship as Authorship  # re-export: probe.Authorship
 from probe.sdk.client.core import CoreMixin
 from probe.sdk.client.disabled import DisabledClient, is_disabled_mode
 from probe.sdk.client.credentials import CredentialsMixin
@@ -578,10 +580,10 @@ class Client(
     #: in your environment is much more likely to be stale than to be the run
     #: you meant. 24h covers an overnight queue wait, which is the case this
     #: exists for.
-    _REOPEN_MAX_AGE_SECONDS = 24 * 60 * 60
+    _REOPEN_MAX_AGE_SECONDS = SECONDS_PER_DAY
     #: C4: the window for an EMPTY hand-off (`_get_reopen_window_seconds`), matching the server's
     #: `run_queued_hold_seconds`: a job queued for days still rejoins, and a run with no data mixes no two jobs.
-    _REOPEN_UNATTACHED_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
+    _REOPEN_UNATTACHED_MAX_AGE_SECONDS = SECONDS_PER_WEEK
 
     #: No "group" or "artifact": sweep groups and files stopped carrying notes
     #: (`notes.FILE_NOTES_REMOVED`).

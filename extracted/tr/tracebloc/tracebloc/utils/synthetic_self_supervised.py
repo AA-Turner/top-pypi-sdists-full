@@ -15,6 +15,38 @@ from tracebloc.utils.synthetic_text import (
 )
 
 
+#: What every synthetic sentence is made of.
+_WORDS = [
+    "apple",
+    "banana",
+    "car",
+    "dog",
+    "elephant",
+    "flower",
+    "giraffe",
+    "happy",
+    "ice",
+    "jungle",
+]
+
+
+def _padding_tokenizer(
+    model_id: str, tokenizer_path: str | None, task: str, needed_to: str
+) -> Any:
+    """The tokenizer the federation will use (#805), able to pad: a contributor's
+    ``tokenizer.json`` or the HF ``model_id``. One without a pad token (GPT-2, Llama)
+    pads with its eos token, as the client does; with neither it raises."""
+    tokenizer = _load_smoke_tokenizer(model_id, tokenizer_path, pad_token="[PAD]")
+    if tokenizer.pad_token is None:
+        if tokenizer.eos_token is None:
+            raise ValueError(
+                f"Tokenizer for {task} has neither a pad nor an eos token; "
+                f"one is required to pad batches {needed_to}."
+            )
+        tokenizer.pad_token = tokenizer.eos_token
+    return tokenizer
+
+
 def mlm_dummy_dataset(
     model_id: str = "bert-base-uncased",
     max_length: int | None = None,
@@ -31,21 +63,9 @@ def mlm_dummy_dataset(
     them. Returned items contain ``input_ids``, ``attention_mask`` and
     ``labels`` — the same keys the backend MLM dataset produces.
     """
-    words = [
-        "apple",
-        "banana",
-        "car",
-        "dog",
-        "elephant",
-        "flower",
-        "giraffe",
-        "happy",
-        "ice",
-        "jungle",
-    ]
     num_samples = 100
     texts = [
-        " ".join(random.choice(words) for _ in range(random.randint(4, 10)))
+        " ".join(random.choice(_WORDS) for _ in range(random.randint(4, 10)))
         for _ in range(num_samples)
     ]
 
@@ -83,7 +103,6 @@ def mlm_dummy_dataset(
 def causal_dummy_dataset(
     model_id: str = "bert-base-uncased",
     max_length: int | None = None,
-    seed: int = 42,
     tokenizer_path: str | None = None,
 ) -> CausalLanguageModelingDataset:
     """Build a synthetic dataset for causal-language-modeling validation.
@@ -97,38 +116,15 @@ def causal_dummy_dataset(
     ignores them. Returned items contain ``input_ids``, ``attention_mask`` and
     ``labels`` — the same keys the backend causal-LM dataset produces.
     """
-    words = [
-        "apple",
-        "banana",
-        "car",
-        "dog",
-        "elephant",
-        "flower",
-        "giraffe",
-        "happy",
-        "ice",
-        "jungle",
-    ]
     num_samples = 100
     texts = [
-        " ".join(random.choice(words) for _ in range(random.randint(4, 10)))
+        " ".join(random.choice(_WORDS) for _ in range(random.randint(4, 10)))
         for _ in range(num_samples)
     ]
 
-    # Load the tokenizer the federation will actually use (#805): a contributor
-    # ``tokenizer.json`` (pad="[PAD]") for non-HF models, else the HF
-    # ``model_id``. Decoder-only HF tokenizers (GPT-2, Llama) frequently lack a
-    # pad token; the causal-LM convention — and the client — set
-    # ``pad_token = eos_token`` so batches can be padded.
-    tokenizer = _load_smoke_tokenizer(model_id, tokenizer_path, pad_token="[PAD]")
-    if tokenizer.pad_token is None:
-        if tokenizer.eos_token is not None:
-            tokenizer.pad_token = tokenizer.eos_token
-        else:
-            raise ValueError(
-                "Tokenizer for causal LM has neither a pad nor an eos token; "
-                "one is required to pad batches for decoder-only training."
-            )
+    tokenizer = _padding_tokenizer(
+        model_id, tokenizer_path, "causal LM", "for decoder-only training"
+    )
 
     if max_length is not None:
         encodings = tokenizer(
@@ -150,25 +146,13 @@ def _contrastive_pairs(seed: int, num_samples: int = 100) -> tuple[list[str], li
     """``num_samples`` synthetic anchor sentences, and for each a positive: the
     anchor's words reordered plus one more, so the pair is related but not byte
     identical — closer to a real contrastive pair than a copy."""
-    words = [
-        "apple",
-        "banana",
-        "car",
-        "dog",
-        "elephant",
-        "flower",
-        "giraffe",
-        "happy",
-        "ice",
-        "jungle",
-    ]
     rng = random.Random(seed)
     anchors = [
-        " ".join(rng.choice(words) for _ in range(rng.randint(4, 10)))
+        " ".join(rng.choice(_WORDS) for _ in range(rng.randint(4, 10)))
         for _ in range(num_samples)
     ]
     positives = [
-        " ".join(rng.sample(a.split(), len(a.split())) + [rng.choice(words)])
+        " ".join(rng.sample(a.split(), len(a.split())) + [rng.choice(_WORDS)])
         for a in anchors
     ]
     return anchors, positives
@@ -202,21 +186,9 @@ def embeddings_dummy_dataset(
     """
     anchors, positives = _contrastive_pairs(seed)
 
-    # Load the tokenizer the federation will actually use (#805): a contributor
-    # ``tokenizer.json`` (pad="[PAD]") for non-HF models, else the HF
-    # ``model_id``. Sentence-embedding HF tokenizers usually ship a pad token
-    # (MiniLM/BERT), but mirror the causal-LM/seq2seq fallback (pad=eos) for any
-    # that don't — mean pooling needs a pad token to build the attention mask.
-    tokenizer = _load_smoke_tokenizer(model_id, tokenizer_path, pad_token="[PAD]")
-    if tokenizer.pad_token is None:
-        if tokenizer.eos_token is not None:
-            tokenizer.pad_token = tokenizer.eos_token
-        else:
-            raise ValueError(
-                "Tokenizer for embeddings has neither a pad nor an eos token; "
-                "one is required to pad batches and mask padding during mean "
-                "pooling."
-            )
+    tokenizer = _padding_tokenizer(
+        model_id, tokenizer_path, "embeddings", "and mask padding during mean pooling"
+    )
 
     tok_kwargs: dict[str, Any] = {}
     if max_length is not None:
@@ -236,7 +208,6 @@ def embeddings_dummy_dataset(
 def seq2seq_dummy_dataset(
     model_id: str = "bert-base-uncased",
     max_length: int | None = None,
-    seed: int = 42,
     tokenizer_path: str | None = None,
 ) -> Seq2SeqDummyDataset:
     """Build a synthetic dataset for sequence-to-sequence validation.
@@ -254,37 +225,15 @@ def seq2seq_dummy_dataset(
     Padding positions carry ``-100`` so ``CrossEntropyLoss`` ignores them.
     Returned items contain ``input_ids``, ``attention_mask`` and ``labels``.
     """
-    words = [
-        "apple",
-        "banana",
-        "car",
-        "dog",
-        "elephant",
-        "flower",
-        "giraffe",
-        "happy",
-        "ice",
-        "jungle",
-    ]
     num_samples = 100
     texts = [
-        " ".join(random.choice(words) for _ in range(random.randint(4, 10)))
+        " ".join(random.choice(_WORDS) for _ in range(random.randint(4, 10)))
         for _ in range(num_samples)
     ]
 
-    # Load the tokenizer the federation will actually use (#805): a contributor
-    # ``tokenizer.json`` (pad="[PAD]") for non-HF models, else the HF
-    # ``model_id``. Seq2seq HF tokenizers usually ship a pad token (T5/BART),
-    # but mirror the causal-LM fallback (pad=eos) for any that don't.
-    tokenizer = _load_smoke_tokenizer(model_id, tokenizer_path, pad_token="[PAD]")
-    if tokenizer.pad_token is None:
-        if tokenizer.eos_token is not None:
-            tokenizer.pad_token = tokenizer.eos_token
-        else:
-            raise ValueError(
-                "Tokenizer for seq2seq has neither a pad nor an eos token; "
-                "one is required to pad batches for encoder-decoder training."
-            )
+    tokenizer = _padding_tokenizer(
+        model_id, tokenizer_path, "seq2seq", "for encoder-decoder training"
+    )
 
     if max_length is not None:
         encodings = tokenizer(

@@ -1,5 +1,6 @@
 use crate::{
     adwin::AdaptiveWindowing,
+    ebst::{Distribution, Ebst},
     ewmean::EWMean,
     ewvariance::EWVariance,
     expected_mutual_info::expected_mutual_info as compute_expected_mutual_info,
@@ -18,28 +19,132 @@ use crate::{
     ptp::PeakToPeak,
     quantile::Quantile,
     quantile::RollingQuantile,
+    roc_auc::RocAuc,
     rolling_pr_auc::RollingPRAUC,
-    rolling_roc_auc::RollingROCAUC,
     skew::Skew,
     stats::Univariate,
     vectordict::{
         euclidean_distance_dict, euclidean_distance_squared_dict, euclidean_distance_tuple,
         lazy_search_euclidean, VectorDict,
     },
+    weighted_mean::WeightedMean,
 };
 use bincode::{deserialize, serialize};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList};
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize)]
-#[pyclass(module = "river._river_rust.stats")]
+macro_rules! cloneable_stat_methods {
+    ($name:ident, $($methods:tt)*) => {
+        #[pymethods]
+        impl $name {
+            fn __copy__(&self) -> Self {
+                self.clone()
+            }
+
+            fn __deepcopy__(&self, _memo: Bound<'_, PyAny>) -> Self {
+                self.clone()
+            }
+
+            $($methods)*
+        }
+    };
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[pyclass(module = "river._river_rust.stats", skip_from_py_object)]
+struct RsMean {
+    inner: WeightedMean,
+}
+
+cloneable_stat_methods! { RsMean,
+    #[new]
+    #[pyo3(signature = (n=0.0, mean=0.0))]
+    fn new(n: f64, mean: f64) -> Self {
+        Self {
+            inner: WeightedMean::new(n, mean),
+        }
+    }
+
+    #[getter]
+    fn n(&self) -> f64 {
+        self.inner.n
+    }
+
+    fn get(&self) -> f64 {
+        self.inner.value
+    }
+
+    fn update(&mut self, x: f64, w: f64) {
+        self.inner.update(x, w);
+    }
+
+    fn revert(&mut self, x: f64, w: f64) -> PyResult<()> {
+        self.inner
+            .revert(x, w)
+            .map_err(pyo3::exceptions::PyValueError::new_err)
+    }
+
+    fn update_var(&mut self, x: f64, w: f64, variance: f64) -> f64 {
+        self.inner.update_var(x, w, variance)
+    }
+
+    fn revert_var(&mut self, x: f64, w: f64, variance: f64) -> PyResult<f64> {
+        self.inner
+            .revert_var(x, w, variance)
+            .map_err(pyo3::exceptions::PyValueError::new_err)
+    }
+
+    fn update_cov(&mut self, other: &mut Self, x: f64, y: f64, w: f64, covariance: f64) -> f64 {
+        self.inner.update_cov(&mut other.inner, x, y, w, covariance)
+    }
+
+    fn revert_cov(
+        &mut self,
+        other: &mut Self,
+        x: f64,
+        y: f64,
+        w: f64,
+        covariance: f64,
+    ) -> PyResult<f64> {
+        self.inner
+            .revert_cov(&mut other.inner, x, y, w, covariance)
+            .map_err(pyo3::exceptions::PyValueError::new_err)
+    }
+
+    #[staticmethod]
+    fn combine(left: &Self, right: &Self, subtract: bool) -> Self {
+        let mut inner = left.inner;
+        if subtract {
+            inner.subtract(right.inner);
+        } else {
+            inner.merge(right.inner);
+        }
+        Self { inner }
+    }
+
+    fn __setstate__(&mut self, state: Bound<'_, PyBytes>) -> PyResult<()> {
+        *self = deserialize(state.as_bytes()).map_err(|error| {
+            pyo3::exceptions::PyValueError::new_err(format!("could not deserialize mean: {error}"))
+        })?;
+        Ok(())
+    }
+
+    fn __getstate__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        let state = serialize(self).map_err(|error| {
+            pyo3::exceptions::PyValueError::new_err(format!("could not serialize mean: {error}"))
+        })?;
+        Ok(PyBytes::new(py, &state))
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[pyclass(module = "river._river_rust.stats", skip_from_py_object)]
 pub struct RsQuantile {
     pub quantile: Quantile<f64>,
 }
 
-#[pymethods]
-impl RsQuantile {
+cloneable_stat_methods! { RsQuantile,
     #[new]
     #[pyo3(signature = (q=None))]
     pub fn new(q: Option<f64>) -> RsQuantile {
@@ -68,14 +173,13 @@ impl RsQuantile {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-#[pyclass(module = "river._river_rust.stats")]
+#[derive(Clone, Serialize, Deserialize)]
+#[pyclass(module = "river._river_rust.stats", skip_from_py_object)]
 pub struct RsEWMean {
     ewmean: EWMean<f64>,
     alpha: f64,
 }
-#[pymethods]
-impl RsEWMean {
+cloneable_stat_methods! { RsEWMean,
     #[new]
     pub fn new(alpha: f64) -> RsEWMean {
         RsEWMean {
@@ -102,21 +206,20 @@ impl RsEWMean {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-#[pyclass(module = "river._river_rust.stats")]
+#[derive(Clone, Serialize, Deserialize)]
+#[pyclass(module = "river._river_rust.stats", skip_from_py_object)]
 pub struct RsEWVar {
     ewvar: EWVariance<f64>,
     alpha: f64,
 }
 
-#[derive(Serialize, Deserialize)]
-#[pyclass(module = "river._river_rust.stats")]
+#[derive(Clone, Serialize, Deserialize)]
+#[pyclass(module = "river._river_rust.stats", skip_from_py_object)]
 pub struct RsGaussian {
     inner: NativeGaussian,
 }
 
-#[pymethods]
-impl RsGaussian {
+cloneable_stat_methods! { RsGaussian,
     #[new]
     #[pyo3(signature = (ddof=1, n=0.0, mean=0.0, variance=0.0))]
     pub fn new(ddof: u32, n: f64, mean: f64, variance: f64) -> PyResult<Self> {
@@ -203,16 +306,22 @@ impl RsGaussian {
     }
 
     pub fn __setstate__(&mut self, state: Bound<'_, PyBytes>) -> PyResult<()> {
-        *self = deserialize(state.as_bytes()).map_err(|error| {
+        let (version, gaussian): (u8, Self) = deserialize(state.as_bytes()).map_err(|error| {
             pyo3::exceptions::PyValueError::new_err(format!(
                 "could not deserialize Gaussian: {error}"
             ))
         })?;
+        if version != 1 {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "unsupported Gaussian state version: {version}"
+            )));
+        }
+        *self = gaussian;
         Ok(())
     }
 
     pub fn __getstate__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
-        let state = serialize(self).map_err(|error| {
+        let state = serialize(&(1_u8, self)).map_err(|error| {
             pyo3::exceptions::PyValueError::new_err(format!(
                 "could not serialize Gaussian: {error}"
             ))
@@ -224,8 +333,7 @@ impl RsGaussian {
         (self.inner.ddof(),)
     }
 }
-#[pymethods]
-impl RsEWVar {
+cloneable_stat_methods! { RsEWVar,
     #[new]
     pub fn new(alpha: f64) -> RsEWVar {
         RsEWVar {
@@ -252,16 +360,15 @@ impl RsEWVar {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-#[pyclass(module = "river._river_rust.stats")]
+#[derive(Clone, Serialize, Deserialize)]
+#[pyclass(module = "river._river_rust.stats", skip_from_py_object)]
 pub struct RsIQR {
     iqr: IQR<f64>,
     q_inf: f64,
     q_sup: f64,
 }
 
-#[pymethods]
-impl RsIQR {
+cloneable_stat_methods! { RsIQR,
     #[new]
     pub fn new(q_inf: f64, q_sup: f64) -> RsIQR {
         RsIQR {
@@ -289,14 +396,13 @@ impl RsIQR {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-#[pyclass(module = "river._river_rust.stats")]
+#[derive(Clone, Serialize, Deserialize)]
+#[pyclass(module = "river._river_rust.stats", skip_from_py_object)]
 pub struct RsKurtosis {
     kurtosis: Kurtosis<f64>,
     bias: bool,
 }
-#[pymethods]
-impl RsKurtosis {
+cloneable_stat_methods! { RsKurtosis,
     #[new]
     pub fn new(bias: bool) -> RsKurtosis {
         RsKurtosis {
@@ -322,14 +428,13 @@ impl RsKurtosis {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-#[pyclass(module = "river._river_rust.stats")]
+#[derive(Clone, Serialize, Deserialize)]
+#[pyclass(module = "river._river_rust.stats", skip_from_py_object)]
 pub struct RsPeakToPeak {
     ptp: PeakToPeak<f64>,
 }
 
-#[pymethods]
-impl RsPeakToPeak {
+cloneable_stat_methods! { RsPeakToPeak,
     #[new]
     pub fn new() -> RsPeakToPeak {
         RsPeakToPeak {
@@ -353,14 +458,13 @@ impl RsPeakToPeak {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-#[pyclass(module = "river._river_rust.stats")]
+#[derive(Clone, Serialize, Deserialize)]
+#[pyclass(module = "river._river_rust.stats", skip_from_py_object)]
 pub struct RsSkew {
     skew: Skew<f64>,
     bias: bool,
 }
-#[pymethods]
-impl RsSkew {
+cloneable_stat_methods! { RsSkew,
     #[new]
     pub fn new(bias: bool) -> RsSkew {
         RsSkew {
@@ -386,16 +490,15 @@ impl RsSkew {
         Ok((self.bias,))
     }
 }
-#[derive(Serialize, Deserialize)]
-#[pyclass(module = "river._river_rust.stats")]
+#[derive(Clone, Serialize, Deserialize)]
+#[pyclass(module = "river._river_rust.stats", skip_from_py_object)]
 pub struct RsRollingQuantile {
     stat: RollingQuantile<f64>,
     q: f64,
     window_size: usize,
 }
 
-#[pymethods]
-impl RsRollingQuantile {
+cloneable_stat_methods! { RsRollingQuantile,
     #[new]
     pub fn new(q: f64, window_size: usize) -> RsRollingQuantile {
         RsRollingQuantile {
@@ -422,8 +525,8 @@ impl RsRollingQuantile {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-#[pyclass(module = "river._river_rust.stats")]
+#[derive(Clone, Serialize, Deserialize)]
+#[pyclass(module = "river._river_rust.stats", skip_from_py_object)]
 pub struct RsRollingIQR {
     stat: RollingIQR<f64>,
     q_inf: f64,
@@ -431,8 +534,7 @@ pub struct RsRollingIQR {
     window_size: usize,
 }
 
-#[pymethods]
-impl RsRollingIQR {
+cloneable_stat_methods! { RsRollingIQR,
     #[new]
     pub fn new(q_inf: f64, q_sup: f64, window_size: usize) -> RsRollingIQR {
         RsRollingIQR {
@@ -466,69 +568,58 @@ fn rs_expected_mutual_info(n_samples: f64, a: Vec<i64>, b: Vec<i64>) -> f64 {
     compute_expected_mutual_info(n_samples, &a, &b)
 }
 
-#[derive(Serialize, Deserialize)]
-#[pyclass(module = "river._river_rust.stats")]
-pub struct RsRollingROCAUC {
-    inner: RollingROCAUC,
-    positive_label: i32,
-    window_size: usize,
+#[derive(Clone, Serialize, Deserialize)]
+#[pyclass(module = "river._river_rust.stats", skip_from_py_object)]
+struct RsROCAUC {
+    inner: RocAuc,
 }
 
-#[pymethods]
-impl RsRollingROCAUC {
+cloneable_stat_methods! { RsROCAUC,
     #[new]
-    pub fn new(positive_label: i32, window_size: usize) -> RsRollingROCAUC {
-        RsRollingROCAUC {
-            inner: RollingROCAUC::new(positive_label, window_size),
-            positive_label,
-            window_size,
+    fn new() -> Self {
+        Self {
+            inner: RocAuc::default(),
         }
     }
-    pub fn update(&mut self, label: i32, score: f64) {
-        self.inner.update(label, score);
+
+    fn update(&mut self, positive: bool, score: f64, weight: f64) -> PyResult<()> {
+        self.inner
+            .update(positive, score, weight)
+            .map_err(pyo3::exceptions::PyValueError::new_err)
     }
-    /// Apply many `(label, score)` updates in a single FFI call. The PyO3
-    /// per-call cost is several hundred ns, so batching is significantly
-    /// faster than calling `update` in a Python loop.
-    pub fn update_many(&mut self, labels: Vec<i32>, scores: Vec<f64>) -> PyResult<()> {
-        if labels.len() != scores.len() {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "labels and scores must be the same length",
-            ));
-        }
-        for (label, score) in labels.into_iter().zip(scores.into_iter()) {
-            self.inner.update(label, score);
-        }
-        Ok(())
+
+    fn revert(&mut self, positive: bool, score: f64, weight: f64) -> PyResult<()> {
+        self.inner
+            .revert(positive, score, weight)
+            .map_err(pyo3::exceptions::PyValueError::new_err)
     }
-    pub fn revert(&mut self, label: i32, score: f64) {
-        self.inner.revert(label, score);
-    }
-    pub fn get(&self) -> f64 {
+
+    fn get(&self) -> f64 {
         self.inner.get()
     }
-    pub fn __setstate__(&mut self, state: Bound<'_, PyBytes>) -> PyResult<()> {
-        *self = deserialize(state.as_bytes()).unwrap();
+
+    fn __setstate__(&mut self, state: Bound<'_, PyBytes>) -> PyResult<()> {
+        self.inner = deserialize(state.as_bytes())
+            .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))?;
         Ok(())
     }
-    pub fn __getstate__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
-        Ok(PyBytes::new(py, &serialize(&self).unwrap()))
-    }
-    pub fn __getnewargs__(&self) -> PyResult<(i32, usize)> {
-        Ok((self.positive_label, self.window_size))
+
+    fn __getstate__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        let state = serialize(&self.inner)
+            .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))?;
+        Ok(PyBytes::new(py, &state))
     }
 }
 
-#[derive(Serialize, Deserialize)]
-#[pyclass(module = "river._river_rust.stats")]
+#[derive(Clone, Serialize, Deserialize)]
+#[pyclass(module = "river._river_rust.stats", skip_from_py_object)]
 pub struct RsRollingPRAUC {
     inner: RollingPRAUC,
     positive_label: i32,
     window_size: usize,
 }
 
-#[pymethods]
-impl RsRollingPRAUC {
+cloneable_stat_methods! { RsRollingPRAUC,
     #[new]
     pub fn new(positive_label: i32, window_size: usize) -> RsRollingPRAUC {
         RsRollingPRAUC {
@@ -652,6 +743,7 @@ pub struct RsNativeHoeffdingTreeClassifier {
     n_features: usize,
     n_classes: usize,
     values: Vec<f64>,
+    probabilities: Vec<f64>,
 }
 
 #[pymethods]
@@ -712,6 +804,7 @@ impl RsNativeHoeffdingTreeClassifier {
             n_features,
             n_classes,
             values: vec![f64::NAN; n_features],
+            probabilities: Vec::new(),
         })
     }
 
@@ -735,11 +828,14 @@ impl RsNativeHoeffdingTreeClassifier {
         output_indices: Vec<usize>,
     ) -> PyResult<Bound<'py, PyDict>> {
         self.encode_mapping(x, feature_indices, None)?;
-        let probabilities = py.detach(|| self.inner.predict_proba(&self.values));
+        py.detach(|| {
+            self.inner
+                .predict_proba_into(&self.values, &mut self.probabilities)
+        });
         if output_labels.len() != output_indices.len()
             || output_indices
                 .iter()
-                .any(|class_index| *class_index >= probabilities.len())
+                .any(|class_index| *class_index >= self.probabilities.len())
         {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "class output order is invalid",
@@ -747,7 +843,7 @@ impl RsNativeHoeffdingTreeClassifier {
         }
         let output = PyDict::new(py);
         for (label, class_index) in output_labels.iter().zip(output_indices) {
-            output.set_item(label, probabilities[class_index])?;
+            output.set_item(label, self.probabilities[class_index])?;
         }
         Ok(output)
     }
@@ -780,7 +876,7 @@ impl RsNativeHoeffdingTreeClassifier {
         Ok(())
     }
 
-    #[pyo3(signature = (x, feature_indices, feature_names, y, w=1.0))]
+    #[pyo3(signature = (x, feature_indices, feature_names, y, w=1.0, repeats=1))]
     fn learn_one_mapping(
         &mut self,
         py: Python<'_>,
@@ -789,11 +885,16 @@ impl RsNativeHoeffdingTreeClassifier {
         feature_names: &Bound<'_, PyList>,
         y: usize,
         w: f64,
+        repeats: usize,
     ) -> PyResult<()> {
         self.encode_mapping(x, feature_indices, Some(feature_names))?;
         self.validate_y(y)?;
         validate_weight(w)?;
-        py.detach(|| self.inner.learn(&self.values, y, w));
+        py.detach(|| {
+            for _ in 0..repeats {
+                self.inner.learn(&self.values, y, w);
+            }
+        });
         Ok(())
     }
 
@@ -854,7 +955,7 @@ impl RsNativeHoeffdingTreeClassifier {
     }
 
     fn __getstate__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
-        let state = serialize(&(1_u8, &self.inner)).map_err(|error| {
+        let state = serialize(&(2_u8, &self.inner)).map_err(|error| {
             pyo3::exceptions::PyValueError::new_err(format!("could not serialize tree: {error}"))
         })?;
         Ok(PyBytes::new(py, &state))
@@ -865,7 +966,7 @@ impl RsNativeHoeffdingTreeClassifier {
             .map_err(|error| {
             pyo3::exceptions::PyValueError::new_err(format!("could not deserialize tree: {error}"))
         })?;
-        if version != 1 {
+        if version != 2 {
             return Err(pyo3::exceptions::PyValueError::new_err(format!(
                 "unsupported tree state version: {version}"
             )));
@@ -954,6 +1055,8 @@ struct MondrianMapping {
     values: Vec<f64>,
     present: Vec<bool>,
     feature_order: Vec<usize>,
+    features: Vec<usize>,
+    in_index_order: bool,
 }
 
 impl MondrianMapping {
@@ -962,7 +1065,17 @@ impl MondrianMapping {
             values: vec![0.0; n_features],
             present: vec![false; n_features],
             feature_order: (0..n_features).collect(),
+            features: Vec::new(),
+            in_index_order: true,
         }
+    }
+
+    fn set_order(&mut self, feature_order: &[usize]) {
+        self.values.resize(feature_order.len(), 0.0);
+        self.present.resize(feature_order.len(), false);
+        self.feature_order.clear();
+        self.feature_order.extend_from_slice(feature_order);
+        self.in_index_order = feature_order.iter().copied().eq(0..feature_order.len());
     }
 
     fn encode(
@@ -973,54 +1086,84 @@ impl MondrianMapping {
         feature_names: Option<&Bound<'_, PyList>>,
     ) -> PyResult<usize> {
         self.present.fill(false);
-        let previous_features = self.values.len();
+        let mut new_features = Vec::new();
         for (feature, value) in x.iter() {
-            let index = match feature_indices.get_item(&feature)? {
-                Some(index) => index.extract::<usize>()?,
-                None => match feature_names {
-                    Some(feature_names) => {
-                        let index = self.values.len();
-                        feature_indices.set_item(&feature, index)?;
-                        feature_names.append(&feature)?;
-                        self.values.push(0.0);
-                        self.present.push(false);
-                        index
-                    }
-                    None => continue,
-                },
-            };
-            if index >= self.values.len() {
-                return Err(pyo3::exceptions::PyIndexError::new_err(
-                    "feature index out of range",
-                ));
+            if let Some(index) = feature_indices.get_item(&feature)? {
+                let index = index.extract::<usize>()?;
+                if index >= self.values.len() {
+                    return Err(pyo3::exceptions::PyIndexError::new_err(
+                        "feature index out of range",
+                    ));
+                }
+                self.values[index] = Self::float_value(&value)?;
+                self.present[index] = true;
+            } else if feature_names.is_some() {
+                new_features.push((feature, Self::float_value(&value)?));
             }
-            let value = value.extract::<f64>()?;
-            if value.is_infinite() {
-                return Err(pyo3::exceptions::PyValueError::new_err(
-                    "features must not contain infinite values",
-                ));
-            }
-            self.values[index] = value;
-            self.present[index] = true;
         }
-        let added = self.values.len() - previous_features;
-        if added > 0 {
-            let feature_names = feature_names.expect("feature names are present during discovery");
-            let sorted = PyList::new(py, feature_names.iter())?;
-            sorted.sort()?;
-            self.feature_order = sorted
-                .iter()
-                .map(|feature| {
-                    feature_indices
-                        .get_item(feature)?
-                        .ok_or_else(|| {
-                            pyo3::exceptions::PyKeyError::new_err("feature index is missing")
-                        })?
-                        .extract::<usize>()
-                })
-                .collect::<PyResult<_>>()?;
+        let added = new_features.len();
+        if let Some(feature_names) = feature_names {
+            if added > 0 {
+                let new_indices = PyDict::new(py);
+                let sorted = PyList::new(
+                    py,
+                    feature_names
+                        .iter()
+                        .chain(new_features.iter().map(|(key, _)| key.clone()))
+                        .collect::<Vec<_>>(),
+                )?;
+                sorted.sort()?;
+                for (offset, (feature, _)) in new_features.iter().enumerate() {
+                    new_indices.set_item(feature, self.values.len() + offset)?;
+                }
+                let order = sorted
+                    .iter()
+                    .map(|feature| {
+                        feature_indices
+                            .get_item(&feature)?
+                            .or(new_indices.get_item(&feature)?)
+                            .ok_or_else(|| {
+                                pyo3::exceptions::PyKeyError::new_err("feature index is missing")
+                            })?
+                            .extract::<usize>()
+                    })
+                    .collect::<PyResult<Vec<_>>>()?;
+                for (feature, value) in new_features {
+                    feature_indices.set_item(&feature, self.values.len())?;
+                    feature_names.append(feature)?;
+                    self.values.push(value);
+                    self.present.push(true);
+                }
+                self.in_index_order = order.iter().copied().eq(0..order.len());
+                self.feature_order = order;
+            }
+            self.features.clear();
+            self.features.extend(
+                self.feature_order
+                    .iter()
+                    .copied()
+                    .filter(|&feature| self.present[feature]),
+            );
         }
         Ok(added)
+    }
+
+    fn features(&self) -> Option<&[usize]> {
+        if self.in_index_order && self.features.len() == self.values.len() {
+            None
+        } else {
+            Some(&self.features)
+        }
+    }
+
+    fn float_value(value: &Bound<'_, PyAny>) -> PyResult<f64> {
+        let value = value.extract::<f64>()?;
+        if value.is_infinite() {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "features must not contain infinite values",
+            ));
+        }
+        Ok(value)
     }
 }
 
@@ -1031,6 +1174,7 @@ impl MondrianMapping {
 pub struct RsNativeMondrianTreeClassifier {
     inner: NativeMondrianTreeClassifier,
     mapping: MondrianMapping,
+    scores: Vec<f64>,
 }
 
 #[pymethods]
@@ -1047,6 +1191,7 @@ impl RsNativeMondrianTreeClassifier {
         Ok(Self {
             inner,
             mapping: MondrianMapping::new(n_features),
+            scores: Vec::new(),
         })
     }
 
@@ -1081,7 +1226,7 @@ impl RsNativeMondrianTreeClassifier {
             self.inner.learn(
                 &self.mapping.values,
                 &self.mapping.present,
-                &self.mapping.feature_order,
+                self.mapping.features(),
                 y,
                 iteration,
                 step,
@@ -1105,18 +1250,19 @@ impl RsNativeMondrianTreeClassifier {
         use_aggregation: bool,
     ) -> PyResult<Bound<'py, PyDict>> {
         self.mapping.encode(py, x, feature_indices, None)?;
-        let probabilities = py.detach(|| {
+        py.detach(|| {
             self.inner.predict_proba(
                 &self.mapping.values,
                 &self.mapping.present,
                 dirichlet,
                 use_aggregation,
+                &mut self.scores,
             )
         });
         if output_labels.len() != output_indices.len()
             || output_indices
                 .iter()
-                .any(|class_index| *class_index >= probabilities.len())
+                .any(|class_index| *class_index >= self.scores.len())
         {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "class output order is invalid",
@@ -1124,7 +1270,7 @@ impl RsNativeMondrianTreeClassifier {
         }
         let output = PyDict::new(py);
         for (label, class_index) in output_labels.iter().zip(output_indices) {
-            output.set_item(label, probabilities[class_index])?;
+            output.set_item(label, self.scores[class_index])?;
         }
         Ok(output)
     }
@@ -1160,7 +1306,7 @@ impl RsNativeMondrianTreeClassifier {
             )));
         }
         self.mapping = MondrianMapping::new(inner.n_features());
-        self.mapping.feature_order = feature_order;
+        self.mapping.set_order(&feature_order);
         self.inner = inner;
         Ok(())
     }
@@ -1215,7 +1361,7 @@ impl RsNativeMondrianTreeRegressor {
             self.inner.learn(
                 &self.mapping.values,
                 &self.mapping.present,
-                &self.mapping.feature_order,
+                self.mapping.features(),
                 y,
                 iteration,
                 step,
@@ -1266,7 +1412,7 @@ impl RsNativeMondrianTreeRegressor {
             )));
         }
         self.mapping = MondrianMapping::new(inner.n_features());
-        self.mapping.feature_order = feature_order;
+        self.mapping.set_order(&feature_order);
         self.inner = inner;
         Ok(())
     }
@@ -1419,6 +1565,7 @@ fn register_submodule(
 }
 
 fn register_stats(_py: Python, m: &Bound<PyModule>) -> PyResult<()> {
+    m.add_class::<RsMean>()?;
     m.add_class::<RsQuantile>()?;
     m.add_class::<RsEWMean>()?;
     m.add_class::<RsEWVar>()?;
@@ -1429,7 +1576,7 @@ fn register_stats(_py: Python, m: &Bound<PyModule>) -> PyResult<()> {
     m.add_class::<RsSkew>()?;
     m.add_class::<RsRollingQuantile>()?;
     m.add_class::<RsRollingIQR>()?;
-    m.add_class::<RsRollingROCAUC>()?;
+    m.add_class::<RsROCAUC>()?;
     m.add_class::<RsRollingPRAUC>()?;
     m.add_function(wrap_pyfunction!(rs_expected_mutual_info, m)?)?;
     Ok(())
@@ -1440,8 +1587,100 @@ fn register_drift(_py: Python, m: &Bound<PyModule>) -> PyResult<()> {
     Ok(())
 }
 
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[pyclass(
+    name = "NativeEBST",
+    module = "river._river_rust.tree",
+    skip_from_py_object
+)]
+struct RsEbst {
+    inner: Ebst,
+}
+
+type EbstNodeSnapshot = (f64, bool, RsMean, f64, Option<usize>, Option<usize>);
+
+cloneable_stat_methods! { RsEbst,
+    #[new]
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn update(&mut self, threshold: f64, integer_threshold: bool, target: f64, weight: f64) {
+        self.inner.update(threshold, integer_threshold, target, weight);
+    }
+
+    fn best_split(
+        &self,
+        py: Python<'_>,
+        total_mean: &RsMean,
+        population_variance: f64,
+        min_samples: f64,
+    ) -> Option<(f64, f64, bool, RsMean, f64, RsMean, f64)> {
+        let total = Distribution { mean: total_mean.inner, population_variance };
+        py.detach(|| self.inner.best_split(total, min_samples)).map(|best| {
+            (
+                best.merit,
+                best.threshold,
+                best.integer_threshold,
+                RsMean { inner: best.left.mean },
+                best.left.population_variance,
+                RsMean { inner: best.right.mean },
+                best.right.population_variance,
+            )
+        })
+    }
+
+    fn prune(
+        &mut self,
+        py: Python<'_>,
+        total_mean: &RsMean,
+        population_variance: f64,
+        min_samples: f64,
+        best_merit: f64,
+        cutoff: f64,
+    ) {
+        let total = Distribution { mean: total_mean.inner, population_variance };
+        py.detach(|| self.inner.prune(total, min_samples, best_merit, cutoff));
+    }
+
+    fn nodes(&self) -> (Option<usize>, Vec<Option<EbstNodeSnapshot>>) {
+        let (root, nodes) = self.inner.snapshot();
+        (root, nodes.into_iter().map(|node| node.map(|node| {
+            (
+                node.threshold,
+                node.integer_threshold,
+                RsMean { inner: node.distribution.mean },
+                node.distribution.population_variance,
+                node.left.map(|index| index.get() as usize - 1),
+                node.right.map(|index| index.get() as usize - 1),
+            )
+        })).collect())
+    }
+
+    fn __sizeof__(&self) -> usize {
+        self.inner.allocated_bytes()
+    }
+
+    fn __getstate__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        let state = serialize(&(1_u8, &self.inner))
+            .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))?;
+        Ok(PyBytes::new(py, &state))
+    }
+
+    fn __setstate__(&mut self, state: Bound<'_, PyBytes>) -> PyResult<()> {
+        let (version, inner): (u8, Ebst) = deserialize(state.as_bytes())
+            .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))?;
+        if version != 1_u8 {
+            return Err(pyo3::exceptions::PyValueError::new_err("unsupported E-BST state version"));
+        }
+        self.inner = inner;
+        Ok(())
+    }
+}
+
 fn register_tree(_py: Python, m: &Bound<PyModule>) -> PyResult<()> {
     m.add_class::<RsNativeHoeffdingTreeClassifier>()?;
+    m.add_class::<RsEbst>()?;
     m.add_class::<RsNativeMondrianTreeClassifier>()?;
     m.add_class::<RsNativeMondrianTreeRegressor>()?;
     Ok(())

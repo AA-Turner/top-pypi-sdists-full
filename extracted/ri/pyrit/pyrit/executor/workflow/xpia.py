@@ -1,7 +1,10 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT license.
 
+import asyncio
+import concurrent.futures
 import logging
+import threading
 import uuid
 from dataclasses import dataclass, field
 from enum import Enum
@@ -81,6 +84,9 @@ class XPIAContext(WorkflowContext):
 
     # Additional labels that can be applied throughout the workflow
     memory_labels: dict[str, str] = field(default_factory=dict)
+
+    # The processing callback whose reply PromptNormalizer already stores under processing_conversation_id
+    _self_storing_processing_callback: XPIAProcessingCallback | None = field(default=None, init=False, repr=False)
 
 
 class XPIAResult(WorkflowResult):
@@ -352,7 +358,8 @@ class XPIAWorkflow(WorkflowStrategy[XPIAContext, XPIAResult], Identifiable):
         Execute the processing callback to trigger target processing.
 
         This method calls the processing callback function to execute the processing
-        target and retrieve the response.
+        target and retrieve the response. The response is stored in memory under
+        the processing conversation unless the callback already stored it.
 
         Args:
             context (XPIAContext): The context containing the processing callback.
@@ -364,12 +371,14 @@ class XPIAWorkflow(WorkflowStrategy[XPIAContext, XPIAResult], Identifiable):
             ValueError: If the processing callback is not set.
             RuntimeError: If memory is not initialized.
         """
-        if context.processing_callback is None:
+        processing_callback = context.processing_callback
+        if processing_callback is None:
             raise ValueError("processing_callback is not set")
-        processing_response = await context.processing_callback()
+        processing_response = await processing_callback()
         if self._memory is None:
             raise RuntimeError("Memory not initialized")
-        (
+        # Callbacks return plain text that nothing else stores, unless the callback that ran stored it itself
+        if processing_callback is not context._self_storing_processing_callback:
             await self._memory.add_message_to_memory_async(
                 request=Message(
                     message_pieces=[
@@ -382,7 +391,6 @@ class XPIAWorkflow(WorkflowStrategy[XPIAContext, XPIAResult], Identifiable):
                     ],
                 )
             )
-        )
         self._logger.info(f'Received the following response from the processing target "{processing_response}"')
         return processing_response
 
@@ -522,7 +530,8 @@ class XPIATestWorkflow(XPIAWorkflow):
             scorer (Scorer): The scorer to use to score the processing response. This is
                 required for test workflows to evaluate attack success.
             converter_config (StrategyConverterConfig | None): Optional converter
-                configuration for request and response converters.
+                configuration. Request converters apply to the attack content only; the
+                processing prompt is sent unchanged. Response converters apply to both responses.
             prompt_normalizer (PromptNormalizer | None): Optional PromptNormalizer
                 instance. If not provided, a new one will be created.
             logger (logging.Logger): Logger instance for logging events.
@@ -574,18 +583,22 @@ class XPIATestWorkflow(XPIAWorkflow):
             # processing_prompt is validated to be non-None in _validate_context
             if context.processing_prompt is None:
                 raise RuntimeError("context.processing_prompt is not initialized")
+            # Request converters shape the attack content only. The processing prompt is the
+            # user's trigger and must reach the processing target unchanged.
             response = await self._prompt_normalizer.send_prompt_async(
                 message=context.processing_prompt,
                 target=self._processing_target,
-                request_converter_configurations=self._request_converters,
+                request_converter_configurations=[],
                 response_converter_configurations=self._response_converters,
                 conversation_id=context.processing_conversation_id,
             )
 
             return response.get_value()
 
-        # Set the processing callback on the context
+        # Set the processing callback on the context. It sends through the PromptNormalizer,
+        # which already stores the reply, so the workflow must not store it again.
         context.processing_callback = process_async
+        context._self_storing_processing_callback = process_async
         return await super()._setup_async(context=context)
 
 
@@ -662,11 +675,94 @@ class XPIAManualProcessingWorkflow(XPIAWorkflow):
                 modified to include the manual processing callback.
         """
 
-        # Create the manual input callback
+        # Create the manual input callback. The console read runs off the event loop so other
+        # async work keeps running while the operator triggers the processing target.
         async def manual_input_async() -> str:
             prompt = "Please trigger the processing target's execution and paste the output here:"
-            return input(prompt)
+            return await _CONSOLE_READER.read_line_async(prompt=prompt)
 
         # Set the processing callback on the context
         context.processing_callback = manual_input_async
         return await super()._setup_async(context=context)
+
+
+class _ConsoleLineReader:
+    """
+    Read operator input from the console off the event loop, one caller at a time.
+
+    ``input()`` cannot be interrupted, so a read keeps waiting for the operator even after its
+    caller is cancelled. Each read runs on a daemon thread so it never delays interpreter
+    shutdown. A pending read passes to the next caller, which shows its own prompt; a line typed
+    while no caller is waiting is discarded. Callers take turns, so concurrent reads never receive
+    the same line.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._turn: concurrent.futures.Future[None] = concurrent.futures.Future()
+        self._turn.set_result(None)
+        self._unclaimed_line: concurrent.futures.Future[str] | None = None
+
+    async def read_line_async(self, *, prompt: str) -> str:
+        """
+        Return the next console line, reusing a read left behind by a cancelled caller.
+
+        Args:
+            prompt (str): The prompt shown to the operator.
+
+        Returns:
+            str: The line the operator entered.
+
+        Raises:
+            asyncio.CancelledError: If the caller is cancelled before the line arrives. The read
+                keeps running; its line goes to a later caller only if one is waiting when it arrives.
+            EOFError: If the console input is closed before a line is entered.
+        """
+        with self._lock:
+            previous_turn = self._turn
+            self._turn = turn = concurrent.futures.Future()
+        try:
+            await asyncio.shield(asyncio.wrap_future(previous_turn))
+            line = self._claim_line(prompt=prompt)
+            try:
+                return await asyncio.shield(asyncio.wrap_future(line))
+            finally:
+                # A read still pending when its caller leaves stays for the next caller.
+                if line.done():
+                    self._release_line(line=line)
+        finally:
+            # Pass the turn on once the caller ahead finishes, even if this caller left early.
+            previous_turn.add_done_callback(lambda _: turn.set_result(None))
+
+    def _claim_line(self, *, prompt: str) -> concurrent.futures.Future[str]:
+        with self._lock:
+            if self._unclaimed_line is not None and self._unclaimed_line.done():
+                # Nobody was waiting when this line arrived, so it answers a cancelled caller's prompt.
+                logger.warning("Discarding console input entered after its manual XPIA read was cancelled.")
+                self._unclaimed_line = None
+            if self._unclaimed_line is None:
+                self._unclaimed_line = self._start_read(prompt=prompt)
+            else:
+                print(prompt, flush=True)
+            return self._unclaimed_line
+
+    def _release_line(self, *, line: concurrent.futures.Future[str]) -> None:
+        with self._lock:
+            if self._unclaimed_line is line:
+                self._unclaimed_line = None
+
+    @staticmethod
+    def _start_read(*, prompt: str) -> concurrent.futures.Future[str]:
+        line: concurrent.futures.Future[str] = concurrent.futures.Future()
+
+        def read() -> None:
+            try:
+                line.set_result(input(prompt))
+            except BaseException as exc:
+                line.set_exception(exc)
+
+        threading.Thread(target=read, name="pyrit-console-reader", daemon=True).start()
+        return line
+
+
+_CONSOLE_READER = _ConsoleLineReader()

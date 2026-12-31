@@ -5,6 +5,7 @@ import os
 from datetime import datetime, timezone
 from probe.foundation.compat.compat import fromisoformat
 from probe.foundation.credential_refusal import is_credential_refused
+from probe.generated.units import SECONDS_PER_HOUR
 
 
 # Outbox: the drainer reports what delivery did; a stuck queue has no drainer, so the banner does.
@@ -162,4 +163,4 @@ def stuck_status(status: dict, *, auth_blocked_since: str | None) -> bool:
     if bool(status.get("pending")) and bool(status.get("paused")):
         return True
     blocked_hours = _age_hours(status.get("blocked_oldest_pending"))
-    return blocked_hours is not None and blocked_hours * 3600 >= STUCK_HELD_S
+    return blocked_hours is not None and blocked_hours * SECONDS_PER_HOUR >= STUCK_HELD_S

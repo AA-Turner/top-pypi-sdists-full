@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: pyexcel
-Version: 0.7.11
+Version: 0.7.12
 Summary: A wrapper library that provides one API to read, manipulate and writedata in different excel formats
 Home-page: https://github.com/pyexcel/pyexcel
-Download-URL: https://github.com/pyexcel/pyexcel/archive/0.7.11.tar.gz
+Download-URL: https://github.com/pyexcel/pyexcel/archive/0.7.12.tar.gz
 Author: C.W.
 Author-email: info@pyexcel.org
 License: New BSD
@@ -1227,31 +1227,43 @@ In alphabetical order:
 * `Chris Hill-Scott <https://github.com/quis>`_
 * `Dipak Chaudhari <https://github.com/dchaudhari7177>`_
 * `Enzo Laurenceau -- Lhérisson <https://github.com/EnzoLaurenceau>`_
+* `Geng <https://github.com/geng001>`_
 * `grumpyboomer <https://github.com/grumpyboomer>`_
 * `J Harley <https://github.com/julzhk>`_
 * `Joel Nothman <https://github.com/jnothman>`_
 * `John Vandenberg <https://github.com/jayvdb>`_
-* `lastpage-krabbypatty <https://github.com/shijinkun>`_
+* `Leo Fernández <https://github.com/leofdezzz>`_
 * `leofratu <https://github.com/leofratu>`_
 * `Linghui Zeng <https://github.com/mathsyouth>`_
 * `Mark Mayo <https://github.com/marksmayo>`_
 * `menttii <https://github.com/menttii>`_
 * `Nash Aschenbath <https://github.com/Aschenbath>`_
 * `Orxan Mammadov <https://github.com/orxanmammadov>`_
-* `peterolkhov <https://github.com/peterolkhov>`_
-* `Simeon Visser <https://github.com/svisser>`_
+* `ScrolListry <https://github.com/ScrolListry>`_
 * `Simon Allen <https://github.com/garfunkel>`_
 * `simon klemenc <https://github.com/hiaselhans>`_
 * `SleepyBeethoven <https://github.com/SleepyBeethoven>`_
-* `talentlesssghoul <https://github.com/talentlesssghoul>`_
 * `Thomas-designer33 <https://github.com/Thomas-designer33>`_
 * `Wang Xizhang <https://github.com/codeofwxz>`_
 * `Wesley A. Cheng <https://github.com/wesleyacheng>`_
 * `William Jamir Silva <https://github.com/williamjamir>`_
+* `Yang <https://github.com/wycoding>`_
 * `Yoshihito Shinnaka <https://github.com/lkjsxc>`_
 
 Change log
 ================================================================================
+
+unreleased - tbd
+--------------------------------------------------------------------------------
+
+**updated**
+
+#. Convert decimal.Decimal values when formatting as float instead of leaving
+   them unchanged.
+#. Convert the names given to the Sheet constructor to unique strings, as the
+   colnames and rownames setters do.
+#. Read an empty dictionary as an empty sheet, like an empty list of records.
+#. Accept iterators when assigning a row or the same values to a slice of rows.
 
 0.7.11 - 29.12.2026
 --------------------------------------------------------------------------------
@@ -1262,16 +1274,22 @@ Change log
    dictionary so exports retain all values.
 #. Append values past the last row when set_column_at starts at a negative row
    index.
+#. Resolve negative indices in row and column formatting lists and skip empty
+   selections on named sheets.
 #. Keep the requested rows and columns when selecting by negative indices or an
    iterator.
 #. Preserve all values under repeated column names in iget_records.
 #. Keep rows without a name in Sheet.to_array and CSV exports.
 #. Keep the requested rows and columns when selecting by negative indices or an
    iterator.
+#. Leave sheet dimensions unchanged when a cell write fails on an invalid
+   negative index.
 #. Copy the values when a row is assigned, so rows set through a slice no longer
    change together.
 #. Reuse custom headers supplied as an iterator for every record in
    Sheet.to_records.
+#. Use the original header position when appending columns after transposing a
+   sheet or selecting a header from the end.
 #. Keep rows without a name in Sheet.to_array and CSV exports.
 
 0.7.10 - 28.12.2026

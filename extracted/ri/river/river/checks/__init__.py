@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import functools
+import itertools
 import typing
+from collections.abc import Callable, Iterator
 
 import numpy as np
 
 from river.base import Estimator
+from river.base.estimator import unwrap_estimator
+from river.base.typing import Dataset
 from river.model_selection.base import ModelSelector
 from river.reco.base import Ranker
 
@@ -16,33 +20,21 @@ from . import anomaly, clf, common, model_selection, reco, time_series
 __all__ = ["check_estimator", "yield_checks"]
 
 
-def _allow_exception(func, exception):
-    def f(*args, **kwargs):
-        try:
-            func(*args, **kwargs)
-        except exception:
-            pass
+class _Check(typing.Protocol):
+    @property
+    def __name__(self) -> str: ...
 
-    f.__name__ = func.__name__
-    return f
+    def __call__(self, model: Estimator, /) -> None: ...
 
 
-def _wrapped_partial(func, *args, **kwargs):
+def _wrapped_partial(func: Callable[..., None], *, dataset: Dataset) -> _Check:
     """Taken from http://louistiao.me/posts/adding-__name__-and-__doc__-attributes-to-functoolspartial-objects/."""
-    partial = functools.partial(func, *args, **kwargs)
+    partial = functools.partial(func, dataset=dataset)
     functools.update_wrapper(partial, func)
-    return partial
+    return typing.cast(_Check, partial)
 
 
-class _DummyDataset:
-    def __init__(self, *data):
-        self.data = data
-
-    def __iter__(self):
-        yield from self.data
-
-
-def _yield_datasets(model: Estimator, scale: int = 1):
+def _yield_datasets(model: Estimator, scale: int = 1) -> Iterator[Dataset]:
     """Generate datasets for a given model.
 
     Parameters
@@ -59,11 +51,13 @@ def _yield_datasets(model: Estimator, scale: int = 1):
     from river import base, compose, datasets, preprocessing, stream
     from river.time_series.base import Forecaster
 
+    kind = unwrap_estimator(model)
+
     # Time series forecasters have a specialized interface: learn_one(y, x=None) and
     # forecast(horizon, xs=None). The dataset still yields (x, y) pairs so checks can
     # exercise optional exogenous features.
-    if isinstance(model, Forecaster):
-        yield _DummyDataset(
+    if isinstance(kind, Forecaster):
+        yield (
             ({"time": 1.0, "period": 1.0}, 10.0),
             ({"time": 2.0, "period": 2.0}, 12.0),
             ({"time": 3.0, "period": 3.0}, 13.0),
@@ -77,80 +71,56 @@ def _yield_datasets(model: Estimator, scale: int = 1):
 
     # Recommendation models can be regressors or classifiers, but they have requirements as to the
     # structure of the data
-    if isinstance(model, Ranker):
-        if isinstance(model, base.Regressor):
-            yield _DummyDataset(
-                ("Alice", "Superman", 8),
-                ("Alice", "Terminator", 9),
-                ("Alice", "Star Wars", 8),
-                ("Alice", "Notting Hill", 2),
-                ("Alice", "Harry Potter", 5),
-                ("Bob", "Superman", 8),
-                ("Bob", "Terminator", 9),
-                ("Bob", "Star Wars", 8),
-                ("Bob", "Notting Hill", 2),
-            )
+    if isinstance(kind, Ranker):
         return
 
     # Multi-output regression
-    elif isinstance(model, base.MultiTargetRegressor):
+    elif isinstance(kind, base.MultiTargetRegressor):
         # 1
         yield stream.iter_sklearn_dataset(sk_datasets.load_linnerud())
 
         # 2
-        class SolarFlare:
-            """One-hot encoded version of `datasets.SolarFlare."""
-
-            def __iter__(self):
-                oh = (compose.SelectType(str) | preprocessing.OneHotEncoder()) + compose.SelectType(
-                    int
-                )
-                for x, y in datasets.SolarFlare().take(200 * scale):
-                    yield oh.transform_one(x), y
-
-        yield SolarFlare()
+        encoder = (compose.SelectType(str) | preprocessing.OneHotEncoder()) + compose.SelectType(
+            int
+        )
+        yield ((encoder.transform_one(x), y) for x, y in datasets.SolarFlare().take(200 * scale))
 
     # Regression
-    elif isinstance(model, base.Regressor):
+    elif isinstance(kind, base.Regressor):
         yield datasets.TrumpApproval().take(200 * scale)
 
     # Multi-output classification
-    if isinstance(model, base.MultiLabelClassifier):
+    if isinstance(kind, base.MultiLabelClassifier):
         yield datasets.Music().take(50 * scale)
 
     # Classification
-    elif isinstance(model, base.Classifier):
+    elif isinstance(kind, base.Classifier):
         yield datasets.Phishing().take(200 * scale)
         yield ((x, np.bool_(y)) for x, y in datasets.Phishing().take(200 * scale))
 
         # Multi-class classification
-        if model._multiclass and base.tags.POSITIVE_INPUT not in model._tags:  # type: ignore
+        if kind._multiclass and base.tags.POSITIVE_INPUT not in model._tags:
             yield datasets.ImageSegments().take(200 * scale)
 
     # Anomaly detection
-    elif isinstance(model, base.AnomalyDetector):
+    elif isinstance(kind, base.AnomalyDetector):
         yield datasets.CreditCard().take(1000 * scale)
 
     # Plain transformers (no other base class matched above). These were
     # previously uncovered by the dataset-driven checks; TrumpApproval provides
-    # numeric features and a numeric target so both Transformer and
-    # SupervisedTransformer can be exercised. Text-input transformers expect
+    # numeric features and a numeric target. Text-input transformers expect
     # raw strings, not dicts, and are skipped for now.
-    elif isinstance(model, (base.Transformer, base.SupervisedTransformer)):
+    elif isinstance(kind, base.Transformer):
         if base.tags.TEXT_INPUT not in model._tags:
             yield datasets.TrumpApproval().take(200 * scale)
 
 
-def yield_checks(model: Estimator) -> typing.Iterator[typing.Callable]:
-    """Generate unit tests for a given model.
-
-    Parameters
-    ----------
-    model
-
-    """
-    from river import base, utils
+def _yield_checks(model: Estimator, *, include_pandas: bool) -> Iterator[_Check]:
+    from river import base
+    from river.anomaly import LocalOutlierFactor
     from river.time_series.base import Forecaster
+
+    kind = unwrap_estimator(model)
 
     # General checks
     yield common.check_repr
@@ -173,8 +143,11 @@ def yield_checks(model: Estimator) -> typing.Iterator[typing.Callable]:
     if isinstance(model, base.Wrapper):
         yield common.check_wrapper_accepts_kwargs
 
+    if hasattr(model, "learn_one"):
+        yield common.check_learn_one_constant
+
     # Checks that make use of datasets
-    dataset_checks = [
+    dataset_checks: list[Callable[..., None]] = [
         common.check_learn_one,
         common.check_pickling,
         common.check_shuffle_features_no_impact,
@@ -187,18 +160,14 @@ def yield_checks(model: Estimator) -> typing.Iterator[typing.Callable]:
         common.check_clone_is_independent,
     ]
 
-    if isinstance(model, (base.Transformer, base.SupervisedTransformer)):
+    if isinstance(kind, base.Transformer):
         dataset_checks.append(common.check_transform_one)
 
-    if utils.pandas.PANDAS_INSTALLED:
-        if isinstance(model, (base.MiniBatchClassifier, base.MiniBatchRegressor)):
-            dataset_checks.append(common.check_predict_many_matches_predict_one)
-            dataset_checks.append(common.check_learn_many_matches_learn_one)
-        if isinstance(model, base.MiniBatchClassifier):
-            dataset_checks.append(common.check_predict_proba_many_matches_predict_proba_one)
-        if isinstance(model, (base.MiniBatchTransformer, base.MiniBatchSupervisedTransformer)):
-            dataset_checks.append(common.check_transform_many_matches_transform_one)
-            dataset_checks.append(common.check_learn_many_matches_learn_one)
+    if isinstance(kind, base.Regressor) and not isinstance(kind, base.MultiTargetRegressor):
+        dataset_checks.append(common.check_regressor_predicts_float_before_learning)
+
+    if include_pandas:
+        dataset_checks.extend(_pandas_dataset_checks(model))
 
     if hasattr(model, "debug_one"):
         dataset_checks.append(common.check_debug_one)
@@ -206,23 +175,20 @@ def yield_checks(model: Estimator) -> typing.Iterator[typing.Callable]:
     if model._is_stochastic:
         dataset_checks.append(common.check_seeding_is_idempotent)
 
-    # Classifier checks
-    if isinstance(model, base.Classifier) and not isinstance(model, base.MultiLabelClassifier):
-        dataset_checks.append(_allow_exception(clf.check_predict_proba_one, NotImplementedError))
-        dataset_checks.append(clf.check_classifier_tracks_seen_labels)
-        # Specific checks for binary classifiers
-        if not model._multiclass:  # type: ignore
-            dataset_checks.append(
-                _allow_exception(clf.check_predict_proba_one_binary, NotImplementedError)
-            )
+    if isinstance(kind, base.Classifier) and not isinstance(kind, base.MultiLabelClassifier):
+        dataset_checks.extend(
+            (clf.check_predict_proba_one, clf.check_classifier_tracks_seen_labels)
+        )
+        if not kind._multiclass:
+            dataset_checks.append(clf.check_predict_proba_one_binary)
 
     if isinstance(model, ModelSelector):
         dataset_checks.append(model_selection.check_model_selection_order_does_not_matter)
 
     if isinstance(model, Ranker):
-        yield reco.check_reco_routine
+        yield typing.cast(_Check, reco.check_reco_routine)
 
-    if isinstance(model, base.AnomalyDetector):
+    if isinstance(kind, base.AnomalyDetector):
         dataset_checks.append(anomaly.check_roc_auc)
 
     if isinstance(model, Forecaster):
@@ -233,6 +199,13 @@ def yield_checks(model: Estimator) -> typing.Iterator[typing.Callable]:
 
     for dataset_check in dataset_checks:
         for dataset in _yield_datasets(model):
+            if isinstance(kind, LocalOutlierFactor) and dataset_check in (
+                common.check_emerging_features,
+                common.check_disappearing_features,
+                common.check_pickling,
+                common.check_predict_one_pure,
+            ):
+                dataset = itertools.islice(dataset, 250)
             yield _wrapped_partial(dataset_check, dataset=dataset)
 
     # check_bounded_memory_growth needs a longer stream to reliably distinguish
@@ -243,7 +216,34 @@ def yield_checks(model: Estimator) -> typing.Iterator[typing.Callable]:
             yield _wrapped_partial(common.check_bounded_memory_growth, dataset=dataset)
 
 
-def check_estimator(model: Estimator):
+def _pandas_dataset_checks(model: Estimator) -> Iterator[Callable[..., None]]:
+    from river import base, utils
+
+    if not utils.pandas.PANDAS_INSTALLED:
+        return
+
+    if isinstance(model, base.typing.MiniBatchPredictor):
+        yield common.check_predict_many_matches_predict_one
+    if isinstance(model, base.typing.MiniBatchLearner):
+        yield common.check_learn_many_matches_learn_one
+    if isinstance(model, base.typing.MiniBatchProbabilisticPredictor):
+        yield common.check_predict_proba_many_matches_predict_proba_one
+    if isinstance(model, base.typing.MiniBatchTransformer):
+        yield common.check_transform_many_matches_transform_one
+
+
+def yield_checks(model: Estimator) -> Iterator[_Check]:
+    """Generate unit tests for a given model.
+
+    Parameters
+    ----------
+    model
+
+    """
+    yield from _yield_checks(model, include_pandas=True)
+
+
+def check_estimator(model: Estimator) -> None:
     """Check if a model adheres to River's conventions.
 
     This will run a series of unit tests. The nature of the unit tests depends on the type of

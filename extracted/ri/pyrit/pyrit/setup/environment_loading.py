@@ -80,16 +80,16 @@ def load_environment_files(
         True if at least one environment file was loaded, otherwise False.
 
     Raises:
-        ValueError: If any provided env_files do not exist.
+        ValueError: If a default source is not a regular file or a provided env_files path does not exist.
     """
     if env_files is None:
         selected_files = []
         base_file = path.CONFIGURATION_DIRECTORY_PATH / ".env"
         local_file = path.CONFIGURATION_DIRECTORY_PATH / ".env.local"
-        if include_default_base and base_file.exists():
+        if include_default_base and _default_pyrit_file_exists(base_file):
             _warn_about_dotenv_file(env_file=base_file, ignored_for_akv=False, silent=silent)
             selected_files.append(base_file)
-        if local_file.exists():
+        if _default_pyrit_file_exists(local_file):
             selected_files.append(local_file)
         if not silent:
             message = (
@@ -97,12 +97,12 @@ def load_environment_files(
                 if selected_files
                 else "No default environment files found. Using system environment variables only."
             )
-            _print_msg(message, quiet=False, log=True)
+            _print_msg(message=message, quiet=False, log=True)
     else:
         selected_files = list(env_files)
         if not silent:
             _print_msg(
-                f"Loading custom environment files: {[str(file) for file in selected_files]}",
+                message=f"Loading custom environment files: {[str(file) for file in selected_files]}",
                 quiet=False,
                 log=True,
             )
@@ -118,7 +118,7 @@ def load_environment_files(
             override_candidates=_override_candidates,
         )
         if not silent:
-            _print_msg(f"Loaded environment file: {env_file}", quiet=silent, log=True)
+            _print_msg(message=f"Loaded environment file: {env_file}", quiet=silent, log=True)
 
     return bool(selected_files)
 
@@ -161,7 +161,31 @@ def _load_dotenv_source(
         candidates.setdefault(variable_name, []).append((loaded_value, expected_vault_url))
 
 
-def _print_msg(message: str, quiet: bool, log: bool) -> None:
+def _default_pyrit_file_exists(file: pathlib.Path) -> bool:
+    """
+    Check a default file source and reject non-regular paths with a recovery message.
+
+    Args:
+        file (pathlib.Path): Default configuration or environment source.
+
+    Returns:
+        bool: Whether the default file exists.
+
+    Raises:
+        ValueError: If the path exists but is not a regular file.
+    """
+    if not file.exists():
+        return False
+    if not file.is_file():
+        raise ValueError(
+            f"Default PyRIT path '{file}' is not a regular file. "
+            "Docker may have created a directory for a missing bind source. "
+            "Preserve any directory contents, then replace it with a file before starting PyRIT."
+        )
+    return True
+
+
+def _print_msg(*, message: str, quiet: bool, log: bool) -> None:
     """
     Print a standard initialization message unless quiet is True.
 
@@ -363,7 +387,7 @@ async def _fetch_akv_document_async(
     from azure.identity.aio import DefaultAzureCredential
 
     try:
-        _print_msg(f"Loading environment from AKV secret: {secret_url}", quiet=silent, log=True)
+        _print_msg(message=f"Loading environment from AKV secret: {secret_url}", quiet=silent, log=True)
         vault_url, secret_name, secret_version = _parse_akv_secret_url(secret_url)
         async with DefaultAzureCredential() as credential:
             async with _create_akv_secret_client(vault_url=vault_url, credential=credential) as client:
@@ -626,7 +650,7 @@ async def resolve_environment_async(
                     ([] if env_akv_ref else [path.CONFIGURATION_DIRECTORY_PATH / ".env"])
                     + [path.CONFIGURATION_DIRECTORY_PATH / ".env.local"]
                 )
-                if candidate.exists()
+                if _default_pyrit_file_exists(candidate)
             ]
         )
         for file in selected:
@@ -641,7 +665,7 @@ async def resolve_environment_async(
     resolved: dict[str, str] = {}
     names = ordinary.keys() | overrides.keys()
 
-    async def interpolate_async(key: str, visiting: set[str]) -> str | None:
+    async def interpolate_async(*, key: str, visiting: set[str]) -> str | None:
         if key in resolved:
             return resolved[key]
         if key in visiting:
@@ -654,7 +678,7 @@ async def resolve_environment_async(
             for atom in atoms:
                 name = getattr(atom, "name", None)
                 if name in names:
-                    replacement = await interpolate_async(name, visiting)
+                    replacement = await interpolate_async(key=name, visiting=visiting)
                     if replacement is not None:
                         values[name] = replacement
             expanded = "".join(atom.resolve(values) for atom in atoms)
@@ -673,5 +697,5 @@ async def resolve_environment_async(
         return None
 
     for key in names:
-        await interpolate_async(key, set())
+        await interpolate_async(key=key, visiting=set())
     return resolved

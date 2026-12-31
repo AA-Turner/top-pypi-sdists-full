@@ -6,6 +6,8 @@ from __future__ import annotations
 import re
 import sys
 
+from probe.generated.api_paths import PROJECTS, RUNS
+
 from probe.sdk import session_marker
 
 #: A run create: `POST /v1/projects/<id>/runs` or `.../experiments/<id>/runs` (`client.runs.create`).
@@ -14,15 +16,14 @@ _RUN_CREATE_PATH = re.compile(r"^/v1/projects/[^/?]+(?:/experiments/[^/?]+)?/run
 
 #: Route families whose create/change requests ARE recording research: the writes the
 #: tracking auto-mark mirrors (`_auto_mark_tracking`). Nested routes (artifacts, notes,
-#: uploads) sit under these prefixes. Kept in step with the CLI vocabulary in
-#: plugins/probe/hooks/tracking_guard.py::WRITE_GROUPS (that names COMMANDS for
-#: the warn layer, this URL families for the auto-mark); both lean the same way: a miss
+#: uploads) sit under these prefixes. Kept in step with the CLI's table (shared/command_rules/commands.py:
+#: that names COMMANDS for the warn layer, this URL families for the auto-mark); both lean the same way: a miss
 #: costs silence (no mark), never a false mark. Machine plumbing (/v1/tokens, auth,
 #: capabilities, workspaces) is deliberately absent.
 _RESEARCH_PATH_PREFIXES = (
-    "/v1/projects",
+    PROJECTS,
     "/v1/experiments",
-    "/v1/runs",
+    RUNS,
     "/v1/artifacts",
     "/ingest/",
 )

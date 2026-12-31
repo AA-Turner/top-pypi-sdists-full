@@ -15,6 +15,7 @@ import tempfile
 from dataclasses import dataclass, field
 
 from probe.foundation.safe_warn import safe_warn
+from probe.generated.units import BYTES_PER_KIB
 
 from ...errors import RosError
 from .git import _common_dir
@@ -24,7 +25,7 @@ ALLOW_FILE = ".probeallow"
 #: The private list, under the git common dir.
 PRIVATE_FILE = os.path.join("info", "probeallow")
 #: Bytes read at most: a few hundred lines is a lot; past this the rest is ignored.
-MAX_FILE_BYTES = 256 * 1024
+MAX_FILE_BYTES = 256 * BYTES_PER_KIB
 #: Under Probe's state folder: one lock file per `.probeallow`, so two saves never lose a line.
 LOCKS_DIRNAME = "allow-locks"
 #: `sha256sum`'s line: 64 hex, a space, then a space (text) or `*` (binary), then the path.

@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from types import ModuleType
 from typing import Any, cast
 
 from tracebloc.validation.estimator_checks import EstimatorChecks, UserEstimator
@@ -75,7 +76,36 @@ def _transparent_wrapper_types() -> tuple[type[Any], ...]:
     return tuple(types)
 
 
-def final_estimator(model: UserEstimator) -> UserEstimator:
+def _denylist_wrapper_types() -> tuple[type[Any], ...]:
+    """Further single-estimator wrappers, unwrapped only for a check that
+    REFUSES what it finds inside (:func:`non_averageable_estimator_reason`).
+
+    They stay out of :func:`_transparent_wrapper_types` because the lifelines and
+    scikit-survival checks ACCEPT what they find inside: unwrapping ``RFE`` there
+    would pass ``RFE(CoxPHSurvivalAnalysis())``, which the averaging service
+    cannot merge.
+    """
+    from sklearn.feature_selection import RFE, RFECV  # pyright: ignore[reportMissingTypeStubs]
+    from sklearn.linear_model import RANSACRegressor  # pyright: ignore[reportMissingTypeStubs]
+    from sklearn.model_selection import (  # pyright: ignore[reportMissingTypeStubs]
+        FixedThresholdClassifier,
+        TunedThresholdClassifierCV,
+    )
+    from sklearn.semi_supervised import SelfTrainingClassifier  # pyright: ignore[reportMissingTypeStubs]
+
+    return (
+        FixedThresholdClassifier,
+        TunedThresholdClassifierCV,
+        SelfTrainingClassifier,
+        RFE,
+        RFECV,
+        RANSACRegressor,
+    )
+
+
+def final_estimator(
+    model: UserEstimator, also_unwrap: tuple[type[Any], ...] = ()
+) -> UserEstimator:
     """Unwrap transparent meta-estimators to the estimator that actually
     predicts, so the denylists below classify the real estimator.
 
@@ -90,8 +120,8 @@ def final_estimator(model: UserEstimator) -> UserEstimator:
 
     would slip through the gate and only dead-letter in averaging. Unwraps
     ``Pipeline`` (final step) plus the single-estimator wrappers in
-    :func:`_transparent_wrapper_types`, iterating so nested wrappers
-    (``Pipeline([..., GridSearchCV(SVC())])``) resolve to the innermost
+    :func:`_transparent_wrapper_types` and ``also_unwrap``, iterating so nested
+    wrappers (``Pipeline([..., GridSearchCV(SVC())])``) resolve to the innermost
     estimator. ``Bagging*`` / ``Voting*`` are intentionally left wrapped (they
     are averageable ensembles). Returns ``model`` unchanged when it isn't a
     recognised wrapper.
@@ -105,7 +135,7 @@ def final_estimator(model: UserEstimator) -> UserEstimator:
     except ImportError:  # pragma: no cover - sklearn is present on this path
         return model
 
-    wrapper_types = _transparent_wrapper_types()
+    wrapper_types = _transparent_wrapper_types() + also_unwrap
     # A fitted search/calibration wrapper exposes the chosen estimator on a
     # trailing-underscore attribute; an unfitted one (the usual link-time case,
     # freshly built by the user's factory) only has the constructor arg.
@@ -159,6 +189,8 @@ def _resolve_estimators(
 
     Robustness:
     - primitives / strings / ``None`` hold no estimator and are skipped;
+    - a module is skipped: its globals reach the whole process, not the model, and
+      a model that holds one cannot be pickled, which the smoke train says;
     - anything without an instance ``__dict__`` and that isn't a builtin
       container (ndarrays, scalars) yields only itself — never iterated, so no
       ambiguous-truth crash and no walking a huge ``support_vectors_`` array;
@@ -172,7 +204,9 @@ def _resolve_estimators(
     if _depth > _MAX_WALK_DEPTH:
         yield _UNRESOLVABLE_ESTIMATOR
         return
-    if model is None or isinstance(model, (str, bytes, bool, int, float, complex)):
+    if model is None or isinstance(
+        model, (str, bytes, bool, int, float, complex, ModuleType)
+    ):
         return
     marker = id(model)
     if marker in _seen:
@@ -193,19 +227,28 @@ def _child_values(model: object) -> list[object]:
     scalar / ndarray yields only itself)."""
     import collections
     import collections.abc as abc
+    import contextlib
 
-    if isinstance(model, abc.Mapping):
-        return list(cast("abc.Mapping[object, object]", model).values())
-    if isinstance(model, collections.deque):
-        return list(cast("collections.deque[object]", model))
-    if isinstance(model, (abc.Sequence, abc.Set)) and not isinstance(
-        model, (str, bytes, bytearray)
-    ):
-        try:
-            return list(cast("abc.Iterable[object]", model))
-        except Exception:  # noqa: BLE001 - iterates the user's own container
-            return []
+    # Tested through a second name, so ``model`` stays ``object`` to the type checker.
+    held: object = model
+    # A container of the user's own may refuse to iterate: what it stores, read
+    # below, still shows what it holds.
+    with contextlib.suppress(Exception):
+        if isinstance(held, abc.Mapping):
+            return list(cast("abc.Mapping[object, object]", held).values())
+        if isinstance(held, (collections.deque, abc.Sequence, abc.Set)) and not isinstance(
+            held, (str, bytes, bytearray)
+        ):
+            return list(cast("abc.Iterable[object]", held))
+    # Only a container that refused reaches here as a builtin: its base class reads
+    # the elements past the override.
     values: list[object] = []
+    if issubclass(type(model), dict):
+        values.extend(dict[object, object].values(cast("dict[object, object]", model)))
+    builtins: tuple[Any, ...] = (list, tuple, set, frozenset, collections.deque)
+    for builtin in builtins:
+        if issubclass(type(model), builtin):
+            values.extend(cast("abc.Iterable[object]", builtin.__iter__(model)))
     attrs = getattr(model, "__dict__", None)
     if isinstance(attrs, dict):
         values.extend(cast(dict[str, object], attrs).values())
@@ -221,103 +264,81 @@ def _child_values(model: object) -> list[object]:
     return values
 
 
-def _non_federatable_estimator_types() -> tuple[type[Any], ...] | None:
-    """The raw-data-bearing estimator classes ``non_federatable_estimator_reason``
-    refuses, or ``None`` without sklearn."""
-    try:
-        from sklearn.decomposition import KernelPCA  # pyright: ignore[reportMissingTypeStubs]
-        from sklearn.gaussian_process import (  # pyright: ignore[reportMissingTypeStubs]
-            GaussianProcessClassifier,
-            GaussianProcessRegressor,
-        )
-        from sklearn.impute import KNNImputer  # pyright: ignore[reportMissingTypeStubs]
-        from sklearn.kernel_approximation import Nystroem  # pyright: ignore[reportMissingTypeStubs]
-        from sklearn.kernel_ridge import KernelRidge  # pyright: ignore[reportMissingTypeStubs]
-        from sklearn.manifold import Isomap, LocallyLinearEmbedding  # pyright: ignore[reportMissingTypeStubs]
-        from sklearn.neighbors import (  # pyright: ignore[reportMissingTypeStubs]
-            KernelDensity,
-            KNeighborsClassifier,
-            KNeighborsRegressor,
-            KNeighborsTransformer,
-            LocalOutlierFactor,
-            NearestNeighbors,
-            RadiusNeighborsClassifier,
-            RadiusNeighborsRegressor,
-            RadiusNeighborsTransformer,
-        )
-        from sklearn.semi_supervised import LabelPropagation, LabelSpreading  # pyright: ignore[reportMissingTypeStubs]
-        from sklearn.svm import NuSVC, NuSVR, OneClassSVM, SVC, SVR  # pyright: ignore[reportMissingTypeStubs]
-    except ImportError:  # pragma: no cover - sklearn present on this path
-        return None
+#: The model types refused at upload, by public path: the same ones the platform
+#: refuses. A subclass is refused with its base, so only the base is listed.
+NON_FEDERATABLE_ESTIMATORS = (
+    # neighbors: keep the training matrix as ``_fit_X`` (+ ``_fit_y``)
+    "sklearn.neighbors.KNeighborsClassifier",
+    "sklearn.neighbors.KNeighborsRegressor",
+    "sklearn.neighbors.RadiusNeighborsClassifier",
+    "sklearn.neighbors.RadiusNeighborsRegressor",
+    "sklearn.neighbors.NearestNeighbors",
+    "sklearn.neighbors.LocalOutlierFactor",
+    "sklearn.neighbors.KNeighborsTransformer",
+    "sklearn.neighbors.RadiusNeighborsTransformer",
+    # kernel density: stores the training points in ``tree_``
+    "sklearn.neighbors.KernelDensity",
+    # label propagation / spreading: store the training matrix as ``X_``
+    "sklearn.semi_supervised.LabelPropagation",
+    "sklearn.semi_supervised.LabelSpreading",
+    # manifold embeddings: keep the fit rows in ``nbrs_._fit_X`` after fit
+    "sklearn.manifold.Isomap",
+    "sklearn.manifold.LocallyLinearEmbedding",
+    # gaussian process: store ``X_train_`` + the kernel Gram matrix
+    "sklearn.gaussian_process.GaussianProcessClassifier",
+    "sklearn.gaussian_process.GaussianProcessRegressor",
+    # kernel PCA / kernel ridge: store the fit data as ``X_fit_``
+    "sklearn.decomposition.KernelPCA",
+    "sklearn.kernel_ridge.KernelRidge",
+    # Nystroem: stores a subset of training rows as ``components_``
+    "sklearn.kernel_approximation.Nystroem",
+    # KNN imputer: stores the fit matrix as ``_fit_X`` for neighbor lookup
+    "sklearn.impute.KNNImputer",
+    # SVMs: persist ``support_vectors_`` (literal training rows)
+    "sklearn.svm.SVC",
+    "sklearn.svm.NuSVC",
+    "sklearn.svm.SVR",
+    "sklearn.svm.NuSVR",
+    "sklearn.svm.OneClassSVM",
+    # also on the platform's list
+    "sklearn.cluster.HDBSCAN",
+    "sklearn.cluster.DBSCAN",
+    "sklearn.cluster.AffinityPropagation",
+    "sklearn.cluster.Birch",
+    "sklearn.preprocessing.QuantileTransformer",
+    "sksurv.svm.FastKernelSurvivalSVM",
+    "sksurv.svm.MinlipSurvivalAnalysis",
+    "sksurv.kernels.ClinicalKernelTransform",
+)
 
-    return (
-        # neighbors — keep the training matrix as ``_fit_X`` (+ ``_fit_y``)
-        KNeighborsClassifier,
-        KNeighborsRegressor,
-        RadiusNeighborsClassifier,
-        RadiusNeighborsRegressor,
-        NearestNeighbors,
-        LocalOutlierFactor,
-        KNeighborsTransformer,
-        RadiusNeighborsTransformer,
-        # kernel density — stores the training points in ``tree_``
-        KernelDensity,
-        # label propagation / spreading — store the training matrix as ``X_``
-        LabelPropagation,
-        LabelSpreading,
-        # manifold embeddings — keep the fit rows in ``nbrs_._fit_X`` after fit
-        Isomap,
-        LocallyLinearEmbedding,
-        # gaussian process — store ``X_train_`` + the kernel Gram matrix
-        GaussianProcessClassifier,
-        GaussianProcessRegressor,
-        # kernel PCA / kernel ridge — store the fit data as ``X_fit_``
-        KernelPCA,
-        KernelRidge,
-        # Nystroem — stores a subset of training rows as ``components_``
-        Nystroem,
-        # KNN imputer — stores the fit matrix as ``_fit_X`` for neighbor lookup
-        KNNImputer,
-        # SVMs — persist ``support_vectors_`` (literal training rows)
-        SVC,
-        NuSVC,
-        SVR,
-        NuSVR,
-        OneClassSVM,
-    )
+
+def _non_federatable_types() -> tuple[type[Any], ...]:
+    """The listed classes whose module is loaded. A model can hold no instance of
+    a class from a module nothing imported, and scikit-survival is optional."""
+    import sys
+
+    found: list[type[Any]] = []
+    for path in NON_FEDERATABLE_ESTIMATORS:
+        module, _, name = path.rpartition(".")
+        # An older library version may not have the class yet.
+        cls = getattr(sys.modules.get(module), name, None)
+        if isinstance(cls, type):
+            found.append(cls)
+    return tuple(found)
 
 
 def non_federatable_estimator_reason(model: UserEstimator) -> str | None:
-    """Return a user-facing reason string if ``model`` resolves to a
-    raw-data-bearing sklearn estimator (one that keeps the training rows inside
-    the fitted model), else ``None``.
-
-    Denylist: the neighbors family — ``KNeighbors*`` / ``RadiusNeighbors*`` /
-    ``NearestNeighbors`` / ``LocalOutlierFactor`` / the ``*NeighborsTransformer``s
-    (``_fit_X``/``_fit_y``); ``KernelDensity`` (training points in ``tree_``);
-    ``LabelPropagation`` / ``LabelSpreading`` (``X_``); ``Isomap`` /
-    ``LocallyLinearEmbedding`` (fit rows in ``nbrs_._fit_X``); ``GaussianProcess*``
-    (``X_train_`` + kernel Gram matrix); ``KernelPCA`` / ``KernelRidge``
-    (``X_fit_``); ``Nystroem`` (``components_``); ``KNNImputer`` (``_fit_X``);
-    and the kernel SVMs ``SVC``/``NuSVC``/``SVR``/``NuSVR``/``OneClassSVM``
-    (``support_vectors_``). Search wrappers' ``param_grid`` /
-    ``param_distributions`` candidates are walked too.
-
-    In federated training the fitted model is downloadable by the data
-    scientist, so returning one would expose each site's private rows — a
-    cross-account leak that is a property of the algorithm. These are therefore
-    REFUSED AT UPLOAD (mirrors the backend's check-model gate).
+    """Return a user-facing reason string if ``model`` holds an estimator the
+    platform refuses at upload (:data:`NON_FEDERATABLE_ESTIMATORS`), else ``None``.
 
     Recurses through ``Pipeline`` steps AND every meta-estimator / composition
-    wrapper (``GridSearchCV``, ``CalibratedClassifierCV``, ``FeatureUnion``,
-    ``ColumnTransformer``, voting/stacking, …) via :func:`_resolve_estimators`,
-    uses ``isinstance`` so user subclasses are caught. Empty / ``"passthrough"``
-    compositions hold no estimator and no data, so they are skipped (not
-    flagged); only a model too deeply nested to finish descending fails closed.
+    wrapper (``GridSearchCV`` and its candidates, ``CalibratedClassifierCV``,
+    ``FeatureUnion``, ``ColumnTransformer``, voting/stacking, ...) via
+    :func:`_resolve_estimators`, and uses ``isinstance`` so user subclasses are
+    caught. Empty / ``"passthrough"`` compositions hold no estimator, so they are
+    skipped; only a model too deeply nested to finish descending fails closed.
     """
-    non_federatable = _non_federatable_estimator_types()
-    if non_federatable is None:  # pragma: no cover - sklearn present on this path
-        return None
+    refused = _non_federatable_types()
     for estimator in _resolve_estimators(model):
         if estimator is _UNRESOLVABLE_ESTIMATOR:
             return (
@@ -325,14 +346,23 @@ def non_federatable_estimator_reason(model: UserEstimator) -> str | None:
                 "estimator, so it cannot be validated for federated training. "
                 "Please reduce the wrapper nesting."
             )
-        if isinstance(estimator, non_federatable):
+        if isinstance(estimator, refused):
             return (
-                f"{type(estimator).__name__} is not supported: it stores the raw "
-                "training data inside the fitted model, so a trained model would "
-                "expose each site's private rows. Use a parametric model (e.g. "
-                "LogisticRegression, RandomForest, or a neural network) instead."
+                f"{type(estimator).__name__} is not supported for federated "
+                "training on tracebloc, alone or as a step inside another model. "
+                "Use another model type instead, e.g. LogisticRegression, "
+                "RandomForest, a neural network or, for time to event, Cox PH."
             )
     return None
+
+
+def refuse_non_federatable(checks: EstimatorChecks) -> None:
+    """Refuse a model the platform would refuse at upload. Every framework of the
+    scikit-learn family runs this: a file may declare one and build another's."""
+    reason = non_federatable_estimator_reason(checks.model)
+    if reason:
+        checks.message = reason
+        raise Exception(reason)
 
 
 def non_averageable_estimator_reason(model: UserEstimator) -> str | None:
@@ -364,7 +394,8 @@ def non_averageable_estimator_reason(model: UserEstimator) -> str | None:
 
     ``isinstance`` (not exact class match) so user subclasses are caught, and
     :func:`final_estimator` unwraps ``Pipeline`` / search / calibration /
-    one-vs-rest / multi-output wrappers first so a wrapped denied estimator
+    one-vs-rest / multi-output wrappers, and those in
+    :func:`_denylist_wrapper_types`, first so a wrapped denied estimator
     (e.g. ``GridSearchCV(DecisionTreeClassifier())``) can't slip past.
     ``RandomForest`` / ``Bagging`` / ``Voting`` / ``LinearSVC`` /
     XGBoost-LightGBM-CatBoost are NOT in the list — they are averageable and pass.
@@ -400,7 +431,7 @@ def non_averageable_estimator_reason(model: UserEstimator) -> str | None:
         StackingRegressor,
         ComplementNB,
     )
-    estimator = final_estimator(model)
+    estimator = final_estimator(model, also_unwrap=_denylist_wrapper_types())
     if isinstance(estimator, non_averageable):
         return (
             f"{type(estimator).__name__} has no coherent way to be averaged "
@@ -417,15 +448,9 @@ class SklearnChecks(EstimatorChecks):
             is_regressor,  # pyright: ignore[reportUnknownVariableType]
         )
 
-        # Refuse raw-data-bearing estimators at UPLOAD (issue #923): the fitted
-        # model would expose each site's private rows once downloaded. Run this
-        # before the classifier/regressor gate so a bare transformer that
-        # memorises the data (KernelPCA, a neighbors transformer) still gets the
-        # clear, specific message rather than a generic "unsupported".
-        reason = non_federatable_estimator_reason(self.model)
-        if reason:
-            self.message = reason
-            raise Exception(reason)
+        # Before the classifier/regressor gate, so a refused transformer gets this
+        # message rather than a generic "unsupported".
+        refuse_non_federatable(self)
 
         supported = True
         if not (is_classifier(self.model) or is_regressor(self.model)):

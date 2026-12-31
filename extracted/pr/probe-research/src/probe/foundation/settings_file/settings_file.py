@@ -19,12 +19,15 @@ from probe.foundation.durable.durable import file_lock, write_text_atomic
 from probe.foundation.service_api import procid
 from probe.foundation.version_policy.version_policy import config_path
 from probe.generated.settings_vocabulary import SetBy, SettingKey
+from probe.generated.units import SECONDS_PER_HOUR
 
 FILE_NAME = "settings.json"
 LOCK_NAME = "settings.lock"
+#: How long a save waits for another save of the same setting (`hold_apply`).
+APPLY_WAIT_S = 10.0
 SCHEMA_VERSION = 1
 #: A claim whose owner's start time this platform cannot read counts as abandoned after this long (s).
-UNREADABLE_CLAIM_LIMIT_S = 3600
+UNREADABLE_CLAIM_LIMIT_S = SECONDS_PER_HOUR
 #: An unreadable settings.json is moved to `settings.json.unreadable` by the next write.
 UNREADABLE_SUFFIX = ".unreadable"
 
@@ -264,14 +267,15 @@ class SettingsFile:
             self._write(doc)
             return record
 
-    def seed(self, read_live: Callable[[], dict[SettingKey, Any]]) -> list[SettingKey]:
+    def seed(self, read_live: Callable[[tuple[SettingKey, ...]], dict[SettingKey, Any]]) -> list[SettingKey]:
         """Every setting the file has no record of gets the live home's value, as applied revision 1 (a new
-        file, or one an unreadable file was replaced by). Returns the keys this call added."""
+        file, or one an unreadable file was replaced by). `read_live` gets the missing keys and may leave one out: never
+        chosen, it is asked for again at the next call, alone. Returns the keys this call added."""
         with self._hold_document() as doc:
-            missing = [key for key in SettingKey if key not in doc.settings]
+            missing = tuple(key for key in SettingKey if key not in doc.settings)
             if not missing:
                 return []
-            live = read_live()
+            live = read_live(missing)
             now = get_now_iso()
             added = [key for key in missing if key in live]
             for key in added:
@@ -280,6 +284,14 @@ class SettingsFile:
             if added:
                 self._write(doc)
             return added
+
+    @contextmanager
+    def hold_apply(self, key: SettingKey, *, timeout: float = APPLY_WAIT_S) -> Iterator[None]:
+        """One save of `key` at a time, from its publish or claim to its write in the live home: a slower one never
+        lands over a newer choice. `AppendLockBusy` (an OSError) when another holds it past `timeout`."""
+        self._ensure_folder()
+        with file_lock(self.folder / f"apply-{key.value}.lock", timeout=timeout):
+            yield
 
     @contextmanager
     def _hold_document(self) -> Iterator[SettingsDoc]:

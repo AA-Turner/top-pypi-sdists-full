@@ -22,7 +22,8 @@ import typesafe_carla.carla as carla
 from .actions._trajectory_run import forget_walkers
 from .actions.environment import forget_tire_friction, forget_weather_conditions
 from .actions.replay_traffic import forget_replay_roles
-from .actions.spawn import clear_props
+from .actions.spawn import SpawnAction, clear_props
+from .conditions.spawn_refused import SpawnRefusedCondition
 from .entity.ego import EgoVehicle
 from .entity._walker_ai import forget_all, seed_navigation
 from .adversity_activity import clear_adversities
@@ -32,6 +33,8 @@ from .entity.registry import (
     register_vehicle_entity,
 )
 from .conditions import (
+    ComparisonRule,
+    ElapsedTimeCondition,
     EntityExistenceCondition,
     MetricCondition,
     NotCondition,
@@ -126,6 +129,21 @@ logger = logging.getLogger(__name__)
 _CONDITION_LOG_INTERVAL: int = 20
 
 
+#: The rules under which an :class:`ElapsedTimeCondition` holds from its
+#: duration on, and so fires on every tick from then (#4494).
+_FROM_THE_DURATION_ON: tuple[ComparisonRule, ...] = (
+    ComparisonRule.GREATER_THAN,
+    ComparisonRule.GREATER_THAN_OR_EQUAL,
+)
+
+#: The rules under which one holds only *until* its duration: a NOT with
+#: ``holds_when_pending`` around one holds from the duration on (#4494).
+_UNTIL_THE_DURATION: tuple[ComparisonRule, ...] = (
+    ComparisonRule.LESS_THAN,
+    ComparisonRule.LESS_THAN_OR_EQUAL,
+)
+
+
 def _bounds_the_run(condition: BaseCondition) -> bool:
     """Whether *condition*, as a pass or a fail condition, ends the run by a
     timeout.
@@ -136,6 +154,12 @@ def _bounds_the_run(condition: BaseCondition) -> bool:
     count:
 
     - a bare :class:`TimeoutCondition`;
+    - a bare :class:`ElapsedTimeCondition` whose rule is ``GREATER_THAN`` or
+      ``GREATER_THAN_OR_EQUAL`` -- it fires on every tick from its duration
+      on, as a timeout does, only as a pass ("drive for 90 s", #4494).  Under
+      ``LESS_THAN`` or ``LESS_THAN_OR_EQUAL`` it holds from the first tick
+      and stops at its duration, and under ``EQUAL_TO`` only around it, so
+      neither counts;
     - an :class:`OrCondition` with a child that counts -- an OR fires as soon
       as any child does;
     - a :class:`StickyCondition` whose child counts -- it hands on the
@@ -143,32 +167,52 @@ def _bounds_the_run(condition: BaseCondition) -> bool:
     - a :class:`NotCondition` whose child counts, unless it is
       ``holds_when_pending`` -- the default NOT fires on the tick its child
       does, turning a timeout's failure into a pass, which is what its
-      docstring recommends it for (#2685).
+      docstring recommends it for (#2685), and an elapsed time's pass into a
+      failure;
+    - a ``holds_when_pending`` :class:`NotCondition` of a bare
+      :class:`ElapsedTimeCondition` whose rule is ``LESS_THAN`` or
+      ``LESS_THAN_OR_EQUAL`` -- the child fires until its duration and is
+      pending from then on, so the NOT holds from the duration on.
 
     Nothing else does, on purpose.  An AND holding a timeout fires only on
     some *other* state of the world, which is a condition on the timeout,
     not a limit on the run; a ``holds_when_pending`` NOT is pending once its
-    child has fired, so around a timeout it stops firing when the timeout
-    runs out; a :class:`PersistentCondition` resets on every failure its
-    child reports, so around a bare timeout it never fires at all (around a
-    default NOT of one it fires its window after the timeout, and that does
-    not count either: write the NOT alone for a pass at the timeout).
+    child has fired, so around a timeout (or an elapsed time that counts) it
+    stops firing when the timeout runs out; a :class:`PersistentCondition`
+    resets on every failure its child reports, so around a bare timeout it
+    never fires at all (around a default NOT of one it fires its window
+    after the timeout, and that does not count either: write the NOT alone
+    for a pass at the timeout).  An elapsed time that counts does not count
+    under an AND or a ``holds_when_pending`` NOT either, for the same
+    reasons.  Under a :class:`PersistentCondition` one does fire, its window
+    after its duration, but it is left to the default, for simplicity, as a
+    timeout's is: write it alone for a pass at its duration.  The logical
+    NOT of one that holds until its duration, above, is the only case a
+    timeout has no match for.
 
     A :class:`TimeoutCondition` whose timeout is not finite (NaN, or
     infinity) does not count either: it never fires, so it bounds nothing,
     and the default timeout is still added.  Its constructor refuses one;
-    this guards a timeout changed after construction.
+    this guards a timeout changed after construction.  An
+    :class:`ElapsedTimeCondition`'s duration cannot be changed so: its
+    comparison is frozen and refuses one too.
     """
     if isinstance(condition, TimeoutCondition):
         return math.isfinite(condition.timeout_seconds)
+    if isinstance(condition, ElapsedTimeCondition):
+        return condition._comparison.rule in _FROM_THE_DURATION_ON
     if isinstance(condition, OrCondition):
         return any(_bounds_the_run(child) for child in condition._conditions)
     if isinstance(condition, StickyCondition):
         return _bounds_the_run(condition._condition)
     if isinstance(condition, NotCondition):
+        child = condition._condition
         if condition._holds_when_pending:
-            return False
-        return _bounds_the_run(condition._condition)
+            return (
+                isinstance(child, ElapsedTimeCondition)
+                and child._comparison.rule in _UNTIL_THE_DURATION
+            )
+        return _bounds_the_run(child)
     return False
 
 
@@ -185,7 +229,9 @@ def _register_default_timeout(
     ``lane_change`` example expecting no lane change) ends there, and a
     default fail timeout could only fail it first.  A scenario that registers
     none is given the default, so that no run goes on forever.  What counts
-    as a timeout of its own, on either side, is :func:`_bounds_the_run`.
+    as a timeout of its own, on either side, is :func:`_bounds_the_run`: an
+    :class:`ElapsedTimeCondition` pass that holds from its duration on ("drive
+    for 90 s") counts as one too (#4494).
 
     So the runner's ``timeout_seconds``, ``run_scenario(timeout_seconds=...)``
     and ``ScenarioQueue.add(timeout_seconds=...)`` -- the run's
@@ -1299,6 +1345,18 @@ class _ScenarioClock:
 #: ego has spawned, for a rate below about 1.1e-10 Hz.
 MIN_TICK_RATE_HZ: float = 1e-9
 
+#: The CARLA client's timeout (s) for a call to the server.  Loading a town on
+#: CARLA 0.10 (UE5) takes ~25 s, so a 10 s timeout fails the load with a bare
+#: 'std::exception'.
+_CLIENT_TIMEOUT_S: float = 60.0
+
+#: The client's timeout (s) for the rest of a run's teardown once its server
+#: was found gone (:meth:`ScenarioRunner._server_gone`, #3459): each call the
+#: teardown still makes -- a sensor, an actor, the ego's own teardown -- would
+#: otherwise wait out :data:`_CLIENT_TIMEOUT_S` before the queue restarts the
+#: server.  As long as the ping that found it gone.
+_DEAD_SERVER_TIMEOUT_S: float = 2.0
+
 
 def check_max_tick_rate(rate: Optional[float]) -> Optional[float]:
     """*rate* as ``max_tick_rate_hz``, checked: a finite number, and a positive
@@ -1352,6 +1410,13 @@ class ScenarioRunner:
     _next_tick_at: float
     _traffic_backend: TrafficBackend
     _xodr_path: Optional[Path]
+    #: The server the runner was given, which a run asks whether it is still
+    #: there once a call to it failed (#3459).
+    _server: CarlaServerManager
+    #: Whether the current run found its server gone (#3459): the rest of its
+    #: teardown waits at most _DEAD_SERVER_TIMEOUT_S on each call to it, and
+    #: makes no call that only the server needed.
+    _server_lost: bool
     _client: carla.Client
     _world: Optional[carla.World]
     #: The map the runs are for: the one load_map_by_name() last loaded (its
@@ -1426,11 +1491,12 @@ class ScenarioRunner:
             port: CARLA server RPC port.
             tm_port: CARLA TrafficManager port.
             timeout_seconds: Default ``TimeoutCondition`` registered on every
-                scenario that registers no timeout condition (pass or fail) of
-                its own, in **simulated** seconds -- the same clock every other
+                scenario none of whose registered conditions (pass or fail)
+                already bounds the run, in **simulated** seconds -- the same clock every other
                 duration is on, so a scenario given sixty seconds is given
                 sixty of its own however fast the host runs.  A scenario with
-                its own timeout keeps it, longer or shorter than this one, and
+                its own bound (a timeout, or an elapsed-time pass) keeps it,
+                longer or shorter than this one, and
                 this one does not apply to it (see
                 ``_register_default_timeout`` for what counts).
             output_dir: Directory where each run's outputs are saved, CARLA's
@@ -1513,10 +1579,10 @@ class ScenarioRunner:
             )
         self._xodr_path = None
 
+        self._server = server
+        self._server_lost = False
         self._client = carla.Client(host, port)
-        # Loading a town on CARLA 0.10 (UE5) takes ~25 s, so a 10 s client
-        # timeout fails the load with a bare 'std::exception'.
-        self._client.set_timeout(60.0)
+        self._client.set_timeout(_CLIENT_TIMEOUT_S)
         self._world = None
         self._batch_map = ""
         self._batch_xodr = None
@@ -2122,8 +2188,8 @@ class ScenarioRunner:
         6. Bring the ego up (``on_scenario_start``) and wait until it is
            ready, release the vehicles' brakes, start the traffic backend and
            give the vehicles their initial speeds
-        7. Register the default timeout fail condition, unless the scenario
-           registered a timeout of its own
+        7. Register the default timeout fail condition, unless a registered
+           condition already bounds the run (``_register_default_timeout``)
         8. Run the tick loop, then judge the run's metric conditions
         9. Destroy the ego vehicle, then stop the recorder
         10. Close the traffic backend and restore the world
@@ -2132,10 +2198,12 @@ class ScenarioRunner:
             scenario: The scenario to run.
             timeout_seconds: The default timeout for this scenario; the
                 runner's ``timeout_seconds`` when ``None``.  Not registered
-                when the scenario's setup registers a ``TimeoutCondition`` of
-                its own (bare, or inside an ``OrCondition`` or a
-                ``StickyCondition``): such a scenario runs to its own limit,
-                whatever is passed here.
+                when a condition the scenario's setup registers already
+                bounds the run -- a ``TimeoutCondition``, or an
+                ``ElapsedTimeCondition`` that holds from its duration on,
+                bare or wrapped (see ``_register_default_timeout`` for what
+                counts): such a scenario runs to its own limit, whatever is
+                passed here.
             case: The case drawn from the ODD that the scenario runs, and the
                 space it was drawn in: recorded in the coverage file with the
                 run's outcome, so that the merged report can assess its
@@ -2178,23 +2246,104 @@ class ScenarioRunner:
         seed = check_seed("random_seed", scenario.random_seed)
         timeout_seconds = check_run_timeout(timeout_seconds, key="timeout_seconds")
         try:
-            result = self._run_scenario(
-                scenario, scenario_name, seed, timeout_seconds, case, file_stem
-            )
+            try:
+                result = self._run_scenario(
+                    scenario, scenario_name, seed, timeout_seconds, case, file_stem
+                )
+            finally:
+                # On every way out of the run -- a step of its cleanup that
+                # raised, a Ctrl-C among them -- not only at the cleanup's
+                # end: a client left at the dead server's timeout would cut
+                # every later call of this runner short (#3459).
+                self._restore_client_timeout(scenario_name)
         except Exception:
             # The world the run left (synchronous, its NPCs, weather and frozen
             # lights) is put back on this path too, best effort: a reset that
             # fails is logged, and the run's own error is what propagates.  Not
             # on a KeyboardInterrupt, which is let through at once: a reset is
-            # a map load, and the run's cleanup has already gone.
-            if reset_world:
+            # a map load, and the run's cleanup has already gone.  Nor on a
+            # server the run found gone, which would hold the load for the
+            # client's timeout and has no world left to reset (#3459).
+            if reset_world and self._server_lost:
+                logger.warning(
+                    "[%s] The world is not reset: the CARLA server is gone",
+                    scenario_name,
+                )
+            elif reset_world:
                 self._reset_world_after_error(scenario_name)
             raise
-        if reset_world:
+        if reset_world and self._server_lost:
+            # A run whose teardown found the server gone, its verdict decided
+            # before (#3459).
+            logger.warning(
+                "[%s] The world is not reset: the CARLA server is gone",
+                scenario_name,
+            )
+        elif reset_world:
             self.reset_world(scenario_name)
         else:
             logger.info("[%s] World left as it is (not reset here)", scenario_name)
         return result
+
+    def _server_gone(self, scenario_name: str) -> bool:
+        """After a call to the server failed: whether the server is gone,
+        asked in a few seconds (:meth:`CarlaServerManager.is_alive`, whose
+        ping waits 2 s) (#3459).  Called when the run raises, and when the
+        ego's ``on_scenario_end`` or ``destroy`` raises in its teardown: a
+        server that answers is asked again on each such failure, one found
+        gone is not asked again in that run.
+
+        A server found gone is so for the rest of the run
+        (:attr:`_server_lost`), and the client's timeout is cut to
+        :data:`_DEAD_SERVER_TIMEOUT_S` until the run ends
+        (:meth:`_restore_client_timeout`): every step of
+        the teardown still runs, each letting go of what it holds on this
+        side (an entity forgets its actor before the call that destroys it,
+        #3119; a sensor's stream is unsubscribed through its own handle), but
+        a call to the server no longer waits out :data:`_CLIENT_TIMEOUT_S`.  A
+        step that only the server needed (stopping its recorder, resetting
+        its world) is not taken.  A server that answers is left as it is.
+        """
+        if self._server_lost:
+            return True
+        try:
+            alive = bool(self._server.is_alive())
+        except Exception:  # noqa: BLE001 - a check that fails finds nothing there
+            alive = False
+        if alive:
+            return False
+        self._server_lost = True
+        logger.warning(
+            "[%s] The CARLA server does not answer: the rest of the run's "
+            "teardown waits at most %gs on each call to it",
+            scenario_name,
+            _DEAD_SERVER_TIMEOUT_S,
+        )
+        try:
+            self._client.set_timeout(_DEAD_SERVER_TIMEOUT_S)
+        except Exception:  # noqa: BLE001 - the teardown goes on all the same
+            logger.warning(
+                "[%s] Shortening the client's timeout failed",
+                scenario_name,
+                exc_info=True,
+            )
+        return True
+
+    def _restore_client_timeout(self, scenario_name: str) -> None:
+        """Give the client its own timeout (:data:`_CLIENT_TIMEOUT_S`) back
+        after a run that found its server gone (:meth:`_server_gone`), for
+        whatever this runner asks next: a server that only missed the ping
+        answers it.  Nothing for a run that did not; a failure is logged."""
+        if not self._server_lost:
+            return
+        try:
+            self._client.set_timeout(_CLIENT_TIMEOUT_S)
+        except Exception:  # noqa: BLE001 - the run's error matters more
+            logger.warning(
+                "[%s] Restoring the client's timeout failed",
+                scenario_name,
+                exc_info=True,
+            )
 
     def _reset_world_after_error(self, scenario_name: str) -> None:
         """Reset the world after a run that raised (:meth:`reset_world`),
@@ -2221,6 +2370,11 @@ class ScenarioRunner:
     ) -> ScenarioResult:
         """:meth:`run_scenario` from setup to the result written, without the
         world reset at the end; *seed* is the scenario's, checked."""
+        # The client's own timeout, should the last run have left it at the
+        # dead server's (run_scenario restores it on its way out); then
+        # whether this run finds its server gone: not yet.
+        self._restore_client_timeout(scenario_name)
+        self._server_lost = False
         world = self._world_for_next_run(scenario_name)
         if file_stem is None:
             file_stem = _run_file_stem(self.output_dir, scenario_name)
@@ -2448,6 +2602,8 @@ class ScenarioRunner:
             # replaced, which reads what its own reader reads.
             prepare_measures(self.odd, scenario)
             logger.info("[%s] Spawning ego vehicle ...", scenario_name)
+            if isinstance(ego, EgoVehicle):
+                ego.set_output_stem(self.output_dir / file_stem)
             ego_actor = ego.spawn(world, scenario.ego_config)
             logger.info(
                 "[%s] Ego spawned: id=%d blueprint=%s",
@@ -2464,6 +2620,18 @@ class ScenarioRunner:
             scenario.register_fail_condition(
                 EntityExistenceCondition(EGO_ROLE_NAME, label="ego_existence")
             )
+            # A run whose spawn left its road user or prop out of the scene
+            # (CARLA refused it, or it had no place) did not set up the
+            # scenario: invalid, not a pass of a hazard that never appeared.
+            spawns = [
+                action
+                for action in scenario._pre_tick_actions + scenario._post_tick_actions
+                if isinstance(action, SpawnAction)
+            ]
+            if spawns:
+                scenario.register_invalid_condition(
+                    SpawnRefusedCondition(spawns, label="spawn_refused")
+                )
 
             # Start the native CARLA recorder now that the ego exists, so a
             # replay of it (CARLA's own replayer) shows the warm-up below too;
@@ -3011,6 +3179,13 @@ class ScenarioRunner:
                     coverage = None
                 verdict_final = True
 
+        except Exception:
+            # A call to the server that failed -- a tick that timed out, above
+            # all -- may be a server that is gone: asked now, in a few
+            # seconds, before the teardown below makes a call to it per
+            # sensor and actor, each waiting out the client's timeout (#3459).
+            self._server_gone(scenario_name)
+            raise
         finally:
             set_run_seed(previous_seed)
             set_measured_scenario(None)
@@ -3037,6 +3212,7 @@ class ScenarioRunner:
                     scenario_name,
                     exc_info=True,
                 )
+                self._server_gone(scenario_name)
             # The ego's base_link was this run's: the ego forgets it in its
             # on_scenario_end, which may have failed before it did.  Right
             # here, before any later step of the cleanup can raise past it.
@@ -3093,8 +3269,16 @@ class ScenarioRunner:
                     scenario_name,
                     exc_info=True,
                 )
+                self._server_gone(scenario_name)
 
-            if recording_started:
+            # Not on a server that is gone: the recorder is the server's alone
+            # (#3459).
+            if recording_started and self._server_lost:
+                logger.warning(
+                    "[%s] The CARLA recorder is not stopped: the server is gone",
+                    scenario_name,
+                )
+            elif recording_started:
                 try:
                     self._client.stop_recorder()
                     logger.info("[%s] Recorder stopped", scenario_name)

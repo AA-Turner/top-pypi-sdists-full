@@ -6,6 +6,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from probe.generated.api_paths import RUN_COMMAND, RUN_COMMANDS, RUN_COMMAND_CLAIM
+
 from .... import errors
 from .....generated.records import CommandKind
 from ....values.run_command_words import CommandListPart
@@ -24,7 +26,7 @@ class RunCommandsMixin:
         body: dict[str, Any] = {"kind": kind.value, "args": args or {}}
         if note:
             body["note"] = note
-        return self.transport.post(f"/v1/runs/{run_id}/commands", body)
+        return self.transport.post(RUN_COMMANDS.format(run_ref=run_id), body)
 
     def list_run_commands(self, run_id: str, *, after: int | None = None, limit: int | None = None,
                           parts: Sequence[CommandListPart] = ()) -> dict:  # fmt: skip
@@ -36,12 +38,12 @@ class RunCommandsMixin:
             raise TypeError(f"parts is a list of CommandListPart (CommandListPart.WRITER, ...), not {parts!r}")
         if parts:
             query["with"] = [CommandListPart(part).value for part in parts]
-        return self.transport.get(f"/v1/runs/{run_id}/commands", params=query or None)
+        return self.transport.get(RUN_COMMANDS.format(run_ref=run_id), params=query or None)
 
     def claim_run_command(self, run_id: str, command_id: str, session_id: str) -> dict | None:
         """Take a command for this writer session; None when another producer took it or it ended (409)."""
         try:
-            return self.transport.post(f"/v1/runs/{run_id}/commands/{command_id}/claim", {"session_id": session_id})
+            return self.transport.post(RUN_COMMAND_CLAIM.format(run_ref=run_id, command_id=command_id), {"session_id": session_id})
         except errors.RosError as exc:
             if exc.status == 409:
                 return None
@@ -54,4 +56,4 @@ class RunCommandsMixin:
         body: dict[str, Any] = {"session_id": session_id, "state": state, "result": result or {}}
         if reason:
             body["reason"] = reason[:1024]
-        return self.send("POST", f"/v1/runs/{run_id}/commands/{command_id}", body, raise_permanent=True)
+        return self.send("POST", RUN_COMMAND.format(run_ref=run_id, command_id=command_id), body, raise_permanent=True)

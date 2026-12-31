@@ -10,7 +10,7 @@ capture functions never raise. Absence is recorded, not guessed.
 
 ``scrub_argv`` adds positional flag/value handling to the shared SDK
 scrubber. The original argv is used only to launch the process; captured
-arguments have credential values removed before they enter spans or metadata.
+arguments have credential values removed before they enter timeline_events or metadata.
 """
 from __future__ import annotations
 

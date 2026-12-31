@@ -96,3 +96,18 @@ class UseRole(StrEnum):
     INIT = "init"
     TOKENIZER = "tokenizer"
     OTHER = "other"
+
+
+class LineageProvenance(StrEnum):
+    """How a link is known: every word `lineage_edges.provenance` may hold. A route takes the part that fits its links."""
+
+    #: We saw the call: the SDK's, or an agent's own search.
+    OBSERVED_CALL = "observed_call"
+    #: Found in a reference or citation list (papers only).
+    PROVIDER_CITATION = "provider_citation"
+    #: A person said so.
+    HUMAN = "human"
+    #: A model concluded it.
+    INFERRED = "inferred"
+    #: A config line the run's code named as an input (a run's inputs only).
+    DECLARED = "declared"

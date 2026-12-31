@@ -30,7 +30,7 @@ from urllib.parse import quote
 from ...foundation.durable.durable import now_iso as _now, write_text_atomic
 
 SCHEMA_VERSION = "probe.capture/v1"
-_SPAN_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_DNS, "probe.capture.span")
+_EVENT_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_DNS, "probe.capture.span")
 
 
 def stable_external_key(source: str, entity: str, *parts: object) -> str:
@@ -61,12 +61,12 @@ def stable_external_key(source: str, entity: str, *parts: object) -> str:
     return ":".join(("probe", "v1", source, entity, *encoded))
 
 
-def stable_span_id(run_id: str, external_key: str) -> str:
+def stable_timeline_event_id(run_id: str, external_key: str) -> str:
     """Return the retry-stable UUID for a span identity within one run."""
 
     if not str(run_id).strip() or not str(external_key).strip():
         raise ValueError("run_id and external_key must be non-empty")
-    return str(uuid.uuid5(_SPAN_NAMESPACE, f"{run_id}:{external_key}"))
+    return str(uuid.uuid5(_EVENT_NAMESPACE, f"{run_id}:{external_key}"))
 
 
 class CaptureState(StrEnum):
@@ -374,5 +374,5 @@ __all__ = [
     "CaptureState",
     "SCHEMA_VERSION",
     "stable_external_key",
-    "stable_span_id",
+    "stable_timeline_event_id",
 ]

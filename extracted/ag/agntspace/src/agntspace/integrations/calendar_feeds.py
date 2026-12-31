@@ -243,7 +243,7 @@ class CalendarFeedService:
             log.debug("calendar feeds: activity log failed", exc_info=True)
 
 
-def register_feed_refresh_cron(
+async def register_feed_refresh_cron(
     cron: Any, feeds: CalendarFeedService, *, cadence_hours: int = 6,
 ) -> None:
     """Register the recurring feed refresh, mirroring the Outlook pull.
@@ -256,13 +256,10 @@ def register_feed_refresh_cron(
     async def _action(**_kwargs: Any) -> dict:
         return await feeds.refresh_all()
 
-    try:
-        cron.register_handler("calendar_feed_refresh", _action, skip_memory=True)
-        cron.add_job(
-            name="calendar-feed-refresh",
-            schedule=f"every {max(1, int(cadence_hours))}h",
-            action="calendar_feed_refresh",
-            action_args={},
-        )
-    except Exception:  # noqa: BLE001 — a cron wiring failure must not break boot
-        log.warning("Could not register the calendar-feed refresh cron", exc_info=True)
+    cron.register_handler("calendar_feed_refresh", _action, skip_memory=True)
+    await cron.add_job(
+        name="calendar-feed-refresh",
+        schedule=f"every {max(1, int(cadence_hours))}h",
+        action="calendar_feed_refresh",
+        action_args={},
+    )

@@ -5,9 +5,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from pyrit.models import Message, Score, UndeterminedScoreError
+from pyrit.models import Message, Score, ScorerCapabilityName, UndeterminedScoreError
 from pyrit.score.message_scorer import MessageScorer
-from pyrit.score.scorer import Scorer
+from pyrit.score.scorer import Scorer, ScoringValueSource
 
 if TYPE_CHECKING:
     from pyrit.prompt_target import PromptTarget
@@ -25,6 +25,8 @@ class FloatScaleScorer(Scorer):
     whose evidence is a message; wrapping scorers use this base directly so a threshold can
     sit over a child that scores something other than a message.
     """
+
+    CAPABILITIES = frozenset({ScorerCapabilityName.FLOAT_SCALE})
 
     def validate_return_scores(self, scores: list[Score]) -> None:
         """
@@ -92,6 +94,7 @@ class MessageFloatScaleScorer(FloatScaleScorer, MessageScorer):
         validator: ScorerPromptValidator,
         chat_target: PromptTarget | None = None,
         message_resolver: MessageScorableResolver | None = None,
+        value_source: ScoringValueSource = "converted",
     ) -> None:
         """
         Initialize the FloatScaleScorer.
@@ -100,11 +103,13 @@ class MessageFloatScaleScorer(FloatScaleScorer, MessageScorer):
             validator: A validator object used to validate scores.
             chat_target: Deprecated validation-only parameter, removed in 1.4.0.
             message_resolver: Message evidence resolver.
+            value_source: Piece representation to score: ``"converted"`` or ``"original"``.
         """
         super().__init__(
             chat_target=chat_target,
             validator=validator,
             message_resolver=message_resolver,
+            value_source=value_source,
         )
 
     def _build_fallback_score(self, *, message: Message, objective: str | None) -> list[Score]:

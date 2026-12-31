@@ -6,7 +6,6 @@
  * - CLI argument parsing (parseArgs)
  * - JSONL record emission (emitArchiveResultRecord, emitSnapshotRecord)
  * - Atomic file writing (writeFileAtomic)
- * - Sibling plugin output checking (hasStaticFileOutput)
  */
 
 const fs = require("fs");
@@ -650,8 +649,11 @@ function getTestEnv() {
 
 function ensureNodeModuleResolution(moduleRef = module) {
   const Module = require("module");
-  const nodeModulesDir = getNodeModulesDir();
   const nodePaths = getProviderNodeModulePaths();
+  // Disabled hooks only need the interpreter to report their skip. There
+  // are no provider paths to project until dependencies have been loaded.
+  if (!nodePaths.length) return;
+  const nodeModulesDir = getNodeModulesDir();
   if (!nodePaths.includes(nodeModulesDir)) {
     nodePaths.unshift(nodeModulesDir);
   }
@@ -831,10 +833,33 @@ function writeFileAtomic(filePath, contents) {
 // Sibling plugin output checking
 // ---------------------------------------------------------------------------
 
+function navigationOutputPath(snapshotDir) {
+  // Match Python's producer lookup. Only inspect outputs present in this
+  // snapshot, giving configured plugin directories precedence over bundled ones.
+  const roots = (process.env.ABX_PLUGINS_DIR || "").split(path.delimiter).filter(Boolean).reverse()
+    .map(root => root.replace(/^~(?=\/|$)/, os.homedir()));
+  roots.push(path.dirname(__dirname));
+  const candidates = [];
+  for (const directory of fs.readdirSync(snapshotDir).sort()) {
+    const name = directory.replace(/^\d+_/, "");
+    const config = roots.map(root => path.join(root, name, "config.json")).find(file => fs.existsSync(file));
+    if (!config) continue;
+    const schema = configCache.get(config)?.pluginSchema ?? JSON.parse(fs.readFileSync(config, "utf8"));
+    for (const node of schema.canonical_outputs || []) {
+      if (node.name === "navigation" && node.contentUrl) {
+        candidates.push({position: node.position, file: path.join(snapshotDir, directory, node.contentUrl)});
+      }
+    }
+  }
+  return candidates.sort((a, b) => a.position - b.position).find(({file}) => fs.existsSync(file))?.file;
+}
+
 // Match Python's has_failed_source_navigation for optional sibling metadata.
 function hasFailedSourceNavigation(url, snapshotDir) {
   try {
-    const navigation = JSON.parse(fs.readFileSync(path.join(snapshotDir, "chrome/navigation.json"), "utf8"));
+    const file = navigationOutputPath(snapshotDir);
+    if (!file) return false;
+    const navigation = JSON.parse(fs.readFileSync(file, "utf8"));
     if (!navigation || navigation.url !== url) return false;
     return (Number.isInteger(navigation.status) && navigation.status >= 400 && navigation.status < 600) ||
       (navigation.status == null && /net::ERR_|Navigation timeout of /.test(navigation.error || ""));
@@ -844,8 +869,10 @@ function hasFailedSourceNavigation(url, snapshotDir) {
 }
 
 // Match Python's is_non_html_document, including 2xx attachment navigations.
-function isNonHtmlDocument(navigationPath = "../chrome/navigation.json") {
+function isNonHtmlDocument(navigationPath) {
   try {
+    navigationPath ??= navigationOutputPath("..");
+    if (!navigationPath) return false;
     const navigation = JSON.parse(fs.readFileSync(navigationPath, "utf8"));
     if (!navigation || typeof navigation.content_type !== "string") return false;
     if (
@@ -862,40 +889,6 @@ function isNonHtmlDocument(navigationPath = "../chrome/navigation.json") {
   } catch (error) {
     return false;
   }
-}
-
-function hasStaticFileOutput(staticfileDir = "../staticfile") {
-  if (!fs.existsSync(staticfileDir)) return false;
-  const resultPath = path.join(staticfileDir, "result.json");
-  if (fs.existsSync(resultPath)) {
-    try {
-      const result = JSON.parse(fs.readFileSync(resultPath, "utf8"));
-      if (result?.type !== "ArchiveResult" || result.status !== "succeeded" ||
-          typeof result.output_str !== "string" || path.isAbsolute(result.output_str)) return false;
-      const snapshot = fs.realpathSync(path.resolve(staticfileDir, ".."));
-      const output = fs.realpathSync(path.resolve(snapshot, result.output_str));
-      const relative = path.relative(snapshot, output);
-      if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return false;
-      const stat = fs.statSync(output);
-      return stat.isFile() && stat.size > 0;
-    } catch (_) {
-      return false;
-    }
-  }
-  const stdoutPath = path.join(staticfileDir, "stdout.log");
-  if (!fs.existsSync(stdoutPath)) return false;
-  const stdout = fs.readFileSync(stdoutPath, "utf8");
-  for (const line of stdout.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith("{")) continue;
-    try {
-      const record = JSON.parse(trimmed);
-      if (record.type === "ArchiveResult" && record.status === "succeeded") {
-        return true;
-      }
-    } catch (e) {}
-  }
-  return false;
 }
 
 module.exports = {
@@ -925,7 +918,6 @@ module.exports = {
   emitArchiveResultRecord,
   emitSnapshotRecord,
   writeFileAtomic,
-  hasStaticFileOutput,
   isNonHtmlDocument,
   hasFailedSourceNavigation,
 };

@@ -65,6 +65,10 @@ class SandboxProcessTransport(BackgroundProcessTransport):
         request: dict[str, object],
     ) -> object:
         payload = cast(dict[str, JsonValue], request)
+        helper_payload = payload
+        if operation == "process_start" and payload.get("direct") is True:
+            helper_payload = {key: value for key, value in payload.items() if key != "direct"}
+            helper_payload["command_environment"] = "direct"
         wait_ms = request.get("wait_ms", 0)
         timeout_seconds = None
         if (
@@ -103,7 +107,7 @@ class SandboxProcessTransport(BackgroundProcessTransport):
         # installed before its run: a failure before the run means the operation never ran.
         ran = False
         try:
-            async with self._requests.command(operation, payload, cwd=workspace) as command:
+            async with self._requests.command(operation, helper_payload, cwd=workspace) as command:
                 ran = True
                 sandbox_request = SandboxExecuteRequest(
                     command=command,

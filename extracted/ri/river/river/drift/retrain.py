@@ -41,7 +41,7 @@ class DriftRetrainingClassifier(base.Wrapper[base.Classifier], base.Classifier):
     >>> metric = metrics.Accuracy()
 
     >>> evaluate.progressive_val_score(dataset, model, metric)
-    Accuracy: 86.90%
+    Accuracy: 87.06%
 
     """
 
@@ -107,5 +107,10 @@ class DriftRetrainingClassifier(base.Wrapper[base.Classifier], base.Classifier):
         yield {
             "model": preprocessing.StandardScaler() | linear_model.LogisticRegression(),
             "drift_detector": drift.binary.DDM(),
+            "train_in_background": True,
         }
-        yield {"model": naive_bayes.GaussianNB(), "drift_detector": drift.binary.DDM()}  # type: ignore[no-untyped-call]
+        yield {
+            "model": naive_bayes.GaussianNB(),
+            "drift_detector": drift.binary.DDM(),
+            "train_in_background": False,
+        }

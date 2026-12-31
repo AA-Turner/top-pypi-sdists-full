@@ -18,7 +18,6 @@ fresh. Stdlib and ``tracebloc`` core at import.
 from __future__ import annotations
 
 import importlib
-import json
 import re
 from pathlib import Path
 from typing import Any, Mapping, cast
@@ -27,10 +26,14 @@ from tracebloc.convert.families.hf._build import head_prefixes, load, model_sour
 from tracebloc.convert.families.hf._build import with_pad_token_id, write_weights
 from tracebloc.convert.families.hf._model_type import AUTO_PACKAGE, CONFIG_FILE, auto_mapping
 from tracebloc.convert.families.hf._model_type import mapping_names, model_type_of
+from tracebloc.convert.families.hf._original import original_model
 from tracebloc.convert.families.vision import read_normalisation
 from tracebloc.convert.heads import head_config
+from tracebloc.convert.hub_folder import ST_MODULES, module_notes, read_json
+from tracebloc.convert.hub_folder import refuse_unread_weights, st_modules
 from tracebloc.convert.interfaces import ComparedOutput, ConversionInput, Proof
 from tracebloc.convert.interfaces import ConversionRefusedError, RefusalCause
+from tracebloc.convert.owncode.claim import leaves_to_own_code
 from tracebloc.convert.interfaces import GeneratedFile, GeneratedPackage, Recognition
 from tracebloc.convert.interfaces import Provenance, SourcedValue, ValueSource
 from tracebloc.convert.interfaces import UseCaseTask
@@ -38,8 +41,6 @@ from tracebloc.utils.constants import Framework, TaskCategory
 from tracebloc.validation.header_rules import NO_OUTPUT_CLASSES, SELF_SUPERVISED_NLP
 from tracebloc.validation.header_rules import SHAPE_VALUES
 
-#: A sentence-transformers folder's module list.
-ST_MODULES = "modules.json"
 #: What transformers loads a folder's PyTorch weights from, shards included.
 WEIGHT_FILES = (
     "model.safetensors",
@@ -47,8 +48,6 @@ WEIGHT_FILES = (
     "pytorch_model.bin",
     "pytorch_model.bin.index.json",
 )
-#: Weights only another framework reads.
-OTHER_WEIGHTS = ("tf_model.h5", "flax_model.msgpack")
 #: Where EvolutionaryScale's ``esm`` package keeps a model's weights
 #: (``esmc-300m-2024-12``'s ``data/weights/esmc_300m_2024_12_v0.pth``).
 ESM_PACKAGE_WEIGHTS = "data/weights/esm*.pth"
@@ -110,7 +109,8 @@ TASK_CLASSES: dict[TaskCategory, tuple[str, str]] = {
 TEXT_ENCODER = ("AutoModelForTextEncoding", "MODEL_FOR_TEXT_ENCODING_MAPPING_NAMES")
 
 #: Config keys that are the hub's bookkeeping or the saved head's, not the
-#: backbone's shape: the use case sets the head.
+#: backbone's shape: the use case sets the head. ``_named_class`` puts
+#: ``architectures`` back for a model type with several classes for the task.
 DROPPED_CONFIG_KEYS = frozenset(
     {
         "architectures",
@@ -138,13 +138,6 @@ def _sourced(value: Any, detail: str, verified: bool = False) -> SourcedValue:
     return SourcedValue(value, Provenance(ValueSource.MODEL, detail, verified))
 
 
-def _read_json(path: Path) -> Any:
-    try:
-        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
-    except (OSError, ValueError):
-        return None
-
-
 def _modality(model_type: str) -> str | None:
     """``"text"`` or ``"images"``, from transformers' tokenizer and image-processor
     mappings; ``None`` for a model with both or neither."""
@@ -164,24 +157,15 @@ def _modality(model_type: str) -> str | None:
 def _sentence_transformer(folder: Path) -> tuple[Path, tuple[str, ...] | None]:
     """The folder holding the transformer, and a sentence-transformers folder's
     pooling modes (``None`` when it is not one)."""
-    read = _read_json(folder / ST_MODULES)
-    if not isinstance(read, list):
-        return folder, None
-    entries = cast("list[object]", read)  # a JSON array: any JSON values
-    modules = [cast("dict[str, object]", e) for e in entries if isinstance(e, dict)]
-    paths = {
-        str(module.get("type", "")).rsplit(".", 1)[-1]: str(module.get("path", ""))
-        for module in modules
-    }
     inside = {
         kind: folder / path
-        for kind, path in paths.items()
+        for kind, path in dict(st_modules(folder)).items()
         if (folder / path).resolve().is_relative_to(folder.resolve())
     }
     if "Transformer" not in inside:
         return folder, None
     pooling: dict[str, object] | None = (
-        _read_json(inside["Pooling"] / CONFIG_FILE) if "Pooling" in inside else None
+        read_json(inside["Pooling"] / CONFIG_FILE) if "Pooling" in inside else None
     )
     modes = tuple(
         sorted(
@@ -210,13 +194,7 @@ def _refuse_esm_package_layout(folder: Path) -> None:
 def _has_weights(folder: Path) -> bool:
     if any((folder / name).is_file() for name in WEIGHT_FILES):
         return True
-    other = [name for name in OTHER_WEIGHTS if (folder / name).is_file()]
-    if other:
-        raise ConversionRefusedError(
-            RefusalCause.NO_SOURCE,
-            f"{folder.name} holds its weights only as {other[0]}, which PyTorch does "
-            "not read; save the model from PyTorch with save_pretrained",
-        )
+    refuse_unread_weights(folder)
     return False
 
 
@@ -293,6 +271,19 @@ def task_class(state: Mapping[str, Any], category: TaskCategory, label: str) -> 
     return auto_class
 
 
+def _named_class(state: Mapping[str, Any], auto_class: str) -> dict[str, list[str]]:
+    """The config key that names the class ``auto_class`` builds, for a model type
+    with several (``deit``): transformers reads it to pick one, and raises without
+    it. The checkpoint's own class when it is one of them, else transformers'
+    default, the first. Empty for a model type with one class."""
+    mapping = dict([*TASK_CLASSES.values(), TEXT_ENCODER])[auto_class]
+    names = mapping_names(auto_mapping(mapping).get(state["model_type"]))
+    if len(names) < 2:
+        return {}
+    own = state["architecture"]
+    return {"architectures": [own if own in names else names[0]]}
+
+
 def _classes(
     task: UseCaseTask, values: Mapping[str, SourcedValue], label: str
 ) -> SourcedValue | None:
@@ -352,13 +343,16 @@ class HuggingFaceFamily:
         if path is None or not path.is_dir():
             return None
         folder, pooling = _sentence_transformer(path)
-        config = _read_json(folder / CONFIG_FILE)
+        config = read_json(folder / CONFIG_FILE)
         model_type = model_type_of(folder, config)
         if model_type is None:
             _refuse_esm_package_layout(folder)
             return None
         if "auto_map" in config:
             return None  # the model ships its own code: the own-code converter's
+        saved = next((folder / n for n in WEIGHT_FILES if (folder / n).is_file()), None)
+        if leaves_to_own_code(path, saved):
+            return None  # so does a model class config.json does not name
         from tracebloc.compat.frameworks import require_module
 
         transformers = require_module("transformers", "converting a Hugging Face model")
@@ -410,6 +404,7 @@ class HuggingFaceFamily:
             },
             "weights": weights,
             "pooling": pooling,
+            "notes": module_notes(path, folder),
         }
         return Recognition(
             family=self.name,
@@ -430,7 +425,8 @@ class HuggingFaceFamily:
         classes = _classes(task, values, label)
         count = classes.value if classes is not None else None
         head = head_config(category, task.class_names, count)
-        state = {**state, "config": {**state["config"], **head}}
+        named = _named_class(state, auto_class)
+        state = {**state, "config": {**state["config"], **head, **named}}
         model, fresh, dropped = load(state, auto_class, classes, category, label)
         wrapper = None
         if category is TaskCategory.IMAGE_CLASSIFICATION:
@@ -465,6 +461,7 @@ class HuggingFaceFamily:
             fresh_keys = _sourced(heads, "the keys the checkpoint lacks", verified=True)
             package_values["head_prefixes"] = fresh_keys
         notes = [f"the checkpoint's {', '.join(dropped)} dropped"] if dropped else []
+        notes.extend(state["notes"])
         if heads:
             notes.append(f"{', '.join(heads)} starts fresh for {category}")
         pooling = state["pooling"]
@@ -484,6 +481,13 @@ class HuggingFaceFamily:
             tokenizer=tokenizer,
             notes=tuple(notes),
         )
+
+    def build_original(self, recognition: Recognition, package: GeneratedPackage) -> Any:
+        """The folder loaded by transformers into the package's task class, from
+        the folder's own config; ``None`` when it has no output to compare."""
+        state, category = recognition.state, package.header["category"].value
+        auto_class = task_class(state, category, recognition.values["entry_point"].value)
+        return original_model(state, auto_class, package)
 
 
 FAMILY = HuggingFaceFamily()

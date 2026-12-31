@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from probe.generated.api_paths import PROVENANCE
+
 
 class LineageReadsMixin:
     """Part of ResearchOSSource: its methods run with `self` the ResearchOSSource; compose() folds them into ResearchOSSource."""
@@ -10,12 +12,12 @@ class LineageReadsMixin:
         """``GET /v1/provenance``: the bounded graph from `ref`, up to its
         sources or down to everything that used it."""
         return self._catalog_get(
-            "/v1/provenance", {"ref": ref, "direction": direction, "depth": depth}
+            PROVENANCE, {"ref": ref, "direction": direction, "depth": depth}
         )
 
     def provenance_steps(self, ref: str) -> dict:
         """``GET /v1/provenance?format=steps``: the methods view, source first."""
-        return self._catalog_get("/v1/provenance", {"ref": ref, "format": "steps"})
+        return self._catalog_get(PROVENANCE, {"ref": ref, "format": "steps"})
 
     def lineage(self, run_id: str) -> dict:
         return self.client.run_lineage(run_id)

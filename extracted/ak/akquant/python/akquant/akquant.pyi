@@ -1373,6 +1373,62 @@ class Engine:
         """
         ...
 
+    def set_stock_auction_options(self, strict_zero_volume: bool) -> None:
+        r"""
+        设置集合竞价零量处理.
+
+        :param strict_zero_volume: 为真时 bar 来源的零量竞价不统一撮合(在途订单保留,
+            按原 TIF 处理); 缺省为假, 沿用不受成交量限制的兼容行为
+        """
+        ...
+
+    def set_round_fill_price(self, round: bool) -> None:
+        r"""
+        设置滑点后成交价是否按 tick_size 向不利方向取整.
+
+        :param round: 为真时滑点后的成交价按标的 tick_size 向不利方向取整
+            (买向上、卖向下), 取整后再校验委托限价、涨跌停与 bar 高低边界
+        """
+        ...
+
+    def set_round_fill_price_overrides(self, overrides: dict[str, bool]) -> None:
+        r"""
+        按品种覆盖滑点后成交价是否按 tick_size 向不利方向取整.
+
+        :param overrides: 字典, 键为标的代码, 值为是否取整; 未列出的标的沿用
+            ``set_round_fill_price`` 的全局开关
+        """
+        ...
+
+    def set_volume_limit_overrides(self, overrides: dict[str, float]) -> None:
+        r"""
+        按品种覆盖成交量限制比例.
+
+        :param overrides: 字典, 键为标的代码, 值为比例(0 表示不限制); 未列出的
+            标的沿用 ``set_volume_limit`` 的全局值
+        """
+        ...
+
+    def set_execution_trade_state_blocks(self, blocks: dict[str, list[int]]) -> None:
+        r"""
+        设置执行时不可交易的 标的 → bar 时间戳(ns) 表.
+
+        :param blocks: 字典, 键为标的代码, 值为不可交易的 bar 时间戳(UTC 纳秒)列表;
+            命中时该根 bar 不撮合该标的的在途订单(不成交、不释放资金, 余单按原 TIF 处理)
+        """
+        ...
+
+    def set_execution_trade_state_check_callback(
+        self, callback: typing.Optional[typing.Callable[[str, int], bool]]
+    ) -> None:
+        r"""
+        注册执行时交易状态复核回调(仅实盘 paper 用, 回测用静态表).
+
+        :param callback: ``callback(symbol, timestamp_ns) -> bool``, 返回真表示该根
+            bar 不可交易(不撮合该标的在途订单); 传 ``None`` 清除回调
+        """
+        ...
+
     def set_fund_fee_rules(
         self, commission_rate: float, transfer_fee: float, min_commission: float
     ) -> None:
@@ -1670,6 +1726,8 @@ class Instrument:
     enforce_tick_size: bool
     enforce_lot_size: bool
     enforce_price_limit: bool
+    round_fill_price: typing.Optional[bool]
+    volume_limit_pct: typing.Optional[float]
     underlying_symbol: typing.Optional[str]
     option_type: typing.Optional[OptionType]
     strike_price: typing.Optional[float]
@@ -1699,6 +1757,8 @@ class Instrument:
         enforce_tick_size: typing.Optional[bool] = ...,
         enforce_lot_size: typing.Optional[bool] = ...,
         enforce_price_limit: typing.Optional[bool] = ...,
+        round_fill_price: typing.Optional[bool] = ...,
+        volume_limit_pct: typing.Optional[float] = ...,
     ) -> "Instrument": ...
     def with_sellable_after_days(self, sellable_after_days: int) -> "Instrument": ...
     def with_validation_flags(

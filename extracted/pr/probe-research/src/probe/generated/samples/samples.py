@@ -23,6 +23,7 @@ from pydantic import (
 
 from probe.foundation.compat.compat import StrEnum
 from probe.generated.text import keep_text_end, measure_text_bytes, to_valid_text
+from probe.generated.units import BYTES_PER_KIB
 from probe.generated.field_facts import Column, FieldFacts, Key, Unit, ValueType, Worked
 from .record import Record
 from .evidence import CompactEvidence, GradeStatus
@@ -41,7 +42,7 @@ from .turns import SampleEvent, ToolDefinition, Turn, TurnsSource, check_tools
 #: A producer key is unique per attempt within a write epoch (DESIGN.md "Identity").
 MAX_KEY_CHARS = 512
 MAX_ERROR_MESSAGE_CHARS = 1024
-MAX_LOG_TAIL_BYTES = 4 * 1024
+MAX_LOG_TAIL_BYTES = 4 * BYTES_PER_KIB
 #: Short machine names: host, worker, engine, sandbox id, environment type.
 MAX_NAME_CHARS = 256
 #: The dataset or eval set a rollout's task came from (`dataset_name`).
@@ -49,10 +50,10 @@ MAX_DATASET_NAME_CHARS = 256
 #: Past any real context limit: a tokenizer with none reports 1e30, which no store's integer holds.
 MAX_CONTEXT_TOKENS = 2**31 - 1
 #: Turn text a row holds inline; past it the producer sends `turns_blob`.
-MAX_TURN_TEXT_BYTES = 64 * 1024
+MAX_TURN_TEXT_BYTES = 64 * BYTES_PER_KIB
 #: Lifecycle events on the row; past it they go in the log bundle.
 MAX_EVENTS = 256
-MAX_EXTRAS_BYTES = 16 * 1024
+MAX_EXTRAS_BYTES = 16 * BYTES_PER_KIB
 #: What extras over `MAX_EXTRAS_BYTES` are stored as: `{key: {bytes, sha256}}` of what was sent.
 EXTRAS_CUT_KEY = "probe_cut"
 #: Log files, and output files, one sample names (the trial's manifest lists every file).
@@ -255,10 +256,10 @@ class TrialFile(BaseModel):
 
 
 class EnvironmentLink(BaseModel):
-    """The attempt's captured environment: the Harbor trial span and its files (sandbox, verifier, logs), with the
+    """The attempt's captured environment: the Harbor trial event and its files (sandbox, verifier, logs), with the
     log files and the outputs named apart."""
 
-    span_id: UUID | None = None
+    timeline_event_id: UUID | None = None
     artifact_ids: list[UUID] = Field(default_factory=list)
     #: The trial's log files (trial log, exception, agent, verifier, simulated user), in reading order.
     logs: list[TrialFile] = Field(default_factory=list, max_length=MAX_TRIAL_FILES)
@@ -348,16 +349,16 @@ class Sample(Record):
     task_id: Annotated[UUID, FieldFacts("Task", ValueType.LINK, is_public=True)]
     task_key: Annotated[str, FieldFacts("Task name in the trainer", ValueType.TEXT, is_public=True, home=Key("payload", "task_key"))] = Field(min_length=1, max_length=MAX_TASK_KEY_CHARS)
     #: Resolved on read from the run's task registry.
-    task_name: Annotated[str | None, FieldFacts("Task name", ValueType.NAME, home=Worked("app.runs.samples.reads.evidence.evidence:apply_evidence"))] = None
+    task_name: Annotated[str | None, FieldFacts("Task", ValueType.NAME, home=Worked("app.runs.samples.reads.evidence.evidence:apply_evidence"))] = None
     evidence_summary: Annotated[CompactEvidence | None, FieldFacts("Evidence", ValueType.BLOCK, home=Worked("app.runs.samples.reads.evidence.evidence:apply_evidence"))] = None
-    grade_status: Annotated[GradeStatus, FieldFacts("Grading", ValueType.STATUS, home=Worked("app.runs.samples.reads.evidence.evidence:apply_evidence"))] = GradeStatus.UNKNOWN
+    grade_status: Annotated[GradeStatus, FieldFacts("Grading outcome", ValueType.STATUS, home=Worked("app.runs.samples.reads.evidence.evidence:apply_evidence"))] = GradeStatus.UNKNOWN
     scenario: Annotated[Scenario, FieldFacts("Scenario", ValueType.MAP, home=Key("payload", "scenario"))] = Field(default_factory=dict)
     group_key: Annotated[str | None, FieldFacts("Group name in the trainer", ValueType.TEXT, home=Key("payload", "group_key"))] = Field(default=None, max_length=MAX_KEY_CHARS)
     group_id: Annotated[UUID | None, FieldFacts("Group", ValueType.LINK)] = None
     #: A framework that splits one attempt into training rows (Miles compaction, SkyRL step-wise): row i of n.
-    segment: Annotated[int | None, FieldFacts("Part", ValueType.NUMBER, home=Key("payload", "segment"))] = Field(default=None, ge=0)
-    segment_count: Annotated[int | None, FieldFacts("Parts", ValueType.COUNT, home=Key("payload", "segment_count"))] = Field(default=None, ge=1)
-    split: Annotated[TolerantSplit, FieldFacts("Used for", ValueType.CHOICE, is_public=True)] = ShownSplit.TRAIN
+    segment: Annotated[int | None, FieldFacts("Segment", ValueType.NUMBER, home=Key("payload", "segment"))] = Field(default=None, ge=0)
+    segment_count: Annotated[int | None, FieldFacts("Segments", ValueType.COUNT, home=Key("payload", "segment_count"))] = Field(default=None, ge=1)
+    split: Annotated[TolerantSplit, FieldFacts("Part", ValueType.CHOICE, is_public=True)] = ShownSplit.TRAIN
 
     # The episode (one play of an environment on one task) and the branch (dashboard-redesign D7). A producer sends
     # what it knows; the server stores the rest by their old meaning (`derive_episode_key` and its twins).
@@ -394,7 +395,7 @@ class Sample(Record):
 
     # Who made it and who graded it.
     generated_by: Annotated[list[Generation], FieldFacts("Written by", ValueType.LINK, is_list=True, home=Key("payload", "generated_by"))] = Field(default_factory=list)
-    scored_by: Annotated[list[Scorer], FieldFacts("Scored by", ValueType.NAME, is_list=True, home=Key("payload", "scored_by"))] = Field(default_factory=list)
+    scored_by: Annotated[list[Scorer], FieldFacts("Grader", ValueType.NAME, is_list=True, home=Key("payload", "scored_by"))] = Field(default_factory=list)
     #: read: consumed_version - max / min policy version. Stored exactly, never clamped.
     staleness_min: Annotated[int | None, FieldFacts("Least weights behind", ValueType.NUMBER, home=Worked("app.runs.samples.store.merge:merge_sample"))] = None
     staleness_max: Annotated[int | None, FieldFacts("Most weights behind", ValueType.NUMBER, home=Worked("app.runs.samples.store.merge:merge_sample"))] = None
@@ -413,11 +414,11 @@ class Sample(Record):
     turns_blob: Annotated[BlobRef | None, FieldFacts("All turns", ValueType.LINK, is_public=True, home=Key("payload", "turns_blob"))] = None
     #: The messages as the framework built them, or text Probe decoded from tokens; None from an older producer.
     turns_source: Annotated[TurnsSource | None, FieldFacts("Turns come from", ValueType.CHOICE, is_public=True, home=Key("payload", "turns_source"))] = None
-    turn_count: Annotated[int | None, FieldFacts("Turn count", ValueType.COUNT, is_public=True, home=Key("payload", "turn_count"))] = Field(default=None, ge=0)
+    turn_count: Annotated[int | None, FieldFacts("Turns", ValueType.COUNT, is_public=True, home=Key("payload", "turn_count"))] = Field(default=None, ge=0)
     tool_call_count: Annotated[int | None, FieldFacts("Tool calls", ValueType.COUNT, is_public=True, home=Key("payload", "tool_call_count"))] = Field(default=None, ge=0)
     #: The tools the model was offered (ATIF `agent.tool_definitions`, a chat template's `tools`), in their order.
     tools: Annotated[Tools, FieldFacts("Tools offered", ValueType.BLOCK, is_list=True, home=Key("payload", "tools"))] = Field(default_factory=list)
-    finish_reason: Annotated[FinishReason | None, FieldFacts("Stopped because", ValueType.CHOICE, is_public=True)] = None
+    finish_reason: Annotated[FinishReason | None, FieldFacts("Stop reason", ValueType.CHOICE, is_public=True)] = None
     #: Content digest of the separately staged, immutable observation graph.
     evidence_ref: Annotated[Sha256 | None, FieldFacts("Evidence fingerprint", ValueType.TEXT, home=Key("payload", "evidence_ref"))] = None
     #: Tokens the model was given: the prompt, and what came back into it later (a tool's output, the user's next turn).
@@ -429,10 +430,10 @@ class Sample(Record):
     # Numbers. `reward` is the grade (Miles `raw_reward`); `normalized_reward` is after group normalization.
     #: Finite only: JSON cannot carry NaN, and a NaN grade is an error (`error_reason`), not a number.
     reward: Annotated[FiniteFloat | None, FieldFacts("Reward", ValueType.NUMBER, is_public=True)] = None
-    normalized_reward: Annotated[FiniteFloat | None, FieldFacts("Reward after scaling", ValueType.NUMBER, is_public=True, home=Key("payload", "normalized_reward"))] = None
-    reward_parts: Annotated[dict[str, FiniteFloat], FieldFacts("Parts of the reward", ValueType.MAP, is_public=True, home=Key("payload", "reward_parts"))] = Field(default_factory=dict)
+    normalized_reward: Annotated[FiniteFloat | None, FieldFacts("Normalized reward", ValueType.NUMBER, is_public=True, home=Key("payload", "normalized_reward"))] = None
+    reward_parts: Annotated[dict[str, FiniteFloat], FieldFacts("Rewards", ValueType.MAP, is_public=True, home=Key("payload", "reward_parts"))] = Field(default_factory=dict)
     #: Per-sample numbers that do not define the task: correct, format_ok, tokens_in, cost_usd.
-    metrics: Annotated[dict[str, FiniteFloat], FieldFacts("Measured", ValueType.MAP, is_public=True, home=Key("payload", "metrics"))] = Field(default_factory=dict)
+    metrics: Annotated[dict[str, FiniteFloat], FieldFacts("Metrics", ValueType.MAP, is_public=True, home=Key("payload", "metrics"))] = Field(default_factory=dict)
 
     # Result (§3.3b): read `result`; producers send the error facts.
     #: The task's own check, owned like `reward`: did the rollout solve it? It wins over the reward (`derive_result`);
@@ -444,7 +445,7 @@ class Sample(Record):
     failure_reason: Annotated[FailureReasonText | None, FieldFacts("Failed because", ValueType.TEXT, home=Key("payload", "failure_reason"))] = None
     #: One line: type + message.
     error_message: Annotated[str | None, FieldFacts("Error message", ValueType.TEXT, home=Key("payload", "error_message"))] = Field(default=None, max_length=MAX_ERROR_MESSAGE_CHARS)
-    log_tail: Annotated[LogTail | None, FieldFacts("End of the log", ValueType.TEXT, home=Key("payload", "log_tail"))] = None
+    log_tail: Annotated[LogTail | None, FieldFacts("Log tail", ValueType.TEXT, home=Key("payload", "log_tail"))] = None
     log: Annotated[BundleRef | None, FieldFacts("Log", ValueType.LINK, home=Key("payload", "log"))] = None
 
     # Outcome: read, from the parts present plus commits, rewinds and supersedes.
@@ -459,7 +460,7 @@ class Sample(Record):
     engine: Annotated[str | None, FieldFacts("Engine", ValueType.TEXT)] = Field(default=None, max_length=MAX_NAME_CHARS)
     sandbox_id: Annotated[str | None, FieldFacts("Sandbox", ValueType.TEXT)] = Field(default=None, max_length=MAX_NAME_CHARS)
     environment_type: Annotated[str | None, FieldFacts("Sandbox type", ValueType.TEXT)] = Field(default=None, max_length=MAX_NAME_CHARS)
-    timing: Annotated[Timing | None, FieldFacts("Time per phase", ValueType.BLOCK, is_public=True, home=Key("payload", "timing"))] = None
+    timing: Annotated[Timing | None, FieldFacts("Timing", ValueType.BLOCK, is_public=True, home=Key("payload", "timing"))] = None
     #: Seconds the attempt took, one value per sample (its first generator delivery, like every generator field);
     #: when not sent, a read takes `timing` (`derive_duration_s`). Quantiles are read over the merged samples.
     duration_s: Annotated[FiniteFloat | None, FieldFacts("Duration", ValueType.NUMBER, unit=Unit.SECOND, is_public=True, home=Key("payload", "duration_s"))] = Field(default=None, ge=0)
@@ -484,8 +485,8 @@ class Sample(Record):
 
     # Links.
     environment: Annotated[EnvironmentLink | None, FieldFacts("Files of the rollout", ValueType.LINK, is_public=True, public_cut="app.accounts.sharing.public.reads.views.rl_dashboard:cut_environment", home=Key("payload", "environment"))] = None
-    #: The span holding the trajectory (a Harbor trial's ATIF).
-    trace_span_id: Annotated[UUID | None, FieldFacts("Trace", ValueType.LINK, home=Key("payload", "trace_span_id"))] = None
+    #: The Timeline event holding the trajectory (a Harbor trial's ATIF).
+    timeline_event_id: Annotated[UUID | None, FieldFacts("Timeline event", ValueType.LINK, home=Key("payload", "timeline_event_id"))] = None
     extras: Annotated[Extras, FieldFacts("Metadata", ValueType.MAP, home=Key("payload", "extras"))] = Field(default_factory=dict)
 
     # Evidence (read).

@@ -203,6 +203,8 @@ class TkvMetadataBuilder(FlashAttentionMetadataBuilder):
         from tkv.runtime.page_metadata import decorate_metadata_for_tkv
 
         stamp_host_lengths(metadata, common_attn_metadata, self._verify_block_m)
+        # vLLM schedules no position past it, while its block table has a page or more to spare.
+        metadata._tq_replay_max_keys = int(self.model_config.max_model_len)
         seq_lens = metadata.seq_lens
         block_table = metadata.block_table
         assert seq_lens is not None and block_table is not None, (

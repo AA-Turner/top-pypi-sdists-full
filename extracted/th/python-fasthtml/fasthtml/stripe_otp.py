@@ -122,11 +122,7 @@ def success(sess, checkout_sid:str):
 # %% #5ca941f4
 @rt
 def cancel():
-    return Titled(
-        "Cancelled",
-        Div(H2("Payment Cancelled"),
-            P("Your payment was cancelled."),
-            A("Back to Home", href="/")))
+    return Titled("Payment cancelled", A("Back to Home", href=index))
 
 # %% #f1389a23
 @app.post

@@ -45,7 +45,8 @@ impl CommonMatcher {
         )
     }
 
-    /// 按订单覆盖或引擎滑点模型计算成交价, 不按 tick 取整。
+    /// 按订单覆盖或引擎滑点模型计算成交价; 开启 `round_fill_price` 时按标的
+    /// `tick_size` 向不利方向取整(买向上、卖向下), 否则不按 tick 取整。
     ///
     /// 卖出价有下限: 基准价为正时, 滑点后不低于 `min(基准价, 1 个 tick)`,
     /// 避免滑点大于价格时出现 0 或负的成交价; 基准价本身低于 1 跳时不抬高卖价。
@@ -53,10 +54,40 @@ impl CommonMatcher {
     fn apply_slippage(order: &Order, base_price: Decimal, ctx: &MatchContext) -> Decimal {
         let tick_size = ctx.instrument.tick_size();
         let slipped = Self::slipped_price(order, base_price, ctx, tick_size);
+        let slipped = if ctx.round_fill_price
+            && slipped != base_price
+            && tick_size > Decimal::ZERO
+        {
+            Self::round_price_adverse(slipped, order.side, tick_size)
+        } else {
+            slipped
+        };
         if order.side == OrderSide::Sell && base_price > Decimal::ZERO {
             slipped.max(base_price.min(tick_size))
         } else {
             slipped
+        }
+    }
+
+    /// 按 `tick_size` 向不利方向取整: 买价向上、卖价向下。
+    fn round_price_adverse(price: Decimal, side: OrderSide, tick_size: Decimal) -> Decimal {
+        let ticks = price / tick_size;
+        let rounded = match side {
+            OrderSide::Buy => ticks.ceil(),
+            OrderSide::Sell => ticks.floor(),
+        };
+        rounded * tick_size
+    }
+
+    /// 滑点/取整后的成交价是否越过限价单的委托限价(买高于限价、卖低于限价)。
+    /// 只在开启 `round_fill_price` 时用于判定不成交。
+    fn slipped_violates_limit(order: &Order, price: Decimal) -> bool {
+        match (order.order_type, order.price) {
+            (OrderType::Limit, Some(limit)) => match order.side {
+                OrderSide::Buy => price > limit,
+                OrderSide::Sell => price < limit,
+            },
+            _ => false,
         }
     }
 
@@ -193,6 +224,47 @@ impl CommonMatcher {
         }
     }
 
+    /// 数量规则校验(买入与显式开仓卖单): 违反时返回拒单原因.
+    ///
+    /// 未设置 min_quantity / quantity_step 时两者均回落到 lot_size, 退化为旧的
+    /// "lot_size 整除"校验并保留原拒单文案。Python 预检
+    /// (``order_rules.quantity_rule_violation``) 与本函数共用
+    /// ``tests/rule_check_vectors.json`` 的对拍用例。
+    pub(crate) fn quantity_rule_reject_reason(
+        quantity: Decimal,
+        min_qty: Decimal,
+        step: Decimal,
+        lot_size: Decimal,
+    ) -> Option<String> {
+        // 两个新字段都未显式设置时回落到 lot_size: 完整保留旧的"lot_size 整除"
+        // 校验(含小于一手的情形)与原拒单文案。
+        let legacy = min_qty == lot_size && step == lot_size;
+        if legacy {
+            if lot_size > Decimal::ZERO && quantity % lot_size != Decimal::ZERO {
+                return Some(format!(
+                    "Quantity {} is not a multiple of lot size {}",
+                    quantity, lot_size
+                ));
+            }
+            return None;
+        }
+        if min_qty > Decimal::ZERO && quantity < min_qty {
+            return Some(format!(
+                "Quantity {} violates quantity rule: below minimum quantity {}",
+                quantity, min_qty
+            ));
+        }
+        if step > Decimal::ZERO && (quantity - min_qty.max(Decimal::ZERO)) % step != Decimal::ZERO {
+            return Some(format!(
+                "Quantity {} violates quantity rule: not aligned to quantity step {} from minimum quantity {}",
+                quantity,
+                step,
+                min_qty.max(Decimal::ZERO)
+            ));
+        }
+        None
+    }
+
     /// 核心撮合逻辑 (支持穿透检查、Bar内止损、价格改善)
     ///
     /// :param order: 订单
@@ -217,38 +289,12 @@ impl CommonMatcher {
             || (order.side == OrderSide::Sell
                 && order.position_effect == PositionEffect::Open);
         if check_lot_size && is_opening_order {
-            let min_qty = instrument.min_quantity();
-            let step = instrument.quantity_step();
-            let lot_size = instrument.lot_size();
-            // 两个新字段都未显式设置时回落到 lot_size: 完整保留旧的"lot_size 整除"
-            // 校验(含小于一手的情形)与原拒单文案。
-            let legacy = min_qty == lot_size && step == lot_size;
-            let reject_reason = if legacy {
-                if lot_size > Decimal::ZERO && order.quantity % lot_size != Decimal::ZERO {
-                    Some(format!(
-                        "Quantity {} is not a multiple of lot size {}",
-                        order.quantity, lot_size
-                    ))
-                } else {
-                    None
-                }
-            } else if min_qty > Decimal::ZERO && order.quantity < min_qty {
-                Some(format!(
-                    "Quantity {} violates quantity rule: below minimum quantity {}",
-                    order.quantity, min_qty
-                ))
-            } else if step > Decimal::ZERO
-                && (order.quantity - min_qty.max(Decimal::ZERO)) % step != Decimal::ZERO
-            {
-                Some(format!(
-                    "Quantity {} violates quantity rule: not aligned to quantity step {} from minimum quantity {}",
-                    order.quantity,
-                    step,
-                    min_qty.max(Decimal::ZERO)
-                ))
-            } else {
-                None
-            };
+            let reject_reason = Self::quantity_rule_reject_reason(
+                order.quantity,
+                instrument.min_quantity(),
+                instrument.quantity_step(),
+                instrument.lot_size(),
+            );
             if let Some(reason) = reject_reason {
                 order.status = OrderStatus::Rejected;
                 order.reject_reason = reason;
@@ -274,6 +320,23 @@ impl CommonMatcher {
         match event {
             Event::Bar(bar) => {
                 if order.symbol != bar.symbol {
+                    return None;
+                }
+
+                // 执行时交易状态复核: 该标的在这根 bar 不可交易, 本根不成交;
+                // 订单保留, IOC/FOK 仍按原有效期撤销。
+                if ctx.trade_state_blocked {
+                    if order.time_in_force == TimeInForce::IOC
+                        || order.time_in_force == TimeInForce::FOK
+                    {
+                        order.status = OrderStatus::Cancelled;
+                        order.updated_at = bar.timestamp;
+                        log::warn!(
+                            "{}",
+                            Self::cancelled_unfilled_ioc_fok_warning(order, event)
+                        );
+                        return Some(Event::ExecutionReport(order.clone(), None));
+                    }
                     return None;
                 }
 
@@ -454,6 +517,19 @@ impl CommonMatcher {
                 let raw_price = execute_price;
                 let execute_price = execute_price.and_then(|price| {
                     let slipped = Self::apply_slippage(order, price, ctx);
+                    if ctx.round_fill_price {
+                        // 取整后校验委托限价与启用的 bar_hl 边界: 越过即本根不成交,
+                        // 不把取整后的价格钳回去(否则等于取消取整)。
+                        if Self::slipped_violates_limit(order, slipped) {
+                            return None;
+                        }
+                        if ctx.clamp_slippage_to_bar
+                            && bar.low <= bar.high
+                            && (slipped < bar.low || slipped > bar.high)
+                        {
+                            return None;
+                        }
+                    }
                     let slipped = Self::clamp_to_bar_range(bar, slipped, ctx);
                     Self::apply_price_limit(order, bar, slipped, ctx)
                 });
@@ -636,9 +712,16 @@ impl CommonMatcher {
                     _ => {}
                 }
 
-                if let Some(price) = execute_price {
-                    let final_price = Self::apply_slippage(order, price, ctx);
+                let execute_price = execute_price.and_then(|price| {
+                    let slipped = Self::apply_slippage(order, price, ctx);
+                    if ctx.round_fill_price && Self::slipped_violates_limit(order, slipped) {
+                        None
+                    } else {
+                        Some((price, slipped))
+                    }
+                });
 
+                if let Some((price, final_price)) = execute_price {
                     let trade_qty = order.quantity - order.filled_quantity;
 
                     if trade_qty > Decimal::ZERO {
@@ -723,8 +806,16 @@ impl CommonMatcher {
                     _ => {}
                 }
 
-                if let Some(price) = execute_price {
-                    let final_price = Self::apply_slippage(order, price, ctx);
+                let execute_price = execute_price.and_then(|price| {
+                    let slipped = Self::apply_slippage(order, price, ctx);
+                    if ctx.round_fill_price && Self::slipped_violates_limit(order, slipped) {
+                        None
+                    } else {
+                        Some((price, slipped))
+                    }
+                });
+
+                if let Some((price, final_price)) = execute_price {
                     let trade_qty = order.quantity - order.filled_quantity;
                     if trade_qty > Decimal::ZERO {
                         order.status = OrderStatus::Filled;
@@ -759,5 +850,66 @@ impl CommonMatcher {
             _ => {}
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rust_decimal::Decimal;
+    use std::str::FromStr;
+
+    #[derive(serde::Deserialize)]
+    struct QuantityRuleVector {
+        name: String,
+        min_quantity: Option<String>,
+        quantity_step: Option<String>,
+        lot_size: String,
+        side: String,
+        position_effect: String,
+        quantity: String,
+        violation: bool,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct VectorFile {
+        quantity_rule: Vec<QuantityRuleVector>,
+    }
+
+    /// 与 Python 预检 (order_rules.quantity_rule_violation) 共用同一批向量:
+    /// tests/test_rule_check_parity.py 与这里的断言结论须一致。
+    #[test]
+    fn quantity_rule_matches_shared_python_vectors() {
+        let raw = include_str!("../../tests/rule_check_vectors.json");
+        let file: VectorFile = serde_json::from_str(raw).expect("parse rule vectors");
+        assert!(!file.quantity_rule.is_empty());
+        for v in &file.quantity_rule {
+            let is_opening = v.side == "buy" || (v.side == "sell" && v.position_effect == "open");
+            assert!(is_opening, "{}: vectors must be opening orders", v.name);
+            let lot = Decimal::from_str(&v.lot_size).unwrap();
+            let min_qty = v
+                .min_quantity
+                .as_deref()
+                .map(|s| Decimal::from_str(s).unwrap())
+                .unwrap_or(lot);
+            let step = v
+                .quantity_step
+                .as_deref()
+                .map(|s| Decimal::from_str(s).unwrap())
+                .unwrap_or(lot);
+            let qty = Decimal::from_str(&v.quantity).unwrap();
+            let reason = CommonMatcher::quantity_rule_reject_reason(qty, min_qty, step, lot);
+            assert_eq!(
+                reason.is_some(),
+                v.violation,
+                "{}: qty={} min={:?} step={:?} lot={} -> {:?}",
+                v.name,
+                v.quantity,
+                v.min_quantity,
+                v.quantity_step,
+                v.lot_size,
+                reason
+            );
+        }
     }
 }

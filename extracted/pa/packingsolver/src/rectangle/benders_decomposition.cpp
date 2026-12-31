@@ -1442,6 +1442,14 @@ BendersDecompositionOutput packingsolver::rectangle::benders_decomposition(
         // here is not a timeout: it means the (sub-)problem given to the
         // master has no feasible solution at all, which should not happen
         // for a well-formed instance.
+        // For 'Feasibility', the bins are those of the instance: the master
+        // is infeasible if the items don't fit in them (it is then proven
+        // infeasible above if all the cuts are sound).
+        if (master_solution.number_of_bins() == 0
+                && instance.number_of_items() > 0
+                && instance.objective() == Objective::Feasibility) {
+            break;
+        }
         if (master_solution.number_of_bins() == 0
                 && instance.number_of_items() > 0
                 && instance.objective() != Objective::Knapsack) {
@@ -1633,6 +1641,11 @@ BendersDecompositionOutput packingsolver::rectangle::benders_decomposition(
             const onedimensional::SolutionBin& master_bin = master_solution.bin(master_bin_pos);
             std::vector<std::pair<ItemTypeId, ItemPos>> selected_items = aggregate_bin_items(
                     master_bin, instance.number_of_item_types());
+            // An empty bin of the master solution is a mandatory bin.
+            if (selected_items.empty()) {
+                solution.append_empty_bin(master_bin.bin_type_id, master_bin.copies);
+                continue;
+            }
 
             // A bin selecting exactly 3 items is already known
             // geometrically feasible at this point: Pass 1b (above) ran

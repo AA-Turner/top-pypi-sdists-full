@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_right
+from collections.abc import Sequence
 
 #: Printed before the line where a UTC day starts. View-only: never stored or served, and
 #: never counted in `line`/`line_start`/`line_end`, which stay in the document's own lines.
@@ -26,11 +27,12 @@ def read_day_marks(doc: dict) -> dict[int, str]:
 
 
 def add_day_lines(
-    rows: list[dict], lines: list[str], marks: dict[int, str], *, should_head_every: bool
+    rows: list[dict], lines: Sequence[str | None], marks: dict[int, str], *, should_head_every: bool
 ) -> None:
     """Print a day line before each marked line of each section, in place. The first
     section (every one, with `should_head_every`) opens with the day it is in when it starts
-    mid-day: the latest mark before its first line. Sections with no day are untouched."""
+    mid-day: the latest mark before its first line. Sections with no day are untouched.
+    `lines`: what the sections print for each line of the text, None for one they fold into a line above."""
     starts = sorted(marks)
     for index, row in enumerate(rows):
         first, last = row["line_start"], row["line_end"]
@@ -46,5 +48,6 @@ def add_day_lines(
         for number in range(first, last + 1):
             if number in marks:
                 out.append(DAY_LINE.format(date=marks[number]))
-            out.append(lines[number - 1])
+            if (line := lines[number - 1]) is not None:
+                out.append(line)
         row["text"] = "\n".join(out)

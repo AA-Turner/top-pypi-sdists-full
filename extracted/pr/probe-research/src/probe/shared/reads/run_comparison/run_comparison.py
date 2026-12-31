@@ -31,7 +31,7 @@ class RunComparison:
 
     def to_dict(self) -> dict[str, Any]:
         runs = [{"id": run.id, "slug": run.fields.get("slug"), "name": run.name, "status": run.status,
-                 "status_label": run.status_label} for run in self.runs]
+                 "status_label": run.status_label, "silence_reason": run.fields.get("silence_reason")} for run in self.runs]
         return {"runs": runs, "settings": asdict(self.settings), "numbers": [asdict(row) for row in self.numbers],
                 "data": [asdict(row) for row in self.data], "code": asdict(self.code), "notes": self.notes}
 

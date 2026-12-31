@@ -9,6 +9,10 @@ import time
 import uuid
 from collections.abc import Callable
 from enum import Enum
+
+from probe.generated.api_paths import RUN_REOPEN
+from probe.generated.enums import RunStatus
+from probe.generated.units import SECONDS_PER_DAY, SECONDS_PER_HOUR
 from ..... import agent_session
 from ......foundation.safe_warn import safe_warn as _diagnostics
 
@@ -24,7 +28,7 @@ from probe.sdk.routes import WriteOp, path_for
 _TAKEOVER_WAIT_SECONDS = 300.0
 #: The server's bounds on `takeover_stale_after_seconds`.
 _TAKEOVER_MIN_SILENCE = 180
-_TAKEOVER_MAX_SILENCE = 3600
+_TAKEOVER_MAX_SILENCE = SECONDS_PER_HOUR
 
 
 def _env_seconds(name: str, default: float) -> float:
@@ -340,7 +344,7 @@ class TakeoverMixin:
             # retry is better than surviving it.
             resp = self.transport.request(
                 "POST",
-                f"/v1/runs/{run_id}/reopen",
+                RUN_REOPEN.format(run_ref=run_id),
                 json_body=body,
                 # The route is idempotent BY SESSION (a replay returns the
                 # committed receipt, no second epoch bump or delete), and this
@@ -420,7 +424,7 @@ class TakeoverMixin:
                 f"(`--checkpoint latest` restarts it from a checkpoint). {_STALE_SECRET_HINT}"
             )
 
-        is_queue_guess = status == "completed" and not data.get("attached_at")
+        is_queue_guess = status == RunStatus.completed and not data.get("attached_at")
         refusal = self._get_attach_refusal(data)
         # An unanswered ask raises as itself (Probe is away), never as a refusal. A queue's guess asks too: only then
         # does the server take its attempt number.
@@ -497,7 +501,7 @@ class TakeoverMixin:
             fresh = self.get_run(run_id)
             if fresh.get("status") in self._LIVE_RUN_STATUSES:
                 return fresh
-            if fresh.get("status") == "completed":
+            if fresh.get("status") == RunStatus.completed:
                 # Its queued close was just delivered, or the server says somebody chose this completion (a
                 # launcher's run, an older server).
                 raise build_chosen(fresh) from None
@@ -530,8 +534,8 @@ class TakeoverMixin:
         status = data.get("status")
         if status in cls._LIVE_RUN_STATUSES:
             return None
-        is_queue_guess = status == "completed" and not data.get("attached_at")
-        if status == "failed" and not cls._ended_by_preemption(data):
+        is_queue_guess = status == RunStatus.completed and not data.get("attached_at")
+        if status == RunStatus.failed and not cls._ended_by_preemption(data):
             seconds = _get_seconds_since(data.get("ended_at"))
             is_recent = seconds is None or seconds <= cls._REOPEN_MAX_AGE_SECONDS
             return AttachRefusal.ASK_SERVER if is_recent else AttachRefusal.CHOSEN
@@ -545,7 +549,7 @@ class TakeoverMixin:
     @staticmethod
     def _did_an_attempt_run(row: dict) -> bool:
         """D15: whether an ended attempt of `row` ran, as far as the row shows: a job attached (`attached_at`), or
-        the run holds what only a job writes (a metric, or a second span beside the launcher's one), which still
+        the run holds what only a job writes (a metric, or a second event beside the launcher's one), which still
         shows when the first beat skipped its `attached_at` stamp on a busy row or a takeover cleared it. A row
         without counts shows none. The server decides the rest under the reopen's lock (`token_alone`): a run its
         own `probe.init()` opened holds that process's lease, though it may have died before anything above."""
@@ -554,8 +558,8 @@ class TakeoverMixin:
         counts = row.get("counts")
         if not isinstance(counts, dict):
             return False
-        metrics, spans = counts.get("metrics"), counts.get("spans")
-        return (isinstance(metrics, int) and metrics > 0) or (isinstance(spans, int) and spans > 1)
+        metrics, timeline_events = counts.get("metrics"), counts.get("timeline_events")
+        return (isinstance(metrics, int) and metrics > 0) or (isinstance(timeline_events, int) and timeline_events > 1)
 
     @staticmethod
     def _ended_by_preemption(row: dict) -> bool:
@@ -565,7 +569,7 @@ class TakeoverMixin:
         cannot tell apart) stopped the job."""
         from .....run.launch.preempt import SIGTERM_REASONS
 
-        if row.get("status") != "failed":
+        if row.get("status") != RunStatus.failed:
             return False
         summary = row.get("summary_metrics") or row.get("summary")
         finish = summary.get("probe_finish") if isinstance(summary, dict) else None
@@ -575,15 +579,15 @@ class TakeoverMixin:
     def _get_reopen_window_seconds(cls, row: dict) -> int:
         """How long after `row` ended attach and `reopen_run(wait=True)` adopt it (C4, D5): 7 days for an EMPTY
         hand-off (the server's row: no `liveness_mode`, as a run opened for a job that starts later has, no
-        `attached_at`, no metrics and at most one span in `counts`: a queued job's run, so a rejoin mixes no two jobs'
-        data), else 24h. The `probe exec` launcher itself writes one process span and a code snapshot to every
-        hand-off, so one span and any artifacts still read as empty; a second span may be a step record a rejoin
+        `attached_at`, no metrics and at most one event in `counts`: a queued job's run, so a rejoin mixes no two jobs'
+        data), else 24h. The `probe exec` launcher itself writes one process event and a code snapshot to every
+        hand-off, so one event and any artifacts still read as empty; a second event may be a step record a rejoin
         would overwrite. A blocking wrap, which also keeps the command's output files, has a liveness mode. A row
         missing any of these (an older server) keeps 24h."""
         counts = row.get("counts")
         is_empty = (all(key in row and row[key] is None for key in ("liveness_mode", "attached_at"))
                     and isinstance(counts, dict) and counts.get("metrics") == 0
-                    and isinstance(counts.get("spans"), int) and counts["spans"] <= 1)
+                    and isinstance(counts.get("timeline_events"), int) and counts["timeline_events"] <= 1)
         return cls._REOPEN_UNATTACHED_MAX_AGE_SECONDS if is_empty else cls._REOPEN_MAX_AGE_SECONDS
 
     @classmethod
@@ -591,8 +595,8 @@ class TakeoverMixin:
         """The window as a refusal names it, with which of the two it is: "24h window (the run holds data)"."""
         seconds = cls._get_reopen_window_seconds(row)
         if seconds == cls._REOPEN_UNATTACHED_MAX_AGE_SECONDS:
-            return f"{seconds // 86400}-day window (nothing ever recorded into the run)"
-        return f"{seconds // 3600}h window"
+            return f"{seconds // SECONDS_PER_DAY}-day window (nothing ever recorded into the run)"
+        return f"{seconds // SECONDS_PER_HOUR}h window"
 
     @classmethod
     def _older_than_reopen_window(cls, ended_at: str, row: dict) -> bool:

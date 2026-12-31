@@ -111,6 +111,9 @@ class TerminalService:
                     pasted,
                     restricted=restricted,
                 )
+        answers = body.key is not None or into_dialog  # it may answer a dialog
+        if answers:
+            self.sessions.live_of(session_id).pressed_at = time.monotonic()
         try:
             self._type(record, body, files, text, pasted, checked, restricted)
         except Exception:
@@ -121,6 +124,9 @@ class TerminalService:
                 raise
             # In the box though tmux failed: raising would have it typed again, once this one went.
             logger.warning("session %s: typing failed, yet its message is in the input box", session_id)
+        finally:
+            if answers:  # typing takes time: counted from its end
+                self.sessions.live_of(session_id).pressed_at = time.monotonic()
         if checked:
             self.submits.pressed(session_id)
         self.monitor.wake()  # what was typed shows at once, not at the next tick

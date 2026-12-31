@@ -14,7 +14,8 @@ Each new version adds one step to ``MIGRATIONS``, from the body of the version b
 body of the next. The steps are plain JSON functions, so each only has to know what changed.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from typing import Any
 
 from pydantic import ConfigDict
@@ -24,6 +25,7 @@ from ...model import RuntimeModel, validate_carried_state
 from ...sandbox import SandboxContinuation
 from ...session import runtime_state
 from ...session.state import RuntimeSessionState
+from ...session.transaction import runtime_state_image_omission
 
 LATEST_VERSION = 1
 VERSION_KEY = "version"
@@ -79,6 +81,30 @@ def load(payload: Mapping[str, Any]) -> ContinuationState:
 
 def _unchanged(body: Body) -> Body:
     return body
+
+
+@contextmanager
+def older_image_omission(
+    state: ContinuationState,
+) -> Iterator[Callable[[int], tuple[ContinuationState, int, int]]]:
+    """Yield the Runtime State's omission ladder wrapped in its Continuation State.
+
+    Each call returns the latest Continuation State, that step's replacement delta, and the
+    canonical retained-image count. A zero delta returns the identical latest Continuation
+    State. The Runtime State owns the restore and its pending-call invariants.
+    """
+
+    current_state = state
+    with runtime_state_image_omission(state.runtime) as omit:
+
+        def keeping(keep_latest: int) -> tuple[ContinuationState, int, int]:
+            nonlocal current_state
+            smaller, replaced, images_kept = omit(keep_latest)
+            if replaced:
+                current_state = state.model_copy(update={"runtime": smaller})
+            return current_state, replaced, images_kept
+
+        yield keeping
 
 
 def _version_and_body(payload: Mapping[str, Any]) -> tuple[int, Body]:

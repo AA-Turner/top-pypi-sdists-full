@@ -598,6 +598,12 @@ class DrainPass(_DrainPassParts):
                     if fp in refused_fingerprints and fp not in cleared and fp not in self.credential_refused_now
                 },
             }
+            variables_on_disk = previous.get(StatusField.REFUSED_KEY_VARIABLES) or {}
+            refused_key_variables = {
+                fp: variables
+                for fp, variables in {**variables_on_disk, **self.refused_key_variables}.items()
+                if fp in refused_fingerprints
+            }
             report.remaining = journal._write_status_locked(
                 known=self.known,
                 recounted=recounted,
@@ -608,6 +614,7 @@ class DrainPass(_DrainPassParts):
                 held_at=now_iso(),
                 refused_fingerprints=refused_fingerprints,
                 scope_refused_fingerprints=scope_refused_fingerprints,
+                refused_key_variables=refused_key_variables,
                 last_error=_get_last_error(report) or self.held_note,
                 new_dead_letters=report.dead_letter_records + report.retried_letter_records,
                 discarded_delta=_count_refused_writes(report),
@@ -623,11 +630,11 @@ def _count_not_in_line(journal: Journal) -> int:
 
 def _count_refused_writes(report: DrainReport) -> int:
     """The writes this pass set aside that the banner names as refused for good: not a finished run's log copy no key
-    here can send, which nobody refused (B2)."""
+    here can send, which nobody refused (B2), nor a debug log the person's own No stopped."""
     from ..... import analytics as _telemetry
 
-    return sum(counts.writes for reason, counts in report.set_aside.items()
-               if reason != _telemetry.DiscardReason.AFTER_FINISH_NO_KEY)
+    own = (_telemetry.DiscardReason.AFTER_FINISH_NO_KEY, _telemetry.DiscardReason.FEEDBACK_OFF)
+    return sum(counts.writes for reason, counts in report.set_aside.items() if reason not in own)
 
 
 def _get_last_error(report: DrainReport) -> str | None:

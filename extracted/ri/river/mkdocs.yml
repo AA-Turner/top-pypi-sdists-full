@@ -334,7 +334,6 @@ nav:
       - api/metrics/Rand.md
       - api/metrics/Recall.md
       - api/metrics/RollingPRAUC.md
-      - api/metrics/RollingROCAUC.md
       - api/metrics/SMAPE.md
       - api/metrics/Silhouette.md
       - api/metrics/VBeta.md
@@ -458,6 +457,7 @@ nav:
       - api/preprocessing/PredClipper.md
       - api/preprocessing/PreviousImputer.md
       - api/preprocessing/RobustScaler.md
+      - api/preprocessing/SVD.md
       - api/preprocessing/SparseRandomProjector.md
       - api/preprocessing/StandardScaler.md
       - api/preprocessing/StatImputer.md
@@ -562,6 +562,8 @@ nav:
       - api/tree/HoeffdingTreeRegressor.md
       - api/tree/ISOUPTreeRegressor.md
       - api/tree/LASTClassifier.md
+      - api/tree/MondrianTreeClassifier.md
+      - api/tree/MondrianTreeRegressor.md
       - api/tree/SGTClassifier.md
       - api/tree/SGTRegressor.md
       - base:
@@ -595,6 +597,8 @@ nav:
         - api/utils/math/matmul2d.md
         - api/utils/math/minkowski-distance.md
         - api/utils/math/norm.md
+        - api/utils/math/norm-cdf.md
+        - api/utils/math/norm-pdf.md
         - api/utils/math/outer.md
         - api/utils/math/prod.md
         - api/utils/math/sherman-morrison.md
@@ -628,6 +632,7 @@ nav:
     - examples/on-hoeffding-trees.md
   - FAQ: faq
   - Releases:
+    - "0.28.0": releases/0.28.0.md
     - "0.27.0": releases/0.27.0.md
     - "0.26.1": releases/0.26.1.md
     - "0.26.0": releases/0.26.0.md
@@ -671,7 +676,6 @@ nav:
     - "0.1.0": releases/0.1.0.md
     - "0.0.3": releases/0.0.3.md
     - "0.0.2": releases/0.0.2.md
-  - Benchmarks: benchmarks
   - License: license
 
 # Configuration
@@ -747,7 +751,6 @@ plugins:
         API reference:
           - api/*.md
         Optional:
-          - benchmarks/index.md
           - license/index.md
 
 strict: true

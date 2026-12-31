@@ -1,11 +1,13 @@
+"""Benchmark script for evaluating IQA metrics on configured datasets."""
+
 import argparse
 import yaml
 import csv
 import pandas as pd
-from itertools import chain
 
 from pyiqa.data import build_dataset, build_dataloader
 from pyiqa.default_model_configs import DEFAULT_CONFIGS
+from pyiqa.metric_info import resolve_input_type
 from pyiqa.utils.options import ordered_yaml
 from pyiqa.metrics import calculate_plcc, calculate_srcc, calculate_krcc
 
@@ -14,17 +16,17 @@ import torch
 from pyiqa import create_metric
 
 
-def flatten_list(list_of_list):
-    if isinstance(list_of_list, list):
-        if isinstance(list_of_list[0], list):
-            return list(chain.from_iterable(list_of_list))
-        else:
-            return list_of_list
-    else:
-        return [list_of_list]
-
-
 def str_to_bool(s: str) -> bool:
+    """Parse a textual boolean flag into a Python value.
+
+    Args:
+        s (str): Input string to interpret. Recognized true/false tokens are
+            converted to booleans; any other value is returned unchanged.
+
+    Returns:
+        bool or str: ``True``/``False`` for recognized tokens, otherwise the
+        stripped and lowercased input string.
+    """
     true_values = {'true', '1', 'yes', 'y', 't', 'on'}
     false_values = {'false', '0', 'no', 'n', 'f', 'off'}
 
@@ -40,7 +42,7 @@ def str_to_bool(s: str) -> bool:
 
 
 def main():
-    """benchmark test demo for pyiqa."""
+    """Correlate one prediction per dataset image with its human rating."""
     parser = argparse.ArgumentParser()
     parser.add_argument(
         '-m', type=str, nargs='+', default=None, help='metric name list.'
@@ -129,6 +131,19 @@ def main():
 
     # =====================================================
 
+    # Validate every metric before loading weights or opening output files.
+    input_types = {}
+    for name in metrics_to_test:
+        if name not in all_metric_opts:
+            parser.error(f'Unknown metric: {name}')
+        config = all_metric_opts[name]
+        architecture = extra_opt_dict.get('type', config['metric_opts']['type'])
+        input_types[name] = resolve_input_type(architecture, config['metric_mode'])
+        if input_types[name] not in ('image', 'image_pair'):
+            parser.error(
+                f'{name} cannot produce one score per dataset image from image inputs alone'
+            )
+
     save_result_path = args.save_result_path
 
     if save_result_path is not None:
@@ -144,10 +159,9 @@ def main():
 
     for metric_name in metrics_to_test:
         # if metric_name exist in default config, load default config first
-        metric_opts = all_metric_opts[metric_name]['metric_opts']
+        metric_opts = {**all_metric_opts[metric_name]['metric_opts'], **extra_opt_dict}
         metric_mode = all_metric_opts[metric_name]['metric_mode']
         lower_better = all_metric_opts[metric_name].get('lower_better', False)
-        metric_opts.update(extra_opt_dict)
         if metric_name == 'pieapp':
             lower_better = (
                 False  # ground truth score is also lower better for pieapp test set
@@ -195,15 +209,18 @@ def main():
             pbar.set_description(f'Testing *{metric_name}* on ({dataset_name})')
             for data in dataloader:
                 try:
-                    if metric_mode == 'FR':
+                    if input_types[metric_name] == 'image_pair':
                         iqa_score = iqa_model(data['img'], data['ref_img'])
                     else:
                         iqa_score = iqa_model(data['img'])
 
-                    if not torch.isnan(iqa_score).any():
-                        iqa_score = iqa_score.squeeze().cpu().tolist()
-                        gt_labels += flatten_list(data['mos_label'].cpu().tolist())
-                        result_scores += flatten_list(iqa_score)
+                    # An undefined score (e.g. NIQE on a flat image) only
+                    # invalidates its own pair, independent of the batch size.
+                    scores = iqa_score.flatten().cpu()
+                    labels = data['mos_label'].flatten().cpu()
+                    valid = ~torch.isnan(scores)
+                    gt_labels.extend(labels[valid].tolist())
+                    result_scores.extend(scores[valid].tolist())
                 except:
                     print(
                         f'Error in testing {metric_name} on {dataset_name}: {data["img_path"]}'

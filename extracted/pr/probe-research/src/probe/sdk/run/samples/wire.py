@@ -15,6 +15,8 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from probe.generated.units import BYTES_PER_KIB, BYTES_PER_MIB
+
 from ....foundation.compat.compat import StrEnum
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ... import errors
@@ -77,7 +79,7 @@ PLAN_FIELDS = tuple(PlanIn.model_fields)
 
 #: One item's JSON at most: the server splits an op into 900 KiB messages and refuses the whole op (413) over one item
 #: that alone does not fit (`app/runs/telemetry/ingest_queue/messages.py`), less room for the message's envelope.
-ITEM_MAX_BYTES = 896 * 1024
+ITEM_MAX_BYTES = 896 * BYTES_PER_KIB
 #: What a part never goes without: which sample it is and where it counts (D20).
 PART_IDENTITY = frozenset({"key", "role", "seal_step", "task_key", "attempt_kind"})
 
@@ -244,11 +246,11 @@ def to_wire_plan(plan: Mapping[str, Any]) -> dict:
 
 
 #: Text a row holds inline; longer goes whole to R2 as a blob (D2).
-MAX_INLINE_TEXT_BYTES = 64 * 1024
+MAX_INLINE_TEXT_BYTES = 64 * BYTES_PER_KIB
 #: The log tail kept on the row.
-MAX_LOG_TAIL_BYTES = 4 * 1024
+MAX_LOG_TAIL_BYTES = 4 * BYTES_PER_KIB
 #: One sample's full log in its bundle, keeping the tail (§3.3b).
-MAX_LOG_BYTES = 1024 * 1024
+MAX_LOG_BYTES = BYTES_PER_MIB
 MAX_ERROR_MESSAGE_CHARS = 1024
 
 #: Task fields a generator sample may carry; the SDK lifts them into one `tasks` item per task.

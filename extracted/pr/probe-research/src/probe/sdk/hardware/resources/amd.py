@@ -12,6 +12,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from probe.foundation.gpu_models.gpu_models import get_amd_model_name
+from probe.generated.metric_names import (
+    HW_GPU_MEMORY_USED_BYTES,
+    HW_GPU_POWER_WATTS,
+    HW_GPU_TEMP,
+    HW_GPU_UTILIZATION,
+    HW_PROCESS_GPU_MEMORY_BYTES,
+)
 from probe.sdk.hardware.resources.gpu import read_device_mask
 from probe.sdk.hardware.types import HwSample
 
@@ -151,24 +158,24 @@ class AmdResource:
             coords = {"gpu": index}
             busy = _read_int(gpu.device_dir / "gpu_busy_percent")
             if busy is not None:
-                samples.append(HwSample("hw/gpu/utilization", float(busy), coords, "mean", ("min",)))
+                samples.append(HwSample(HW_GPU_UTILIZATION, float(busy), coords, "mean", ("min",)))
             used = _read_int(gpu.device_dir / "mem_info_vram_used")
             if used is not None:
-                samples.append(HwSample("hw/gpu/memory_used_bytes", float(used), coords, "max"))
+                samples.append(HwSample(HW_GPU_MEMORY_USED_BYTES, float(used), coords, "max"))
             hwmon = _find_hwmon(gpu.device_dir)
             if hwmon is not None:
                 power = _read_int(hwmon / "power1_input")
                 if power is None:
                     power = _read_int(hwmon / "power1_average")
                 if power is not None:
-                    samples.append(HwSample("hw/gpu/powerWatts", power / 1e6, coords, "mean"))  # uW
+                    samples.append(HwSample(HW_GPU_POWER_WATTS, power / 1e6, coords, "mean"))  # uW
                 temps = [temp for path in sorted(hwmon.glob("temp*_input")) if (temp := _read_int(path)) is not None]
                 if temps:
-                    samples.append(HwSample("hw/gpu/temp", max(temps) / 1000.0, coords, "max"))  # m deg C
+                    samples.append(HwSample(HW_GPU_TEMP, max(temps) / 1000.0, coords, "max"))  # m deg C
             if gpu.kfd_gpu_id and self._pid is not None:
                 ours = _read_int(self._root / "sys/class/kfd/kfd/proc" / str(self._pid) / f"vram_{gpu.kfd_gpu_id}")
                 if ours:
-                    samples.append(HwSample("hw/proc/gpu_memory_bytes", float(ours), coords, "max"))
+                    samples.append(HwSample(HW_PROCESS_GPU_MEMORY_BYTES, float(ours), coords, "max"))
         return samples
 
     def close(self) -> None:

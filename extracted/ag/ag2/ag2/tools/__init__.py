@@ -23,17 +23,25 @@ from .builtin import (
     WebSearchTool,
     XSearchTool,
 )
-from .code import SandboxCodeTool
+from .code import CodeModeTool, SandboxCodeTool
 from .final import Toolkit, tool
 from .sandbox import LocalEnvironment
 from .search import DuckDuckSearchTool, PerplexitySearchToolkit, TavilySearchTool
 from .shell import SandboxShellTool
 from .skills import MemorySkill, SkillPlugin, SkillSearchToolkit, SkillsToolkit
-from .toolkits import FilesystemToolkit, MCPAnswerPolicy, MCPServerConfig, MCPStdioServerConfig, MCPToolkit
+from .toolkits import (
+    FilesystemToolkit,
+    MCPAnswerPolicy,
+    MCPElicitationRequest,
+    MCPServerConfig,
+    MCPStdioServerConfig,
+    MCPToolkit,
+)
 
 __all__ = (
     "AnthropicBashTool",
     "CodeExecutionTool",
+    "CodeModeTool",
     "ContainerAutoEnvironment",
     "ContainerReferenceEnvironment",
     "DuckDuckSearchTool",
@@ -43,6 +51,7 @@ __all__ = (
     "ImageGenerationTool",
     "LocalEnvironment",
     "MCPAnswerPolicy",
+    "MCPElicitationRequest",
     "MCPServerConfig",
     "MCPServerTool",
     "MCPStdioServerConfig",

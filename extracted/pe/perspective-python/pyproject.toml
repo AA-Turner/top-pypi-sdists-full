@@ -34,7 +34,7 @@ keywords = [
     "duckdb",
     "webassembly",
 ]
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 dynamic = ["version"]
 dependencies = []
 license = "Apache-2.0"
@@ -50,8 +50,6 @@ classifiers = [
     "Programming Language :: Rust",
     "Programming Language :: Python :: Implementation :: CPython",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -80,14 +78,28 @@ robyn = ["robyn>=0.88,<1"]
 
 [tool.maturin]
 module-name = "perspective"
-data = "perspective_python-5.13.1.data"
+data = "perspective_python-5.14.0.data"
 features = ["pyo3/extension-module"]
 include = [
     { path = "perspective/*libpsp.so", format = "wheel" },
     { path = "perspective/*libpsp.dll", format = "wheel" },
     { path = "perspective/widget/static/perspective-anywidget.js", format = "wheel" },
     { path = "perspective/widget/static/perspective-anywidget.css", format = "wheel" },
+    { path = "perspective/types.py", format = "wheel" },
+    { path = "perspective/perspective.pyi", format = "wheel" },
+    { path = "perspective/widget/_calls.py", format = "wheel" },
 ]
+
+[tool.pyright]
+include = [
+    "perspective/perspective.pyi",
+    "perspective/tests/typegen",
+    "perspective/types.py",
+    "perspective/widget",
+]
+pythonVersion = "3.11"
+typeCheckingMode = "standard"
+reportUnnecessaryTypeIgnoreComment = "error"
 
 [tool.pytest.ini_options]
 python_classes = ["Test", "Describe"]

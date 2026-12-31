@@ -81,11 +81,8 @@ from ._date_rewrite import (
     _StampedDailyInferrer,
 )
 from ._engine_fee_setup import (
-    _apply_global_fee_rules,
-    _apply_slippage_policy,
-    _apply_stock_fee_policy,
-    _apply_volume_limit,
-    _select_market_model,
+    _apply_runtime_fee_config,
+    _derive_market_model_flags,
 )
 from ._execution_policy import (
     _LEGACY_FILL_POLICY_DICT_MSG,
@@ -266,6 +263,7 @@ class _RegisteredResumeInstruments(NamedTuple):
 class _ConfiguredResumeMarket(NamedTuple):
     resolved_policy_warm_start: Any
     resume_zero_volume_orders: Any
+    resume_round_fill_price: Any
 
 
 class _StartedResumeStrategies(NamedTuple):
@@ -1485,7 +1483,7 @@ def _register_resume_instruments(
             stamp_tax_schedule=resolved_stamp_tax_schedule,
             normalized_global_slippage=normalized_global_slippage,
             volume_limit_pct=warm_start_volume_limit,
-            round_fill_price=bool(getattr(strategy_config, "round_fill_price", True)),
+            round_fill_price=bool(getattr(strategy_config, "round_fill_price", False)),
             explicit_defaults=resume_explicit_defaults,
         ),
     )
@@ -1599,39 +1597,45 @@ def _configure_resume_market_and_fees(
         if _effective_asset_type(c) is not None
         and _effective_asset_type(c) is not UNSET
     ]
-    has_options_instruments = (
-        "OPTION" in snapshot_asset_types or "option" in configured_asset_names
+    flags = _derive_market_model_flags(
+        configured_asset_names=configured_asset_names,
+        snapshot_asset_types=snapshot_asset_types,
     )
-    has_futures_instruments = (
-        "FUTURES" in snapshot_asset_types or "futures" in configured_asset_names
-    )
-    has_non_futures_instruments = any(
-        asset and asset != "FUTURES" for asset in snapshot_asset_types
-    ) or any(name != "futures" for name in configured_asset_names)
-    has_simple_only_instruments = any(
-        asset in {"CRYPTO", "FOREX"} for asset in snapshot_asset_types
-    )
-    market_model_is_china = _select_market_model(
+
+    # 滑点后按 tick 取整: 引擎状态不保留, 续跑须与 run_backtest 一样重新下发。
+    # 本次 config.strategy_config 优先, 否则沿用存档值。
+    _resume_strategy_config = config.strategy_config if config is not None else None
+    if _resume_strategy_config is not None:
+        resume_round_fill_price = bool(
+            getattr(_resume_strategy_config, "round_fill_price", False)
+        )
+    else:
+        resume_round_fill_price = bool(
+            restored_backtest_config.get("round_fill_price", False)
+        )
+
+    # 2.6/2.7 选市场模型 → 股票费率 → 全局费率 → 滑点 → 全局执行开关, 与
+    # run_backtest 共用同一套下发(顺序固定; 量比/取整引擎状态不保留, 热启动须
+    # 与 run_backtest 一样重新应用, 否则二阶段会按原价撮合, issue #282)。
+    _apply_runtime_fee_config(
         engine,
         commission_policy=resolved_commission_policy,
         futures_rules=resume_futures_rules,
         options_rules=resume_options_rules,
-        has_simple_only_instruments=has_simple_only_instruments,
-        has_futures_instruments=has_futures_instruments,
-        has_options_instruments=has_options_instruments,
-        has_non_futures_instruments=has_non_futures_instruments,
-    )
-
-    _apply_stock_fee_policy(
-        engine,
-        commission_policy=resolved_commission_policy,
+        market_rules=resume_market_rules,
+        flags=flags,
         stamp_tax_rate=stamp_tax,
         transfer_fee_rate=transfer_fee,
         min_commission=min_commission,
         stamp_tax_schedule=resolved_stamp_tax_schedule,
+        normalized_global_slippage=normalized_global_slippage,
+        round_fill_price=resume_round_fill_price,
+        volume_limit_pct=warm_start_volume_limit,
+        kwargs=kwargs,
         logger=logger,
         log_resume=True,
     )
+
     # 零量 bar 的处理同样不在引擎状态里: 本次传入的优先, 否则沿用存档。
     resume_zero_volume_input = kwargs.get("zero_volume_orders")
     if (
@@ -1649,19 +1653,6 @@ def _configure_resume_market_and_fees(
     # 股票/基金撮合开关(tick 校验、涨跌停拦截、滑点边界)引擎状态不保留, 续跑须重新
     # 下发；resume_market_rules 已在上方按 显式参数 > config > 存档 > 默认 解析。
     _apply_market_rules_config(engine, resume_market_rules)
-    _apply_global_fee_rules(
-        engine,
-        commission_policy=resolved_commission_policy,
-        futures_rules=resume_futures_rules,
-        options_rules=resume_options_rules,
-        market_rules=resume_market_rules,
-        has_futures_instruments=has_futures_instruments,
-        has_options_instruments=has_options_instruments,
-        market_model_is_china=market_model_is_china,
-        transfer_fee_rate=transfer_fee,
-        min_commission=min_commission,
-        kwargs=kwargs,
-    )
 
     # 按品种费用覆盖/滑点映射: 引擎快照与策略 pickle 都不可靠地携带这些静态配置,
     # 续跑须与 run_backtest 一样重新下发。须在市场选择与全局费率之后; 此处策略实例
@@ -1672,13 +1663,6 @@ def _configure_resume_market_and_fees(
         instrument_specs,
         logger,
     )
-
-    # 2.7 Re-configure Slippage & Volume Limit (issue #282)
-    # 引擎状态不保留滑点/量比配置，热启动须与 run_backtest 一样重新应用，
-    # 否则二阶段会按原价撮合。解析已在 2.5 之前完成(与 resolver 默认共用)。
-    _apply_slippage_policy(engine, normalized_global_slippage)
-
-    _apply_volume_limit(engine, warm_start_volume_limit)
 
     restored_initial_market_value = float(restored_cash)
     try:
@@ -1723,6 +1707,7 @@ def _configure_resume_market_and_fees(
     return _ConfiguredResumeMarket(
         resolved_policy_warm_start=resolved_policy_warm_start,
         resume_zero_volume_orders=resume_zero_volume_orders,
+        resume_round_fill_price=resume_round_fill_price,
     )
 
 
@@ -1914,6 +1899,7 @@ def _run_resume_engine_and_build_result(
     resume_exec_params: Any,
     resume_market_rules: Any,
     resume_risk_config: Any,
+    resume_round_fill_price: Any,
     resume_zero_volume_orders: Any,
     show_progress: Any,
     slot_strategy_instances: Any,
@@ -1995,6 +1981,7 @@ def _run_resume_engine_and_build_result(
         market_rules=resume_market_rules,
         broker_profile=resume_broker_profile,
         zero_volume_orders=resume_zero_volume_orders,
+        round_fill_price=resume_round_fill_price,
         transfer_fee_rate=transfer_fee,
         min_commission=min_commission,
         default_sellable_after_days=default_override,

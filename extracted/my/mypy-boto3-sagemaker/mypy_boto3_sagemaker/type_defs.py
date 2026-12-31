@@ -1387,6 +1387,7 @@ __all__ = (
     "HubContentTypeDef",
     "HubInfoTypeDef",
     "HubS3StorageConfigTypeDef",
+    "HubSecurityConfigTypeDef",
     "HumanLoopActivationConditionsConfigTypeDef",
     "HumanLoopActivationConfigTypeDef",
     "HumanLoopConfigOutputTypeDef",
@@ -3794,6 +3795,10 @@ class HubS3StorageConfigTypeDef(TypedDict):
     S3OutputPath: NotRequired[str]
 
 
+class HubSecurityConfigTypeDef(TypedDict):
+    KmsKeyId: NotRequired[str]
+
+
 class UiTemplateTypeDef(TypedDict):
     Content: str
 
@@ -4807,6 +4812,7 @@ class DescribeHubContentRequestTypeDef(TypedDict):
     HubContentType: HubContentTypeType
     HubContentName: str
     HubContentVersion: NotRequired[str]
+    IncludedData: NotRequired[IncludedDataType]
 
 
 class HubContentDependencyTypeDef(TypedDict):
@@ -11213,6 +11219,7 @@ class CreateHubRequestTypeDef(TypedDict):
     HubDisplayName: NotRequired[str]
     HubSearchKeywords: NotRequired[Sequence[str]]
     S3StorageConfig: NotRequired[HubS3StorageConfigTypeDef]
+    SecurityConfig: NotRequired[HubSecurityConfigTypeDef]
     Tags: NotRequired[Sequence[TagTypeDef]]
 
 
@@ -13977,6 +13984,7 @@ class DescribeHubResponseTypeDef(TypedDict):
     HubDescription: str
     HubSearchKeywords: list[str]
     S3StorageConfig: HubS3StorageConfigTypeDef
+    SecurityConfig: HubSecurityConfigTypeDef
     HubStatus: HubStatusType
     FailureReason: str
     CreationTime: datetime

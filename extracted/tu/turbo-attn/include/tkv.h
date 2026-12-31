@@ -763,7 +763,7 @@ typedef struct tkv_prefill_int8_meta {
     int32_t need_qscratch, need_vmax;
     int32_t ring, ring_idx, vmax_ring_idx, ring_map, predec;
     int32_t softcap, alibi, relbias, persist, sched, pair, seqgrid, fresh;
-    int32_t rq_k, rq_v, sparse, codec_only;
+    int32_t rq_k, rq_v, sparse, codec_only, vfold;
 } tkv_prefill_int8_meta_t;
 
 typedef struct tkv_prefill_int8_args {

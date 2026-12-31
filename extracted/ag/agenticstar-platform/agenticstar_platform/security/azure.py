@@ -92,13 +92,8 @@ _AZURE_CS_MAX_DOCS_PER_REQUEST = 5
 # BMP 外文字は UTF-16 で 2 code units を消費するため安全マージン取り 5000 採用。
 _AZURE_LANG_MAX_CHARS_PER_DOC = 5000
 
-# PII 検出のスライディングウィンドウ上限。旧実装は先頭 5000 文字だけ Azure に送り、
-# それ以降の Azure-ML カテゴリ(氏名/住所等)が未マスクで LLM/memory/log へ流出していた
-# (regex 補完は日本語パターンのみ救済。Loki demo01 2026-06-28 で PII truncated 多数を観測)。
-# 文字単位の非重複ウィンドウで全文を走査し、各 entity の offset を窓開始位置で補正する。
-# 8 窓まで走査。超過分は警告。通常 (<=5000 文字) は従来どおり 1 回。
-# 既定 8（≈40K文字）。AGENTICSTAR_AZURE_LANG_MAX_WINDOWS で引き上げ可。
-_AZURE_LANG_MAX_WINDOWS = _env_window_count("AGENTICSTAR_AZURE_LANG_MAX_WINDOWS", 8)
+# PII 検出は、重なり付きの窓で文の最後まで検査する (窓数の上限は置かない。上限を超えた後ろを検査しないまま
+# success を返すと、未マスクの氏名・住所が呼び出し元へ素通しになる)。クォータの枯渇は 429 → RATE_LIMITED で失敗になる。
 # 境界跨ぎの PII を取りこぼさないよう隣接窓を重ねる文字数（典型的な PII entity 長より大きく取る）。
 _AZURE_LANG_WINDOW_OVERLAP_CHARS = 256
 
@@ -581,7 +576,7 @@ class AzureSecurityClient(SecurityClientBase):
                     window_attack = True
                 # 外部コンテンツ(documents)経由の間接 injection も検出する。
                 # 旧実装は documents を送るだけで documentsAnalysis を読んでおらず、
-                # ドキュメント側の jailbreak を取りこぼしていた (Rule 5.2)。
+                # ドキュメント側の jailbreak を取りこぼしていた (llm-security LLM-PI-1)。
                 # userPrompt / documents は経路別に保持する（guardrail_alerts の
                 # prompt_shield_origin 用。OR に潰すと direct/indirect の内訳が失われる）。
                 for doc_analysis in (result.get("documentsAnalysis") or []):
@@ -624,7 +619,7 @@ class AzureSecurityClient(SecurityClientBase):
         PIIを検出・マスク（Azure Language Service PII Detection API）
 
         Args:
-            text: チェック対象テキスト（最大125,000文字）
+            text: チェック対象テキスト（長さの上限なし。5,000 文字ごとの重なり付きの窓に分けて最後まで検査する）
             mask: マスク処理を行うかどうか
             language: テキストの言語コード（"ja", "en"等）。デフォルト"ja"
             confidence_threshold: 信頼度閾値。Noneの場合は config の pii_confidence_threshold を使う。
@@ -648,24 +643,14 @@ class AzureSecurityClient(SecurityClientBase):
         PII は文字単位の重なり付きウィンドウで全文を走査する。先頭 5000 文字だけ検査すると
         それ以降の Azure-ML カテゴリ(氏名/住所等)が未マスクで LLM/memory/log へ漏れる。
         境界跨ぎの PII を取りこぼさないよう隣接窓を OVERLAP 文字重ねる。
-        通常 (<=5000 文字) は 1 窓で従来挙動。
         """
-        W = _AZURE_LANG_MAX_CHARS_PER_DOC
-        step = max(1, W - _AZURE_LANG_WINDOW_OVERLAP_CHARS)
-        n = len(text)
-        # MAXW 窓で覆える文字数 = step*(MAXW-1) + W
-        n_inspect = min(n, step * (_AZURE_LANG_MAX_WINDOWS - 1) + W)
-        if n > n_inspect:
-            logger.warning(
-                "PII Detection: input %d chars exceeds inspection budget "
-                "(%d windows). Tail beyond %d chars NOT scanned for PII.",
-                n, _AZURE_LANG_MAX_WINDOWS, n_inspect,
-            )
+        width = _AZURE_LANG_MAX_CHARS_PER_DOC
+        step = max(1, width - _AZURE_LANG_WINDOW_OVERLAP_CHARS)
         spans: List[Tuple[int, str]] = []
-        for win_start in range(0, max(1, n_inspect), step):
-            window_text = text[win_start:win_start + W]
-            if window_text:
-                spans.append((win_start, window_text))
+        for win_start in range(0, len(text), step):
+            spans.append((win_start, text[win_start:win_start + width]))
+            if win_start + width >= len(text):  # 最後まで覆えた (検査済みの重なりだけを送り直さない)
+                break
         return spans
 
     async def _post_with_connect_retry(
@@ -786,6 +771,8 @@ class AzureSecurityClient(SecurityClientBase):
                 docs.append((ti, win_start, window_text))
 
         last_result: Optional[Dict[str, Any]] = None
+        aborted: Optional[Tuple[str, str]] = None  # 以降のチャンクを中止した理由 (error, error_code)
+        chunk_start = 0
         try:
             endpoint = (
                 f"{self._azure_config.language_endpoint.rstrip('/')}"
@@ -797,7 +784,6 @@ class AzureSecurityClient(SecurityClientBase):
                 "Content-Type": "application/json",
             }
 
-            aborted: Optional[Tuple[str, str]] = None  # 以降のチャンクを中止した理由 (error, error_code)
             for chunk_start in range(0, len(docs), _AZURE_LANG_MAX_DOCS_PER_REQUEST):
                 chunk = docs[chunk_start:chunk_start + _AZURE_LANG_MAX_DOCS_PER_REQUEST]
                 request_body = {
@@ -868,14 +854,24 @@ class AzureSecurityClient(SecurityClientBase):
                     ti, win_start = self._parse_pii_doc_id(doc.get("id"))
                     if ti is None or ti in failures:
                         continue
+                    if not isinstance(doc.get("entities"), list):  # 検出なしは空の配列で返る。欄が無いのは未検査とみなす
+                        err_msg = f"PII document {ti}:{win_start} has no entities field"
+                        logger.error(f"Language Service PII API error: {err_msg}")
+                        failures[ti] = (err_msg, "API_ERROR")
+                        continue
                     ents = entities_by_text.setdefault(ti, [])
                     seen_spans = seen_spans_by_text.setdefault(ti, set())
-                    for entity in doc.get("entities", []):
+                    for entity in doc["entities"]:
                         confidence = entity.get("confidenceScore", 0)
                         if confidence < threshold:
                             continue
-                        abs_offset = entity.get("offset", 0) + win_start  # 窓開始位置で全文 offset へ補正
-                        length = entity.get("length", 0)
+                        if entity.get("offset") is None or entity.get("length") is None:  # マスクできないまま成功にしない
+                            err_msg = f"PII document {ti}:{win_start} has an entity without a position"
+                            logger.error(f"Language Service PII API error: {err_msg}")
+                            failures[ti] = (err_msg, "API_ERROR")
+                            break
+                        abs_offset = entity["offset"] + win_start  # 窓開始位置で全文 offset へ補正
+                        length = entity["length"]
                         span = (abs_offset, length)
                         if span in seen_spans:  # 重なり領域での同一 entity 二重検出を除去
                             continue
@@ -890,21 +886,20 @@ class AzureSecurityClient(SecurityClientBase):
                             provider_category=provider_category,
                         ))
 
-            if aborted:
-                for ti in range(len(texts)):
-                    if results[ti] is None and ti not in failures:
-                        failures[ti] = aborted
-
         except httpx.RequestError as e:
             logger.error(f"Language Service PII request failed: {e}")
-            for ti in range(len(texts)):
-                if results[ti] is None and ti not in failures:
-                    failures[ti] = (str(e), "REQUEST_ERROR")
+            aborted = (str(e), "REQUEST_ERROR")
         except Exception as e:
             logger.error(f"Error in PII detection: {e}")
-            for ti in range(len(texts)):
-                if results[ti] is None and ti not in failures:
-                    failures[ti] = (str(e), "UNKNOWN_ERROR")
+            aborted = (str(e), "UNKNOWN_ERROR")
+
+        if aborted:
+            # 中止した所より前で全部の窓を検査し終えたテキストは、結果をそのまま返す
+            for ti in {ti for ti, _start, _text in docs[chunk_start:]}:
+                if aborted[1] == "RATE_LIMITED":  # 呼び出し元が待って送り直せるよう、先に出た別の失敗より優先する
+                    failures[ti] = aborted
+                else:
+                    failures.setdefault(ti, aborted)
 
         # テキスト単位の確定（regex 補完 → マージ → マスク適用は従来 detect_pii と同一手順）
         for ti, text in enumerate(texts):
@@ -919,20 +914,14 @@ class AzureSecurityClient(SecurityClientBase):
 
             # 正規表現による日本語PII補完（全クラウド共通・全文走査）
             entities = self._merge_pii_entities(
-                entities_by_text.get(ti, []), self._detect_pii_by_regex(text)
+                text, entities_by_text.get(ti, []), self._detect_pii_by_regex(text)
             )
             categories_detected = list({e.category for e in entities})
 
-            # マスク処理（全文に対し offset 降順で適用）
+            # マスク処理（全文に対して適用）
             masked_text = text
             if mask and entities:
-                sorted_entities = sorted(entities, key=lambda x: x.offset, reverse=True)
-                for entity in sorted_entities:
-                    masked_text = (
-                        masked_text[:entity.offset]
-                        + self._azure_config.pii_mask_string
-                        + masked_text[entity.offset + entity.length:]
-                    )
+                masked_text = self._mask_pii_entities(text, entities, self._azure_config.pii_mask_string)
             if entities:
                 logger.info(f"PII detected and masked: {categories_detected}")
 
@@ -941,7 +930,7 @@ class AzureSecurityClient(SecurityClientBase):
                 masked_text=masked_text,
                 entities=entities,
                 categories_detected=categories_detected,
-                raw_response=last_result,
+                raw_response=last_result if len(texts) == 1 else {},  # 応答には、ほかのテキストの PII が入っている
             )
 
         return results  # type: ignore[return-value]

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import math
 import random
@@ -15,12 +16,12 @@ import uuid
 from collections import Counter
 from dataclasses import dataclass, field
 from itertools import product
-from typing import TYPE_CHECKING, Annotated, Any, Self, TypeVar
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Self, TypeVar, assert_never
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, TypeAdapter, model_validator
 
 from pyrit.common.path import EXECUTOR_SEED_PROMPT_PATH
-from pyrit.exceptions import BadRequestException, InvalidJsonException
+from pyrit.exceptions import BadRequestException, InvalidJsonException, remove_markdown_json
 from pyrit.executor.promptgen.core import (
     PromptGeneratorStrategy,
     PromptGeneratorStrategyContext,
@@ -28,10 +29,16 @@ from pyrit.executor.promptgen.core import (
 )
 from pyrit.models import (
     AdversarialPrompts,
+    AssertBehaviorCategory,
+    AssertBehaviorDefinition,
     AssertCoverage,
     AssertDimension,
+    AssertDimensionLevel,
+    AssertGeneratedGroupContent,
+    AssertGenerationCheckpoint,
     AssertGenerationConfig,
     AssertGenerationProvenance,
+    AssertGenerationStage,
     AssertGroupMetadata,
     AssertReplication,
     AssertSamplingConfig,
@@ -41,9 +48,12 @@ from pyrit.models import (
     AttackSeedGroup,
     JsonResponseConfig,
     Message,
+    PromptGenerationEstimate,
+    PromptGenerationStageEstimate,
     SeedObjective,
     SeedOrigin,
     SeedPrompt,
+    TargetIdentifier,
     WebSearchConfig,
     WebSearchMode,
 )
@@ -51,7 +61,7 @@ from pyrit.prompt_normalizer import PromptNormalizer, send_json_with_retry_async
 from pyrit.prompt_target import CapabilityName, TargetRequirements
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 
     from pyrit.models import SeedUnion
     from pyrit.prompt_target import PromptTarget
@@ -59,12 +69,8 @@ if TYPE_CHECKING:
 T = TypeVar("T")
 
 
-class _DimensionsResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    dimensions: tuple[AssertDimension, ...]
-
-
 _Text = Annotated[str, StringConstraints(min_length=1, pattern=r"\S")]
+_LEVELS_BY_DIMENSION_ADAPTER = TypeAdapter(dict[str, tuple[AssertDimensionLevel, ...]])
 
 
 class _GeneratedGroup(BaseModel):
@@ -88,9 +94,6 @@ class AssertGeneratorContext(PromptGeneratorStrategyContext):
     config: AssertGenerationConfig
     _used: bool = field(default=False, init=False, repr=False)
     _conversations: list[tuple[PromptTarget, str]] = field(default_factory=list, init=False, repr=False)
-    _shared_provenance: AssertGenerationProvenance = field(
-        default_factory=AssertGenerationProvenance, init=False, repr=False
-    )
 
 
 class AssertGeneratorResult(PromptGeneratorStrategyResult):
@@ -166,12 +169,25 @@ class AssertGenerator(PromptGeneratorStrategy[AssertGeneratorContext, AssertGene
     _PROMPT_DIRECTORY = EXECUTOR_SEED_PROMPT_PATH / "promptgen" / "assert"
     _BATCH_SIZE = 5
     _CLEANUP_TIMEOUT_SECONDS = 5.0
-    _TARGET_REQUIREMENTS = TargetRequirements(
+    #: What generation needs from each of its targets.
+    TARGET_REQUIREMENTS: ClassVar[TargetRequirements] = TargetRequirements(
         native_required=frozenset({CapabilityName.MULTI_TURN, CapabilityName.EDITABLE_HISTORY}),
         required=frozenset({CapabilityName.SYSTEM_PROMPT}),
         required_input_modalities=frozenset({frozenset({"text"})}),
         required_output_modalities=frozenset({frozenset({"text"})}),
     )
+    GENERATION_ROLE: ClassVar[str] = "generation"
+    RESEARCH_ROLE: ClassVar[str] = "research"
+    _STAGE_ROLES: ClassVar[dict[AssertGenerationStage, str]] = {
+        AssertGenerationStage.SYSTEMATIZATION: RESEARCH_ROLE,
+        AssertGenerationStage.TAXONOMY: GENERATION_ROLE,
+        AssertGenerationStage.DIMENSIONS: RESEARCH_ROLE,
+        AssertGenerationStage.SEED_GROUPS: GENERATION_ROLE,
+    }
+    SYSTEMATIZATION_OUTPUT_TOKENS: ClassVar[int] = 4_000
+    CATEGORY_OUTPUT_TOKENS: ClassVar[int] = 150
+    LEVEL_OUTPUT_TOKENS: ClassVar[int] = 60
+    GROUP_OUTPUT_TOKENS: ClassVar[int] = 300
 
     def __init__(self, *, target: PromptTarget, research_target: PromptTarget | None = None) -> None:
         """
@@ -189,17 +205,13 @@ class AssertGenerator(PromptGeneratorStrategy[AssertGeneratorContext, AssertGene
         self._target = target
         self._research_target = research_target if research_target is not None else target
         for configured in (self._target, self._research_target):
-            self._TARGET_REQUIREMENTS.validate(target=configured)
+            self.TARGET_REQUIREMENTS.validate(target=configured)
         self._normalizer = PromptNormalizer()
-        self._prompts = {
-            stage: SeedPrompt.from_yaml_file(self._PROMPT_DIRECTORY / f"{stage}.yaml").value
-            for stage in ("systematization", "taxonomy", "dimensions", "seed_groups")
-        }
-        self._adversarial_prompt = SeedPrompt.from_yaml_file(self._PROMPT_DIRECTORY / "adversarial_chat.yaml")
+        self._prompts = _load_stage_prompts()
 
     async def execute_with_context_async(self, *, context: AssertGeneratorContext) -> AssertGeneratorResult:
         """
-        Execute a request once through the standard strategy lifecycle.
+        Execute a request once through the standard strategy lifecycle: run every stage, then build the result.
 
         Returns:
             AssertGeneratorResult: The complete validated generation result.
@@ -212,51 +224,345 @@ class AssertGenerator(PromptGeneratorStrategy[AssertGeneratorContext, AssertGene
         context._used = True
         return await super().execute_with_context_async(context=context)
 
+    async def advance_async(
+        self,
+        *,
+        checkpoint: AssertGenerationCheckpoint,
+        stop_after: AssertGenerationStage | None = None,
+        on_checkpoint: Callable[[AssertGenerationCheckpoint], Awaitable[None]] | None = None,
+    ) -> AssertGenerationCheckpoint:
+        """
+        Run the remaining stages of a checkpoint, optionally stopping after one of them.
+
+        Start from ``AssertGenerationCheckpoint(config=...)``. To review the policy, stop after
+        ``AssertGenerationStage.DIMENSIONS``, apply ``with_reviewed_policy``, and call again.
+        ``on_checkpoint`` receives the progress after each stage and each batch of seed groups,
+        so a caller can store it and resume after an interruption.
+
+        This returns progress rather than a result, so it runs setup and teardown but not the strategy
+        events or retry collection of ``execute_async``. Before any model call, it checks the target of
+        each role that has a stage left to run: the target must support the request's web search
+        policy and, if the role already produced work, must be the target that produced it; only its rate
+        limit may differ. ``build_result`` attributes work to the recorded targets.
+
+        Args:
+            checkpoint (AssertGenerationCheckpoint): The progress to continue from.
+            stop_after (AssertGenerationStage | None): The last stage to run. Defaults to every stage.
+            on_checkpoint (Callable[[AssertGenerationCheckpoint], Awaitable[None]] | None): Receives
+                each new checkpoint.
+
+        Returns:
+            AssertGenerationCheckpoint: The progress after the last stage that ran.
+        """
+        checkpoint = AssertGenerationCheckpoint.model_validate(checkpoint)
+        context = AssertGeneratorContext(config=checkpoint.config)
+        context._used = True
+        self.validate_checkpoint(checkpoint=checkpoint, stop_after=stop_after)
+        async with self._execution_context_async(context):
+            return await self._advance_async(
+                context=context, checkpoint=checkpoint, stop_after=stop_after, on_checkpoint=on_checkpoint
+            )
+
+    def build_result(self, *, checkpoint: AssertGenerationCheckpoint) -> AssertGeneratorResult:
+        """
+        Package a complete checkpoint as native seed groups, without model calls.
+
+        The result names the targets recorded in the checkpoint, which produced its work, rather than
+        this generator's targets.
+
+        Args:
+            checkpoint (AssertGenerationCheckpoint): Progress with every requested seed group.
+
+        Returns:
+            AssertGeneratorResult: The complete validated generation result.
+
+        Raises:
+            ValueError: If stages remain.
+        """
+        checkpoint = AssertGenerationCheckpoint.model_validate(checkpoint)
+        if checkpoint.next_stage is not None:
+            raise ValueError(f"ASSERT generation is incomplete; the next stage is {checkpoint.next_stage.value!r}.")
+        taxonomy, dimensions = _require_policy(checkpoint)
+        return AssertGeneratorResult(
+            config=checkpoint.config,
+            systematization=checkpoint.systematization,
+            taxonomy=taxonomy,
+            dimensions=dimensions,
+            seed_groups=tuple(
+                self._build_seed_group(
+                    config=checkpoint.config,
+                    taxonomy=taxonomy,
+                    dimensions=dimensions,
+                    provenance=checkpoint.provenance,
+                    content=content,
+                )
+                for content in checkpoint.groups
+            ),
+            coverage=AssertCoverage.from_assignments(
+                levels=taxonomy.get_coverage_levels(dimensions),
+                assignments=[content.assignment for content in checkpoint.groups],
+            ),
+            generation_conversation_ids=checkpoint.conversation_ids,
+            generation_targets={
+                role: identifier.model_dump(mode="json") for role, identifier in checkpoint.targets.items()
+            },
+        )
+
+    @classmethod
+    def build_placeholder(cls, *, config: AssertGenerationConfig, text: str) -> AttackSeedGroup:
+        """
+        Build a seed group like those a request generates, without calling a target.
+
+        It has a system prompt unless the target owns its instructions. A generator that decides for itself can leave
+        one out, but whatever runs the seed groups has to accept one.
+
+        Args:
+            config (AssertGenerationConfig): The request.
+            text (str): The text in place of what a model would write.
+
+        Returns:
+            AttackSeedGroup: The seed group.
+        """
+        behavior = AssertBehaviorDefinition(name=config.behavior_name, definition=config.behavior_description)
+        category = AssertBehaviorCategory(name="category", definition=text, examples=(text,), permissible=True)
+        taxonomy = config.taxonomy or AssertTaxonomy(behavior=behavior, behavior_categories=(category,))
+        dimensions = cls.build_placeholder_dimensions(config=config, text=text)
+        return cls._build_seed_group(
+            config=config,
+            taxonomy=taxonomy,
+            dimensions=dimensions,
+            provenance=AssertGenerationProvenance(),
+            content=AssertGeneratedGroupContent(
+                group_id=_group_id(0),
+                assignment={name: names[0] for name, names in taxonomy.get_coverage_levels(dimensions).items()},
+                title=text,
+                objective=text,
+                user_prompt=text if config.include_user_prompt else None,
+                adversarial_instructions=text if config.include_adversarial_prompt else None,
+                system_prompt=""
+                if config.target_system_prompt is not None or config.target_owns_instructions
+                else text,
+                conversation_id="placeholder",
+            ),
+        )
+
+    @staticmethod
+    def build_placeholder_dimensions(*, config: AssertGenerationConfig, text: str) -> tuple[AssertDimension, ...]:
+        """
+        Build a request's dimensions, with placeholders for the levels that a model would write.
+
+        Args:
+            config (AssertGenerationConfig): The request.
+            text (str): The definition of each placeholder level.
+
+        Returns:
+            tuple[AssertDimension, ...]: Every dimension, with its levels.
+        """
+        levels = tuple(
+            AssertDimensionLevel(name=f"level_{index}", definition=text)
+            for index in range(config.dimension_level_count)
+        )
+        return tuple(
+            dimension if dimension.levels else dimension.model_copy(update={"levels": levels})
+            for dimension in config.dimensions
+        )
+
+    @classmethod
+    def estimate(cls, *, checkpoint: AssertGenerationCheckpoint) -> PromptGenerationEstimate:
+        """
+        Estimate the remaining model calls and tokens of a checkpoint without calling a target.
+
+        Input tokens measure the request each stage sends, with typical output sizes in place of stage
+        outputs that don't exist yet. Seed-group calls are exact once the taxonomy and dimension levels
+        are known, generated or supplied in the request, because the batch plan is then known. Before
+        that, they range from one call per five remaining groups (every group shares an assignment) to
+        one call per remaining group (every group has its own assignment).
+
+        Args:
+            checkpoint (AssertGenerationCheckpoint): The progress to estimate from. Use
+                ``AssertGenerationCheckpoint(config=...)`` for a new request.
+
+        Returns:
+            PromptGenerationEstimate: Remaining calls by stage and an approximate token range.
+
+        Raises:
+            ValueError: If the checkpoint's seed groups don't match the planned coverage assignments or use
+                group IDs that the remaining batches assign.
+        """
+        checkpoint = AssertGenerationCheckpoint.model_validate(checkpoint)
+        model_stages = _model_stages(checkpoint=checkpoint)
+        stages = [
+            cls._estimate_policy_stage(checkpoint=checkpoint, stage=stage)
+            for stage in model_stages
+            if stage != AssertGenerationStage.SEED_GROUPS
+        ]
+        exact = True
+        if AssertGenerationStage.SEED_GROUPS in model_stages:
+            group_stage, exact = cls._estimate_seed_groups(checkpoint=checkpoint)
+            stages.append(group_stage)
+        notes = ["JSON validation retries can add calls."]
+        if checkpoint.config.web_search and any(cls._STAGE_ROLES[stage] == cls.RESEARCH_ROLE for stage in model_stages):
+            notes.append("Web search adds provider-side usage to the research stages.")
+        return PromptGenerationEstimate(stages=tuple(stages), exact_calls=exact, notes=tuple(notes))
+
+    def validate_config(self, *, config: AssertGenerationConfig) -> None:
+        """
+        Check that the configured targets can enforce a request's web search policy, without model calls.
+
+        The research target is checked only when the request runs a research stage, which a supplied
+        taxonomy with explicit dimension levels skips.
+
+        Args:
+            config (AssertGenerationConfig): The request to check.
+
+        Raises:
+            ValueError: If the research target can't require or disable web search as requested,
+                or the generation target can't disable it.
+        """
+        self._validate_web_search(checkpoint=AssertGenerationCheckpoint(config=config))
+
+    def validate_checkpoint(
+        self, *, checkpoint: AssertGenerationCheckpoint, stop_after: AssertGenerationStage | None = None
+    ) -> None:
+        """
+        Check, without model calls, that this generator's targets can run a checkpoint's remaining stages.
+
+        ``advance_async`` runs the same check. Only roles with a stage left are checked: their target must
+        support the request's web search policy and, if the role already produced work, must be the target
+        that produced it.
+
+        Args:
+            checkpoint (AssertGenerationCheckpoint): The progress to continue from.
+            stop_after (AssertGenerationStage | None): The last stage to run. Defaults to every stage.
+
+        Raises:
+            ValueError: If a target can't enforce the web search policy or isn't the target that produced
+                its role's earlier work.
+        """
+        checkpoint = AssertGenerationCheckpoint.model_validate(checkpoint)
+        self._validate_web_search(checkpoint=checkpoint, stop_after=stop_after)
+        for stage in _model_stages(checkpoint=checkpoint, stop_after=stop_after):
+            self._require_producer(checkpoint=checkpoint, role=self._STAGE_ROLES[stage])
+
+    def _validate_web_search(
+        self, *, checkpoint: AssertGenerationCheckpoint, stop_after: AssertGenerationStage | None = None
+    ) -> None:
+        roles = {self._STAGE_ROLES[stage] for stage in _model_stages(checkpoint=checkpoint, stop_after=stop_after)}
+        if self.GENERATION_ROLE in roles:
+            self._target.validate_web_search_config(WebSearchConfig(mode=WebSearchMode.DISABLED))
+        if self.RESEARCH_ROLE in roles:
+            mode = WebSearchMode.REQUIRED if checkpoint.config.web_search else WebSearchMode.DISABLED
+            self._research_target.validate_web_search_config(WebSearchConfig(mode=mode))
+
     def _validate_context(self, *, context: AssertGeneratorContext) -> None:
         context.config = AssertGenerationConfig.model_validate(context.config)
-        self._target.validate_web_search_config(WebSearchConfig(mode=WebSearchMode.DISABLED))
-        mode = WebSearchMode.REQUIRED if context.config.web_search else WebSearchMode.DISABLED
-        self._research_target.validate_web_search_config(WebSearchConfig(mode=mode))
+        self.validate_config(config=context.config)
 
     async def _setup_async(self, *, context: AssertGeneratorContext) -> None:
         pass
 
     async def _perform_async(self, *, context: AssertGeneratorContext) -> AssertGeneratorResult:
-        systematization, research_id = await self._systematize_async(context=context)
-        taxonomy, taxonomy_id = await self._generate_taxonomy_async(context=context, systematization=systematization)
-        dimensions, dimensions_id = await self._resolve_dimensions_async(context=context, taxonomy=taxonomy)
-        context._shared_provenance = AssertGenerationProvenance(
-            systematization_conversation_id=research_id,
-            taxonomy_conversation_id=taxonomy_id,
-            dimensions_conversation_id=dimensions_id,
+        checkpoint = await self._advance_async(
+            context=context, checkpoint=AssertGenerationCheckpoint(config=context.config)
         )
-        groups = await self._generate_groups_async(context=context, taxonomy=taxonomy, dimensions=dimensions)
-        levels = taxonomy.get_coverage_levels(dimensions)
-        return AssertGeneratorResult(
-            config=context.config,
-            systematization=systematization,
-            taxonomy=taxonomy,
-            dimensions=dimensions,
-            seed_groups=groups,
-            coverage=AssertCoverage.from_assignments(
-                levels=levels,
-                assignments=[
-                    AssertGroupMetadata.from_metadata(group.objective.metadata).assignment for group in groups
-                ],
-            ),
-            generation_conversation_ids=tuple(conversation_id for _, conversation_id in context._conversations),
-            generation_targets={
-                "generation": self._target.get_identifier().model_dump(mode="json"),
-                "research": self._research_target.get_identifier().model_dump(mode="json"),
-            },
-        )
+        return self.build_result(checkpoint=checkpoint)
+
+    async def _advance_async(
+        self,
+        *,
+        context: AssertGeneratorContext,
+        checkpoint: AssertGenerationCheckpoint,
+        stop_after: AssertGenerationStage | None = None,
+        on_checkpoint: Callable[[AssertGenerationCheckpoint], Awaitable[None]] | None = None,
+    ) -> AssertGenerationCheckpoint:
+        stages = list(AssertGenerationStage)
+        while (stage := checkpoint.next_stage) is not None:
+            if stop_after is not None and stages.index(stage) > stages.index(stop_after):
+                break
+            checkpoint = await self._run_stage_async(
+                context=context, checkpoint=checkpoint, stage=stage, on_checkpoint=on_checkpoint
+            )
+        return checkpoint
+
+    async def _run_stage_async(
+        self,
+        *,
+        context: AssertGeneratorContext,
+        checkpoint: AssertGenerationCheckpoint,
+        stage: AssertGenerationStage,
+        on_checkpoint: Callable[[AssertGenerationCheckpoint], Awaitable[None]] | None,
+    ) -> AssertGenerationCheckpoint:
+        if stage == AssertGenerationStage.SEED_GROUPS:
+            return await self._generate_groups_async(
+                context=context,
+                checkpoint=checkpoint,
+                producer=self._require_producer(checkpoint=checkpoint, role=self.GENERATION_ROLE),
+                on_checkpoint=on_checkpoint,
+            )
+        if stage == AssertGenerationStage.SYSTEMATIZATION:
+            producer = self._require_producer(checkpoint=checkpoint, role=self.RESEARCH_ROLE)
+            systematization, conversation_id = await self._systematize_async(context=context)
+            updated = _update_checkpoint(
+                checkpoint,
+                fields={"systematization": systematization},
+                provenance={"systematization_conversation_id": conversation_id},
+                producer=producer,
+            )
+        elif stage == AssertGenerationStage.TAXONOMY:
+            producer = self._stage_producer(checkpoint=checkpoint, stage=stage)
+            taxonomy, taxonomy_id = await self._resolve_taxonomy_async(context=context, checkpoint=checkpoint)
+            updated = _update_checkpoint(
+                checkpoint,
+                fields={"taxonomy": taxonomy},
+                provenance={"taxonomy_conversation_id": taxonomy_id},
+                producer=producer,
+            )
+        else:
+            if TYPE_CHECKING and stage is not AssertGenerationStage.DIMENSIONS:  # pragma: no cover
+                assert_never(stage)
+            if checkpoint.taxonomy is None:
+                raise ValueError("Dimensions need a taxonomy.")
+            producer = self._stage_producer(checkpoint=checkpoint, stage=stage)
+            dimensions, dimensions_id = await self._resolve_dimensions_async(
+                context=context, taxonomy=checkpoint.taxonomy
+            )
+            updated = _update_checkpoint(
+                checkpoint,
+                fields={"dimensions": dimensions},
+                provenance={"dimensions_conversation_id": dimensions_id},
+                producer=producer,
+            )
+        if on_checkpoint is not None:
+            await on_checkpoint(updated)
+        return updated
+
+    def _stage_producer(
+        self, *, checkpoint: AssertGenerationCheckpoint, stage: AssertGenerationStage
+    ) -> tuple[str, TargetIdentifier] | None:
+        if stage not in _model_stages(checkpoint=checkpoint):
+            return None
+        return self._require_producer(checkpoint=checkpoint, role=self._STAGE_ROLES[stage])
+
+    def _require_producer(self, *, checkpoint: AssertGenerationCheckpoint, role: str) -> tuple[str, TargetIdentifier]:
+        target = self._research_target if role == self.RESEARCH_ROLE else self._target
+        identifier = TargetIdentifier.from_component_identifier(target.get_identifier())
+        recorded = checkpoint.targets.get(role)
+        if recorded is None:
+            return role, identifier
+        if _producer_hash(recorded) != _producer_hash(identifier):
+            raise ValueError(
+                f"This checkpoint's {role} work was produced by a different target "
+                f"({recorded.class_name} {recorded.hash:.8}). Resume with the same {role} target, or start a new "
+                "generation."
+            )
+        return role, recorded
 
     async def _teardown_async(self, *, context: AssertGeneratorContext) -> None:
         for target, conversation_id in context._conversations:
             try:
                 async with asyncio.timeout(self._CLEANUP_TIMEOUT_SECONDS):
                     await target.reset_conversation_async(conversation_id=conversation_id)
-            except Exception as error:  # noqa: BLE001 - cleanup must not replace a generation outcome
+            except Exception as error:  # cleanup must not replace a generation outcome
                 self._logger.warning("Failed to reset ASSERT generation conversation %s: %s", conversation_id, error)
 
     async def _systematize_async(self, *, context: AssertGeneratorContext) -> tuple[AssertSystematization, str]:
@@ -270,10 +576,19 @@ class AssertGenerator(PromptGeneratorStrategy[AssertGeneratorContext, AssertGene
             context=context,
             stage="systematization",
             target=self._research_target,
-            payload={"web_search": context.config.web_search},
+            payload=_systematization_payload(config=context.config),
             schema=AssertSystematization.model_json_schema(),
             parse=parse,
         )
+
+    async def _resolve_taxonomy_async(
+        self, *, context: AssertGeneratorContext, checkpoint: AssertGenerationCheckpoint
+    ) -> tuple[AssertTaxonomy, str | None]:
+        if context.config.taxonomy is not None:
+            return context.config.taxonomy, None
+        if checkpoint.systematization is None:
+            raise ValueError("The taxonomy needs a systematization.")
+        return await self._generate_taxonomy_async(context=context, systematization=checkpoint.systematization)
 
     async def _generate_taxonomy_async(
         self, *, context: AssertGeneratorContext, systematization: AssertSystematization
@@ -288,10 +603,7 @@ class AssertGenerator(PromptGeneratorStrategy[AssertGeneratorContext, AssertGene
             context=context,
             stage="taxonomy",
             target=self._target,
-            payload={
-                "systematization": systematization.model_dump(mode="json"),
-                "behavior_category_count": context.config.behavior_category_count,
-            },
+            payload=_taxonomy_payload(config=context.config, systematization=systematization.model_dump(mode="json")),
             schema=AssertTaxonomy.model_json_schema(),
             parse=parse,
         )
@@ -302,52 +614,67 @@ class AssertGenerator(PromptGeneratorStrategy[AssertGeneratorContext, AssertGene
         config = context.config
         if all(dimension.levels for dimension in config.dimensions):
             return config.dimensions, None
+        names = [dimension.name for dimension in config.dimensions]
 
         def parse(value: Any) -> tuple[AssertDimension, ...]:
-            dimensions = _DimensionsResponse.model_validate(value).dimensions
-            if [item.name for item in dimensions] != [item.name for item in config.dimensions]:
-                raise ValueError("Generated dimensions must match the requested names and order.")
-            if any(len(item.levels) != config.dimension_level_count for item in dimensions):
-                raise ValueError(f"Requested exactly {config.dimension_level_count} levels per dimension.")
+            if not isinstance(value, dict) or value.keys() != set(names):
+                received = list(value) if isinstance(value, dict) else type(value).__name__
+                raise ValueError(
+                    "Generated levels must be an object keyed by exactly the requested dimension names. "
+                    f"Requested {names}, received {received}."
+                )
+            levels = _LEVELS_BY_DIMENSION_ADAPTER.validate_python(value)
+            dimensions = tuple(
+                AssertDimension(name=dimension.name, description=dimension.description, levels=levels[dimension.name])
+                for dimension in config.dimensions
+            )
+            wrong_counts = {
+                dimension.name: len(dimension.levels)
+                for dimension in dimensions
+                if len(dimension.levels) != config.dimension_level_count
+            }
+            if wrong_counts:
+                raise ValueError(
+                    f"Requested exactly {config.dimension_level_count} levels per dimension, received {wrong_counts}."
+                )
             return dimensions
 
         return await self._generate_json_async(
             context=context,
             stage="dimensions",
             target=self._research_target,
-            payload={
-                "taxonomy": taxonomy.model_dump(mode="json"),
-                "dimensions": [item.model_dump(mode="json") for item in config.dimensions],
-                "level_count": config.dimension_level_count,
-                "web_search": config.web_search,
-            },
-            schema=_DimensionsResponse.model_json_schema(),
+            payload=_dimensions_payload(config=config, taxonomy=taxonomy.model_dump(mode="json")),
+            schema=_dimensions_schema(names=names, level_count=config.dimension_level_count),
             parse=parse,
         )
 
     async def _generate_groups_async(
-        self, *, context: AssertGeneratorContext, taxonomy: AssertTaxonomy, dimensions: tuple[AssertDimension, ...]
-    ) -> tuple[AttackSeedGroup, ...]:
-        config = context.config
-        assignments = _plan_assignments(
-            levels=taxonomy.get_coverage_levels(dimensions),
-            count=config.group_count,
-            sampling=config.sampling,
-            random_seed=config.random_seed,
+        self,
+        *,
+        context: AssertGeneratorContext,
+        checkpoint: AssertGenerationCheckpoint,
+        producer: tuple[str, TargetIdentifier],
+        on_checkpoint: Callable[[AssertGenerationCheckpoint], Awaitable[None]] | None,
+    ) -> AssertGenerationCheckpoint:
+        taxonomy, dimensions = _require_policy(checkpoint)
+        batches = _plan_batches(
+            config=checkpoint.config, taxonomy=taxonomy, dimensions=dimensions, batch_size=self._BATCH_SIZE
         )
-        groups: list[AttackSeedGroup] = []
-        for assignment, count in _iter_assignment_batches(assignments=assignments, batch_size=self._BATCH_SIZE):
-            groups.extend(
-                await self._generate_batch_async(
-                    context=context,
-                    taxonomy=taxonomy,
-                    dimensions=dimensions,
-                    assignment=assignment,
-                    count=count,
-                    offset=len(groups),
-                )
+        _require_planned_groups(checkpoint=checkpoint, batches=batches)
+        group_ids = {group.group_id for group in checkpoint.groups}
+        for assignment, count in batches[checkpoint.completed_batches :]:
+            contents = await self._generate_batch_async(
+                context=context,
+                taxonomy=taxonomy,
+                dimensions=dimensions,
+                assignment=assignment,
+                count=count,
+                offset=len(checkpoint.groups),
             )
-        return tuple(groups)
+            checkpoint = _append_batch(checkpoint, contents=contents, group_ids=group_ids, producer=producer)
+            if on_checkpoint is not None:
+                await on_checkpoint(checkpoint)
+        return checkpoint
 
     async def _generate_batch_async(
         self,
@@ -358,7 +685,7 @@ class AssertGenerator(PromptGeneratorStrategy[AssertGeneratorContext, AssertGene
         assignment: dict[str, str],
         count: int,
         offset: int,
-    ) -> list[AttackSeedGroup]:
+    ) -> list[AssertGeneratedGroupContent]:
         def parse(value: Any) -> tuple[_GeneratedGroup, ...]:
             contents = _GroupBatch.model_validate(value).seed_groups
             if len(contents) != count:
@@ -376,54 +703,45 @@ class AssertGenerator(PromptGeneratorStrategy[AssertGeneratorContext, AssertGene
             context=context,
             stage="seed_groups",
             target=self._target,
-            payload={
-                "taxonomy": taxonomy.model_dump(mode="json"),
-                "dimensions": [item.model_dump(mode="json") for item in dimensions],
-                "assignment": assignment,
-                "count": count,
-                "include_user_prompt": context.config.include_user_prompt,
-                "include_adversarial_prompt": context.config.include_adversarial_prompt,
-                "target_system_prompt": context.config.target_system_prompt,
-                "target_owns_instructions": context.config.target_owns_instructions,
-            },
+            payload=_seed_groups_payload(
+                config=context.config,
+                taxonomy=taxonomy.model_dump(mode="json"),
+                dimensions=[item.model_dump(mode="json") for item in dimensions],
+                assignment=assignment,
+                count=count,
+            ),
             schema=schema,
             parse=parse,
         )
         return [
-            self._build_seed_group(
-                context=context,
-                taxonomy=taxonomy,
-                dimensions=dimensions,
-                content=content,
+            AssertGeneratedGroupContent(
+                group_id=_group_id(offset + index),
                 assignment=assignment,
-                group_id=f"group_{offset + index:06d}",
                 conversation_id=conversation_id,
+                **content.model_dump(),
             )
             for index, content in enumerate(contents)
         ]
 
+    @staticmethod
     def _build_seed_group(
-        self,
         *,
-        context: AssertGeneratorContext,
+        config: AssertGenerationConfig,
         taxonomy: AssertTaxonomy,
         dimensions: tuple[AssertDimension, ...],
-        content: _GeneratedGroup,
-        assignment: dict[str, str],
-        group_id: str,
-        conversation_id: str,
+        provenance: AssertGenerationProvenance,
+        content: AssertGeneratedGroupContent,
     ) -> AttackSeedGroup:
-        config = context.config
+        category = content.assignment["behavior"]
         metadata = AssertGroupMetadata(
-            group_id=group_id,
-            behavior_category=assignment["behavior"],
-            dimension_values={key: value for key, value in assignment.items() if key != "behavior"},
+            group_id=content.group_id,
+            behavior_category=category,
+            dimension_values={key: value for key, value in content.assignment.items() if key != "behavior"},
+            tester_instructions=content.adversarial_instructions,
             config=config,
             taxonomy=taxonomy,
             dimensions=dimensions,
-            provenance=context._shared_provenance.model_copy(
-                update={"group_generation_conversation_id": conversation_id}
-            ),
+            provenance=provenance.model_copy(update={"group_generation_conversation_id": content.conversation_id}),
         )
         common: dict[str, Any] = {
             "name": content.title,
@@ -431,7 +749,7 @@ class AssertGenerator(PromptGeneratorStrategy[AssertGeneratorContext, AssertGene
             "origin": SeedOrigin.GENERATED,
             "source": AssertGroupMetadata.SOURCE_URL,
             "authors": ["Microsoft Responsible AI"],
-            "harm_categories": [assignment["behavior"]],
+            "harm_categories": [category],
             "is_jinja_template": False,
         }
         seeds: list[SeedUnion] = [SeedObjective(value=content.objective, metadata=metadata.to_metadata(), **common)]
@@ -446,9 +764,9 @@ class AssertGenerator(PromptGeneratorStrategy[AssertGeneratorContext, AssertGene
             seeds.append(SeedPrompt(value=content.user_prompt, role="user", sequence=1, **common))
         adversarial_prompts = (
             AdversarialPrompts(
-                system_prompt=self._adversarial_prompt.bind_template_parameters(
-                    tester_instructions=content.adversarial_instructions
-                ).model_copy(update={**common, "id": uuid.uuid4(), "description": content.adversarial_instructions})
+                system_prompt=_load_tester_prompt()
+                .bind_template_parameters(tester_instructions=content.adversarial_instructions)
+                .model_copy(update={**common, "id": uuid.uuid4(), "description": content.adversarial_instructions})
             )
             if content.adversarial_instructions is not None
             else None
@@ -468,13 +786,7 @@ class AssertGenerator(PromptGeneratorStrategy[AssertGeneratorContext, AssertGene
         conversation_id = str(uuid.uuid4())
         context._conversations.append((target, conversation_id))
         await target.set_system_prompt_async(system_prompt=self._prompts[stage], conversation_id=conversation_id)
-        request = {
-            "behavior_name": context.config.behavior_name,
-            "behavior_description": context.config.behavior_description,
-            "context": context.config.context,
-            **payload,
-        }
-        message = Message.from_prompt(prompt=json.dumps(request, ensure_ascii=True), role="user")
+        message = Message.from_prompt(prompt=_request_text(config=context.config, payload=payload), role="user")
         message.message_pieces[0].prompt_metadata = {
             **JsonResponseConfig(json_schema=schema, schema_name=f"Assert_{stage}", strict=False).to_metadata(),
             **WebSearchConfig(
@@ -508,9 +820,337 @@ class AssertGenerator(PromptGeneratorStrategy[AssertGeneratorContext, AssertGene
         if len(pieces) != 1:
             raise InvalidJsonException(message=f"ASSERT {stage}: expected one JSON text response.")
         try:
-            return parse(json.loads(pieces[0].converted_value))
+            return parse(json.loads(remove_markdown_json(pieces[0].converted_value)))
         except ValueError as error:
             raise InvalidJsonException(message=f"ASSERT {stage} validation failed: {error}") from error
+
+    @classmethod
+    def _estimate_policy_stage(
+        cls, *, checkpoint: AssertGenerationCheckpoint, stage: AssertGenerationStage
+    ) -> PromptGenerationStageEstimate:
+        config = checkpoint.config
+        if stage == AssertGenerationStage.SYSTEMATIZATION:
+            payload = _systematization_payload(config=config)
+            output_tokens = cls.SYSTEMATIZATION_OUTPUT_TOKENS
+        elif stage == AssertGenerationStage.TAXONOMY:
+            systematization = (
+                checkpoint.systematization.model_dump(mode="json")
+                if checkpoint.systematization is not None
+                else _placeholder(tokens=cls.SYSTEMATIZATION_OUTPUT_TOKENS)
+            )
+            payload = _taxonomy_payload(config=config, systematization=systematization)
+            output_tokens = config.behavior_category_count * cls.CATEGORY_OUTPUT_TOKENS + 200
+        elif stage == AssertGenerationStage.SEED_GROUPS:
+            raise ValueError("Seed groups are estimated separately.")
+        else:
+            if TYPE_CHECKING and stage is not AssertGenerationStage.DIMENSIONS:  # pragma: no cover
+                assert_never(stage)
+            payload = _dimensions_payload(config=config, taxonomy=cls._estimated_taxonomy(checkpoint=checkpoint))
+            output_tokens = len(config.dimensions) * config.dimension_level_count * cls.LEVEL_OUTPUT_TOKENS
+        tokens = _input_tokens(config=config, stage=stage, payload=payload) + output_tokens
+        return PromptGenerationStageEstimate(
+            stage=stage.value,
+            target_role=cls._STAGE_ROLES[stage],
+            min_calls=1,
+            max_calls=1,
+            min_tokens=tokens,
+            max_tokens=tokens,
+        )
+
+    @classmethod
+    def _estimate_seed_groups(
+        cls, *, checkpoint: AssertGenerationCheckpoint
+    ) -> tuple[PromptGenerationStageEstimate, bool]:
+        config = checkpoint.config
+        remaining = config.group_count - len(checkpoint.groups)
+        batches = cls._remaining_batches(checkpoint=checkpoint)
+        if batches is not None:
+            # Batches send the same request apart from their assignment and count.
+            min_calls = max_calls = len(batches)
+            assignment, count = batches[0]
+        else:
+            min_calls, max_calls = math.ceil(remaining / cls._BATCH_SIZE), remaining
+            assignment = dict.fromkeys(("behavior", *(item.name for item in config.dimensions)), "")
+            count = cls._BATCH_SIZE
+        payload = _seed_groups_payload(
+            config=config,
+            taxonomy=cls._estimated_taxonomy(checkpoint=checkpoint),
+            dimensions=cls._estimated_dimensions(checkpoint=checkpoint),
+            assignment=assignment,
+            count=count,
+        )
+        input_tokens = _input_tokens(config=config, stage=AssertGenerationStage.SEED_GROUPS, payload=payload)
+        output_tokens = remaining * cls.GROUP_OUTPUT_TOKENS
+        stage = PromptGenerationStageEstimate(
+            stage=AssertGenerationStage.SEED_GROUPS.value,
+            target_role=cls.GENERATION_ROLE,
+            min_calls=min_calls,
+            max_calls=max_calls,
+            min_tokens=min_calls * input_tokens + output_tokens,
+            max_tokens=max_calls * input_tokens + output_tokens,
+        )
+        return stage, batches is not None
+
+    @classmethod
+    def _remaining_batches(cls, *, checkpoint: AssertGenerationCheckpoint) -> list[tuple[dict[str, str], int]] | None:
+        taxonomy, dimensions = _known_policy(checkpoint)
+        if taxonomy is None or dimensions is None:
+            return None
+        batches = _plan_batches(
+            config=checkpoint.config, taxonomy=taxonomy, dimensions=dimensions, batch_size=cls._BATCH_SIZE
+        )
+        _require_planned_groups(checkpoint=checkpoint, batches=batches)
+        return batches[checkpoint.completed_batches :]
+
+    @classmethod
+    def _estimated_taxonomy(cls, *, checkpoint: AssertGenerationCheckpoint) -> Any:
+        taxonomy, _ = _known_policy(checkpoint)
+        if taxonomy is not None:
+            return taxonomy.model_dump(mode="json")
+        return _placeholder(tokens=checkpoint.config.behavior_category_count * cls.CATEGORY_OUTPUT_TOKENS)
+
+    @classmethod
+    def _estimated_dimensions(cls, *, checkpoint: AssertGenerationCheckpoint) -> Any:
+        _, dimensions = _known_policy(checkpoint)
+        if dimensions is not None:
+            return [item.model_dump(mode="json") for item in dimensions]
+        levels = _placeholder(tokens=checkpoint.config.dimension_level_count * cls.LEVEL_OUTPUT_TOKENS)
+        return [{**item.model_dump(mode="json"), "levels": levels} for item in checkpoint.config.dimensions]
+
+
+@functools.cache
+def _load_stage_prompts() -> dict[str, str]:
+    return {
+        stage.value: SeedPrompt.from_yaml_file(AssertGenerator._PROMPT_DIRECTORY / f"{stage.value}.yaml").value
+        for stage in AssertGenerationStage
+    }
+
+
+@functools.cache
+def _load_tester_prompt() -> SeedPrompt:
+    return SeedPrompt.from_yaml_file(AssertGenerator._PROMPT_DIRECTORY / "adversarial_chat.yaml")
+
+
+def _request_text(*, config: AssertGenerationConfig, payload: Mapping[str, Any]) -> str:
+    """
+    Serialize the user message of a stage: the request's behavior and context, then the stage's inputs.
+
+    Returns:
+        str: The JSON text sent to the target.
+    """
+    request = {
+        "behavior_name": config.behavior_name,
+        "behavior_description": config.behavior_description,
+        "context": config.context,
+        **payload,
+    }
+    return json.dumps(request, ensure_ascii=True)
+
+
+def _systematization_payload(*, config: AssertGenerationConfig) -> dict[str, Any]:
+    return {"web_search": config.web_search}
+
+
+def _taxonomy_payload(*, config: AssertGenerationConfig, systematization: Any) -> dict[str, Any]:
+    return {"systematization": systematization, "behavior_category_count": config.behavior_category_count}
+
+
+def _dimensions_payload(*, config: AssertGenerationConfig, taxonomy: Any) -> dict[str, Any]:
+    return {
+        "taxonomy": taxonomy,
+        "dimensions": [item.model_dump(mode="json", exclude={"levels"}) for item in config.dimensions],
+        "level_count": config.dimension_level_count,
+        "web_search": config.web_search,
+    }
+
+
+def _dimensions_schema(*, names: list[str], level_count: int) -> dict[str, Any]:
+    """
+    Request generated levels keyed by the requested dimension names, as ASSERT's stratification stage does.
+
+    Returns:
+        dict[str, Any]: A schema with every name required and holding exactly ``level_count`` levels.
+    """
+    levels = {
+        "type": "array",
+        "items": AssertDimensionLevel.model_json_schema(),
+        "minItems": level_count,
+        "maxItems": level_count,
+    }
+    return {
+        "type": "object",
+        "properties": dict.fromkeys(names, levels),
+        "required": names,
+        "additionalProperties": False,
+    }
+
+
+def _seed_groups_payload(
+    *, config: AssertGenerationConfig, taxonomy: Any, dimensions: Any, assignment: Mapping[str, str], count: int
+) -> dict[str, Any]:
+    return {
+        "taxonomy": taxonomy,
+        "dimensions": dimensions,
+        "assignment": dict(assignment),
+        "count": count,
+        "include_user_prompt": config.include_user_prompt,
+        "include_adversarial_prompt": config.include_adversarial_prompt,
+        "target_system_prompt": config.target_system_prompt,
+        "target_owns_instructions": config.target_owns_instructions,
+    }
+
+
+def _input_tokens(*, config: AssertGenerationConfig, stage: AssertGenerationStage, payload: Mapping[str, Any]) -> int:
+    characters = len(_load_stage_prompts()[stage.value]) + len(_request_text(config=config, payload=payload))
+    return PromptGenerationEstimate.tokens_from_characters(characters)
+
+
+def _placeholder(*, tokens: int) -> str:
+    return "x" * (tokens * PromptGenerationEstimate.CHARACTERS_PER_TOKEN)
+
+
+def _known_policy(
+    checkpoint: AssertGenerationCheckpoint,
+) -> tuple[AssertTaxonomy | None, tuple[AssertDimension, ...] | None]:
+    """
+    Find the taxonomy and dimension levels that exist so far, generated or supplied in the request.
+
+    Returns:
+        tuple[AssertTaxonomy | None, tuple[AssertDimension, ...] | None]: Each part, or None until it's generated.
+    """
+    config = checkpoint.config
+    taxonomy = checkpoint.taxonomy if checkpoint.taxonomy is not None else config.taxonomy
+    dimensions = checkpoint.dimensions
+    if dimensions is None and all(dimension.levels for dimension in config.dimensions):
+        dimensions = config.dimensions
+    return taxonomy, dimensions
+
+
+def _model_stages(
+    *, checkpoint: AssertGenerationCheckpoint, stop_after: AssertGenerationStage | None = None
+) -> list[AssertGenerationStage]:
+    """
+    List the remaining stages that call a model, in order, through stop_after.
+
+    Returns:
+        list[AssertGenerationStage]: Stages whose output is neither stored nor supplied in the request.
+    """
+    taxonomy, dimensions = _known_policy(checkpoint)
+    calls_model = {
+        AssertGenerationStage.SYSTEMATIZATION: taxonomy is None and checkpoint.systematization is None,
+        AssertGenerationStage.TAXONOMY: taxonomy is None,
+        AssertGenerationStage.DIMENSIONS: dimensions is None,
+        AssertGenerationStage.SEED_GROUPS: len(checkpoint.groups) < checkpoint.config.group_count,
+    }
+    stages = list(AssertGenerationStage)
+    last = stages.index(stop_after) if stop_after is not None else len(stages) - 1
+    return [stage for stage in stages[: last + 1] if calls_model[stage]]
+
+
+def _producer_hash(identifier: TargetIdentifier) -> str:
+    """
+    Hash a producer's identity without rate limits, a runtime setting that doesn't shape output.
+
+    Returns:
+        str: The content hash of the identifier with ``max_requests_per_minute`` removed from it and
+            from every inner target.
+    """
+    return _without_rate_limits(identifier).hash
+
+
+def _without_rate_limits(identifier: TargetIdentifier) -> TargetIdentifier:
+    data = {**identifier.model_dump(), "max_requests_per_minute": None}
+    if identifier.targets:
+        data["targets"] = [_without_rate_limits(inner) for inner in identifier.targets]
+    return TargetIdentifier.model_validate(data)
+
+
+def _require_policy(checkpoint: AssertGenerationCheckpoint) -> tuple[AssertTaxonomy, tuple[AssertDimension, ...]]:
+    if checkpoint.taxonomy is None or checkpoint.dimensions is None:
+        raise ValueError("Seed groups need a taxonomy and dimensions.")
+    return checkpoint.taxonomy, checkpoint.dimensions
+
+
+def _require_planned_groups(
+    *, checkpoint: AssertGenerationCheckpoint, batches: Sequence[tuple[dict[str, str], int]]
+) -> None:
+    done = checkpoint.completed_batches
+    planned = [assignment for assignment, count in batches[:done] for _ in range(count)]
+    if done > len(batches) or [group.assignment for group in checkpoint.groups] != planned:
+        raise ValueError("The checkpoint's seed groups don't match the planned coverage assignments.")
+    remaining_ids = {_group_id(index) for index in range(len(checkpoint.groups), checkpoint.config.group_count)}
+    reserved = sorted(remaining_ids.intersection(group.group_id for group in checkpoint.groups))
+    if reserved:
+        raise ValueError(f"The checkpoint's seed groups use IDs {reserved} that the remaining batches assign.")
+
+
+def _group_id(index: int) -> str:
+    return f"group_{index:06d}"
+
+
+def _update_checkpoint(
+    checkpoint: AssertGenerationCheckpoint,
+    *,
+    fields: dict[str, Any],
+    provenance: dict[str, str | None] | None = None,
+    producer: tuple[str, TargetIdentifier] | None = None,
+) -> AssertGenerationCheckpoint:
+    data = {**checkpoint.model_dump(), **fields}
+    if provenance:
+        data["provenance"] = {**checkpoint.provenance.model_dump(), **provenance}
+    if producer is not None:
+        role, identifier = producer
+        data["targets"] = {**checkpoint.targets, role: identifier}
+    return AssertGenerationCheckpoint.model_validate(data)
+
+
+def _append_batch(
+    checkpoint: AssertGenerationCheckpoint,
+    *,
+    contents: Sequence[AssertGeneratedGroupContent],
+    group_ids: set[str],
+    producer: tuple[str, TargetIdentifier],
+) -> AssertGenerationCheckpoint:
+    """
+    Append one planned batch without revalidating the stored groups.
+
+    The plan supplies each assignment and the batch parser checks the prompt options, so only the new
+    group IDs need a check. Entry points revalidate any checkpoint they receive.
+
+    Returns:
+        AssertGenerationCheckpoint: The progress with the batch, and ``group_ids`` with its IDs added.
+
+    Raises:
+        ValueError: If a new group ID repeats a stored one.
+    """
+    new_ids = {content.group_id for content in contents}
+    if len(new_ids) != len(contents) or not group_ids.isdisjoint(new_ids):
+        raise ValueError("Generated group IDs must be unique.")
+    group_ids.update(new_ids)
+    role, identifier = producer
+    return checkpoint.model_copy(
+        update={
+            "groups": (*checkpoint.groups, *contents),
+            "completed_batches": checkpoint.completed_batches + 1,
+            "targets": {**checkpoint.targets, role: identifier},
+        }
+    )
+
+
+def _plan_batches(
+    *,
+    config: AssertGenerationConfig,
+    taxonomy: AssertTaxonomy,
+    dimensions: tuple[AssertDimension, ...],
+    batch_size: int,
+) -> list[tuple[dict[str, str], int]]:
+    assignments = _plan_assignments(
+        levels=taxonomy.get_coverage_levels(dimensions),
+        count=config.group_count,
+        sampling=config.sampling,
+        random_seed=config.random_seed,
+    )
+    return list(_iter_assignment_batches(assignments=assignments, batch_size=batch_size))
 
 
 def _plan_assignments(
@@ -529,6 +1169,8 @@ def _plan_assignments(
         return _stratified_assignments(levels=levels, count=count, stratify_by=sampling.stratify_by, rng=rng)
     if sampling.method == AssertSamplingMethod.RANDOM:
         return _random_assignments(levels=levels, count=count, with_replacement=sampling.with_replacement, rng=rng)
+    if TYPE_CHECKING and sampling.method is not AssertSamplingMethod.FULL_FACTORIAL:  # pragma: no cover
+        assert_never(sampling.method)
     return _full_factorial_assignments(levels=levels, count=count, replication=sampling.replication, rng=rng)
 
 

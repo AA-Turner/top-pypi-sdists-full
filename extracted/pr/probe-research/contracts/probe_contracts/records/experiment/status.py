@@ -7,7 +7,14 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ...compat import StrEnum
-from ..run.status import RUN_STATUS_GROUPS, RunStatus, RunStatusGroup, get_run_status_word
+from ..run.status import (
+    RUN_STATUS_GROUP_WORDS,
+    RunStatus,
+    RunStatusGroup,
+    count_run_groups,
+    get_run_status_group,
+    get_run_status_word,
+)
 
 
 class ExperimentStatus(StrEnum):
@@ -37,37 +44,40 @@ EXPERIMENT_STATUS_DESCRIPTION = (
     "`idle` when it has none."
 )
 
-#: The run status that stands for a group two stored statuses share.
-_SHARED_STATUSES: Mapping[RunStatusGroup, RunStatus] = {
+#: `quiet_counts` as an answer's field, wherever an experiment's or a stage's runs are counted.
+QUIET_COUNTS_DESCRIPTION = (
+    "Of its runs that are stored as `failed` or `crashed`, those that went quiet instead of failing, per `silence_reason`. "
+    "Any count of failed runs beside it holds them too."
+)
+
+#: The run status that stands for a group more than one stored status can be in.
+_SHARED_STATUSES: Mapping[str, RunStatus] = {
     RunStatusGroup.FAILED: RunStatus.FAILED,
+    RunStatusGroup.NO_DATA: RunStatus.CRASHED,
     RunStatusGroup.STOPPED: RunStatus.CANCELED,
 }
 
 
-def _get_group(status: str) -> str:
-    """A status this copy does not know is a group of its own."""
-    try:
-        return RUN_STATUS_GROUPS[RunStatus(status)]
-    except ValueError:
-        return status
-
-
-def get_experiment_status(status_counts: Mapping[str, int]) -> str:
-    """The status of an experiment whose runs count `status_counts` (stored status -> runs): a run status, `mixed` or
-    `idle`. A failed and a crashed run are one group, so the two read `failed`."""
-    statuses = [status for status, count in status_counts.items() if count > 0]
-    groups = {_get_group(status) for status in statuses}
+def get_experiment_status(status_counts: Mapping[str, int], quiet_counts: Mapping[str, int] | None = None) -> str:
+    """The status of an experiment whose runs count `status_counts` (stored status -> runs) and, of those, `quiet_counts`
+    (silence reason -> runs): a run status, `mixed` or `idle`. A failed and a crashed run are one group, so the two read
+    `failed`; runs that all read "No data" are `crashed`."""
+    groups = count_run_groups(status_counts, quiet_counts)
     if not groups:
         return ExperimentStatus.IDLE.value
     if len(groups) > 1:
         return ExperimentStatus.MIXED.value
-    if len(statuses) == 1:
+    [group] = groups
+    statuses = [status for status, count in status_counts.items() if count > 0]
+    if len(statuses) == 1 and group == (get_run_status_group(statuses[0]) or statuses[0]):
         return str(statuses[0])
-    return _SHARED_STATUSES[RunStatusGroup(groups.pop())].value
+    return _SHARED_STATUSES[group].value
 
 
-def get_experiment_status_word(status: str) -> str:
-    """The word people read for `get_experiment_status`."""
+def get_experiment_status_word(status: str, quiet_counts: Mapping[str, int] | None = None) -> str:
+    """The word people read for `get_experiment_status`, given the same `quiet_counts`."""
+    if status == ExperimentStatus.CRASHED and any((quiet_counts or {}).values()):
+        return RUN_STATUS_GROUP_WORDS[RunStatusGroup.NO_DATA]
     try:
         return EXPERIMENT_STATUS_WORDS[ExperimentStatus(status)]
     except (KeyError, ValueError):

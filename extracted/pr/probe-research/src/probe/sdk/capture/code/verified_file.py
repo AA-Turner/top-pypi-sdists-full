@@ -5,6 +5,8 @@ import hashlib
 import os
 import stat
 from typing import Any
+
+from probe.generated.units import BYTES_PER_MIB
 from probe.sdk.capture.code.code import SnapshotError, is_inside_tree
 
 
@@ -12,13 +14,13 @@ def hash_file(path: str) -> tuple[str, int]:
     """``(sha256, size)``."""
     digest, size = hashlib.sha256(), 0
     with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
+        for chunk in iter(lambda: fh.read(BYTES_PER_MIB), b""):
             digest.update(chunk)
             size += len(chunk)
     return digest.hexdigest(), size
 
 
-_HASH_CHUNK = 1 << 20
+_HASH_CHUNK = BYTES_PER_MIB
 
 
 def open_verified_file(cwd: str, entry: dict[str, Any]) -> tuple[str, Any]:

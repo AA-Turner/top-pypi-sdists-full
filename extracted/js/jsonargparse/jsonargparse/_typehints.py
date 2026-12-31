@@ -8,7 +8,7 @@ import re
 import sys
 import typing
 from argparse import ArgumentError
-from collections import OrderedDict, abc, defaultdict, deque
+from collections import ChainMap, Counter, OrderedDict, abc, defaultdict, deque
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from copy import copy, deepcopy
@@ -29,6 +29,7 @@ from typing import (
     ForwardRef,
     FrozenSet,
     Iterable,
+    Iterator,
     List,
     Literal,
     Mapping,
@@ -60,8 +61,11 @@ from ._actions import (
 from ._common import (
     ImportDenied,
     _UnsetType,
+    cast_int,
     check_import_path,
+    command_line_source,
     config_schema_key,
+    denying_import_path_entry,
     get_generic_origin,
     get_parsing_setting,
     get_unaliased_type,
@@ -69,23 +73,39 @@ from ._common import (
     is_instance,
     is_subclass,
     is_subclasses_disabled,
+    is_unpack_typehint,
     lenient_check,
     nested_links,
     parent_parser,
     parse_logger,
     parser_context,
-    validating_defaults,
+    validating_values,
 )
-from ._instantiation import get_class_instantiator
+from ._instantiation import bind_call, get_class_instantiator
 from ._loaders_dumpers import (
-    basic_json_or_yaml_load,
+    ConfigLoadError,
+    base_parser_mode,
     get_loader_exceptions,
-    json_or_yaml_loader_exceptions,
+    get_parser_mode,
+    load_basic_type_value,
+    load_config_value,
     load_value,
 )
-from ._namespace import Namespace, get_prior_init_args_mark, mark_prior_init_args, subclasses_disabled_meta_key
+from ._namespace import (
+    Namespace,
+    ValueSource,
+    copy_provenance,
+    fill_provenance,
+    get_prior_init_args_mark,
+    get_provenance,
+    mark_prior_init_args,
+    set_implicit_source,
+    subclasses_disabled_meta_key,
+    value_source_context,
+)
 from ._optionals import (
     capture_typing_extension_shadows,
+    get_alias_origin,
     get_alias_target,
     get_new_type_supertype,
     is_alias_type,
@@ -93,16 +113,21 @@ from ._optionals import (
     is_annotated_validator,
     is_literal_string,
     is_new_type,
+    is_sentinel,
     typing_extensions_import,
     validate_annotated,
 )
-from ._paths import Path, PathError, change_to_path_dir
+from ._paths import Path, disable_remote_relative_paths, path_dir_context
 from ._required import clear_required
 from ._subcommands import find_action, find_parent_action, parse_kwargs
 from ._type_checking import ArgumentParser
 from ._util import (
+    ComposedConfig,
     NestedArg,
     NoneType,
+    canonical_import_path,
+    config_file_context,
+    get_code_given_class_path,
     get_import_path,
     get_typehint_origin,
     import_object,
@@ -111,10 +136,12 @@ from ._util import (
     load_config_path_context,
     object_path_serializer,
     parse_value_or_config,
+    resolve_config_includes,
     warning,
 )
-from .typing import _LazyInitBaseClass, get_registered_type, is_pydantic_type
+from .typing import _LazyInitBaseClass, get_registered_type, is_pydantic_type, is_secret_type
 
+NoExtraItems = typing_extensions_import("NoExtraItems")
 NotRequired = typing_extensions_import("NotRequired")
 ReadOnly = typing_extensions_import("ReadOnly")
 Required = typing_extensions_import("Required")
@@ -145,18 +172,19 @@ root_types = {
     Union,
     List,
     list,
-    FrozenSet,
     Deque,
     deque,
     Collection,
     Container,
     Iterable,
+    Iterator,
     Reversible,
     Sequence,
     MutableSequence,
     abc.Collection,
     abc.Container,
     abc.Iterable,
+    abc.Iterator,
     abc.Reversible,
     abc.Sequence,
     abc.MutableSequence,
@@ -176,7 +204,12 @@ root_types = {
     MutableMapping,
     abc.Mapping,
     abc.MutableMapping,
+    MappingProxyType,
     OrderedDict,
+    Counter,
+    ChainMap,
+    abc.Hashable,
+    abc.Sized,
     Callable,
     abc.Callable,
     ModuleType,
@@ -185,7 +218,6 @@ root_types = {
     NotRequired,
     ReadOnly,
     Required,
-    Unpack,
 }
 
 leaf_types = {
@@ -207,12 +239,14 @@ sequence_origin_types = {
     Collection,
     Container,
     Iterable,
+    Iterator,
     Reversible,
     Sequence,
     MutableSequence,
     abc.Collection,
     abc.Container,
     abc.Iterable,
+    abc.Iterator,
     abc.Reversible,
     abc.Sequence,
     abc.MutableSequence,
@@ -226,9 +260,12 @@ mapping_origin_types = {
     abc.Mapping,
     abc.MutableMapping,
     OrderedDict,
+    Counter,
+    ChainMap,
 }
 sequence_or_mapping_origin_types = sequence_origin_types.union(mapping_origin_types)
 callable_origin_types = {Callable, abc.Callable}
+structural_types = {abc.Hashable, abc.Sized}
 
 literal_types = {Literal}
 _capture_typing_extension_shadows("Literal", root_types, literal_types)
@@ -250,8 +287,8 @@ _capture_typing_extension_shadows("TypedDict", typed_dict_types)
 typed_dict_meta_types = {_TypedDictMeta}
 _capture_typing_extension_shadows("_TypedDictMeta", typed_dict_meta_types)
 
-unpack_types = {Unpack}
-_capture_typing_extension_shadows("Unpack", unpack_types)
+no_extra_items_types = {NoExtraItems}
+_capture_typing_extension_shadows("NoExtraItems", no_extra_items_types)
 
 subclass_arg_parser: ContextVar = ContextVar("subclass_arg_parser")
 allow_default_instance: ContextVar = ContextVar("allow_default_instance", default=False)
@@ -301,7 +338,7 @@ def cached_get_class_parser(*, val_class, sub_add_kwargs, skip_args, parent_pars
 
     kwargs = dict(sub_add_kwargs) if sub_add_kwargs else {}
     if skip_args:
-        kwargs.setdefault("skip", set()).update(skip_args)
+        kwargs["skip"] = set(kwargs.get("skip") or ()) | set(skip_args)  # a new set, since kwargs is a shallow copy
 
     parser = parser_class(exit_on_error=False, logger=parent_parser.logger, parser_mode=parent_parser.parser_mode)
     remove_actions(parser, (ActionConfigFile, _ActionPrintConfig))
@@ -319,6 +356,8 @@ def cached_get_class_parser(*, val_class, sub_add_kwargs, skip_args, parent_pars
         parser.link_arguments(**link_kwargs)
 
     parser._inner_parser = True
+    # the parser as a whole corresponds to val_class, like a group does for a nested key
+    parser.group_class = val_class
 
     _cached_class_parsers[cache_key] = parser
     return parser
@@ -359,6 +398,12 @@ def strip_required_typehint(typehint, is_required: bool, source: str):
     return strip_read_only(typehint.__args__[0])
 
 
+unset_not_supported_message = (
+    "jsonargparse.Unset is only intended for checking whether a parsed value was not given, and not supported as a "
+    "type or default. For a sentinel define one of your own, e.g. UNSET for x: int | UnsetType = UNSET."
+)
+
+
 class ActionTypeHint(Action):
     """Action to parse a type hint."""
 
@@ -388,7 +433,7 @@ class ActionTypeHint(Action):
                     subtypes = tuple(t for t, s in zip(typehint.__args__, subtype_supported) if s)
                     typehint = Union[subtypes]
             self._typehint = sort_unions_in_typehint(typehint)
-            self._enable_path = False if is_pathlike(typehint) else enable_path
+            self._enable_path = False if is_pathlike(typehint) or is_list_pathlike(typehint) else enable_path
         elif "_typehint" not in kwargs:
             raise ValueError("Expected typehint keyword argument.")
         else:
@@ -399,46 +444,10 @@ class ActionTypeHint(Action):
                 kwargs["metavar"] = typehint_metavar(self._typehint)
             super().__init__(**kwargs)
             self._supports_append = self.supports_append(self._typehint)
-            self.default = self.normalize_default(self.default)
             self.config_keys: tuple[str, ...] = ()
             if f"--{self.dest}" not in self.option_strings and get_path_list_type(self._typehint):
                 # e.g. positional, short option or custom dest, for which config keys are not the options
                 self.config_keys = (f"{self.dest}{from_file_suffix}",)
-
-    def normalize_default(self, default):
-        from ._signatures import convert_to_dict, is_convertible_to_dict
-
-        is_subclass_type = self.is_subclass_typehint(self._typehint, all_subtypes=False)
-        if isinstance(default, _LazyInitBaseClass):
-            default = default.lazy_get_init_data().as_dict()
-        elif is_convertible_to_dict(default.__class__):
-            default = convert_to_dict(default)
-        elif is_subclass_type and isinstance(default, dict) and "class_path" in default:
-            default = subclass_spec_as_namespace(default)
-            default.class_path = normalize_import_path(default.class_path, self._typehint)
-        elif is_enum_type(self._typehint) and isinstance(default, Enum):
-            default = default.name
-        elif is_module_type(self._typehint) and isinstance(default, ModuleType):
-            default = default.__name__
-        elif is_callable_type(self._typehint) and callable(default) and not inspect.isclass(default):
-            try:
-                default = object_path_serializer(default)
-            except ValueError:
-                # kept as is when it can't be imported back, e.g. a closure, so that dump warns
-                pass
-        elif ActionTypeHint.is_return_subclass_typehint(self._typehint) and inspect.isclass(default):
-            default = {"class_path": get_import_path(default)}
-        elif is_subclass_type and not allow_default_instance.get():
-            from ._parameter_resolvers import UnknownDefault
-
-            default_type = type(default)
-            if (
-                not is_subclass(default_type, UnknownDefault)
-                and self.is_subclass_typehint(default_type)
-                and not any(implements_protocol(default, t) for t in get_subclass_types(self._typehint) or ())
-            ):
-                raise ValueError("Subclass types require as default either a dict with class_path or a lazy instance.")
-        return default
 
     @staticmethod
     def prepare_add_argument(args, kwargs, enable_path, container, logger, sub_add_kwargs=None):
@@ -462,18 +471,29 @@ class ActionTypeHint(Action):
         return args
 
     @staticmethod
-    def is_supported_typehint(typehint, full=False):
-        """Whether the given type hint is supported."""
+    def is_supported_typehint(typehint, full=False, expanding_aliases=frozenset()):
+        """Whether the given type hint is supported.
+
+        A recursive alias is considered supported where it references itself, since it is supported if the rest is.
+        Aliases are compared without what they are subscripted with, since this can change in each reference.
+        """
+        if not isinstance(typehint, abc.Hashable) or is_unpacked(typehint):
+            # unhashable, e.g. a ParamSpecArgs, can't be looked up in the sets of supported types, and
+            # unpacked, e.g. *Ts, only makes sense in a variadic tuple, which is not supported either
+            return False
         if get_registered_type(typehint) is not None:
             return True
+        if is_alias_type(typehint):
+            alias = get_alias_origin(typehint)
+            if alias in expanding_aliases:
+                return True
+            expanding_aliases = expanding_aliases | {alias}
         typehint = get_unaliased_type(typehint)
 
         if is_subclass(typehint, Namespace):
             raise ValueError("jsonargparse.Namespace is only intended for parsing results and not supported as a type.")
         if is_subclass(typehint, _UnsetType):
-            from ._deprecated import deprecation_warning_unset_in_signature
-
-            deprecation_warning_unset_in_signature()
+            raise ValueError(unset_not_supported_message)
 
         supported = (
             typehint in root_types
@@ -484,6 +504,7 @@ class ActionTypeHint(Action):
             or is_subclasses_disabled(typehint)
             or is_typed_dict(typehint)
             or is_namedtuple(typehint)
+            or is_sentinel(typehint)
             or ActionTypeHint.is_subclass_typehint(typehint)
         )
         if full and supported:
@@ -497,7 +518,7 @@ class ActionTypeHint(Action):
                         subtype == Ellipsis
                         or (typehint_origin == type and isinstance(subtype, TypeVar))
                         or subtype in leaf_types
-                        or ActionTypeHint.is_supported_typehint(subtype, full=True)
+                        or ActionTypeHint.is_supported_typehint(subtype, True, expanding_aliases)
                     ):
                         num_supported_args += 1
                     elif typehint_origin != Union:
@@ -549,12 +570,6 @@ class ActionTypeHint(Action):
     def is_module_typehint(typehint):
         typehint = typehint_from_action(typehint)
         return typehint is not None and is_module_type(typehint)
-
-    @staticmethod
-    def is_callable_typehint(typehint):
-        typehint = typehint_from_action(typehint)
-        typehint_origin = get_typehint_origin(get_optional_arg(get_unaliased_type(typehint)))
-        return typehint_origin in callable_origin_types
 
     def is_init_arg_mapping_typehint(self, key, cfg):
         result = False
@@ -645,12 +660,7 @@ class ActionTypeHint(Action):
     @staticmethod
     def add_sub_defaults(parser, cfg):
         def skip_sub_defaults_apply(v):
-            return not (
-                isinstance(v, (str, Namespace, dict))
-                or is_subclass_spec(v)
-                or (isinstance(v, list) and any(is_subclass_spec(e) for e in v))
-                or (isinstance(v, dict) and any(is_subclass_spec(e) for e in v.values()))
-            )
+            return not (isinstance(v, (str, Namespace, dict)) or has_subclass_spec(v))
 
         with ActionTypeHint.sub_defaults_context():
             parser._apply_actions(cfg, skip_fn=skip_sub_defaults_apply, prev_cfg=cfg.clone())
@@ -706,6 +716,10 @@ class ActionTypeHint(Action):
             and opt_str[: -len(from_file_suffix)] in self.option_strings
         )
 
+    def supports_from_file(self) -> bool:
+        """Whether the type is a list of paths and reading it from a file with :from is enabled."""
+        return bool(get_path_list_type(self._typehint)) and get_parsing_setting("paths_from_file_enabled")
+
     def serialize(self, value, dump_kwargs=None):
         sub_add_kwargs = getattr(self, "sub_add_kwargs", {})
         with dump_kwargs_context(dump_kwargs):
@@ -743,35 +757,40 @@ class ActionTypeHint(Action):
                 raise ValueError("ActionTypeHint does not allow nargs=0.")
             return ActionTypeHint(**kwargs)
         parser, cfg, val, opt_str = args
-        if not (self.nargs == "?" and val is None):
-            # the option string can be an alias of the dest, i.e. another accepted name for it
-            option = self.get_option_string_base(opt_str)
-            if option:
-                if opt_str.startswith(f"{option}.init_args."):
-                    sub_opt = opt_str[len(f"{option}.init_args.") :]
-                else:
-                    sub_opt = opt_str[len(f"{option}.") :]
-                val = NestedArg(key=sub_opt, val=val)
-            prior_init_args = self.get_prior_init_args_mode(opt_str)
-            if self.is_from_file_option(opt_str):
-                val = as_path_list_file(self, val)
-                opt_str = opt_str[: -len(from_file_suffix)]
-            append = isinstance(opt_str, str) and opt_str.endswith("+") and opt_str[:-1] in self.option_strings
-            val = self._check_type_(
-                val, append=append, cfg=cfg, mode=parser.parser_mode, prior_init_args=prior_init_args
-            )
-            if is_subclass_spec(val):
-                prev_val = cfg.get(self.dest)
-                if is_subclass_spec(prev_val) and "init_args" in prev_val:
-                    ActionTypeHint.discard_prior_init_args_in_config(
-                        self,
-                        prev_val.init_args,
-                        val.get("init_args"),
-                    )
-        if get_prior_init_args_mark(val) == "discard":
-            cfg[self.dest] = val  # replaced, keeping the mark, so that the prior is also discarded in later merges
-        else:
-            cfg.update(val, self.dest)
+        if not self.option_strings and self.nargs == "*" and (val == [] or val is self.default) and self.dest in cfg:
+            return None  # a positional not given in the command line keeps the value from defaults or configs
+        source = command_line_source(self, opt_str)
+        # a nested parse of the value, e.g. of an init arg of a subclass, refers to the same option
+        with parser_context(command_line_option=source.origin), value_source_context(source):
+            if not (self.nargs == "?" and val is None):
+                # the option string can be an alias of the dest, i.e. another accepted name for it
+                option = self.get_option_string_base(opt_str)
+                if option:
+                    if opt_str.startswith(f"{option}.init_args."):
+                        sub_opt = opt_str[len(f"{option}.init_args.") :]
+                    else:
+                        sub_opt = opt_str[len(f"{option}.") :]
+                    val = NestedArg(key=sub_opt, val=val)
+                prior_init_args = self.get_prior_init_args_mode(opt_str)
+                if self.is_from_file_option(opt_str):
+                    val = as_path_list_file(self, val)
+                    opt_str = opt_str[: -len(from_file_suffix)]
+                append = isinstance(opt_str, str) and opt_str.endswith("+") and opt_str[:-1] in self.option_strings
+                val = self._check_type_(
+                    val, append=append, cfg=cfg, mode=parser.parser_mode, prior_init_args=prior_init_args
+                )
+                if is_subclass_spec(val):
+                    prev_val = cfg.get(self.dest)
+                    if is_subclass_spec(prev_val) and "init_args" in prev_val:
+                        ActionTypeHint.discard_prior_init_args_in_config(
+                            self,
+                            prev_val.init_args,
+                            val.get("init_args"),
+                        )
+            if get_prior_init_args_mark(val) == "discard":
+                cfg[self.dest] = val  # replaced, keeping the mark, so that the prior is also discarded in later merges
+            else:
+                cfg.update(val, self.dest)
         return None
 
     def get_option_string_base(self, opt_str) -> str | None:
@@ -785,6 +804,7 @@ class ActionTypeHint(Action):
         if not islist:
             value = [value]
         for num, val in enumerate(value):
+            load_error = file_load_error = None
             try:
                 orig_val = val
                 if isinstance(val, PathListFile):
@@ -792,18 +812,18 @@ class ActionTypeHint(Action):
                     value[num] = adapt_path_list_file(val, self._typehint, prev_val, append, self.logger)
                     continue
                 enable_path = self._enable_path and not isinstance(val, NestedArg)
+                if append and get_path_list_type(self._typehint):
+                    enable_path = False  # the given path is what gets appended
                 try:
                     val, config_path = parse_value_or_config(val, enable_path=enable_path)
-                except get_loader_exceptions():
+                except UnicodeDecodeError:  # a binary file, so not a config, but could be valid as a path
                     config_path = None
-                if (
-                    config_path is not None
-                    and isinstance(val, list)
-                    and is_list_pathlike(get_optional_arg(self._typehint))
-                ):
-                    from ._deprecated import deprecation_warning_list_from_file
-
-                    deprecation_warning_list_from_file()
+                except get_loader_exceptions() as ex:
+                    config_path = None
+                    if isinstance(val, str) and val.strip()[:1] in {"[", "{"}:
+                        load_error = ex  # included in the error, since it seems intended as a list or dict
+                    elif isinstance(ex, ConfigLoadError):
+                        file_load_error = ex  # included in the error, since it is a file that failed to load
                 val = with_prior_init_args(val, prior_init_args)
                 path_meta = val.pop("__path__", None) if isinstance(val, dict) else None
                 # a single sub-config appended to a list becomes one more list item
@@ -813,6 +833,8 @@ class ActionTypeHint(Action):
                 prev_val = cfg.get(self.dest) if cfg else unset_sentinel
                 if prev_val is unset_sentinel and not sub_defaults.get() and is_subclass_spec(self.default):
                     prev_val = Namespace(class_path=self.default["class_path"])
+                    copy_provenance(self.default, prev_val, key="class_path")  # keeps whether it is implicit
+                    fill_provenance(prev_val, ValueSource("default"))
 
                 kwargs = {
                     "sub_add_kwargs": getattr(self, "sub_add_kwargs", {}),
@@ -823,30 +845,38 @@ class ActionTypeHint(Action):
                     "logger": self.logger,
                 }
                 try:
-                    with load_config_path_context(config_path), change_to_path_dir(config_path):
+                    with load_config_path_context(config_path), path_dir_context(config_path):
                         val = adapt_typehints(val, self._typehint, **kwargs)
                 except ValueError as ex:
-                    if orig_val == "-" and isinstance(getattr(ex, "parent", None), PathError):
-                        raise ex
+                    if config_path is not None and not append:
+                        set_config_file_error_source(ex, config_path, mode)
                     try:
                         if isinstance(orig_val, str) and not prior_init_args:
-                            with load_config_path_context(config_path), change_to_path_dir(config_path):
+                            # without load_config_path_context, since orig_val could be the path it would load
+                            with path_dir_context(config_path):
                                 val = adapt_typehints(orig_val, self._typehint, default=self.default, **kwargs)
                             ex = None
                     except ValueError:
                         if (
                             lenient_check.get()
-                            and mode == "omegaconf+"
+                            and base_parser_mode(mode) == "omegaconf+"
                             and isinstance(orig_val, str)
                             and "${" in orig_val
                         ):
                             ex = None
+                        elif file_load_error is not None:
+                            load_msg = f"Invalid content in sub-config file {orig_val}: "
+                            if load_msg not in str(ex):
+                                msg = f"- {load_msg}{indent_text(str(file_load_error), first_line=False)}\n- "
+                                raise type(ex)(msg + indent_text(str(ex), first_line=False)) from ex
                         elif self._enable_path and config_path is None and isinstance(orig_val, str):
-                            msg = f"\n- Expected a path but {orig_val} either not accessible or invalid\n- "
-                            raise type(ex)(msg + str(ex)) from ex
+                            msg = f"- Expected a path but {orig_val} is either not accessible or invalid\n- "
+                            raise type(ex)(msg + indent_text(str(ex), first_line=False)) from ex
                     if ex:
                         raise ex
 
+                if config_path is not None:
+                    fill_provenance(val, ValueSource("config file", config_path, mode))
                 if isinstance(val, (Namespace, dict)):
                     if path_meta is not None:
                         val["__path__"] = path_meta
@@ -860,9 +890,25 @@ class ActionTypeHint(Action):
                     value[num] = val
                 else:
                     elem = "" if not islist else f" element {num + 1}"
-                    error = indent_text(str(ex))
-                    raise TypeError(f'Parser key "{self.dest}"{elem}:\n{error}') from ex
+                    error = str(ex) if load_error is None else f"{ex}\n{load_error}"
+                    error = indent_text(error + self._get_from_file_suggestion(orig_val))
+                    type_error = TypeError(f'Parser key "{self.dest}"{elem}:\n{error}')
+                    type_error.value_key = self.dest  # for the source of nested errors
+                    raise type_error from ex
         return value if islist else value[0]
+
+    def _get_from_file_suggestion(self, value) -> str:
+        """Text to add to an error when a file is given to a list of paths without the :from suffix."""
+        if not isinstance(value, str) or not self.supports_from_file():
+            return ""
+        from ._optionals import _get_config_read_mode
+
+        try:
+            Path(value, mode=_get_config_read_mode())
+        except TypeError:
+            return ""
+        keys = [o[2:] for o in self.option_strings if self.is_from_file_option(o)] or self.config_keys
+        return f"\nTo read a list of paths from a file, use {keys[0]}"
 
     def _is_valid_string(self, value):
         typehint = self._typehint
@@ -901,8 +947,11 @@ class ActionTypeHint(Action):
         class_paths = get_all_subclass_paths(self._typehint, closed_types=False)
         if class_paths:
             extra = ", known subclasses: " + ", ".join(class_paths)
-        aliases = [o for o in self.option_strings if self.is_from_file_option(o)]
+        aliases = [o for o in self.option_strings if self.get_prior_init_args_mode(o)]
         if aliases:
+            extra += ", keep or discard prior init_args: " + ", ".join(aliases)
+        aliases = [o for o in self.option_strings if self.is_from_file_option(o)]
+        if aliases and self.supports_from_file():
             extra += ", read a list of paths from a file or stdin: " + ", ".join(aliases)
         return extra
 
@@ -937,6 +986,32 @@ class ActionTypeHint(Action):
             return argcomplete_warn_redraw_prompt(prefix, msg)
 
 
+def normalize_default_value(action, default):
+    from ._signatures import convert_to_dict, is_convertible_to_dict
+
+    is_subclass_type = action.is_subclass_typehint(action._typehint, all_subtypes=False)
+    if isinstance(default, _LazyInitBaseClass):
+        default = default.lazy_get_init_data().as_dict()
+    elif is_convertible_to_dict(default.__class__):
+        default = convert_to_dict(default)
+    elif is_subclass_type and isinstance(default, dict) and "class_path" in default:
+        default = subclass_spec_as_namespace(default)
+        default.class_path = normalize_import_path(default.class_path, action._typehint)
+    elif ActionTypeHint.is_return_subclass_typehint(action._typehint) and inspect.isclass(default):
+        default = {"class_path": get_code_given_class_path(default)}
+    elif is_subclass_type and not allow_default_instance.get():
+        from ._parameter_resolvers import UnknownDefault
+
+        default_type = type(default)
+        if (
+            not is_subclass(default_type, UnknownDefault)
+            and action.is_subclass_typehint(default_type)
+            and not any(implements_protocol(default, t) for t in get_subclass_types(action._typehint) or ())
+        ):
+            raise ValueError("Subclass types require as default either a dict with class_path or a lazy instance.")
+    return default
+
+
 def is_pathlike(typehint) -> bool:
     if get_typehint_origin(typehint) == Union:
         return any(is_pathlike(t) for t in typehint.__args__)
@@ -944,6 +1019,8 @@ def is_pathlike(typehint) -> bool:
 
 
 def is_list_pathlike(typehint) -> bool:
+    if is_optional(typehint):
+        typehint = next(a for a in typehint.__args__ if a is not NoneType)
     typehint_origin = get_typehint_origin(typehint)
     if typehint_origin in sequence_origin_types and hasattr(typehint, "__args__"):
         return is_pathlike(typehint.__args__[0])
@@ -978,19 +1055,25 @@ def adapt_path_list_file(val: PathListFile, typehint, prev_val, append: bool, lo
     """Reads a plain text file that has one path per line, with relative paths being relative to the file."""
     from ._optionals import _get_config_read_mode
 
+    if not get_parsing_setting("paths_from_file_enabled"):
+        raise_unexpected_value(
+            "Reading a list of paths from a file with :from is disabled, see paths_from_file_enabled in "
+            "set_parsing_settings"
+        )
     typehint = get_path_list_type(typehint)
     paths = []
     try:
         path = Path(val.path, mode=_get_config_read_mode())
-        lines = path.read_text().splitlines()
+        lines = path.read_text().removeprefix("\ufeff").splitlines()
     except (TypeError, UnicodeDecodeError) as ex:
         raise_unexpected_value(f"Unable to read the list of paths from {val.path!r}: {ex}", exception=ex)
-    with change_to_path_dir(path):
+    with path_dir_context(path):
         for num, line in enumerate(lines):
             try:
                 paths.append(adapt_typehints(line, typehint.__args__[0], logger=logger))
             except ValueError as ex:
-                raise_unexpected_value(f"Invalid path in line {num + 1} of {val.path!r}: {ex}", exception=ex)
+                ex.value_source = ValueSource("list of paths file", path, line=num + 1)  # type: ignore[attr-defined]
+                raise
     return adapt_typehints(paths, typehint, prev_val=prev_val, append=append, logger=logger)
 
 
@@ -1034,14 +1117,46 @@ def adapt_subconfig_path(val, typehint, adapt_kwargs):
         return not_a_subconfig_path
     try:
         with load_config_path_context(path), path.relative_path_context():
-            subconfig = load_value(path.read_text())
-    except get_loader_exceptions() as ex:
+            subconfig = resolve_config_includes(load_config_value(path.read_text(), path))
+    except (UnicodeDecodeError, *get_loader_exceptions()) as ex:
         raise_unexpected_value(f"Invalid content in sub-config file {val}: {ex}", exception=ex)
-    with load_config_path_context(path), change_to_path_dir(path):
-        val = adapt_typehints(subconfig, typehint, **adapt_kwargs)
+    try:
+        with load_config_path_context(path), path_dir_context(path):
+            val = adapt_typehints(subconfig, typehint, **adapt_kwargs)
+    except ValueError as ex:
+        set_config_file_error_source(ex, path, get_parser_mode())
+        raise
+    fill_provenance(val, ValueSource("config file", path, get_parser_mode()))
     if isinstance(val, (Namespace, dict)):
         val["__path__"] = path
     return val
+
+
+def adapt_composed_config(val: ComposedConfig, typehint, adapt_kwargs: dict):
+    """Adapts a config that has includes, merging them as if the configs had been given one after the other.
+
+    Each included config is adapted with the previous one as prev_val, the same as for values that
+    come one after the other, so merging is not implemented again, e.g. for a change of class_path.
+    """
+    prev_val = adapt_kwargs["prev_val"]
+    for included, path in val.includes:
+        kwargs = {**adapt_kwargs, "prev_val": prev_val, "orig_val": included, "append": False}
+        with config_file_context(path, get_parser_mode()):
+            prev_val = adapt_typehints(included, typehint, **kwargs)
+    if not val.own:  # e.g. a dict would be replaced by an empty one
+        return prev_val
+    return adapt_typehints(val.own, typehint, **{**adapt_kwargs, "prev_val": prev_val})
+
+
+def is_valid_value(val, typehint, adapt_kwargs: dict) -> bool:
+    """Whether a value validates against a type, i.e. it is adapted without instantiating classes."""
+    shared = {k: adapt_kwargs[k] for k in ("orig_val", "prev_val") if k in adapt_kwargs}
+    kwargs = {**deepcopy({k: v for k, v in adapt_kwargs.items() if k not in shared}), **shared}
+    try:
+        adapt_typehints(pristine_value(val), typehint, **{**kwargs, "instantiate_classes": False})
+    except Exception:
+        return False
+    return True
 
 
 def raise_unexpected_value(message: str, val: Any = inspect._empty, exception: Exception | None = None) -> NoReturn:
@@ -1050,14 +1165,43 @@ def raise_unexpected_value(message: str, val: Any = inspect._empty, exception: E
     raise ValueError(message) from exception
 
 
-def raise_union_unexpected_value(subtypes, val: Any, exceptions: list[Exception]) -> NoReturn:
-    str_exceptions = [indent_text(str(e), first_line=False) for e in exceptions]
-    errors = indent_text("- " + "\n- ".join(str_exceptions))
-    errors = errors.replace(f". Got value: {val}", "").replace(f" {val} ", " ")
-    raise ValueError(
-        f"Does not validate against any of the Union subtypes\nSubtypes: {subtypes}"
-        f"\nErrors:\n{errors}\nGiven value type: {type(val)}\nGiven value: {val}"
-    ) from exceptions[0]
+def raise_class_path_error(message: str, exception: Exception | None = None) -> NoReturn:
+    """Raises an error of the class_path of a subclass spec, which in a config file is the class_path line."""
+    error = ValueError(message)
+    error.subkey = ".class_path"  # type: ignore[attr-defined]
+    raise error from exception
+
+
+def prepend_error_subkey(ex: Exception, subkey: str) -> None:
+    """Prepends to the key within the value that caused an error, e.g. "[0]" when raised for a list item."""
+    ex.subkey = subkey + getattr(ex, "subkey", "")  # type: ignore[attr-defined]
+
+
+def set_config_file_error_source(ex: Exception, path, mode: str | None) -> None:
+    """Sets as source of an error of a value loaded from a config file that file, at the key that caused it."""
+    if not hasattr(ex, "value_source"):  # e.g. of a list of paths file
+        key = getattr(ex, "subkey", "").lstrip(".") or None
+        ex.value_source = ValueSource("config file", path, mode, key=key)  # type: ignore[attr-defined]
+
+
+def raise_union_unexpected_value(typehint, subtypes, val: Any, exceptions: list[Exception]) -> NoReturn:
+    """Raises the error of a value that no subtype accepts.
+
+    Only the subtype errors that say more than the value not being of that type are listed.
+    """
+    got_value = f". Got value: {val}"
+    errors = []
+    for subtype, exception in zip(subtypes, exceptions):
+        subtype_str = type_to_str(subtype)
+        error = str(exception).replace(got_value, "").replace(f" {val} ", " ")
+        if error != f"Expected type: {subtype_str}":
+            errors.append(f"- {subtype_str}: {indent_text(error, first_line=False)}")
+    message = f"Expected type: {type_to_str(typehint)}"
+    if not isinstance(val, NestedArg):  # the value of a nested key is shown by the subtype errors
+        message += got_value
+    if errors:
+        message += "\nSubtype errors:\n" + indent_text("\n".join(errors))
+    raise ValueError(message) from exceptions[0]
 
 
 def resolve_forward_ref(ref, global_vars=None):
@@ -1133,6 +1277,11 @@ class UntypedType(UnvalidatedType):
 Untyped = UntypedType()
 
 
+def is_unpacked(typehint) -> bool:
+    """Whether a type hint is unpacked, e.g. ``*Ts``, ``Unpack[Ts]`` or ``*tuple[int, ...]``."""
+    return is_unpack_typehint(typehint) or getattr(typehint, "__unpacked__", False) is True
+
+
 def accepts_any_value(typehint) -> bool:
     """Whether a type hint accepts any value, i.e. it does not validate."""
     return typehint is object or typehint == Any or isinstance(typehint, UnvalidatedType)
@@ -1175,6 +1324,9 @@ def replace_unvalidatable_typehints(typehint, unvalidated: list | None = None, r
     # only a tuple, since e.g. types.UnionType and types.GenericAlias have __args__ as a
     # class level slot descriptor, which is truthy but not the subtypes of an instance
     if isinstance(args, tuple) and args:
+        if replace_unsupported and typehint_origin is tuple and any(is_unpacked(a) for a in args):
+            # a variadic tuple, i.e. its number of elements is not fixed
+            return replaced(typehint, unsupported_reason)
         # Subtypes are only validated when the origin is a supported container type. For the
         # others, e.g. a user defined generic, the subtypes are not used for validation, so
         # only the unresolved ones are replaced, keeping the type hint as in the source code.
@@ -1331,6 +1483,40 @@ def get_typed_dict_required_keys(typed_dict, annotations: dict) -> set:
     required_keys.update({k for k, v in unqualified.items() if get_typehint_origin(v) in required_types})
     required_keys.difference_update({k for k, v in unqualified.items() if get_typehint_origin(v) in not_required_types})
     return required_keys
+
+
+def get_typed_dict_extra_items(typehint):
+    """Returns the type of the values of keys a TypedDict doesn't declare (PEP 728), or NoExtraItems if none.
+
+    The TypeVars in it are resolved the same as for the keys, see get_typed_dict_annotations.
+    """
+    extra_items = get_typed_dict_extra_items_unresolved(typehint)
+    return extra_items if is_no_extra_items(extra_items) else replace_type_vars(extra_items)
+
+
+def get_typed_dict_extra_items_unresolved(typehint):
+    """Returns the extra_items of a TypedDict with only the TypeVars that the subscripts bind substituted.
+
+    Since extra_items is inherited, the bases are checked when it is not given to
+    the TypedDict itself, unless it is closed.
+    """
+    typed_dict = get_typed_dict_type(typehint)
+    extra_items = getattr(typed_dict, "__extra_items__", NoExtraItems)
+    if is_no_extra_items(extra_items) and not getattr(typed_dict, "__closed__", None):
+        for base in getattr(typed_dict, "__orig_bases__", ()):
+            if is_typed_dict(base) and not is_no_extra_items(
+                base_extra_items := get_typed_dict_extra_items_unresolved(base)
+            ):
+                extra_items = base_extra_items
+                break
+    if is_no_extra_items(extra_items):
+        return extra_items
+    return substitute_type_vars(extra_items, get_type_var_map(typehint, typed_dict))
+
+
+def is_no_extra_items(extra_items) -> bool:
+    # compared by identity since an extra_items type hint might not be hashable
+    return any(extra_items is t for t in no_extra_items_types)
 
 
 def get_typed_dict_key_type(annotation):
@@ -1505,6 +1691,8 @@ def adapt_typehints(
         "sub_add_kwargs": sub_add_kwargs or {},
         "logger": logger,
     }
+    if isinstance(val, ComposedConfig):
+        return adapt_composed_config(val, typehint, adapt_kwargs)
     subtypehints = getattr(typehint, "__args__", None)
     typehint_origin = get_typehint_origin(typehint) or typehint
     if type(typehint_origin) in typed_dict_meta_types:
@@ -1519,10 +1707,10 @@ def adapt_typehints(
         if get_registered_type(type_val) or is_subclass(type_val, Enum):
             if not serialize:  # when serializing this is done by serialize_unvalidated
                 val = adapt_typehints(val, type_val, **adapt_kwargs)
-        elif isinstance(val, str):
+        elif isinstance(val, str) and not serialize:
             with suppress(*get_loader_exceptions()):
                 val, _ = parse_value_or_config(val, enable_path=False, simple_types=True)
-        val = adapt_classes_any(val, typehint, serialize, instantiate_classes, sub_add_kwargs, logger)
+        val = adapt_classes_any(val, typehint, serialize, instantiate_classes, sub_add_kwargs)
         if serialize:
             val = serialize_unvalidated(val, adapt_kwargs)
 
@@ -1531,19 +1719,35 @@ def adapt_typehints(
         if val not in subtypehints and isinstance(val, str):
             subtypes = tuple(type(v) for v in subtypehints if type(v) is not str)
             if subtypes:
-                val = adapt_typehints(val, Union[subtypes], **adapt_kwargs)
+                try:
+                    val = adapt_typehints(val, Union[subtypes], **adapt_kwargs)
+                except ValueError:
+                    # the error is that of the literal
+                    pass
         if val not in subtypehints:
-            raise_unexpected_value(f"Expected a {typehint}", val)
+            raise_unexpected_value(f"Expected type: {type_to_str(typehint)}", val)
+
+    # PEP 661 sentinel, which only accepts itself, given as its import path
+    elif is_sentinel(typehint):
+        import_path = get_import_path(typehint)
+        if isinstance(val, str) and val == import_path:
+            val = typehint
+        if val is not typehint:
+            raise_unexpected_value(f"Expected the sentinel {import_path}", val)
+        if serialize:
+            val = import_path
 
     # Basic types
     elif typehint in leaf_types:
         if isinstance(val, str) and typehint is not str:
-            with suppress(*json_or_yaml_loader_exceptions):
-                val = basic_json_or_yaml_load(val)
-        if typehint is float and isinstance(val, int) and not isinstance(val, bool):
+            val = load_basic_type_value(val)
+        if typehint is float and (
+            (isinstance(val, int) and not isinstance(val, bool))
+            or (isinstance(val, str) and float_inf_nan_pattern.fullmatch(val))  # as argparse type=float
+        ):
             val = float(val)
         if not isinstance(val, typehint) or (typehint in (int, float) and isinstance(val, bool)):
-            raise_unexpected_value(f"Expected a {typehint}", val)
+            raise_unexpected_value(f"Expected type: {type_to_str(typehint)}", val)
 
     # Annotated
     elif is_annotated(typehint):
@@ -1559,6 +1763,8 @@ def adapt_typehints(
     elif get_registered_type(typehint):
         registered_type = get_registered_type(typehint)
         if serialize:
+            if not registered_type.is_value_of_type(val):
+                val = registered_type.deserializer(val)  # serializers can accept values of other types, e.g. str
             val = registered_type.serializer(val)
         elif not serialize and not registered_type.is_value_of_type(val):
             val = registered_type.deserializer(val)
@@ -1571,9 +1777,9 @@ def adapt_typehints(
         elif not isinstance(val, typehint):
             try:
                 val = typehint[val]
-            except KeyError as ex:
+            except (KeyError, TypeError) as ex:  # TypeError for unhashable values, e.g. a list
                 raise_unexpected_value(
-                    f"Expected a member of {typehint}: {iter_to_set_str(typehint.__members__)}", val, ex
+                    f"Expected a member of {type_to_str(typehint)}: {iter_to_set_str(typehint.__members__)}", val, ex
                 )
 
     # Type
@@ -1590,12 +1796,12 @@ def adapt_typehints(
             else:
                 valid = is_subclass(val, subtypehints[0])
             if not valid:
-                raise_unexpected_value(f"Expected an import path corresponding to a {typehint}", path)
+                raise_unexpected_value(f"Expected type: {type_to_str(typehint)}, given as an import path", path)
 
     # Module
     elif typehint is ModuleType:
         if isinstance(val, ModuleType):
-            if serialize:
+            if not instantiate_classes:
                 val = val.__name__
         else:
             if isinstance(val, str):
@@ -1627,27 +1833,32 @@ def adapt_typehints(
     elif typehint_origin == Union:
         vals = []
         sorted_subtypes = sort_subtypes_for_union(subtypehints, val, prev_val, append)
-        for subtype in sorted_subtypes:
-            try:
-                # a pristine value, since adapting can modify it in place
-                subtype_val = adapt_typehints(pristine_value(val), subtype, **adapt_kwargs)
-            except Exception as ex:
-                if subtype is str and not isinstance(val, str) and isinstance(orig_val, str):
-                    vals.append(orig_val)
+        # a secret must not be sent to a remote filesystem or server just to check whether it is a path
+        has_secret = any(is_secret_type(s) for s in sorted_subtypes)
+        with disable_remote_relative_paths(has_secret):
+            for subtype in sorted_subtypes:
+                try:
+                    # a pristine value, since adapting can modify it in place
+                    subtype_val = adapt_typehints(pristine_value(val), subtype, **adapt_kwargs)
+                except Exception as ex:
+                    if instantiate_classes and is_valid_value(val, subtype, adapt_kwargs):
+                        raise  # an exception of the instantiated code, not of the value being of another subtype
+                    if subtype is str and not isinstance(val, str) and isinstance(orig_val, str):
+                        vals.append(orig_val)
+                        continue
+                    vals.append(ex)
                     continue
-                vals.append(ex)
-                continue
-            vals.append(subtype_val)
-            if not sub_defaults_invalidate_value(subtype_val, subtype, sorted_subtypes, adapt_kwargs):
-                break
+                vals.append(subtype_val)
+                if not sub_defaults_invalidate_value(subtype_val, subtype, sorted_subtypes, adapt_kwargs):
+                    break
         if all(isinstance(v, Exception) for v in vals):
-            raise_union_unexpected_value(sorted_subtypes, val, vals)
+            raise_union_unexpected_value(typehint, sorted_subtypes, val, vals)
         val = next((v for v in reversed(vals) if not isinstance(v, Exception)))
 
     # Tuple or Set
     elif typehint_origin in tuple_set_origin_types:
         if not isinstance(val, (list, tuple, set, frozenset)):
-            raise_unexpected_value(f"Expected a {typehint_origin}", val)
+            raise_unexpected_value(f"Expected type: {type_to_str(typehint)}", val)
         val = list(val)
         if subtypehints is not None:
             is_tuple = typehint_origin in {Tuple, tuple}
@@ -1667,6 +1878,8 @@ def adapt_typehints(
 
     # List, Iterable or Sequence
     elif typehint_origin in sequence_origin_types:
+        if isinstance(prev_val, deque):
+            prev_val = list(prev_val)
         if append:
             adapt_kwargs.pop("prev_val")
             if prev_val is unset_sentinel:
@@ -1679,40 +1892,36 @@ def adapt_typehints(
             val_is_list = isinstance(val, list)
             val = prev_val + (val if val_is_list else [val])
             prev_val = prev_val + [None] * (len(val) - len(prev_val) if val_is_list else 1)
-        list_path = None
-        if enable_path and type(val) is str:
-            if validating_defaults.get():
-                return val
-            with suppress(TypeError):
-                from ._deprecated import deprecation_warning_list_from_file
-                from ._optionals import _get_config_read_mode
-
-                list_path = Path(val, mode=_get_config_read_mode())
-                val = list_path.read_text().splitlines()
-                deprecation_warning_list_from_file()
         if isinstance(val, NestedArg) and subtypehints is not None:
             val = (prev_val[:-1] if isinstance(prev_val, list) else []) + [val]
         elif isinstance(val, Iterable) and not isinstance(val, (list, str)) and type(val) not in mapping_origin_types:
             val = list(val)
         elif not isinstance(val, list):
-            raise_unexpected_value(f"Expected a {typehint_origin}", val)
+            raise_unexpected_value(f"Expected type: {type_to_str(typehint)}", val)
         if subtypehints is not None:
+            # the kwargs are not copied, since nothing modifies them, and copies per item are costly
             for n, v in enumerate(val):
+                adapt_kwargs_n = adapt_kwargs
                 if isinstance(prev_val, list) and len(prev_val) == len(val):
-                    adapt_kwargs_n = {**deepcopy(adapt_kwargs), "prev_val": prev_val[n]}
-                else:
-                    adapt_kwargs_n = deepcopy(adapt_kwargs)
-                with change_to_path_dir(list_path):
+                    adapt_kwargs_n = {**adapt_kwargs, "prev_val": prev_val[n]}
+                try:
                     val[n] = adapt_typehints(v, subtypehints[0], **adapt_kwargs_n)
+                except ValueError as ex:
+                    prepend_error_subkey(ex, f"[{n}]")
+                    raise
         if typehint_origin is deque:
             val = list(val) if serialize else deque(val)
+        elif typehint_origin is abc.Iterator and instantiate_classes:
+            # only on instantiation, since an iterator would be exhausted by e.g. a dump
+            val = iter(val)
 
     # Dict, Mapping
     elif typehint_origin in mapping_origin_types:
         if not serialize and not instantiate_classes:
-            validate_subclass_spec_in_mapping(val, typehint, subtypehints, sub_add_kwargs, logger)
+            validate_subclass_spec_in_mapping(val, typehint, subtypehints, sub_add_kwargs)
         if isinstance(val, NestedArg):
-            if isinstance(prev_val, dict):
+            if isinstance(prev_val, abc.Mapping):
+                prev_val = dict(prev_val)
                 if isinstance(val.key, str) and "." in val.key:
                     key_prefix, key_suffix = val.key.split(".", 1)
                     val = {**prev_val, key_prefix: {key_suffix: val.val}}
@@ -1720,13 +1929,16 @@ def adapt_typehints(
                     val = {**prev_val, val.key: val.val}
             else:
                 val = {val.key: val.val}
-        elif isinstance(val, MappingProxyType):
+        elif isinstance(val, (MappingProxyType, ChainMap)):
             val = dict(val)
         elif not isinstance(val, dict):
-            raise_unexpected_value(f"Expected a {typehint_origin}", val)
+            raise_unexpected_value(f"Expected type: {type_to_str(typehint)}", val)
+        if typehint_origin is Counter:
+            # a Counter is subscripted only with the type of its keys, and its values are always int
+            subtypehints = (subtypehints[0] if subtypehints else Any, int)
         if subtypehints is not None:
             if subtypehints[0] == int:
-                cast = str if serialize else int
+                cast = str if serialize else cast_int
                 val = {cast(k): v for k, v in val.items()}
             for k, v in val.items():
                 if "linked_targets" in adapt_kwargs["sub_add_kwargs"]:
@@ -1742,27 +1954,33 @@ def adapt_typehints(
                 else:
                     kwargs = adapt_kwargs.copy()
                 if kwargs.get("prev_val"):
-                    if isinstance(kwargs["prev_val"], dict):
+                    if isinstance(kwargs["prev_val"], abc.Mapping):
                         kwargs["prev_val"] = kwargs["prev_val"].get(k)
                     else:
                         kwargs["prev_val"] = None
-                val[k] = adapt_typehints(v, subtypehints[1], **kwargs)
+                try:
+                    val[k] = adapt_typehints(v, subtypehints[1], **kwargs)
+                except ValueError as ex:
+                    prepend_error_subkey(ex, f".{k}")
+                    raise
         if is_typed_dict(typehint):
             dict_annotations = get_typed_dict_annotations(typehint, logger)
             required_keys = get_typed_dict_required_keys(typehint, dict_annotations)
             missing_keys = required_keys - val.keys()
             if missing_keys:
                 raise_unexpected_value(f"Missing required keys: {missing_keys}", val)
+            extra_items = get_typed_dict_extra_items(typehint)
             extra_keys = val.keys() - dict_annotations.keys()
-            if extra_keys:
+            if extra_keys and is_no_extra_items(extra_items):
                 raise_unexpected_value(f"Unexpected keys: {extra_keys}", val)
             for k, v in val.items():
                 # what can't be validated accepts any value, as the help shows it
-                val[k] = adapt_typehints(v, replace_unvalidatable_typehints(dict_annotations[k]), **adapt_kwargs)
+                key_type = dict_annotations[k] if k in dict_annotations else extra_items
+                val[k] = adapt_typehints(v, replace_unvalidatable_typehints(key_type), **adapt_kwargs)
         if typehint_origin is MappingProxyType and not serialize:
             val = MappingProxyType(val)
-        elif typehint_origin is OrderedDict:
-            val = dict(val) if serialize else OrderedDict(val)
+        elif typehint_origin in {OrderedDict, Counter, ChainMap}:
+            val = dict(val) if serialize else typehint_origin(val)
 
     # TypedDict Required, NotRequired and ReadOnly
     elif typehint_origin in typed_dict_key_qualifiers:
@@ -1801,6 +2019,15 @@ def adapt_typehints(
         if not serialize:
             val = typehint(**val)
 
+    # Hashable and Sized, which accept any value that is hashable or that has a length
+    elif typehint_origin in structural_types:
+        if typehint_origin is abc.Hashable and not serialize:
+            val = lists_to_tuples(val)  # a list is never hashable, and json and yaml have no tuples
+        if typehint_origin is abc.Sized and isinstance(val, dict) and "class_path" in val:
+            raise_unexpected_value("Subclass specs are not supported for Sized", val)
+        if not is_structural_instance(val, typehint_origin):
+            raise_unexpected_value(f"Expected type: {type_to_str(typehint)}", val)
+
     # Callable
     elif (
         typehint_origin in callable_origin_types
@@ -1811,6 +2038,8 @@ def adapt_typehints(
             if is_subclass_spec(val):
                 val, partial_skip_args = adapt_partial_callable_class(typehint, val)
                 val = adapt_class_type(val, True, False, sub_add_kwargs, partial_skip_args=partial_skip_args)
+            elif val is None:
+                raise_unexpected_value(f"Type {type_to_str(typehint)} does not accept None", val)
             else:
                 val = serialize_as_import_path(val)
         else:
@@ -1819,7 +2048,9 @@ def adapt_typehints(
                 return adapted
             try:
                 val_input = val
-                if isinstance(val, str):
+                if inspect.isclass(val) and ActionTypeHint.is_return_subclass_typehint(typehint):
+                    val = Namespace(class_path=get_code_given_class_path(val))
+                elif isinstance(val, str):
                     class_path = val
                     return_type = get_callable_return_type(typehint)
                     if "." not in val and return_type:
@@ -1828,7 +2059,7 @@ def adapt_typehints(
                     if inspect.isclass(val_obj):
                         val = Namespace(class_path=class_path)
                     elif callable(val_obj):
-                        subclass_types = get_subclass_types(return_type)
+                        subclass_types = get_subclass_types(return_type, subscripted_protocols=True)
                         if subclass_types and not function_returns_subclass(val_obj, subclass_types, logger):
                             raise ImportError(
                                 f"Expected '{class_path}' to be a function that returns {type_to_str(return_type)}."
@@ -1839,9 +2070,10 @@ def adapt_typehints(
                 if isinstance(val, (dict, Namespace, NestedArg)):
                     if prev_val is unset_sentinel:
                         return_type = get_callable_return_type(typehint)
-                        if return_type and not inspect.isabstract(return_type):
+                        if return_type and not inspect.isabstract(return_type) and not is_protocol(return_type):
                             with suppress(ValueError):
                                 prev_val = Namespace(class_path=get_import_path(return_type))
+                                set_implicit_source(prev_val, "class_path")
                     val = subclass_spec_as_namespace(val, prev_val)
                     if not is_subclass_spec(val):
                         raise ImportError(
@@ -1849,17 +2081,26 @@ def adapt_typehints(
                         )
                     val, partial_skip_args = adapt_partial_callable_class(typehint, val)
                     val_class = import_object(val["class_path"])
+                    if is_protocol(val_class) or inspect.isabstract(val_class):
+                        kind = "a protocol" if is_protocol(val_class) else "abstract"
+                        raise ImportError(f"Expected an instantiatable class, but {val['class_path']} is {kind}.")
                     if inspect.isclass(val_class) and partial_skip_args is None:
-                        # partial_skip_args is only None when not a subclass of the return type
+                        # partial_skip_args is only None when not a subclass of the return type. For a
+                        # protocol, the class can instead be one whose instances implement it.
                         return_type = get_callable_return_type(typehint)
-                        if get_subclass_types(return_type):
-                            raise ImportError(
-                                f"Expected '{val['class_path']}' to be a subclass of {type_to_str(return_type)}."
+                        subclass_types = get_subclass_types(return_type)
+                        if subclass_types and not implements_protocol(val_class, typehint):
+                            expected = (
+                                "implement" if all(is_protocol(t) for t in subclass_types) else "be a subclass of"
                             )
+                            message = f"Expected '{val['class_path']}' to {expected} {type_to_str(return_type)}"
+                            if is_protocol(typehint):
+                                message += f", or its instances to implement {type_to_str(typehint)}"
+                            raise ImportError(f"{message}.")
                         if not callable_instances(val_class):
                             raise ImportError(
                                 f"Expected '{val['class_path']}' to be a class that instantiates into callable "
-                                f"or a subclass of {return_type or typehint}."
+                                f"or a subclass of {type_to_str(return_type or typehint)}."
                             )
                     val["class_path"] = get_import_path(val_class)
                     val = adapt_class_type(
@@ -1869,13 +2110,19 @@ def adapt_typehints(
                         sub_add_kwargs,
                         partial_skip_args=partial_skip_args,
                         prev_val=prev_val,
+                        orig_val=orig_val,
                     )
                 elif not callable(val):
                     # e.g. a list, which without this would be accepted unchanged, silently
                     # preventing the resolution by other subtypes when part of a union
                     raise ImportError(f"Expected an import path or a subclass spec, but got {val_input}")
-            except (ImportError, AttributeError, ArgumentError) as ex:
-                raise_unexpected_value(f"Type {typehint} expects a function or a callable class: {ex}", val, ex)
+            except ArgumentError as ex:  # of the init_args, which already says what the value is
+                error = indent_text(str(ex))
+                raise_unexpected_value(f"Problem with given class_path {val['class_path']!r}:\n{error}", exception=ex)
+            except (ImportError, AttributeError) as ex:
+                raise_unexpected_value(
+                    f"Type {type_to_str(typehint)} expects a function or a callable class: {ex}", val, ex
+                )
 
     # Subclass
     elif inspect.isclass(typehint_origin):
@@ -1894,7 +2141,8 @@ def adapt_typehints(
         if prev_val is unset_sentinel and not inspect.isabstract(typehint) and not is_protocol(typehint):
             with suppress(ValueError):
                 # implicit prev_val class_path
-                prev_val = Namespace(class_path=get_import_path(typehint))
+                prev_val = Namespace(class_path=get_code_given_class_path(typehint))
+                set_implicit_source(prev_val, "class_path")
                 if parse_kwargs.get().get("defaults") is True:
                     prev_implicit_defaults = True
 
@@ -1906,13 +2154,15 @@ def adapt_typehints(
         if (isinstance(prev_val, (dict, Namespace)) and prev_val["class_path"] is None) or (
             isinstance(val, NestedArg) and is_subclasses_disabled(typehint)
         ):
-            class_type_path = Namespace(class_path=get_import_path(typehint))
+            class_type_path = Namespace(class_path=get_code_given_class_path(typehint))
+            set_implicit_source(class_type_path, "class_path")
             val = subclass_spec_as_namespace(val, class_type_path)
         else:
             val = subclass_spec_as_namespace(val, prev_val)
         if val and not is_subclass_spec(val) and "init_args" not in val:
             # implicit val class_path
-            val = Namespace(class_path=get_import_path(typehint), init_args=val)
+            val = Namespace(class_path=get_code_given_class_path(typehint), init_args=val)
+            set_implicit_source(val, "class_path")
 
         if not is_subclass_spec(val):
             msg = "Does not implement protocol" if is_protocol(typehint) else "Not a valid subclass of"
@@ -1927,19 +2177,26 @@ def adapt_typehints(
 
         try:
             class_path = resolve_class_path_by_name(typehint, val["class_path"])
+            if "." not in class_path:  # not resolved to a subclass
+                raise_class_path_error(
+                    f"Expected a dot import path or the name of a known subclass of {typehint.__name__}. "
+                    f"Got value: {class_path}{known_subclasses_suffix(typehint)}"
+                )
             val_class = import_object(class_path)
-            if is_instance_or_supports_protocol(val_class, typehint):
+            if not val.get("init_args") and is_instance_or_supports_protocol(val_class, typehint):
                 return val_class  # importable instance
-            if is_protocol(val_class):
-                raise_unexpected_value(f"Expected an instantiatable class, but {val['class_path']} is a protocol")
-            if inspect.isabstract(val_class):
-                raise_unexpected_value(f"Expected an instantiatable class, but {val['class_path']} is abstract")
+            if is_protocol(val_class) or inspect.isabstract(val_class):
+                kind = "a protocol" if is_protocol(val_class) else "abstract"
+                raise_class_path_error(
+                    f"Expected an instantiatable class, but {val['class_path']} is {kind}"
+                    f"{known_subclasses_suffix(typehint)}"
+                )
             if (
                 is_subclasses_disabled(typehint)
                 and inspect.isclass(val_class)
                 and val_class is not get_generic_origin(typehint)
             ):
-                raise_unexpected_value(subclasses_disabled_message(typehint, val["class_path"]))
+                raise_class_path_error(subclasses_disabled_message(typehint, val["class_path"]))
             subclass = True
             if not is_subclass_or_implements_protocol(val_class, typehint):
                 subclass = False
@@ -1958,7 +2215,10 @@ def adapt_typehints(
                         prev_val.init_args.pop(key, None)
             if not subclass:
                 msg = "implement protocol" if is_protocol(typehint) else "correspond to a subclass of"
-                raise_unexpected_value(f"Import path {val['class_path']} does not {msg} {typehint.__name__}")
+                raise_class_path_error(
+                    f"Import path {val['class_path']} does not {msg} {typehint.__name__}"
+                    f"{known_subclasses_suffix(typehint)}"
+                )
             val["class_path"] = class_path
             val = adapt_class_type(
                 val,
@@ -1967,11 +2227,17 @@ def adapt_typehints(
                 sub_add_kwargs,
                 prev_val=prev_val,
                 typehint=typehint,
+                orig_val=orig_val,
             )
         except (ImportError, AttributeError, AssertionError, ArgumentError) as ex:
+            if instantiate_classes and is_valid_value(val_input, typehint, adapt_kwargs):
+                raise  # an exception of the instantiated code, not of the given value
             class_path = val if isinstance(val, str) else val["class_path"]
             error = indent_text(str(ex))
-            raise_unexpected_value(f"Problem with given class_path {class_path!r}:\n{error}", exception=ex)
+            message = f"Problem with given class_path {class_path!r}:\n{error}"
+            if isinstance(ex, ArgumentError):  # of the init_args, thus not related to which the subclasses are
+                raise_unexpected_value(message, exception=ex)
+            raise_class_path_error(message + known_subclasses_suffix(typehint), exception=ex)
 
     # TypeAliasType -- 3.12 `type x = y` or manually via typing_extensions
     elif is_alias_type(typehint):
@@ -2020,6 +2286,9 @@ def get_protocol_signature(function, logger, skip_self: bool = False):
     signature = inspect.signature(function)
     params = [ParamData(**{a: getattr(p, a) for a in parameter_attributes}) for p in signature.parameters.values()]
     evaluate_postponed_annotations(params, function, None, logger)
+    for param in params:
+        if param.annotation is None:
+            param.annotation = NoneType  # what strings and type arguments resolve to
     return (params[1:] if skip_self else params), get_return_type(function, logger)
 
 
@@ -2192,8 +2461,10 @@ def implements_protocol(value, protocol) -> bool:
         return False
     if inspect.isfunction(value):
         return function_implements_protocol(value, protocol)
-    if not inspect.isclass(value):
+    value_origin = get_generic_origin(value)
+    if not inspect.isclass(value_origin):
         return False
+    value_type_var_map = get_type_var_map(value, value_origin)
     origin = get_protocol_origin(protocol)
     type_var_map = get_type_var_map(protocol, origin)
     protocol = origin
@@ -2201,12 +2472,13 @@ def implements_protocol(value, protocol) -> bool:
     logger = parse_logger(True, "implements_protocol")
     members = get_protocol_members(protocol)
     for name in members:
-        if not hasattr(value, name):
+        if not hasattr(value_origin, name):
             return False
         try:
-            value_params, value_return = get_protocol_method_signature(value, name, logger)
+            value_params, value_return = get_protocol_method_signature(value_origin, name, logger)
         except (ValueError, TypeError):
             return False
+        value_return = substitute_protocol_type_vars(value_params, value_return, value_type_var_map)
         proto_params, proto_return = get_protocol_method_signature(protocol, name, logger)
         proto_return = substitute_protocol_type_vars(proto_params, proto_return, type_var_map)
         if not protocol_params_match(proto_params, value_params):
@@ -2248,9 +2520,27 @@ def get_protocol_origin(protocol):
 
 
 def is_subclass_or_implements_protocol(value, class_type) -> bool:
+    if isinstance(class_type, tuple):
+        return any(is_subclass_or_implements_protocol(value, t) for t in class_type)
     if is_protocol(class_type):
         return implements_protocol(value, class_type)
     return is_subclass(value, class_type)
+
+
+def lists_to_tuples(value):
+    """Returns the value with all its lists, including nested ones, converted to tuples."""
+    return tuple(lists_to_tuples(v) for v in value) if isinstance(value, list) else value
+
+
+def is_structural_instance(value, class_type) -> bool:
+    """Whether a value is an instance of Hashable or Sized, where a tuple is hashable only if all its items are."""
+    if class_type is abc.Hashable:
+        try:
+            hash(value)
+        except TypeError:
+            return False
+        return True
+    return isinstance(value, class_type)
 
 
 def is_instance_or_supports_protocol(value, class_type):
@@ -2261,12 +2551,17 @@ def is_instance_or_supports_protocol(value, class_type):
 
 
 def get_protocol_call_return_type(protocol, logger=None):
-    """Returns the return type of the ``__call__`` of a protocol, with its TypeVars substituted."""
+    """Returns the return type of the ``__call__`` of a protocol, with its TypeVars substituted.
+
+    None when the return is not annotated.
+    """
     from ._postponed_annotations import get_return_type
 
     origin = get_protocol_origin(protocol)
     # the __call__ of the origin, since for a subscripted generic protocol the alias has its own
     return_type = get_return_type(origin.__call__, logger)
+    if return_type is inspect.Signature.empty:
+        return None
     return substitute_type_vars(return_type, get_type_var_map(protocol, origin))
 
 
@@ -2286,6 +2581,17 @@ _subclass_spec_keys = {
     "__path__",
     subclasses_disabled_meta_key,
 }
+
+
+def has_subclass_spec(val) -> bool:
+    """Whether a value is a subclass spec, or a list, tuple or dict with one at any depth."""
+    if is_subclass_spec(val):
+        return True
+    if isinstance(val, dict):
+        val = val.values()
+    elif not isinstance(val, (list, tuple)):
+        return False
+    return any(has_subclass_spec(e) for e in val)
 
 
 def is_subclass_spec(val):
@@ -2328,6 +2634,8 @@ def subclass_spec_as_namespace(val, prev_val=None):
             val["class_path"] = prev_val["class_path"]
         else:
             val = Namespace(class_path=prev_val["class_path"], init_args=val)
+        if isinstance(prev_val, Namespace):
+            copy_provenance(prev_val, val, key="class_path")
     return val
 
 
@@ -2366,17 +2674,32 @@ is_single_subclass_type = partial(is_single_class_type, closed_class=False)
 is_single_subclass_or_closed_type = partial(is_single_class_type, closed_class=True)
 
 
-def yield_class_types(typehint, is_single, also_lists=False, also_containers=False, callable_return=False):
+def yield_class_types(
+    typehint,
+    is_single,
+    also_lists=False,
+    also_containers=False,
+    callable_return=False,
+    subscripted_protocols=False,
+    expanding_aliases=frozenset(),
+):
     typehint = typehint_from_action(typehint)
     if typehint is None:
         return
-    typehint = get_unaliased_type(get_optional_arg(get_unaliased_type(typehint)))
+    optional_arg = get_optional_arg(get_unaliased_type(typehint))
+    aliases = {get_alias_origin(t) for t in (typehint, optional_arg) if is_alias_type(t)}
+    if aliases & expanding_aliases:
+        return
+    expanding_aliases = expanding_aliases | aliases
+    typehint = get_unaliased_type(optional_arg)
     typehint_origin = get_typehint_origin(typehint)
     kwargs = {
         "is_single": is_single,
         "also_lists": also_lists,
         "also_containers": also_containers,
         "callable_return": callable_return,
+        "subscripted_protocols": subscripted_protocols,
+        "expanding_aliases": expanding_aliases,
     }
     if callable_return and (typehint_origin in callable_origin_types or is_instance_factory_protocol(typehint)):
         return_type = get_callable_return_type(typehint)
@@ -2395,9 +2718,10 @@ def yield_class_types(typehint, is_single, also_lists=False, also_containers=Fal
             if subtype is not Ellipsis:
                 yield from yield_class_types(subtype, **kwargs)
     if is_single(typehint, typehint_origin):
-        if is_structured_value_type(typehint):
+        if is_structured_value_type(typehint) or (subscripted_protocols and is_protocol(typehint)):
             # a subscripted generic TypedDict or NamedTuple is yielded as is, since its keys or
-            # fields are resolved from it, substituting what it is subscripted with
+            # fields are resolved from it, substituting what it is subscripted with. The same
+            # for a protocol when requested, since what implements it depends on the subscript.
             yield typehint
         else:
             # a subscripted user defined generic, e.g. Strategy[T], is yielded as its origin
@@ -2405,7 +2729,9 @@ def yield_class_types(typehint, is_single, also_lists=False, also_containers=Fal
             yield get_generic_origin(typehint)
 
 
-def get_subclass_types(typehint, also_lists=False, also_containers=False, callable_return=False):
+def get_subclass_types(
+    typehint, also_lists=False, also_containers=False, callable_return=False, subscripted_protocols=False
+):
     types = tuple(
         yield_class_types(
             typehint,
@@ -2413,6 +2739,7 @@ def get_subclass_types(typehint, also_lists=False, also_containers=False, callab
             also_lists=also_lists,
             also_containers=also_containers,
             callable_return=callable_return,
+            subscripted_protocols=subscripted_protocols,
         )
     )
     return types or None
@@ -2460,27 +2787,32 @@ def function_returns_subclass(function, subclass_types, logger) -> bool:
         return_type = None  # e.g. a builtin that doesn't have an inspectable signature
     if return_type in {None, inspect._empty}:
         return_type = get_stub_return_type(function, logger)
-    return is_subclass(return_type, subclass_types)
+    return is_subclass_or_implements_protocol(return_type, subclass_types)
 
 
 def adapt_partial_callable_class(callable_type, subclass_spec):
     partial_skip_args = None
     return_type = get_callable_return_type(callable_type)
     if return_type:
-        subclass_types = get_subclass_types(return_type)
+        subclass_types = get_subclass_types(return_type, subscripted_protocols=True)
         class_type = import_object(resolve_class_path_by_name(return_type, subclass_spec.class_path))
-        if subclass_types and is_subclass(class_type, subclass_types):
+        if (
+            subclass_types
+            and inspect.isclass(class_type)
+            and is_subclass_or_implements_protocol(class_type, subclass_types)
+        ):
             subclass_spec = subclass_spec.clone()
             subclass_spec["class_path"] = get_import_path(class_type)
             if is_protocol(callable_type):
                 from ._parameter_resolvers import get_signature_parameters
 
                 params = get_signature_parameters(callable_type, "__call__")
+                positional_only = inspect.Parameter.POSITIONAL_ONLY
                 partial_skip_args = set()
-                positionals = [p for p in params if "POSITIONAL_ONLY" in str(p.kind)]
+                positionals = [p for p in params if p.kind is positional_only]
                 if positionals:
                     partial_skip_args.add(len(positionals))
-                partial_skip_args.update(p.name for p in params if "POSITIONAL_ONLY" not in str(p.kind))
+                partial_skip_args.update(p.name for p in params if p.kind is not positional_only)
             else:
                 partial_skip_args = {len(callable_type.__args__) - 1}
     return subclass_spec, partial_skip_args
@@ -2503,7 +2835,13 @@ def get_all_subclass_paths(cls: type, include_abstract: bool = False, closed_typ
             return
         if is_local(cl) or is_subclass(cl, _LazyInitBaseClass):
             return
-        if not ((inspect.isabstract(cl) and not include_abstract) or is_private(class_path) or is_protocol(cl)):
+        if not (
+            (inspect.isabstract(cl) and not include_abstract)
+            or is_private(class_path)
+            or is_protocol(cl)
+            or denying_import_path_entry(class_path)
+            or denying_import_path_entry(canonical_import_path(cl) or class_path)
+        ):
             if class_path in subclass_list:
                 return
             subclass_list.append(class_path)
@@ -2514,6 +2852,12 @@ def get_all_subclass_paths(cls: type, include_abstract: bool = False, closed_typ
         add_subclasses(class_type)
 
     return subclass_list
+
+
+def known_subclasses_suffix(typehint) -> str:
+    """Line for an error, listing the class paths that could have been given, the same as the help."""
+    class_paths = get_all_subclass_paths(typehint, closed_types=False)
+    return "\nKnown subclasses: " + ", ".join(class_paths) if class_paths else ""
 
 
 def get_class_types(typehint, closed_types: bool = True) -> tuple:
@@ -2571,7 +2915,7 @@ def normalize_import_path(class_path, typehint):
     return get_import_path(import_object(class_path))
 
 
-dump_kwargs: ContextVar = ContextVar("dump_kwargs", default={})
+dump_kwargs: ContextVar = ContextVar("dump_kwargs", default=MappingProxyType({}))
 
 
 @contextmanager
@@ -2595,7 +2939,7 @@ def is_prior_init_args_option(key: str) -> bool:
 
 
 def discard_prior_init_args(parser_or_action, prev_val, value, mode=None):
-    """Removes from prev_val what does not carry over to value. Without a mode, it is as with keep.
+    """Removes from prev_val what does not carry over to value. Without a mode, it is kept only for the same class.
 
     Args:
         parser_or_action: The parser of the class of value, or the action from which to get it.
@@ -2608,8 +2952,9 @@ def discard_prior_init_args(parser_or_action, prev_val, value, mode=None):
     same_class = prev_val["class_path"] == value["class_path"]
     if same_class and mode != "discard":
         return
+    implicit = mode is None and prev_val["class_path"] is None  # init_args given without a class, e.g. a dataclass
     prev_val = subclass_spec_as_namespace(prev_val)
-    if mode == "discard":
+    if not implicit:
         prev_val.pop("dict_kwargs", None)
     if not prev_val.get("init_args"):
         return
@@ -2617,14 +2962,12 @@ def discard_prior_init_args(parser_or_action, prev_val, value, mode=None):
     if isinstance(parser_or_action, ActionTypeHint):
         sub_add_kwargs = getattr(parser_or_action, "sub_add_kwargs", {})
         parser = ActionTypeHint.get_class_parser(value["class_path"], sub_add_kwargs)
-    if mode == "discard":
-        del_args = dict(prev_val.pop("init_args").items(branches=True, nested=False))
+    if mode == "keep":
+        del_args = keep_prior_init_args(parser, prev_val, value, strict=True)
+    elif implicit:
+        del_args = keep_prior_init_args(parser, prev_val, value, strict=False)
     else:
-        del_args = keep_prior_init_args(parser, prev_val)
-        if mode is None and prev_val["class_path"] is not None:  # not init_args given without a class
-            from ._deprecated import deprecation_warning_class_path_change_kept_init_args
-
-            deprecation_warning_class_path_change_kept_init_args(parser, prev_val, value)
+        del_args = dict(prev_val.pop("init_args").items(branches=True, nested=False))
     if del_args:
         reason = f"prior_init_args 'discard' of {value['class_path']!r}"
         if not same_class:
@@ -2632,20 +2975,41 @@ def discard_prior_init_args(parser_or_action, prev_val, value, mode=None):
         parser_or_action.logger.debug(f"Due to {reason}, discarding init_args: {del_args}.")
 
 
-def keep_prior_init_args(parser, prev_val) -> dict:
-    """Keeps the init_args that the new class accepts with a valid value, and returns the discarded ones."""
+def keep_prior_init_args(parser, prev_val, value, strict: bool) -> dict:
+    """Keeps the init_args that the new class accepts, and returns the discarded ones.
+
+    Strict is for prior_init_args 'keep', which also discards the defaults from the signature of the previous
+    class, and fails for a value that is not valid for the new class instead of discarding it.
+    """
     del_args = {}
+    sources = get_provenance(prev_val.init_args, items=False) if strict else {}
+    given = value.get("init_args")
+    given = set(given.keys(branches=True, nested=False)) if isinstance(given, Namespace) else set()
     for key, val in list(prev_val.init_args.items(branches=True, nested=False)):
+        if is_signature_default(sources, key):
+            prev_val.init_args.pop(key)
+            continue
         action = find_action(parser, key)
         if action:
             with parser_context(lenient_check=False, load_value_mode=parser.parser_mode):
                 try:
                     parser._check_value_key(action, val, key, Namespace())
-                except Exception:
+                except Exception as ex:
+                    if strict and key not in given:  # one given again replaces it
+                        raise ValueError(
+                            f"The init_args kept due to prior_init_args 'keep' not valid for "
+                            f"{value['class_path']!r}: {key}={val!r}\n{indent_text(str(ex))}"
+                        ) from ex
                     action = None
         if not action:
             del_args[key] = prev_val.init_args.pop(key)
     return del_args
+
+
+def is_signature_default(sources: dict[str, ValueSource], key: str) -> bool:
+    """Whether all the leaf values of a key are defaults from a signature. Unknown sources are not."""
+    key_sources = [source for k, source in sources.items() if k == key or k.startswith(f"{key}.")]
+    return bool(key_sources) and all(source.signature for source in key_sources)
 
 
 def adapt_class_type(
@@ -2656,14 +3020,15 @@ def adapt_class_type(
     prev_val=None,
     partial_skip_args=None,
     typehint=None,
+    orig_val=None,
 ):
     prev_val = subclass_spec_as_namespace(prev_val)
     value = subclass_spec_as_namespace(value)
     prior_init_args = value.pop(prior_init_args_key, None)
     if prior_init_args not in (None, *prior_init_args_modes):
         raise ValueError(f"Expected prior_init_args to be 'keep' or 'discard', got {prior_init_args!r}")
-    if prior_init_args:
-        mark_prior_init_args(value, prior_init_args)  # so that merging it into the prior config does the same
+    if prior_init_args == "discard":
+        mark_prior_init_args(value, prior_init_args)  # so that merging it into the prior config does not keep them
     if is_generic_class(typehint) and not is_protocol(typehint):
         val_class = typehint
     else:
@@ -2699,24 +3064,27 @@ def adapt_class_type(
                 value["init_args"] = init_args
             return value
 
-        instantiator_fn = get_class_instantiator()
         # only the top level keys, since a value can be a namespace, e.g. a subclass spec
         # kept as is for an Any typed parameter, which must not be expanded into kwargs
         init_kwargs = dict(init_args.items(branches=True, nested=False))
+        instantiator = bind_call(
+            get_class_instantiator(val_class),
+            parser._call_layouts[None],
+            {**init_kwargs, **dict_kwargs},
+            component=val_class,
+        )
 
         if partial_skip_args is not None:  # an empty set for a factory that takes no arguments
-            return partial(
-                instantiator_fn,
-                val_class,
-                **{**init_kwargs, **dict_kwargs},
-            )
-        return instantiator_fn(val_class, **{**init_kwargs, **dict_kwargs})
+            return instantiator
+        return instantiator()
 
     prev_init_args = prev_val.get("init_args") if isinstance(prev_val, Namespace) else None
 
     if isinstance(init_args, NestedArg):
+        # the value as given, since the loaded one as str can be different, e.g. None instead of null
+        assert isinstance(orig_val, NestedArg)
         value["init_args"] = parser.parse_args(
-            [f"--{init_args.key}={init_args.val}"],
+            [f"--{init_args.key}={orig_val.val}"],
             namespace=prev_init_args,
             defaults=sub_defaults.get(),
         )
@@ -2728,12 +3096,34 @@ def adapt_class_type(
     else:
         if isinstance(dict_kwargs, dict):
             for key in list(dict_kwargs):
-                if find_action(parser, key):
+                # an extra key of a pydantic model that accepts them is also given through init_args
+                if find_action(parser, key) or parser._accepts_extra_key(key):
                     init_args[key] = dict_kwargs.pop(key)
+            accepted_kwargs = parser._accepted_kwargs[None]
+            unexpected = [] if accepted_kwargs is True else [k for k in dict_kwargs if k not in accepted_kwargs]
+            if unexpected:
+                raise ValueError(
+                    f"{value['class_path']} does not have an unresolved **kwargs, thus dict_kwargs only "
+                    f"accepts keys that are parameters of its signature. Unexpected keys: "
+                    f"{iter_to_set_str(unexpected)}"
+                )
         elif dict_kwargs:
             init_args["dict_kwargs"] = dict_kwargs
             dict_kwargs = None
-        init_args = parser.parse_object(init_args, namespace=prev_init_args, defaults=sub_defaults.get())
+        if validating_values.get():
+            # validation discards the values it checks, so the init_args only need validating, not parsing
+            try:
+                parser.validate(init_args)
+            except (TypeError, KeyError) as ex:
+                parser.error(str(ex), ex)
+        else:
+            # while adding sub-defaults, the nested parse defers its subclass values, so each is parsed once
+            init_args = parser.parse_object(
+                init_args,
+                namespace=prev_init_args,
+                defaults=sub_defaults.get(),
+                _defer_subclass_values=sub_defaults.get(),
+            )
         if init_args:
             value["init_args"] = init_args
     if dict_kwargs:
@@ -2781,59 +3171,46 @@ def subclasses_disabled_remove_class_path(value):
 
     if value.pop(subclasses_disabled_meta_key, False):
         init_args = Namespace({**value.get("init_args", {}), **value.get("dict_kwargs", {})})
+        if isinstance(value.get("init_args"), Namespace):
+            copy_provenance(value["init_args"], init_args)
         if "__path__" in value:  # the value came from a sub-config file
             init_args["__path__"] = value["__path__"]
         return init_args
     return value
 
 
-def adapt_classes_any(val, typehint, serialize, instantiate_classes, sub_add_kwargs, logger=None, keep_spec=None):
+def adapt_classes_any(val, typehint, serialize, instantiate_classes, sub_add_kwargs, keep_spec=None):
     if keep_spec is None:
-        keep_spec = get_parsing_setting("instantiate_subclass_spec_in_any") is False
+        keep_spec = not get_parsing_setting("instantiate_subclass_spec_in_any")
     if is_subclass_spec(val):
         if keep_spec:  # kept as given, thus not converted, so only validated when required
             if get_parsing_setting("validate_subclass_spec_in_any"):
-                adapt_classes_any(deepcopy(val), typehint, False, False, sub_add_kwargs, logger, keep_spec=False)
+                adapt_classes_any(deepcopy(val), typehint, False, False, sub_add_kwargs, keep_spec=False)
             return val
-        if instantiate_classes and get_parsing_setting("instantiate_subclass_spec_in_any") is None:
-            from ._deprecated import deprecation_warning_instantiate_subclass_spec_in_any
-
-            deprecation_warning_instantiate_subclass_spec_in_any()
-        orig_val = val
         val = subclass_spec_as_namespace(val)
         init_args = val.get("init_args")
         if init_args and not instantiate_classes:
             for subkey, subval in init_args.items(branches=True, nested=False):
                 init_args[subkey] = adapt_classes_any(
-                    subval, typehint, serialize, instantiate_classes, sub_add_kwargs, logger, keep_spec
+                    subval, typehint, serialize, instantiate_classes, sub_add_kwargs, keep_spec
                 )
             val["init_args"] = init_args
         try:
             val = adapt_class_type(val, serialize, instantiate_classes, sub_add_kwargs)
         except Exception as ex:
-            instantiate_enabled = get_parsing_setting("instantiate_subclass_spec_in_any") is True
-            if instantiate_classes and instantiate_enabled:
+            if instantiate_classes:
                 raise  # already validated when parsed, so it comes from the class
-            type_str = type_to_str(typehint)
-            if instantiate_enabled or get_parsing_setting("validate_subclass_spec_in_any"):
-                raise ValueError(f"Invalid subclass spec given as value for type {type_str}: {ex}") from ex
-            if logger:
-                logger.debug(f"Ignoring invalid subclass spec given as value for type {type_str}: {ex}", exc_info=ex)
-            return orig_val
+            raise ValueError(f"Invalid subclass spec given as value for type {type_to_str(typehint)}: {ex}") from ex
     elif isinstance(val, list):
         for num, subval in enumerate(val):
-            val[num] = adapt_classes_any(
-                subval, typehint, serialize, instantiate_classes, sub_add_kwargs, logger, keep_spec
-            )
+            val[num] = adapt_classes_any(subval, typehint, serialize, instantiate_classes, sub_add_kwargs, keep_spec)
     elif isinstance(val, dict):
         for key, subval in val.items():
-            val[key] = adapt_classes_any(
-                subval, typehint, serialize, instantiate_classes, sub_add_kwargs, logger, keep_spec
-            )
+            val[key] = adapt_classes_any(subval, typehint, serialize, instantiate_classes, sub_add_kwargs, keep_spec)
     return val
 
 
-def validate_subclass_spec_in_mapping(val, typehint, subtypehints, sub_add_kwargs, logger) -> None:
+def validate_subclass_spec_in_mapping(val, typehint, subtypehints, sub_add_kwargs) -> None:
     """Raises if the value of a mapping that doesn't validate its values is an invalid subclass spec.
 
     Only done when the ``validate_subclass_spec_in_any`` setting is enabled.
@@ -2848,7 +3225,7 @@ def validate_subclass_spec_in_mapping(val, typehint, subtypehints, sub_add_kwarg
         return
     if subtypehints is not None and not accepts_any_value(subtypehints[1]):
         return
-    adapt_classes_any(deepcopy(val), typehint, False, False, sub_add_kwargs, logger, keep_spec=False)
+    adapt_classes_any(deepcopy(val), typehint, False, False, sub_add_kwargs, keep_spec=False)
 
 
 def union_subtype_sort_key(subtype) -> int:
@@ -2921,7 +3298,8 @@ def replace_type_vars(typehint):
     ``type[~T]``. A TypeVar that stands for nothing is left as is, so that it
     becomes an ``Unvalidated<...>``.
     """
-    if isinstance(typehint, TypeVar):
+    # hasattr since in python 3.10 a TypeVarTuple and Unpack[Ts] from typing_extensions pretend to be a TypeVar
+    if isinstance(typehint, TypeVar) and hasattr(typehint, "__constraints__"):
         return replace_type_var(typehint, in_type_subtype=False)
     if get_typehint_origin(typehint) in literal_types:
         return typehint  # the args of a Literal are values, not types
@@ -3052,12 +3430,6 @@ def get_optional_arg(annotation, ref_type=None):
     return annotation
 
 
-def is_enum_type(annotation):
-    return is_subclass(annotation, Enum) or (
-        get_typehint_origin(annotation) == Union and any(is_subclass(a, Enum) for a in annotation.__args__)
-    )
-
-
 def is_module_type(annotation):
     annotation = get_unaliased_type(annotation)
     return annotation is ModuleType or (
@@ -3080,8 +3452,9 @@ def typehint_from_action(action_or_typehint):
     return action_or_typehint
 
 
-module_prefix_pattern = re.compile(r"(?<![\w.])(?:[A-Za-z_][A-Za-z0-9_]*\.)+")
+module_prefix_pattern = re.compile(r"(?<![\w.])(?:[^\W\d]\w*\.)+")
 none_type_pattern = re.compile(r"\bNone(Type)?\b")
+float_inf_nan_pattern = re.compile(r"\s*[+-]?(inf|infinity|nan)\s*", re.ASCII | re.IGNORECASE)
 type_arg_prefix = "jsonargparseTypeArg"
 type_arg_pattern = re.compile(rf"\b{type_arg_prefix}\d+\b")
 
@@ -3095,10 +3468,7 @@ def type_to_str(obj):
         return "ModuleType"
     if obj in type_expression_types:
         return type_expression_types[obj]
-    # is_subclass not used, since in python<3.12 it considers an Annotated a subclass of its origin type
-    if obj in {bool, tuple, object} or (isinstance(obj, type) and issubclass(obj, (int, float, str, Path, Enum))):
-        return obj.__name__
-    return typehint_to_str(obj)
+    return subtypehint_to_str(obj)
 
 
 def typehint_to_str(typehint) -> str:
@@ -3134,7 +3504,10 @@ def typehint_to_str(typehint) -> str:
 
 
 def subtypehint_to_str(typehint) -> str:
-    if isinstance(typehint, type) and not getattr(typehint, "__args__", None):
+    if typehint is NoneType:
+        return "null"
+    # a GenericAlias, e.g. list[int], is excluded since in python 3.10 it is considered a class
+    if isinstance(typehint, type) and not isinstance(typehint, GenericAlias):
         return typehint.__name__  # the str of a class has a <class ...> wrap and the module name
     return typehint_to_str(typehint)
 
@@ -3157,6 +3530,8 @@ def replace_typehint_args(typehint, args):
 
 
 def repr_to_str(val):
+    if isinstance(val, Enum):
+        return f"{type(val).__name__}.{val.name}"  # the repr of a member also has its value
     return "null" if val is None else repr(val)
 
 
@@ -3182,7 +3557,7 @@ def typehint_metavar(typehint):
         enum = typehint.__args__[0]
         metavar = iter_to_set_str(list(enum.__members__) + ["null"])
     elif is_list_pathlike(typehint):
-        metavar = "'[\"PATH1\",...]'"
+        metavar = "'[\"PATH1\",...]'" + (" | null" if is_optional(typehint) else "")
     elif typehint_origin in tuple_set_origin_types or typehint_origin in sequence_origin_types:
         metavar = "[ITEM,...]"
     return metavar

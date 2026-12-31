@@ -166,7 +166,6 @@ def get_bboxes(
     model: UserModel,
     iou_threshold: float,
     threshold: float,
-    pred_format: str = "cells",
     box_format: str = "midpoint",
     device: torch.device = device,
     C: int = 4,
@@ -240,8 +239,9 @@ def _yolo_image_and_boxes(
 
 def _yolo_label_matrix(boxes: torch.Tensor, S: int, B: int, C: int) -> torch.Tensor:
     """The ``(S, S, C + 5 * B)`` target: per cell, the class one-hot, the
-    objectness at ``C`` and the box relative to the cell. One object per cell:
-    the first box whose centre falls in it."""
+    objectness at ``C`` and the box relative to the cell at ``C + 1 : C + 5``,
+    where ``convert_cellboxes`` reads it. One object per cell: the first box
+    whose centre falls in it."""
     label_matrix = torch.zeros((S, S, C + 5 * B))
     for box in boxes:
         class_label, x, y, width, height = cast(list[float], box.tolist())  # pyright: ignore[reportUnknownMemberType]
@@ -255,7 +255,9 @@ def _yolo_label_matrix(boxes: torch.Tensor, S: int, B: int, C: int) -> torch.Ten
 
         if label_matrix[i, j, C] == 0:
             label_matrix[i, j, C] = 1
-            label_matrix[i, j, 4:8] = torch.tensor([x_cell, y_cell, width_cell, height_cell])
+            label_matrix[i, j, C + 1 : C + 5] = torch.tensor(
+                [x_cell, y_cell, width_cell, height_cell]
+            )
             label_matrix[i, j, class_label] = 1
     return label_matrix
 

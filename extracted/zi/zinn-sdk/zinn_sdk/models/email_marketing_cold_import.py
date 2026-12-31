@@ -35,6 +35,8 @@ class EmailMarketingColdImport:
         refused (list[EmailMarketingColdImportVerdict]):
         created_at (datetime.datetime):
         source_name (str | Unset):
+        source (str | Unset): `gmail_addon` for people saved from a Gmail message, else empty.
+        receiver_agreed (bool | Unset): The customer confirmed that these people agreed to receive emails.
         attested_by (str | Unset):
         finished_at (datetime.datetime | None | Unset):
         address_check (EmailMarketingColdAddressCheck | Unset): The address check of this import's leads (one GET of one
@@ -56,6 +58,8 @@ class EmailMarketingColdImport:
     refused: list[EmailMarketingColdImportVerdict]
     created_at: datetime.datetime
     source_name: str | Unset = UNSET
+    source: str | Unset = UNSET
+    receiver_agreed: bool | Unset = UNSET
     attested_by: str | Unset = UNSET
     finished_at: datetime.datetime | None | Unset = UNSET
     address_check: EmailMarketingColdAddressCheck | Unset = UNSET
@@ -88,6 +92,10 @@ class EmailMarketingColdImport:
         created_at = self.created_at.isoformat()
 
         source_name = self.source_name
+
+        source = self.source
+
+        receiver_agreed = self.receiver_agreed
 
         attested_by = self.attested_by
 
@@ -127,6 +135,10 @@ class EmailMarketingColdImport:
         )
         if source_name is not UNSET:
             field_dict["source_name"] = source_name
+        if source is not UNSET:
+            field_dict["source"] = source
+        if receiver_agreed is not UNSET:
+            field_dict["receiver_agreed"] = receiver_agreed
         if attested_by is not UNSET:
             field_dict["attested_by"] = attested_by
         if finished_at is not UNSET:
@@ -174,6 +186,10 @@ class EmailMarketingColdImport:
 
         source_name = d.pop("source_name", UNSET)
 
+        source = d.pop("source", UNSET)
+
+        receiver_agreed = d.pop("receiver_agreed", UNSET)
+
         attested_by = d.pop("attested_by", UNSET)
 
         def _parse_finished_at(data: object) -> datetime.datetime | None | Unset:
@@ -216,6 +232,8 @@ class EmailMarketingColdImport:
             refused=refused,
             created_at=created_at,
             source_name=source_name,
+            source=source,
+            receiver_agreed=receiver_agreed,
             attested_by=attested_by,
             finished_at=finished_at,
             address_check=address_check,

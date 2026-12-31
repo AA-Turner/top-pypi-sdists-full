@@ -109,7 +109,8 @@ inline std::shared_ptr<Planned> bind_layer(const py::dict& facts, const py::dict
         const Ni8Meta& m = v.m;
         const bool over_split = want.build == kPredec || want.build == kPredecWide;
         TORCH_CHECK(m.d == l.head_dim && m.tm == kTileM
-                        && (m.predec != 0) == over_split && !m.seqgrid
+                        && (m.predec != 0) == over_split
+                        && (!m.seqgrid || (want.one_sequence && over_split && m.d == 256 && m.ring && !m.vfold))
                         && !m.pair && !m.sparse && !m.fresh && !m.persist && m.need_qscratch
                         && (m.relbias == l.relbias || (m.relbias == 1 && l.relbias == 3 && !m.predec))
                         && (m.softcap != 0) == (f.softcap_l2 > 0.f)

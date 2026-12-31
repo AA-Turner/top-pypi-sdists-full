@@ -14,13 +14,14 @@ import time
 from urllib.parse import urlsplit
 
 from probe.foundation.tls.server_ca import note_named_host
+from probe.generated.units import BYTES_PER_KIB
 
 #: A storage host an API answer named stays reachable this long (a presigned URL's life is shorter).
 HANDED_OUT_S = 3600.0
 #: Storage origins kept, at most (the oldest goes first).
 MAX_HANDED_OUT = 256
 #: An answer is read for URLs only up to this size.
-MAX_SCANNED_BYTES = 512 * 1024
+MAX_SCANNED_BYTES = 512 * BYTES_PER_KIB
 #: Where the API hands out storage URLs, by name (H-1), and nowhere else: top-level keys of an answer
 #: (`upload_url` of a presigned upload, `download_url`), and the keys of each item under a list or a
 #: map of items (`parts[].url` of a multipart grant, the catalog door's `uploads[].url`, a batch

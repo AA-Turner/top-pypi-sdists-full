@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pyiqa
-Version: 0.1.17
+Version: 0.2.0
 Summary: PyTorch Toolbox for Image Quality Assessment
 Author-email: Chaofeng Chen <chaofenghust@gmail.com>
 License-Expression: PolyForm-Noncommercial-1.0.0
@@ -21,36 +21,33 @@ Classifier: Topic :: Scientific/Engineering :: Image Processing
 Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
-License-File: LICENSE-S-Lab
-License-File: LICENSE-OpenAI-CLIP
 License-File: THIRD_PARTY_NOTICES.md
-Requires-Dist: accelerate
-Requires-Dist: addict
-Requires-Dist: datasets
+Requires-Dist: accelerate>=1.1.0; sys_platform != "darwin"
 Requires-Dist: bitsandbytes; sys_platform != "darwin"
+Requires-Dist: datasets
 Requires-Dist: einops
-Requires-Dist: facexlib
 Requires-Dist: ftfy
-Requires-Dist: future
+Requires-Dist: huggingface-hub
 Requires-Dist: numpy
 Requires-Dist: opencv-python-headless
+Requires-Dist: packaging
 Requires-Dist: pandas
 Requires-Dist: Pillow
+Requires-Dist: pytest
 Requires-Dist: pyyaml
 Requires-Dist: regex
 Requires-Dist: requests
-Requires-Dist: scikit-image
 Requires-Dist: scipy
-Requires-Dist: sentencepiece
-Requires-Dist: tensorboard
-Requires-Dist: timm>=0.8
+Requires-Dist: timm>=0.9.6
 Requires-Dist: torch>=1.13
 Requires-Dist: torchvision>=0.13
 Requires-Dist: tqdm
 Requires-Dist: transformers>=5.0
+Provides-Extra: train
+Requires-Dist: tensorboard; extra == "train"
+Requires-Dist: wandb; extra == "train"
 Provides-Extra: dev
 Requires-Dist: pre-commit; extra == "dev"
-Requires-Dist: pytest; extra == "dev"
 Requires-Dist: ruff; extra == "dev"
 Requires-Dist: yapf; extra == "dev"
 Dynamic: license-file
@@ -94,15 +91,11 @@ This is a comprehensive image quality assessment (IQA) toolbox built with **pure
 ---
 
 ### :triangular_flag_on_post: Updates/Changelog
+- 🆕**Dec, 2026**. Add lightweight NR metrics `lar_iqa` and `lar_iqa-mlp` proposed in [LAR-IQA (ECCV 2024 AIM Workshop)](https://arxiv.org/abs/2408.17057), a dual-branch MobileNetV3 model with a KAN or MLP head. See the [official repo](https://github.com/nasimjamshidi/LAR-IQA).
+- 🌟**Dec, 2026**. Add 15 traditional IQA metrics, including 12 FR metrics (`iw_ssim`, `iw_psnr`, `haarpsi`, `mdsi`, `srsim`, `vifp`, `uqi`, `psnr_hvs`, `psnr_hvsm`, `dss`, `ms_gmsd`, `ms_gmsdc`) and 3 NR metrics (`sseq`, `bliinds2`, `diivine`). See the [Model Card](docs/ModelCard.md) for details.
+- ✨**Dec, 2026**. Expand calibration to 32 metrics against native MATLAB implementations across nine image pairs. Compared with [earlier PyIQA scores](https://github.com/chaofengc/IQA-PyTorch/blob/b7a2b3d92aa04ebdd7e548fb8c44c839e7913438/ResultsCalibra/calibration_summary.csv) on the same pairs, mean absolute error (MAE) fell by **99.95% for BRISQUE, 99.94% for PIQE, 98.13% for ILNIQE, 97.19% for PI, 77.60% for NIQE, and 38.88% for MAD**. See the [calibration results](ResultsCalibra/ResultsCalibra.md) and [reproduction notes](ResultsCalibra/MatlabReproduceNote.md) for details.
+- 🆕**Dec, 2026**. Add FR metrics `nova` and `nova-baseline` proposed in [Non-Aligned Reference Image Quality Assessment for Novel View Synthesis (WACV 2026)](https://arxiv.org/abs/2511.08155). The reference can be a non-aligned nearby view, which suits novel view synthesis. See the [official repo](https://github.com/stootaghaj/NOVA).
 - ⚡**Nov, 2026**. CPU runtime reduced by 47% for [MAD](https://github.com/chaofengc/IQA-PyTorch/pull/314), 49% for [NRQM](https://github.com/chaofengc/IQA-PyTorch/pull/315), 20% for [FSIM](https://github.com/chaofengc/IQA-PyTorch/pull/316), 21% for [VSI](https://github.com/chaofengc/IQA-PyTorch/pull/317), and 52% for [VIF](https://github.com/chaofengc/IQA-PyTorch/pull/321). Thanks to [dexhunter](https://github.com/dexhunter)!
-- 🆕**Oct, 2026**. Add FR metrics `jld` and `jld_fast` proposed in [JLD: Perceptual Distance Through A Jacobian Lens](https://arxiv.org/abs/2610.05967). Both are lower-is-better distances on frozen DINOv2-S/14 features, differentiable for use as losses. See the [official repo](https://github.com/shreshthsaini/jld).
-- 🆕**Jun, 2026**. Add `qrealign` (Q-ReAlign), a modern Q-Align visual scorer on a Qwen3.5-VL backbone, with three sizes `qrealign-mini` (0.8B) / `qrealign-lite` (4B) / `qrealign-pro` (9B). Requires `transformers>=5.0`. See [Q-ReAlign](https://github.com/Q-Future/Q-ReAlign).
-- 🆕**May, 2026**. Add `fgresq` metric from [FGResQ](https://github.com/sxfly99/FGResQ). Thanks to their great work 🤗, and see the [paper](https://arxiv.org/abs/2508.14475) for details.
-- 👉**Dec, 2025**.Add FR-IQA method `dmm` proposed in [paper](https://ieeexplore.ieee.org/abstract/document/10886996), with SVD-based debiased mapping to mitigate perception bias. Thanks to [baoliang](https://github.com/Baoliang93) for their great work 🤗, refer to DMM for more details.
-- ✨**Dec, 2025**. Add `maclip` metric proposed in [MACLIP](https://github.com/zhix000/MA-CLIP), introducing magnitude in IQA. Thanks to [zhicheng](https://github.com/zhix000) for their contribution 🤗, and please refer to their official papers for more details! 
-- 🎉**Sep, 2025**. Add `afine` metric proposed in [AFINE](https://github.com/ChrisDud0257/AFINE). Thanks to [Du CHEN](https://github.com/ChrisDud0257) for their great work 🤗, and please refer to their official papers for more details! 
-- 🎉**Jun, 2025**. Add `sfid`, a commonly used metric in generative models.
-- 🎆**Jan, 2025**. Add `qualiclip`, `qualiclip+` and its variances trained on different datasets, refer to official repo [here](https://github.com/miccunifi/QualiCLIP). Thanks for the contribution from [Lorenzo Agnolucci](https://github.com/LorenzoAgnolucci) 🤗.
 - [**More**](docs/history_changelog.md)
 
 ---
@@ -112,8 +105,11 @@ This is a comprehensive image quality assessment (IQA) toolbox built with **pure
 ### Installation
 
 ```bash
-# Install with pip
+# Install all metrics, evaluation and test dependencies
 pip install pyiqa
+
+# Also install training dependencies
+pip install "pyiqa[train]"
 
 # Install faster with uv
 pip install uv
@@ -126,19 +122,54 @@ pip install git+https://github.com/chaofengc/IQA-PyTorch.git
 # Install with git clone
 git clone https://github.com/chaofengc/IQA-PyTorch.git
 cd IQA-PyTorch
-pip install -e .          # or: pip install -e ".[dev]" to also get pytest/ruff/pre-commit
+pip install -e .          # all metrics and tests
+pip install -e ".[train]" # also install training dependencies
 ```
 
 ### Basic Usage 
 
-You can simply use the package with commandline interface. 
+Run the installed `pyiqa` command or use `python -m pyiqa.pyiqa_cmd` from a checkout.
+
 ```bash
 # list all available metrics
 pyiqa -ls
 
-# test with default settings
-pyiqa [metric_name(s)] -t [image_path or dir] -r [image_path or dir] --device [cuda or cpu] --verbose
+# inspect a metric without downloading weights
+pyiqa --info lpips
+
+# Evaluate multiple metrics on the included images
+pyiqa psnr ssim entropy -t ResultsCalibra/dist_dir -r ResultsCalibra/ref_dir --batch-size 4 -o scores.json
+
+# Load one model at a time with two image loader workers
+pyiqa musiq niqe -t images/ --sequential --num-workers 2 -o scores.csv
+
+# Compare two sets of images with DINOv2 features
+pyiqa fid_dinov2 -t generated/ -r reference/ --device cpu
 ```
+
+Each of `fid`, `sfid`, and `fid_dinov2` returns one score for the two folders.
+Their image counts can differ. If the same command also requests a paired
+metric such as `psnr`, both folders must contain the same relative image paths,
+including extensions and subdirectories. The CLI reports missing and extra paths
+before loading models. Two explicitly specified files can have different names.
+
+#### Batching and output
+
+Image metrics share decoded inputs by default. Use `--sequential` to load one
+metric at a time when model memory is limited. This reads the images again for
+each metric. Use `--device` to select a device such as `cpu`, `cuda`, or `mps`.
+
+- `--batch-size` defaults to 1 for image metrics. Within each batch, the loader
+  groups matching shapes without resizing or padding and restores sorted path
+  order in the results. Use 1 for metrics that only support single images.
+- `--num-workers` defaults to 0 for image metrics, which decodes images in the
+  main process. FID and Inception Score keep their own loader defaults unless
+  you explicitly set these options.
+- `--verbose` prints per-image scores. `--output` always saves individual scores
+  and summaries. JSON contains an `images` list and a `summary` object. CSV uses
+  `metric,target,reference,statistic,value` columns with separate summary rows.
+  Non-finite scores appear as JSON `null` or empty CSV values. Folder metrics
+  only produce summary values.
 
 ### Advanced Usage with Codes
 
@@ -148,8 +179,10 @@ pyiqa [metric_name(s)] -t [image_path or dir] -r [image_path or dir] --device [c
 import pyiqa
 import torch
 
-# list all available metrics
-print(pyiqa.list_models())
+# inspect defaults and find batched losses without loading models
+print(pyiqa.get_metric_info('lpips'))
+print(pyiqa.list_models(metric_mode='NR', differentiable=True, supports_batch=True))
+print(pyiqa.list_models(input_type='folder_pair'))
 
 device = torch.device("cuda") if torch.cuda.is_available() else torch.device("cpu")
 
@@ -175,13 +208,21 @@ score = fid_metric('./ResultsCalibra/dist_dir/', dataset_name="FFHQ", dataset_re
 
 #### Use as loss functions
 
-Note that gradient propagation is disabled by default. Set `as_loss=True` to enable it as a loss function. **Not all metrics support backpropagation, please refer to [Model Cards](docs/ModelCard.md) and be sure that you are using it in a `lower_better` way.**
+Gradients are disabled by default. Set `as_loss=True` for metrics that support
+target-image gradients. Check the [metric reference](docs/metric_reference.md)
+for batch support, size constraints and score direction before choosing a loss.
 ```python
 lpips_loss = pyiqa.create_metric('lpips', device=device, as_loss=True)
 
 ssim_loss = pyiqa.create_metric('ssimc', device=device, as_loss=True)
 loss = 1 - ssim_loss(img_tensor_x, img_tensor_y)   # ssim is not lower better
 ```
+
+A scalar `loss_weight` scales the result after `loss_reduction`. For example, `loss_weight=0.5` halves both the loss and its gradients.
+
+For scores shaped `(N,)` or `(N, 1)`, pass a tensor of `N` weights on the same
+device as the scores. The default weighted mean divides the sum of weighted scores
+by the sum of weights. Use `loss_reduction='none'` to keep each weighted score.
 
 #### Use custom settings and weights 
 
@@ -196,10 +237,13 @@ iqa_metric.load_weights('path/to/weights.pth', weight_keys='params')
 
 #### Example test script
 
-Example test script with input directory/images and reference directory/images. 
+The demo uses the same evaluator. Its `--save_file` option preserves the original
+headerless filename and score CSV for one image metric. Use `--output` for the
+structured formats above.
+
 ```bash
 # example for FR metric with dirs
-python inference_iqa.py -m LPIPS[or lpips] -t ./ResultsCalibra/dist_dir[dist_img] -r ./ResultsCalibra/ref_dir[ref_img]
+python inference_iqa.py -m lpips -t ./ResultsCalibra/dist_dir -r ./ResultsCalibra/ref_dir
 
 # example for NR metric with single image
 python inference_iqa.py -m brisque -t ./ResultsCalibra/dist_dir/I03.bmp
@@ -291,6 +335,28 @@ print(dataset[0]['img'].shape)
 
 Please refer to the [results calibration](./ResultsCalibra/ResultsCalibra.md) to verify the correctness of the python implementations compared with official scripts in matlab or python.
 
+### Running tests
+
+From a checkout, run `pip install -e ".[dev]"`. Run `pre-commit install` to enable
+Ruff linting and formatting on staged Python files in your development environment.
+
+| Command | Coverage | When CI runs it |
+| --- | --- | --- |
+| `make lint test_fast` | Ruff and offline regression tests | Pull requests, main pushes and every other test run |
+| `make test_integration` | Selected pretrained metrics, gradients and accelerator comparisons | Nightly at 03:27 UTC |
+| `make test_cal` | Official and MATLAB reference scores, updates `ResultsCalibra/calibration_summary.csv` | Version tags matching `v*` |
+| `make test_all` | All tests, including large models and external datasets | Local only |
+
+Before publishing a release, select **Tests → Run workflow → calibration** in
+GitHub Actions. The workflow uploads the calibration summary. You can also
+select **integration** to run the nightly checks manually.
+
+The default runner uses CPU. To include nightly CUDA or MPS comparisons, set the
+repository variable `IQA_GPU_RUNNER` to a trusted Linux or macOS runner label with
+Python, accelerator-enabled PyTorch and torchvision installed. Accelerator checks
+skip on CPU. Use pytest markers `slow`, `network`, `dataset`, `gpu` and
+`calibration` to select specific groups locally.
+
 ### ⏬ Download Benchmark Datasets
 
 For convenience, we upload all related datasets to [huggingface IQA-Toolbox-Dataset](https://huggingface.co/datasets/chaofengc/IQA-Toolbox-Datasets), and corresponding meta information files to [huggingface IQA-Toolbox-Dataset-metainfo](https://huggingface.co/datasets/chaofengc/IQA-Toolbox-Datasets-metainfo). 
@@ -356,6 +422,8 @@ Basically, we use the largest existing datasets for training, and cross dataset 
 
 ### Benchmark Performance with Provided Script
 
+If a metric returns NaN for an image, the script excludes only that image and its MOS label from the correlations. Other images in the same batch still count.
+
 Here is an example script to get performance benchmark on different datasets:
 ```bash
 # NOTE: this script will test ALL specified metrics on ALL specified datasets
@@ -372,7 +440,9 @@ python benchmark_results.py --metric_opt options/example_benchmark_metric_opts.y
 
 ## :hammer_and_wrench: Train
 
-
+Run `pip install "pyiqa[train]"` or `pip install -e ".[train]"` from a
+checkout. This adds TensorBoard and Weights & Biases. W&B logging only starts
+when a project is configured.
 
 ### Example Train Script
 
@@ -440,7 +510,7 @@ Any contributions to this repository are greatly appreciated. Please follow the 
 
 ## :scroll: License
 
-This work is licensed under the [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/) (see [LICENSE](LICENSE)) and the [NTU S-Lab License](https://github.com/chaofengc/IQA-PyTorch/blob/main/LICENSE-S-Lab) for applicable components.
+PyIQA is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE). The [NTU S-Lab License](THIRD_PARTY_NOTICES.md#ntu-s-lab) applies to the relevant components. See [third-party notices](THIRD_PARTY_NOTICES.md) for the [OpenAI CLIP MIT License](THIRD_PARTY_NOTICES.md#openai-clip) and other licence terms.
 
 ## :bookmark_tabs: Citation
 

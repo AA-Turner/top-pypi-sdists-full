@@ -16,6 +16,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from .line_kinds import Label
+
 
 @dataclass(frozen=True, slots=True)
 class Line:
@@ -158,10 +160,10 @@ def _render_event(raw: dict[str, Any]) -> str:
 def format_system(subtype: Any, content: Any) -> str:
     sub = subtype or ""
     if isinstance(content, str) and content:
-        return f"SYSTEM ({sub}): {content}" if sub else f"SYSTEM: {content}"
+        return f"{Label.SYSTEM} ({sub}): {content}" if sub else f"{Label.SYSTEM}: {content}"
     # System event with no string content — note the subtype but skip
     # dumping the rest. Keeps the conversation flow readable.
-    return f"SYSTEM ({sub})" if sub else ""
+    return f"{Label.SYSTEM} ({sub})" if sub else ""
 
 
 def format_other_event(ev_type: Any, content: Any) -> str:
@@ -174,7 +176,7 @@ def format_other_event(ev_type: Any, content: Any) -> str:
 
 
 def speaker_for(raw: dict[str, Any]) -> str:
-    return "COMPACTION SUMMARY" if raw.get("isCompactSummary") else "USER"
+    return str(Label.SUMMARY if raw.get("isCompactSummary") else Label.USER)
 
 
 def format_user_text(speaker: str, cleaned: str) -> str:
@@ -186,18 +188,18 @@ def format_tool_result(tool_use_id: Any, is_error: Any, result_bytes: Any) -> st
     if not is_error:
         return ""
     tool_id = tool_use_id or ""
-    label = f"TOOL_RESULT ({tool_id})" if tool_id else "TOOL_RESULT"
+    label = f"{Label.TOOL_RESULT} ({tool_id})" if tool_id else str(Label.TOOL_RESULT)
     if isinstance(result_bytes, int) and result_bytes > 0:
         return f"{label}: error ({result_bytes} bytes)"
     return f"{label}: error"
 
 
 def format_assistant_text(text: Any) -> str:
-    return f"ASSISTANT: {text}" if text else ""
+    return f"{Label.ASSISTANT}: {text}" if text else ""
 
 
 def format_thinking(text: str) -> str:
-    return f"ASSISTANT (thinking): {text}"
+    return f"{Label.THINKING}: {text}"
 
 
 def renders_stop(stop_reason: Any) -> bool:
@@ -207,7 +209,7 @@ def renders_stop(stop_reason: Any) -> bool:
 
 
 def format_stop(stop_reason: Any) -> str:
-    return f"[stop: {stop_reason}]"
+    return f"{Label.STOP}: {stop_reason}]"
 
 
 # Terminal colour codes reach the transcript whenever a user pastes coloured
@@ -274,7 +276,7 @@ def _render_tool_use(block: dict[str, Any]) -> str:
     """
     name = block.get("name") or "tool"
     summary = block.get("summary") or ""
-    line = f"TOOL_USE: {name} — {summary}" if summary else f"TOOL_USE: {name}"
+    line = f"{Label.TOOL_USE}: {name} — {summary}" if summary else f"{Label.TOOL_USE}: {name}"
 
     # VALIDATED, not trusted. The sanitizer that produces `stats` runs on the
     # researcher's machine, and the only thing between it and this renderer is

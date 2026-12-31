@@ -16,15 +16,18 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
+from probe.generated.units import BYTES_PER_MIB
+
 from ... import errors
 from ...secret_gate import checked_upload
+from ...delivery.link_life import LinkLife
 from ..kept_coordinates import get_journal_dir, note_kept_coordinates
 
 #: Files per request: the server's `UPLOAD_MANY_MAX`.
 MANY_MAX = 100
 #: Largest file these doors carry: bigger ones are bytes-bound, and each file in
 #: flight holds a frozen copy on disk.
-ITEM_MAX_BYTES = 8 * 1024 * 1024
+ITEM_MAX_BYTES = 8 * BYTES_PER_MIB
 
 #: File bodies (PUTs) this process sends at once, whoever sends them: under one API worker's 20 (`values.yaml`),
 #: so trials publishing in parallel never crowd out the run's other writes (harbor-turns-durable D10).
@@ -178,9 +181,13 @@ def send(client: Any, run_id: str, items: list[Item], pool: Executor) -> dict[in
         if isinstance(answer, dict) and answer.get("status") == 201 and answer.get("artifact_id")
     }
 
+    lives = {i: LinkLife.start(answer.get("upload_expires_in")) for i, answer in minted.items()}
+
     def put(i: int) -> bool:
         item, answer = items[i], minted[i]
         with checked_upload(item.path, digest=item.digest, size=item.size) as frozen, hold_upload_slot():
+            if lives[i].is_old():
+                return False  # the wait for a slot was long: the per-op path asks for a fresh link
             try:
                 client.transport.put_file(
                     answer["upload_url"],
@@ -189,7 +196,7 @@ def send(client: Any, run_id: str, items: list[Item], pool: Executor) -> dict[in
                     headers=answer.get("upload_headers") or answer.get("headers"),
                 )
             except Exception as exc:
-                if _direct_unreachable(client, answer["upload_url"], exc):
+                if not lives[i].is_old() and _direct_unreachable(client, answer["upload_url"], exc):
                     forget_direct(client)
                 raise  # the per-op path sends this file again, through the relay
         return True

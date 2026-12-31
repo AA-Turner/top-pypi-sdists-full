@@ -65,6 +65,7 @@ from .models import (
     ModelReasoningSummaryDelta,
     ModelReasoningTextDelta,
     ModelResponseIdentified,
+    ModelUsageReported,
     UnsupportedCompletionRequestError,
     is_model_output,
 )
@@ -129,12 +130,19 @@ def stream_timeout_failure(message: str) -> CompletionFailure:
     return CompletionFailure(kind="timeout", message=message, retryable=True)
 
 
-type CompletionFinishedHook = Callable[[CompletionUsage | None], Awaitable[None] | None]
-"""Called with each provider call's usage when it finishes; an awaitable it returns is awaited."""
+type CompletionFinishedHook = Callable[[CompletionUsage | None, bool], Awaitable[None] | None]
+"""Called with each provider call's usage when it ends, and whether that usage is the call's
+final count; an awaitable it returns is awaited.
+
+A call cut off before the provider sent its final count reports what it had reported so far,
+which is not final.
+"""
 
 
-async def _call_finished_hook(hook: CompletionFinishedHook, usage: CompletionUsage | None) -> None:
-    result = hook(usage)
+async def _call_finished_hook(
+    hook: CompletionFinishedHook, usage: CompletionUsage | None, *, final: bool
+) -> None:
+    result = hook(usage, final)
     if inspect.isawaitable(result):
         await result
 
@@ -171,6 +179,9 @@ async def execute_completion(
     is serialized for Workflow code that may predate it. A new model call clears it with None
     until that call names its own response. `on_finished` receives the usage that each
     provider call reports when it finishes, an empty reply's and an aborted one's included.
+    A call cut off before its finished item (cancelled, failed or stalled) reports the last
+    usage it streamed (`ModelUsageReported`), if any, as not final; a finished call reports
+    only its finished item's usage, so each call is counted once.
     It may be a plain function or return an awaitable, which the call awaits before going
     on, so a retry's backoff starts after it.
 
@@ -478,8 +489,8 @@ async def _execute_attempt(
 ) -> CompletionExecutionResult:
     """Run one attempt of a call; raise `_InterruptedStreamError` for a broken stream.
 
-    Raise `_FailedReplyError` for a reply that fails after its finished item, so its model
-    operation reports the usage the provider gave.
+    Raise `_FailedReplyError` for a reply that fails after it reported its usage, so its
+    model operation reports the usage the provider gave.
 
     A connection lost before the model's first item is nobody's to retry, but for a sleep of the
     machine during the attempt, which kills the connection of a long wait for a first token:
@@ -492,6 +503,8 @@ async def _execute_attempt(
     assembler = CompletionResultAssembler(purpose=request.purpose)
     result = None
     usage = None
+    # The latest usage the provider reported before the finished item, which replaces it.
+    reported: CompletionUsage | None = None
     # Whether the model produced anything in this attempt: a later failure is
     # retried from the start.
     started = False
@@ -514,6 +527,12 @@ async def _execute_attempt(
                         if on_response_identified is not None:
                             on_response_identified(None)
                         guard.expect_first_output()
+                        # The call before it ended without its finished item, after it reported
+                        # usage. Cleared before the hook runs, so a cancel during it does not
+                        # charge the usage again on the way out.
+                        previous, reported = reported, None
+                        if previous is not None and on_finished is not None:
+                            await _call_finished_hook(on_finished, previous, final=False)
                     continue
                 if result is not None:
                     raise RuntimeError("model stream emitted data after its finished item")
@@ -523,11 +542,15 @@ async def _execute_attempt(
                     ):
                         on_response_identified(item)
                     continue
+                if isinstance(item, ModelUsageReported):
+                    reported = item.usage
+                    continue
                 if isinstance(item, ModelCompletionFinished):
-                    usage = item.usage
+                    # The finished item's usage replaces what the call reported before it.
+                    usage, reported = item.usage, None
                     # Before the reply is checked: an empty reply consumed its tokens too.
                     if on_finished is not None:
-                        await _call_finished_hook(on_finished, usage)
+                        await _call_finished_hook(on_finished, usage, final=True)
                     result = assembler.finish(
                         finish_reason=item.finish_reason,
                         usage=usage,
@@ -547,9 +570,10 @@ async def _execute_attempt(
                             output_tokens=reasoning_watch.estimated_tokens,
                         ),
                     )
-                    # The usage is estimated, so neither the outcome nor the hook reports it.
+                    # The usage is estimated, so neither the outcome nor the hook reports it,
+                    # even if the provider sent an early usage report before the limit hit.
                     if on_finished is not None:
-                        await _call_finished_hook(on_finished, None)
+                        await _call_finished_hook(on_finished, None, final=True)
                     return CompletionExecutionSucceeded(result=result)
         except StreamStalledError as stalled:
             if result is None and not guard.output_started:
@@ -560,7 +584,7 @@ async def _execute_attempt(
                 error = CompletionError(stream_timeout_failure(str(stalled)))
                 # `retry_notice()` reads the cause to report a timeout.
                 error.__cause__ = stalled
-                raise _InterruptedStreamError(error) from stalled
+                raise _InterruptedStreamError(error, usage=reported) from stalled
         if result is None:
             # A stream cut off upstream: once it started, it is retried as a broken stream.
             raise CompletionError(
@@ -570,16 +594,23 @@ async def _execute_attempt(
                     retryable=True,
                 )
             )
+        return CompletionExecutionSucceeded(result=result, usage=usage)
     except StreamStalledError as stalled:
         if showed_live_output is not None and showed_live_output():
-            return CompletionExecutionFailed(failure=stream_timeout_failure(str(stalled)))
+            failure = stream_timeout_failure(str(stalled))
+            if reported is not None:
+                # Its model operation reports the usage too; `finally` charges it.
+                raise _FailedReplyError(failure, reported) from stalled
+            return CompletionExecutionFailed(failure=failure)
         raise
     except CompletionError as error:
-        if result is None and usage is None and error.usage is not None:
-            # A reply the provider aborted after reporting its usage consumed its tokens too.
-            usage = error.usage
-            if on_finished is not None:
-                await _call_finished_hook(on_finished, usage)
+        if result is None and usage is None:
+            # A reply the provider aborted, or cut off, after reporting its usage consumed its
+            # tokens too.
+            final = error.usage is not None
+            usage = error.usage if final else reported
+            if usage is not None and on_finished is not None:
+                await _call_finished_hook(on_finished, usage, final=final)
         # A stall or a host's own stream timeout is not a broken stream: the host decides.
         if (
             started
@@ -590,7 +621,8 @@ async def _execute_attempt(
             # An empty reply has its finished item, so its usage is known.
             raise _InterruptedStreamError(error, usage=usage) from error
         if result is None and usage is not None:
-            # A reply refused after its finished item, as a filtered one, consumed its tokens.
+            # A reply refused after it reported its usage, as a filtered one after its finished
+            # item, consumed its tokens.
             raise _FailedReplyError(error.failure, usage) from error
         return CompletionExecutionFailed(failure=error.failure)
     # httpx2 for a host's provider on the client of mistralai 3.x; a TLS fault while the body
@@ -601,8 +633,11 @@ async def _execute_attempt(
         ):
             raise _InterruptedStreamError(error) from error
         raise
-
-    return CompletionExecutionSucceeded(result=result, usage=usage)
+    finally:
+        if result is None and usage is None and reported is not None and on_finished is not None:
+            # A call cut off after it reported usage, a cancelled or stalled one included,
+            # consumed that usage.
+            await _call_finished_hook(on_finished, reported, final=False)
 
 
 async def execute_observed_completion(
@@ -838,7 +873,7 @@ class _InterruptedStreamError(Exception):
 
 
 class _FailedReplyError(Exception):
-    """A failure that is not retried, of a reply whose finished item reported its usage."""
+    """A failure that is not retried, of a reply that reported its usage."""
 
     def __init__(self, failure: CompletionFailure, usage: CompletionUsage) -> None:
         super().__init__(failure.message)

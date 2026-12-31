@@ -1,22 +1,27 @@
 """Shared tensor, network, and model-loading utilities for IQA architectures."""
 
-from collections import OrderedDict
 import collections.abc
-from itertools import repeat
-import numpy as np
+from collections import OrderedDict
 
+import numpy as np
 import torch
+import torchvision.transforms as T
+from huggingface_hub import hf_hub_url
 from torch import nn as nn
 from torch.nn import functional as F
 from torch.nn import init as init
 from torch.nn.modules.batchnorm import _BatchNorm
-import torchvision.transforms as T
 
-from huggingface_hub import hf_hub_url
-
-from .constants import OPENAI_CLIP_MEAN, OPENAI_CLIP_STD
+from pyiqa.matlab_utils.padding import (
+    to_1tuple as to_1tuple,
+    to_2tuple as to_2tuple,
+    to_3tuple as to_3tuple,
+    to_4tuple as to_4tuple,
+    to_ntuple as to_ntuple,
+)
 from pyiqa.utils.download_util import load_file_from_url
 
+from .constants import OPENAI_CLIP_MEAN, OPENAI_CLIP_STD
 
 # --------------------------------------------
 # IQA utils
@@ -24,15 +29,13 @@ from pyiqa.utils.download_util import load_file_from_url
 
 
 def dist_to_mos(dist_score: torch.Tensor) -> torch.Tensor:
-    """
-    Convert distribution prediction to MOS score.
-    For datasets with detailed score labels, such as AVA.
+    """Compute the mean opinion score from probabilities for ratings 1 through C.
 
     Args:
-        dist_score (torch.Tensor): (*, C), C is the class number.
+        dist_score (torch.Tensor): Rating probabilities shaped ``(..., C)``.
 
     Returns:
-        torch.Tensor: (*, 1) MOS score.
+        torch.Tensor: Expected ratings shaped ``(..., 1)``.
     """
     num_classes = dist_score.shape[-1]
     mos_score = dist_score * torch.arange(1, num_classes + 1).to(dist_score)
@@ -41,8 +44,7 @@ def dist_to_mos(dist_score: torch.Tensor) -> torch.Tensor:
 
 
 def random_crop(input_list, crop_size, crop_num):
-    """
-    Randomly crops the input tensor(s) to the specified size and number of crops.
+    """Randomly crops the input tensor(s) to the specified size and number of crops.
 
     Args:
         input_list (list or torch.Tensor): List of input tensors or a single input tensor.
@@ -86,8 +88,7 @@ def random_crop(input_list, crop_size, crop_num):
 
 
 def uniform_crop(input_list, crop_size, crop_num):
-    """
-    Crop the input_list of tensors into multiple crops with uniform steps according to input size and crop_num.
+    """Crop the input_list of tensors into multiple crops with uniform steps according to input size and crop_num.
 
     Args:
         input_list (list or torch.Tensor): List of input tensors or a single input tensor.
@@ -134,8 +135,7 @@ def uniform_crop(input_list, crop_size, crop_num):
 
 
 def clip_preprocess_tensor(x: torch.Tensor, model):
-    """
-    Clip preprocess function with tensor input.
+    """Clip preprocess function with tensor input.
 
     NOTE: Results are slightly different with original preprocess function with PIL image input, because of differences in resize function.
 
@@ -165,8 +165,7 @@ def clip_preprocess_tensor(x: torch.Tensor, model):
 
 
 def clean_state_dict(state_dict):
-    """
-    Clean checkpoint by removing .module prefix from state dict if it exists from parallel training.
+    """Clean checkpoint by removing .module prefix from state dict if it exists from parallel training.
 
     Args:
         state_dict (dict): State dictionary from a model checkpoint.
@@ -184,8 +183,7 @@ def clean_state_dict(state_dict):
 def get_url_from_name(
     name: str, store_base: str = 'hugging_face', base_url: str = None
 ) -> str:
-    """
-    Get the URL for a given file name from a specified storage base.
+    """Get the URL for a given file name from a specified storage base.
 
     Args:
         name (str): The name of the file.
@@ -210,8 +208,7 @@ def load_pretrained_network(
     strict: bool = True,
     weight_keys: str = None,
 ) -> None:
-    """
-    Load a pretrained network from a given model path.
+    """Load a pretrained network from a given model path.
 
     Args:
         net (torch.nn.Module): The network to load the weights into.
@@ -235,37 +232,9 @@ def load_pretrained_network(
     net.load_state_dict(state_dict, strict=strict)
 
 
-def _ntuple(n):
-    """
-    Convert input to a tuple of length n.
-
-    Args:
-        n (int): Length of the tuple.
-
-    Returns:
-        function: Function to convert input to a tuple of length n.
-    """
-
-    def parse(x):
-        """Convert a scalar to an n-tuple, leaving iterable inputs unchanged."""
-        if isinstance(x, collections.abc.Iterable):
-            return x
-        return tuple(repeat(x, n))
-
-    return parse
-
-
-to_1tuple = _ntuple(1)
-to_2tuple = _ntuple(2)
-to_3tuple = _ntuple(3)
-to_4tuple = _ntuple(4)
-to_ntuple = _ntuple
-
-
 @torch.no_grad()
 def default_init_weights(module_list, scale=1, bias_fill=0, **kwargs):
-    """
-    Initializes the weights of the given module(s) using Kaiming Normal initialization.
+    """Initialize the weights of the given module(s) using Kaiming Normal initialization.
 
     Args:
         module_list (list or nn.Module): List of modules or a single module to initialize.

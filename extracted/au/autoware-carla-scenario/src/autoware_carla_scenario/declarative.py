@@ -250,6 +250,12 @@ class DeclarativeScenario(BaseScenario):
         self._document_digest = (
             document_digest(self._document) if self._document.gate is not None else ""
         )
+        # The map anchors the route search reads, from the document as
+        # written, as the expansion's sweep.route has them: not from a case's
+        # concrete document, where an ``enabled: ${on}`` false drops a card's
+        # anchors the expansion keeps (#4488).  _prepare_route searches with
+        # them, so the matches skipped agree.
+        self._route_anchors: list[str] = self._document.route_anchors()
         self._route_match: Optional[RouteMatch] = None
         # Filled as the entities spawn (_spawn_npcs): where each one was
         # declared to spawn, by role -- None for one with no spawn of its own
@@ -590,9 +596,11 @@ class DeclarativeScenario(BaseScenario):
 
         manager = MapManager.get_instance()
         lanelet_map, routing_graph = manager.lanelet_map, manager.routing_graph
-        # With the anchors the document reads on its route, as the
-        # expansion's sweep.route has them: the matches skipped agree.
-        spec = parse_route_search(self._document.route_search_dict() or {})
+        # With the anchors the document as written reads on its route, as
+        # the expansion's sweep.route has them: the matches skipped agree.
+        spec = parse_route_search(
+            self._document.route_search_dict(anchors=self._route_anchors) or {}
+        )
         if spec.ego_width_m is not None:
             self._check_ego_width(spec.ego_width_m)
         match = RouteMatch.from_config(self._config.route or {})
@@ -1121,6 +1129,9 @@ class DeclarativeScenario(BaseScenario):
                 phase,
             )
 
+        self._register_selectors(ctx)
+        self._run_speed_caps_last()
+
         for compiled_condition in self._compiled.pass_conditions:
             self.register_pass_condition(instantiate_condition(compiled_condition, ctx))
         for compiled_condition in self._compiled.fail_conditions:
@@ -1146,6 +1157,59 @@ class DeclarativeScenario(BaseScenario):
             len(self._compiled.fail_conditions),
             len(self._compiled.invalid_conditions),
         )
+
+    def _register_selectors(self, ctx: BuildContext) -> None:
+        """The document's entity selectors (:mod:`.actions.entity_selection`),
+        picked by one action registered first among the pre-tick actions:
+        every tick picks before any action reads a pick."""
+        from .actions.entity_selection import (  # noqa: PLC0415
+            EntitySelectionAction,
+            Selector,
+            SelectorCandidate,
+        )
+
+        if not self._compiled.selectors:
+            return
+        built = tuple(
+            Selector(
+                role=s.role,
+                candidates=tuple(
+                    SelectorCandidate(
+                        role=c.role,
+                        where=None
+                        if c.where is None
+                        else instantiate_condition(c.where, ctx),
+                    )
+                    for c in s.candidates
+                ),
+                pick=s.pick.type,
+                of=s.of_role,
+                within_m=s.pick.within_m,
+                same_lane=s.pick.same_lane,
+            )
+            for s in self._compiled.selectors
+        )
+        action = EntitySelectionAction(built)
+        self.register_pre_tick(action)
+        # First: an action registered before it would read last tick's picks.
+        self._pre_tick_actions.remove(action)
+        self._pre_tick_actions.insert(0, action)
+        logger.info(
+            "DeclarativeScenario '%s': %d entity selector(s), picked each tick",
+            self._document.id,
+            len(built),
+        )
+
+    def _run_speed_caps_last(self) -> None:
+        """Move the speed caps (:class:`~.actions.speed_cap.SpeedCapAction`)
+        to the end of the pre-tick actions, in their order: each caps the
+        target the speed cards commanded, so it acts after all of them."""
+        from .actions.speed_cap import SpeedCapAction  # noqa: PLC0415
+
+        caps = [a for a in self._pre_tick_actions if isinstance(a, SpeedCapAction)]
+        for cap in caps:
+            self._pre_tick_actions.remove(cap)
+        self._pre_tick_actions.extend(caps)
 
     def is_done(self) -> bool:
         """Always ``False`` -- termination is driven by the pass/fail conditions."""

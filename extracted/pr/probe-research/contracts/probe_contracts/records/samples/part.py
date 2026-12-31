@@ -93,7 +93,7 @@ FIELD_OWNERS: dict[str, tuple[PartRole, ...]] = {
     "token_stats": (_TRAINER, _GENERATOR),
     **dict.fromkeys(("host", "worker", "engine"), (_GENERATOR, _ATTEMPT, _HARBOR)),
     **dict.fromkeys(("sandbox_id", "environment_type"), (_HARBOR, _GENERATOR, _ATTEMPT)),
-    **dict.fromkeys(("environment", "trace_span_id"), (_HARBOR, _GENERATOR)),
+    **dict.fromkeys(("environment", "timeline_event_id"), (_HARBOR, _GENERATOR)),
     **dict.fromkeys(("heartbeat_at", "last_command_at", "attempt_kind", *ATTEMPT_KIND_FIELDS.values()), (_ATTEMPT,)),
     "attempt_key": (_GENERATOR, _ATTEMPT),
     #: A live attempt names its split in its start part, so an eval try reads eval before its sample lands

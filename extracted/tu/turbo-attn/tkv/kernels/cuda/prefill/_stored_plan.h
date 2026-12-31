@@ -10,7 +10,9 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "_stored_choice.h"
@@ -68,7 +70,24 @@ struct Chooser {
         return p;
     }
 
+    // The parts of a step that a graph replays with these rows over up to `max_keys` keys a sequence.
+    int64_t replayed(const int64_t* rows, int64_t seqs, int64_t max_keys)
+    {
+        std::vector<int64_t> key(rows, rows + seqs);
+        key.push_back(max_keys);
+        const auto held = replayed_.find(key);
+        if (held != replayed_.end()) return held->second;
+        Ask a = shape;
+        a.seqs = seqs;
+        const int64_t splits = replayed_splits(a, prices, rows, max_keys);
+        if (replayed_.size() >= kReplayed) replayed_.clear();
+        replayed_.emplace(std::move(key), splits);
+        return splits;
+    }
+
   private:
+    static constexpr size_t kReplayed = 256;
+    std::map<std::vector<int64_t>, int64_t> replayed_;
     struct Entry {
         std::vector<int64_t> lens;
         bool own = false, used = false;
@@ -178,22 +197,26 @@ inline const Planned* attend(tkv_plan::Plan& plan, tkv_plan::Scratch& scratch, c
             plan.launch(at, How::kPlain, {grid, 1, 1}, {block, 1, 1}, (uint32_t)smem, args...);
         });
     };
-    if (s.capturing) {  // the form whose launches depend on no key length
-        walk(l.coded, coded, 1, 0, 0);
+    const uint64_t mark = scratch.mark();
+    Address o = 0, lse = 0;
+    const uint64_t part_lse = (uint64_t)(rows * hq) * sizeof(float), part_o = part_lse * d;
+    const auto take_parts = [&](int64_t parts) {
+        if (parts == 0) return;
+        o = scratch.take(part_o * parts, "split outputs");
+        lse = scratch.take(part_lse * parts, "split log-sums");
+    };
+    if (s.capturing) {  // the form whose launches depend on no key length, in parts that do not either
+        const int64_t splits = chooser.replayed(s.rows, s.seqs, l.max_keys);
+        take_parts(splits > 1 ? splits : 0);
+        walk(l.coded, coded, splits, o, lse);
+        if (splits > 1) merge(o, lse, splits, true);
+        scratch.release(mark);
         return nullptr;
     }
     const Planned& chosen = chooser.of(s.rows, s.keys, s.seqs, own);
     const Choice& c = chosen.choice;
-    const uint64_t mark = scratch.mark();
-    Address o = 0, lse = 0;
-    const uint64_t part_lse = (uint64_t)(rows * hq) * sizeof(float), part_o = part_lse * d;
-    const auto take_parts = [&] {
-        if (c.parts == 0) return;
-        o = scratch.take(part_o * c.parts, "split outputs");
-        lse = scratch.take(part_lse * c.parts, "split log-sums");
-    };
     if (c.form != kOnce) {
-        take_parts();
+        take_parts(c.parts);
         if (c.form == kOwn) {
             // A key's row is its query's.
             plain.k = reinterpret_cast<const uint8_t*>(l.own_k);
@@ -212,7 +235,7 @@ inline const Planned* attend(tkv_plan::Plan& plan, tkv_plan::Scratch& scratch, c
     for (const Piece& p : chosen.pieces) most = std::max(most, p.count);
     const Address k = scratch.take(key_bytes * most, "decoded keys");
     const Address v = scratch.take(key_bytes * most, "decoded values");
-    take_parts();
+    take_parts(c.parts);
     const auto piece = [&](const Piece& at, int64_t count, Address into_o, Address into_lse) {
         Bf16Params p = coded;
         p.key_first = at.first, p.key_count = at.count;

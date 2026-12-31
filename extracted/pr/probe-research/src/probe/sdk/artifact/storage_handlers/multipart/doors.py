@@ -174,7 +174,7 @@ def _create(client: Any, upload: dict) -> dict:
     if _anchor_of(upload) == Anchor.RUN.value:
         # Run-only: every other door forbids them (`extra=forbid`).
         body.update(
-            span_id=upload.get("span_id"),
+            timeline_event_id=upload.get("timeline_event_id"),
             step_index=upload.get("step_index"),
             kind=upload.get("kind"),
             meta=upload.get("meta"),

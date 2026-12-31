@@ -22,4 +22,5 @@ CustomerExpand = Literal[
     "pooled_contributions",
     "account",
     "processor.store",
+    "processors.aws",
 ]

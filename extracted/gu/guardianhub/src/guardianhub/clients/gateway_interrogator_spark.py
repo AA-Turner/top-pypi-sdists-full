@@ -1088,6 +1088,13 @@ class GatewayInterrogatorSpark:
     async def _send_and_await(self, agent_id: str, key: str, message: str, result: Dict[str, Any], work: Any,
                               timeout: float, poll_interval: float, on_progress: Any, result_marker: Optional[str],
                               on_messages: Any, **limits: Any) -> Dict[str, Any]:
+        from guardianhub.agents import abilities
+        try:
+            await abilities.bind(self._call, key)
+        except abilities.PolicyNotApplied as e:
+            result["error"] = f"the task was not sent: {e}"
+            logger.error(f"🔒 [OPENCLAW_HELD] {key}: {result['error']}")
+            return result
         created = await self._call("sessions.create", {"key": key})
         if not created.get("ok"):
             result["error"] = f"sessions.create failed: {created.get('error')}"
@@ -1248,6 +1255,10 @@ class GatewayInterrogatorSpark:
             logger.info(f"📥 [MCP_TOOL_CALL] raw_msg | Content: {tool_call_msg}")
 
         logger.info(f"[TOOL] 🎯 Session-based execution via Gateway (agent: {agent_id})")
+
+        # The mission's rules first (raises when they must be enforced and OpenClaw did not take them)
+        from guardianhub.agents import abilities
+        await abilities.bind(self._call, target_key)
 
         # Step 1: Create session
         create_id = str(uuid.uuid4())

@@ -2,6 +2,7 @@ from enum import StrEnum
 
 
 class ContainerFreeDatabaseStatus(StrEnum):
+    CHANGING = "changing"
     DELETING = "deleting"
     MOVING = "moving"
     NONE = "none"

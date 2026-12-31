@@ -1,4 +1,4 @@
-"""Compute phases (rollout, train, weight sync, eval) per rank as `phase` spans, one spans POST per
+"""Compute phases (rollout, train, weight sync, eval) per rank as `phase` timeline_events, one timeline_events POST per
 step (RL plan §3.3c, T5)."""
 
 from __future__ import annotations
@@ -10,10 +10,10 @@ from typing import Any
 
 from ...routes import WriteOp, path_for
 
-#: The span type phases are stored as.
-PHASE_SPAN_TYPE = "phase"
-#: Spans per POST: the server's cap (`MAX_SPANS_PER_REQUEST`).
-SPANS_MAX = 10_000
+#: The event type phases are stored as.
+PHASE_EVENT_TYPE = "phase"
+#: Events per POST: the server's cap (`MAX_TIMELINE_EVENTS_PER_REQUEST`).
+EVENTS_MAX = 10_000
 
 
 @dataclass(frozen=True)
@@ -43,12 +43,12 @@ def _to_iso(value: datetime | str) -> str:
     return value.isoformat() if isinstance(value, datetime) else str(value)
 
 
-def build_phase_spans(
+def build_phase_events(
     step: int, phases: Iterable[Phase | Mapping[str, Any]], *, epoch: int, make_id
 ) -> list[dict]:
-    """The step's phases as span bodies. ``make_id(external_key)`` gives each a stable id, so a
+    """The step's phases as event bodies. ``make_id(external_key)`` gives each a stable id, so a
     retried step addresses the same rows; the key carries the epoch, so a resume never collides."""
-    spans = []
+    timeline_events = []
     for index, raw in enumerate(phases):
         phase = Phase.from_value(raw)
         key = f"phase:{epoch}:{step}:{phase.role or ''}:{phase.rank if phase.rank is not None else ''}:{phase.name}:{index}"
@@ -60,10 +60,10 @@ def build_phase_spans(
             "node": phase.node,
             "gpus": list(phase.gpus),
         }
-        spans.append(
+        timeline_events.append(
             {
                 "id": make_id(key),
-                "span_type": PHASE_SPAN_TYPE,
+                "event_type": PHASE_EVENT_TYPE,
                 "name": phase.name,
                 "step_index": step,
                 "external_key": key,
@@ -75,16 +75,16 @@ def build_phase_spans(
                 "coords": {},
             }
         )
-    return spans
+    return timeline_events
 
 
-def send_phase_spans(run: Any, step: int, phases: list) -> None:
-    """POST ``step``'s phases as `phase` spans, `SPANS_MAX` per request, without waiting."""
-    from ..metrics.spans import _span_id_for
+def send_phase_events(run: Any, step: int, phases: list) -> None:
+    """POST ``step``'s phases as `phase` timeline_events, `EVENTS_MAX` per request, without waiting."""
+    from ..metrics.timeline import _timeline_event_id_for
 
-    spans = build_phase_spans(
-        step, phases, epoch=run.write_epoch or 1, make_id=lambda key: _span_id_for(run.id, "phase", key)
+    timeline_events = build_phase_events(
+        step, phases, epoch=run.write_epoch or 1, make_id=lambda key: _timeline_event_id_for(run.id, "phase", key)
     )
-    for start in range(0, len(spans), SPANS_MAX):
-        body = run._stamp_writer({"spans": spans[start:start + SPANS_MAX]})
-        run._client.write("POST", path_for(WriteOp.SPANS, run.id), body, strict=False, blocking=False)
+    for start in range(0, len(timeline_events), EVENTS_MAX):
+        body = run._stamp_writer({"timeline_events": timeline_events[start:start + EVENTS_MAX]})
+        run._client.write("POST", path_for(WriteOp.TIMELINE_EVENTS, run.id), body, strict=False, blocking=False)

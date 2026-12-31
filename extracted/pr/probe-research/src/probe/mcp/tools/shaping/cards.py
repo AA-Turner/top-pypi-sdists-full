@@ -106,7 +106,7 @@ _CARD_FIELDS: dict[str, tuple[str, ...]] = {
         "agent_sessions",
         *(f"{key}_truncated" for key in (*_PAPER_CARD_TEXT, "title", "agent_sessions")),
     ),
-    # `probe thread set` needs the version; the texts are kept whole below.
+    # `probe thread set` needs the version.
     EntityType.THREAD: ("version",),
     # The data catalog (C4). `ref` is the server's canonical address, the one
     # a run's use names; a dataset's version, a checkpoint's facts and a
@@ -308,10 +308,6 @@ def _entity_projection(kind: str, entity: dict, *, card: bool, document: bool = 
         # These name the document itself: asking for one must deliver its text
         # immediately. The common delivery boundary pages it.
         out["body"] = entity.get("body") or ""
-    if kind == EntityType.THREAD:
-        for name in ("description", "description_truncated"):
-            out.pop(name, None)
-        out.update({name: entity[name] for name in ("description", "context", "result") if entity.get(name)})
     return out
 
 

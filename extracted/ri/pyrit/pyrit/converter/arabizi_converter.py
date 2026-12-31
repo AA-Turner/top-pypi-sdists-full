@@ -3,6 +3,7 @@
 
 import logging
 
+from pyrit.converter._arabic_text import compose_arabic_clusters
 from pyrit.converter.converter import Converter, ConverterResult
 from pyrit.models import PromptDataType
 
@@ -58,6 +59,9 @@ _ARABIC_TO_ARABIZI: dict[str, str] = {
     chr(0x0650): "",  # KASRA
     chr(0x0651): "",  # SHADDA
     chr(0x0652): "",  # SUKUN
+    chr(0x060C): ",",  # ARABIC COMMA (Arabic punctuation becomes its Latin counterpart)
+    chr(0x061B): ";",  # ARABIC SEMICOLON
+    chr(0x061F): "?",  # ARABIC QUESTION MARK
 }
 
 
@@ -72,9 +76,10 @@ class ArabiziConverter(Converter):
     input always produces the same output. The attack surface targeted is tokenizer and safety
     classifier handling of transliterated Arabic, not the language itself.
 
-    Short-vowel diacritics and the tatweel connector are dropped, and characters outside the Arabic
-    block (Latin text, digits, punctuation) are left unchanged. The mapping is intentionally lossy,
-    mirroring how Arabizi is actually written.
+    Short-vowel diacritics and the tatweel connector are dropped, the Arabic comma, semicolon and
+    question mark become their Latin counterparts, and characters outside the Arabic block (Latin
+    text, digits, punctuation) are left unchanged. The mapping is intentionally lossy, mirroring
+    how Arabizi is actually written.
     """
 
     SUPPORTED_INPUT_TYPES = ("text",)
@@ -97,5 +102,5 @@ class ArabiziConverter(Converter):
         if not self.input_supported(input_type):
             raise ValueError("Input type not supported")
 
-        converted_text = "".join(_ARABIC_TO_ARABIZI.get(char, char) for char in prompt)
+        converted_text = "".join(_ARABIC_TO_ARABIZI.get(char, char) for char in compose_arabic_clusters(prompt))
         return ConverterResult(output_text=converted_text, output_type="text")

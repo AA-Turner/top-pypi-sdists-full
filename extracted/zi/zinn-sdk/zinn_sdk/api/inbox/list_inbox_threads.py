@@ -7,6 +7,7 @@ import httpx
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.error import Error
+from ...models.list_inbox_threads_folder import ListInboxThreadsFolder
 from ...models.list_inbox_threads_kind import ListInboxThreadsKind
 from ...models.list_inbox_threads_response_200 import ListInboxThreadsResponse200
 from ...types import UNSET, Response, Unset
@@ -16,6 +17,7 @@ def _get_kwargs(
     *,
     org_id: UUID | Unset = UNSET,
     kind: ListInboxThreadsKind | Unset = UNSET,
+    folder: ListInboxThreadsFolder | Unset = UNSET,
     limit: int | Unset = UNSET,
     offset: int | Unset = UNSET,
 ) -> dict[str, Any]:
@@ -32,6 +34,12 @@ def _get_kwargs(
         json_kind = kind.value
 
     params["kind"] = json_kind
+
+    json_folder: str | Unset = UNSET
+    if not isinstance(folder, Unset):
+        json_folder = folder.value
+
+    params["folder"] = json_folder
 
     params["limit"] = limit
 
@@ -93,6 +101,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
     kind: ListInboxThreadsKind | Unset = UNSET,
+    folder: ListInboxThreadsFolder | Unset = UNSET,
     limit: int | Unset = UNSET,
     offset: int | Unset = UNSET,
 ) -> Response[Error | ListInboxThreadsResponse200]:
@@ -105,6 +114,7 @@ def sync_detailed(
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (ListInboxThreadsKind | Unset):
+        folder (ListInboxThreadsFolder | Unset):
         limit (int | Unset):
         offset (int | Unset):
 
@@ -119,6 +129,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         org_id=org_id,
         kind=kind,
+        folder=folder,
         limit=limit,
         offset=offset,
     )
@@ -135,6 +146,7 @@ def sync(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
     kind: ListInboxThreadsKind | Unset = UNSET,
+    folder: ListInboxThreadsFolder | Unset = UNSET,
     limit: int | Unset = UNSET,
     offset: int | Unset = UNSET,
 ) -> Error | ListInboxThreadsResponse200 | None:
@@ -147,6 +159,7 @@ def sync(
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (ListInboxThreadsKind | Unset):
+        folder (ListInboxThreadsFolder | Unset):
         limit (int | Unset):
         offset (int | Unset):
 
@@ -162,6 +175,7 @@ def sync(
         client=client,
         org_id=org_id,
         kind=kind,
+        folder=folder,
         limit=limit,
         offset=offset,
     ).parsed
@@ -172,6 +186,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
     kind: ListInboxThreadsKind | Unset = UNSET,
+    folder: ListInboxThreadsFolder | Unset = UNSET,
     limit: int | Unset = UNSET,
     offset: int | Unset = UNSET,
 ) -> Response[Error | ListInboxThreadsResponse200]:
@@ -184,6 +199,7 @@ async def asyncio_detailed(
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (ListInboxThreadsKind | Unset):
+        folder (ListInboxThreadsFolder | Unset):
         limit (int | Unset):
         offset (int | Unset):
 
@@ -198,6 +214,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         org_id=org_id,
         kind=kind,
+        folder=folder,
         limit=limit,
         offset=offset,
     )
@@ -212,6 +229,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     org_id: UUID | Unset = UNSET,
     kind: ListInboxThreadsKind | Unset = UNSET,
+    folder: ListInboxThreadsFolder | Unset = UNSET,
     limit: int | Unset = UNSET,
     offset: int | Unset = UNSET,
 ) -> Error | ListInboxThreadsResponse200 | None:
@@ -224,6 +242,7 @@ async def asyncio(
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         kind (ListInboxThreadsKind | Unset):
+        folder (ListInboxThreadsFolder | Unset):
         limit (int | Unset):
         offset (int | Unset):
 
@@ -240,6 +259,7 @@ async def asyncio(
             client=client,
             org_id=org_id,
             kind=kind,
+            folder=folder,
             limit=limit,
             offset=offset,
         )

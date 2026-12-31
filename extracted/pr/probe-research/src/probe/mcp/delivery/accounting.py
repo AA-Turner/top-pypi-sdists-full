@@ -21,6 +21,8 @@ from typing import Any, Literal
 
 from pydantic import ValidationError as PydanticValidationError
 
+from probe.generated.units import MS_PER_SECOND
+
 from ...foundation.request_identity.request_identity import CLIENT_KIND_HEADER, CLIENT_VERSION_HEADER
 from ...shared.reads.search_contract import EntityType
 from ..generated.views import View
@@ -544,7 +546,7 @@ def emit(state: dict, identity: dict | None) -> None:
         }
         started = holder.get("started")
         if isinstance(started, float):
-            properties["duration_ms"] = max(0, round((time.monotonic() - started) * 1000))
+            properties["duration_ms"] = max(0, round((time.monotonic() - started) * MS_PER_SECOND))
         # Absent when the call never finished (the client left mid-call).
         if holder.get("outcome"):
             properties["outcome"] = holder["outcome"]

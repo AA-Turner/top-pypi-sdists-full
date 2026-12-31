@@ -571,7 +571,9 @@ def prefill_variant(path: str):
         if got is None:
             from tkv.libtkv import bind_prefill_int8_variant
 
-            got = bind_prefill_int8_variant(path)
+            got = bind_prefill_int8_variant(
+                path, _lazy_module=lambda: prefill_host().bind(path)._module
+            )
             if got is None:
                 host = prefill_host()
                 if not hasattr(host, "bind"):
@@ -599,7 +601,7 @@ def bf16_variant(path: str):
         if got is None:
             from tkv.libtkv import bind_bf16_variant
 
-            got = bind_bf16_variant(path)
+            got = bind_bf16_variant(path, _lazy_module=lambda: bf16_host().bind(path)._module)
             if got is None:
                 host = bf16_host()
                 if not hasattr(host, "bind"):

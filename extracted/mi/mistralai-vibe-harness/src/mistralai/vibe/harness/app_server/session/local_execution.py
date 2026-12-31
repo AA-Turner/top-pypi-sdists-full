@@ -159,7 +159,7 @@ from .local_store import LocalMessageReceipt
 from .models.base import SessionModel
 from .models.callbacks import ApprovalCallback, EncryptedCallbackResult
 from .models.common import EncryptedValue, OutputType
-from .models.configuration import AgentConfig
+from .models.configuration import AgentHarnessState
 from .models.content import (
     ContentBlock,
 )
@@ -313,7 +313,7 @@ class GenAITurnTraceParents(Protocol):
     """
 
     def __call__(
-        self, *, session_id: str, turn_id: str, agent_config: AgentConfig
+        self, *, session_id: str, turn_id: str, agent_config: AgentHarnessState
     ) -> GenAIRootTraceParent | None: ...
 
 
@@ -355,6 +355,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         command_environment: core_protocol.CommandEnvironment | None = None,
         large_output: core_protocol.LargeOutputPolicy | None = None,
         bash: core_protocol.BashSettings | None = None,
+        catalogs: core_protocol.CatalogPlacement | None = None,
         filesystem: FilesystemHandler | None = None,
         background_process_handler: BackgroundProcessToolHandler | None = None,
         sink: ObservabilitySink | None = None,
@@ -368,7 +369,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         journal: SessionJournal | None = None,
         agents: AgentRuntimeBinding | None = None,
         resolve_agents: Callable[
-            [AgentConfig, SessionDefinition | None],
+            [AgentHarnessState, SessionDefinition | None],
             tuple[SubagentPolicy | None, AgentRuntimeBinding | None, SessionDefinition | None],
         ]
         | None = None,
@@ -459,6 +460,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
             command_environment=command_environment,
             large_output=large_output,
             bash=bash,
+            catalogs=catalogs,
             filesystem=filesystem,
             background_process_handler=background_process_handler,
             sink=sink,
@@ -1023,7 +1025,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         return contexts(session_id=self.record.session_id, turn_id=turn_id)
 
     def _genai_trace_parent(
-        self, turn_id: str, agent_config: AgentConfig | None = None
+        self, turn_id: str, agent_config: AgentHarnessState | None = None
     ) -> GenAIRootTraceParent | None:
         if self._genai_trace_parents is None or self.record.parent_session_id is not None:
             return None
@@ -1669,7 +1671,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
             last_event_id=self.record._last_event_id,
         )
 
-    def check_relocation(self, config: AgentConfig) -> SessionRelocation:
+    def check_relocation(self, config: AgentHarnessState) -> SessionRelocation:
         """The move to `config`, or a refusal when `config` changes what a `config/write`
         that moves the Session may not change; the caller checks before it binds the new
         folder."""
@@ -1683,8 +1685,8 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
 
     async def relocate(
         self,
-        config: AgentConfig,
-        bound: AgentConfig,
+        config: AgentHarnessState,
+        bound: AgentHarnessState,
         *,
         before_save: Callable[[], Awaitable[None]],
         note: str | None = None,
@@ -1723,13 +1725,13 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
     async def _apply_config(
         self,
         runtime: SessionRuntime,
-        config: AgentConfig,
+        config: AgentHarnessState,
         *,
         relocation: SessionRelocation | None = None,
         before_save: Callable[[], Awaitable[None]] | None = None,
         moved_tools: MovedTools | None = None,
         context_messages: Sequence[ContextMessage] = (),
-    ) -> AgentConfig:
+    ) -> AgentHarnessState:
         """Refresh the Session to `config` and save it; return the configuration it now has.
 
         `before_save` runs after the refresh committed, before the read model is saved.
@@ -1813,7 +1815,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
     async def _record_applied_config(
         self,
         definition: SessionDefinition | None,
-        config: AgentConfig,
+        config: AgentHarnessState,
         subagent_policy: SubagentPolicy | None,
         error: BaseException,
         before_save: Callable[[], Awaitable[None]] | None,
@@ -2337,7 +2339,7 @@ def _to_context_messages(
 
 
 def _refuse_immutable_config_changes(
-    current: AgentConfig, written: AgentConfig, *, writable: frozenset[str]
+    current: AgentHarnessState, written: AgentHarnessState, *, writable: frozenset[str]
 ) -> None:
     """Raise `LocalSessionConfigRejectedError` when `written` changes a field the running
     Session keeps: one outside `writable`."""

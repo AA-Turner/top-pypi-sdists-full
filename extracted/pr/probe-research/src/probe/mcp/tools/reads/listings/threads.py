@@ -21,7 +21,7 @@ class ThreadRowsMixin:
 
     def _list_threads_page(
         self, *, backend_cursor, cursor, data, last_sent, mode, page_size, people, scope, project, experiment, run,
-        kind, query, sent, status,
+        query, sent, status,
     ) -> str | None:
         """mode=threads: one page after the last row sent; the cursor after the page. `experiment`, `run` or any other
         `ref` lists the threads linking to that record. A cut inside a page reads it again and goes on after the
@@ -30,7 +30,7 @@ class ThreadRowsMixin:
         place, _shown = read_place(backend_cursor)
         try:
             page = fetch_thread_page(
-                self.source, place, project=project, link=link, status=status or None, kind=kind or None,
+                self.source, place, project=project, link=link, status=status or None,
                 assignee=to_assignee(people.owner), since=people.since, until=people.until, order=people.order,
                 q=query or None, limit=page_size,
             )

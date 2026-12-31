@@ -19,11 +19,12 @@ from tracebloc.convert.interfaces import SourcedValue
 # Re-exported: hf's __init__ and its tests read it here.
 from tracebloc.convert.heads import collapse as head_prefixes  # pyright: ignore[reportUnusedImport]
 from tracebloc.convert.heads import head_key
+from tracebloc.convert.literals import as_source
 from tracebloc.utils.constants import TaskCategory
 
 
 @contextlib.contextmanager
-def _quiet() -> Generator[None, None, None]:
+def quiet() -> Generator[None, None, None]:
     """transformers' load report and progress bars off; the report records the load."""
     from transformers.utils import logging
 
@@ -84,8 +85,8 @@ def checkpoint_keys(folder: Path) -> tuple[str, ...]:
                 return tuple(file.keys())  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
         for index in ("model.safetensors.index.json", "pytorch_model.bin.index.json"):
             if (folder / index).is_file():
-                weight_map = json.loads((folder / index).read_text())["weight_map"]
-                return tuple(weight_map)
+                text = (folder / index).read_text(encoding="utf-8")
+                return tuple(json.loads(text)["weight_map"])
         if (folder / "pytorch_model.bin").is_file():
             import torch
 
@@ -154,10 +155,10 @@ def load(
     renames = None
     if state["weights"]:
         keys = checkpoint_keys(Path(state["folder"]))
-        with _quiet():
+        with quiet():
             renames = backbone_renames(task_model, config, keys)
     # torch leaves fork_rng's devices and manual_seed's seed untyped.
-    with _quiet(), torch.random.fork_rng(devices=[]):  # pyright: ignore[reportUnknownMemberType]
+    with quiet(), torch.random.fork_rng(devices=[]):  # pyright: ignore[reportUnknownMemberType]
         torch.manual_seed(0)  # pyright: ignore[reportUnknownMemberType]
         if not state["weights"]:
             return task_model.from_config(config).eval(), (), ()
@@ -235,7 +236,7 @@ def with_pad_token_id(
 
 def render_config(config: Mapping[str, Any]) -> str:
     """``CONFIG`` as a Python literal, one key per line."""
-    lines = [f"    {key!r}: {value!r},\n" for key, value in config.items()]
+    lines = [f"    {key!r}: {as_source(value)!r},\n" for key, value in config.items()]
     return "{\n" + "".join(lines) + "}"
 
 

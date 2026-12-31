@@ -16,6 +16,7 @@ from typing import Any
 
 from probe.foundation.compat.compat import StrEnum
 from probe.foundation.safe_warn import safe_warn
+from probe.generated.api_paths import RUN_INTERRUPTIONS
 from probe.sdk import errors
 from probe.sdk.hardware.hardware import elect_leader
 from probe.sdk.hardware.join_keys.cloud import request_metadata_with_headers
@@ -292,7 +293,7 @@ def _queue_notice(run: Any, body: dict) -> SendOutcome:
     client = run._client
     try:
         with queue_only() as queued:
-            client.write("POST", f"/v1/runs/{run.id}/interruptions", body, blocking=False)
+            client.write("POST", RUN_INTERRUPTIONS.format(run_ref=run.id), body, blocking=False)
     except Exception:  # noqa: BLE001 -- the outbox raised: said as not noted
         return SendOutcome.FAILED
     return SendOutcome.QUEUED if queued.is_all_landed else SendOutcome.DROPPED

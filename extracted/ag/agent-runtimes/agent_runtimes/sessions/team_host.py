@@ -9,8 +9,10 @@ This runtime does, and says here what agent-teams asks of it: who a caller
 is and what they may run, the session's messages, its ui socket, its turns
 run once, the runtime's own agents never deployed (`sessions.mentioned`),
 the agents attached to a session (`sessions.attached`), where ai-agents
-publishes the keys a mention token is verified with, which agents it is
-the deployment of, and a mention's turn run for the poster that token names.
+publishes the keys a mention token is verified with, and which agents it
+takes a team turn for (`RuntimeHost.turn_refusal`). A turn the platform tells this runtime is not asked of
+the host: it is taken by `sessions.team_turns`, and answered through the
+team tools.
 
 agent-teams finds it through the entry point
 ``agent_teams.mentions.host`` this distribution declares (`host`), the first
@@ -49,6 +51,16 @@ def _keys_read_safely(url: str) -> bool:
     if parts.scheme == "https":
         return bool(parts.hostname)
     return parts.scheme == "http" and is_loopback(parts.hostname)
+
+
+#: Said of an agent nobody made on this runtime, or made without sessions.
+NO_AGENT = "No agent {agent} is on this runtime."
+#: Said of an agent held here with no deployment that takes no team turn here.
+NOT_ITS_TURN = (
+    "The agent {agent} serves no deployment on this runtime: it takes a team "
+    "turn only as an agent its owner runs (agent run) on a runtime of the "
+    "platform's launched for no deployment."
+)
 
 
 class RuntimeHost:
@@ -208,18 +220,6 @@ class RuntimeHost:
 
         return deliver_attached(live, mention)
 
-    def card_app(self, agent_uid: str) -> Any:
-        """Say the agent as its card names it; the session API's refusal when it has none."""
-        from ..agents.sessions import SessionRefused, session_app
-        from ..routes.agentspecs import _agent_of, _refused
-
-        agent_id, _ = _agent_of(agent_uid)
-        try:
-            app, _ = session_app(agent_id)
-        except SessionRefused as refused:
-            raise _refused(refused) from None
-        return app
-
     def session_keys_url(self) -> str:
         """
         Say where ai-agents publishes its session public keys.
@@ -249,9 +249,75 @@ class RuntimeHost:
             return ""
         return told + KEYS_PATH
 
+    def turn_refusal(self, agent_uid: str) -> str:
+        """
+        Say why this runtime takes no team turn for an agent, ``""`` when it does.
+
+        Read in this process alone: nothing is asked of anybody on a turn.
+
+        An agent made here, with sessions, that **serves a deployment** takes
+        its turns: they run as the deployment's principal, with the token
+        this runtime holds for it.
+
+        An agent that **serves no deployment** has no principal: its turn
+        runs as its owner, on its owner's runtime. It takes one only when
+        all of these hold, and whose mention it then takes is its owner's
+        alone (`routes.agentspecs._mentioned_acts_as`):
+
+        - this runtime is one of the platform's (``DATALAYER_RUNTIME_ID``):
+          a machine's own agents are mentioned from the session they are
+          named in (`sessions.mentioned`), never told a turn;
+        - it was launched for no deployment and serves none
+          (`mentioned.is_served_here`): a deployment's runtime answers for
+          its deployment's agent and no other;
+        - the agent is run as an agent (``agent run``), not a Preview: a
+          Preview runs with its person's token narrowed to its grants, and
+          a turn carries no token of anybody's;
+        - when the Operator said which Agent this runtime runs
+          (`managed_policies.agent_of_runtime`), it is this one.
+
+        Parameters
+        ----------
+        agent_uid : str
+            The agent a mention token is for, as the route names it.
+
+        Returns
+        -------
+        str
+            ``""``, or the sentence the turn is refused with (404), naming
+            the agent as it was sent.
+        """
+        from ..agents.principal import deployment_of
+        from ..agents.session_kinds import session_kind
+        from ..agents.sessions import SessionRefused, session_app
+        from ..guardrails.managed_policies import agent_of_runtime
+        from .agents import agent_id_of, sessions_of
+        from .mentioned import is_served_here
+        from .platform import runtime_uid
+
+        agent_id = agent_id_of(agent_uid)
+        if not agent_id or sessions_of(agent_id) is None:
+            return NO_AGENT.format(agent=agent_uid)
+        try:
+            # What a session of it would be a session of, as the session API reads it.
+            _, instance = session_app(agent_id)
+        except SessionRefused:
+            return NO_AGENT.format(agent=agent_uid)
+        if deployment_of(instance):
+            return ""
+        own = agent_of_runtime().upper()
+        if (
+            not runtime_uid()
+            or not is_served_here(agent_uid)
+            or session_kind(instance.get("agentspec_uid")) != "runtime-agent"
+            or (own and own != str(agent_uid).strip().upper())
+        ):
+            return NOT_ITS_TURN.format(agent=agent_uid)
+        return ""
+
     def runs_agent(self, agent_uid: str) -> bool:
         """
-        Whether this runtime is the deployment of an agent.
+        Whether this runtime takes a team turn for an agent (`turn_refusal`).
 
         Parameters
         ----------
@@ -262,137 +328,10 @@ class RuntimeHost:
         -------
         bool
             True for an agent made here, with sessions, that serves a
-            deployment: an agent never deployed takes no mention over A2A.
+            deployment, and for the agent its owner runs on this runtime of
+            the platform's with no deployment.
         """
-        from ..agents.principal import deployment_of
-        from ..agents.sessions import SessionRefused, session_app
-        from .agents import agent_id_of, sessions_of
-
-        agent_id = agent_id_of(agent_uid)
-        if not agent_id or sessions_of(agent_id) is None:
-            return False
-        try:
-            # What a session of it would be a session of, as the session API reads it.
-            _, instance = session_app(agent_id)
-        except SessionRefused:
-            return False
-        return bool(deployment_of(instance))
-
-    async def mention_turn(
-        self,
-        agent_uid: str,
-        request: Any,
-        mention: Any,
-        said: Any,
-        text: str,
-        context_id: str,
-        event_id: str,
-    ) -> Any:
-        """
-        Run a mention's turn for the poster its verified token names.
-
-        The session ``context_id`` names is continued when an earlier
-        mention in the same session opened it for the same poster
-        (`routes.agentspecs.continue_mentioned`), else a new one is opened
-        under the session the agent was named in
-        (`routes.agentspecs.open_mentioned`, ``runs_on: {kind: session,
-        address: S}``). The poster is who the token says, by uid, name and
-        handle: no token of theirs is asked for, read or held, and nothing
-        is relayed from that session.
-
-        Parameters
-        ----------
-        agent_uid : str
-            The agent named.
-        request : Request
-            The A2A request. Its one credential is the mention token.
-        mention : MentionToken
-            The mention token, verified by agent-teams with ai-agents'
-            published keys.
-        said : MentionMetadata
-            The mention: where it was said, by whom, in which message.
-        text : str
-            The mention, quoted.
-        context_id : str
-            The agent's session to continue, ``""`` to open one.
-        event_id : str
-            The turn's id: each (S, message, agent) runs once.
-
-        Returns
-        -------
-        StreamingResponse
-            The turn's AG-UI stream.
-
-        Raises
-        ------
-        HTTPException
-            When what is asked is not what the token says, or the session
-            API refuses it.
-        """
-        from agent_teams.mentions.contract import RELAYED
-        from agent_teams.mentions.tokens import MentionToken
-        from fastapi import HTTPException
-
-        from ..agents.callers import Caller
-        from ..agents.sessions import SessionRefused, session_app
-        from ..routes.agentspecs import (
-            SessionMessageRequest,
-            StartSessionRequest,
-            _agent_of,
-            _refused,
-            continue_mentioned,
-            open_mentioned,
-        )
-
-        # Checked again here, where the session is opened: what runs is what
-        # the token says, whoever called.
-        if (
-            not isinstance(mention, MentionToken)
-            or mention.agent_uid != str(agent_uid).upper()
-            or not self.runs_agent(agent_uid)
-            or said.poster != mention.poster.uid
-            or said.mentioned_in != mention.session
-            or event_id != mention.jti
-            or not mention.says(text)
-        ):
-            raise HTTPException(
-                status_code=403,
-                detail="A mention runs as its mention token says, and this one says otherwise.",
-            )
-        poster = Caller(
-            kind="person",
-            uid=mention.poster.uid,
-            name=mention.poster.name,
-            handle=mention.poster.handle,
-        )
-        runs_on = {"kind": RELAYED, "address": mention.session}
-        if context_id:
-            continued = await continue_mentioned(
-                agent_uid,
-                context_id,
-                SessionMessageRequest(text=text, external_event_id=event_id),
-                poster=poster,
-                runs_on=runs_on,
-            )
-            if continued is not None:
-                return continued
-        agent_id, _ = _agent_of(agent_uid)
-        try:
-            _, instance = session_app(agent_id)
-        except SessionRefused as refused:
-            raise _refused(refused) from None
-        return await open_mentioned(
-            agent_uid,
-            StartSessionRequest(
-                deployment_uid=str(instance.get("deployment_uid") or ""),
-                opener=text,
-                name=f"Mentioned in {mention.session}",
-                external_event_id=event_id,
-            ),
-            request,
-            poster=poster,
-            runs_on=runs_on,
-        )
+        return not self.turn_refusal(agent_uid)
 
 
 _HOST = RuntimeHost()

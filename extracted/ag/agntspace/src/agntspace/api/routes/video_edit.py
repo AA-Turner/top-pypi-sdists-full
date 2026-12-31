@@ -132,12 +132,6 @@ async def ffmpeg_recheck(request: Request) -> dict[str, Any]:
 
 # ── projects ──────────────────────────────────────────────────────────────
 
-class CreateProjectBody(BaseModel):
-    title: str = Field("", max_length=200)
-    project: str = Field("personal", max_length=120)
-    layout: str
-
-
 class RenameBody(BaseModel):
     title: str = Field(..., min_length=1, max_length=200)
 
@@ -149,6 +143,13 @@ class CameraBoxBody(BaseModel):
     h: float = Field(..., gt=0.0, le=1.0)
 
 
+class CreateProjectBody(BaseModel):
+    title: str = Field("", max_length=200)
+    project: str = Field("personal", max_length=120)
+    layout: str
+    camera_box: CameraBoxBody | None = None
+
+
 class SyncBody(BaseModel):
     offset_ms: int = Field(..., ge=-600_000, le=600_000)
 
@@ -158,6 +159,9 @@ async def create_project(request: Request, body: CreateProjectBody) -> dict[str,
     svc = _svc(request)
     if body.layout not in LAYOUTS:
         raise HTTPException(status_code=400, detail=f"layout must be one of {', '.join(LAYOUTS)}.")
+    box = body.camera_box
+    if box and (body.layout != "two_files" or box.x + box.w > 1 or box.y + box.h > 1):
+        raise HTTPException(status_code=400, detail="Place the camera inside the screen of a two-file recording.")
     workspace = getattr(request.app.state, "workspace", None)
     slug = (body.project or "personal").strip() or "personal"
     if workspace is not None:
@@ -168,7 +172,10 @@ async def create_project(request: Request, body: CreateProjectBody) -> dict[str,
     # the page shows a translated placeholder until then.
     title = body.title.strip()
     project = await svc.store.create_project(title=title, project_slug=slug, layout=body.layout)
-    if body.layout == "one_file":
+    if box:
+        await svc.store.set_camera_box(project["id"], box.model_dump(), "recorder")
+        project = await svc.store.get_project(project["id"])
+    elif body.layout == "one_file":
         default_box = (svc.config().get("camera_box") or {}).get("default")
         if not default_box:
             raise HTTPException(status_code=500, detail="camera_box.default is missing from the video-ingest skill YAML.")
@@ -230,12 +237,15 @@ async def _wait_until_idle(svc: Any, pid: str, seconds: float) -> None:
 
 
 @router.put("/projects/{pid}/sources/{role}")
-async def upload_source(request: Request, pid: str, role: str, filename: str, replace: bool = False):  # noqa: ANN201
+async def upload_source(request: Request, pid: str, role: str, filename: str, replace: bool = False,
+                        recording_ms: int | None = None):
     from agntspace.video.edit_service import UploadRefused
 
     svc = _svc(request)
     project = await _project_or_404(svc, pid)
     declared = request.headers.get("content-length")
+    if recording_ms is not None and (recording_ms <= 0 or project["layout"] != "two_files" or replace):
+        raise HTTPException(status_code=400, detail="Use a positive recording length and an empty screen or camera slot.")
     if replace:
         active = await svc.store.active_job(pid)
         if active is not None:
@@ -243,7 +253,8 @@ async def upload_source(request: Request, pid: str, role: str, filename: str, re
             await _wait_until_idle(svc, pid, float((svc.config().get("ingest") or {}).get("cancel_wait_seconds") or 10))
     try:
         source = await svc.receive_upload(project, role, filename, request.stream(),
-                                          declared_size=int(declared) if declared and declared.isdigit() else None, replace=replace)
+                                          declared_size=int(declared) if declared and declared.isdigit() else None,
+                                          replace=replace, recording_ms=recording_ms)
     except UploadRefused as exc:
         return _refusal(request, exc.status, exc.reason, exc.detail, exc.extra)
     await _emit(request, "user", "video_source_imported",

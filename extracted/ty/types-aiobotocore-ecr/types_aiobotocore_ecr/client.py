@@ -33,10 +33,12 @@ from .paginator import (
     DescribeImageScanFindingsPaginator,
     DescribeImagesPaginator,
     DescribePullThroughCacheRulesPaginator,
+    DescribeReplicationBackfillResultsPaginator,
     DescribeRepositoriesPaginator,
     DescribeRepositoryCreationTemplatesPaginator,
     GetLifecyclePolicyPreviewPaginator,
     ListImagesPaginator,
+    ListReplicationBackfillsPaginator,
 )
 from .type_defs import (
     BatchCheckLayerAvailabilityRequestTypeDef,
@@ -80,6 +82,8 @@ from .type_defs import (
     DescribePullThroughCacheRulesRequestTypeDef,
     DescribePullThroughCacheRulesResponseTypeDef,
     DescribeRegistryResponseTypeDef,
+    DescribeReplicationBackfillResultsRequestTypeDef,
+    DescribeReplicationBackfillResultsResponseTypeDef,
     DescribeRepositoriesRequestTypeDef,
     DescribeRepositoriesResponseTypeDef,
     DescribeRepositoryCreationTemplatesRequestTypeDef,
@@ -107,6 +111,8 @@ from .type_defs import (
     ListImagesResponseTypeDef,
     ListPullTimeUpdateExclusionsRequestTypeDef,
     ListPullTimeUpdateExclusionsResponseTypeDef,
+    ListReplicationBackfillsRequestTypeDef,
+    ListReplicationBackfillsResponseTypeDef,
     ListTagsForResourceRequestTypeDef,
     ListTagsForResourceResponseTypeDef,
     PutAccountSettingRequestTypeDef,
@@ -135,6 +141,10 @@ from .type_defs import (
     StartImageScanResponseTypeDef,
     StartLifecyclePolicyPreviewRequestTypeDef,
     StartLifecyclePolicyPreviewResponseTypeDef,
+    StartReplicationBackfillRequestTypeDef,
+    StartReplicationBackfillResponseTypeDef,
+    StopReplicationBackfillRequestTypeDef,
+    StopReplicationBackfillResponseTypeDef,
     TagResourceRequestTypeDef,
     UntagResourceRequestTypeDef,
     UpdateImageStorageClassRequestTypeDef,
@@ -188,6 +198,9 @@ class Exceptions(BaseClientExceptions):
     PullThroughCacheRuleNotFoundException: type[BotocoreClientError]
     ReferencedImagesNotFoundException: type[BotocoreClientError]
     RegistryPolicyNotFoundException: type[BotocoreClientError]
+    ReplicationBackfillInProgressException: type[BotocoreClientError]
+    ReplicationBackfillInvalidStatusException: type[BotocoreClientError]
+    ReplicationBackfillNotFoundException: type[BotocoreClientError]
     RepositoryAlreadyExistsException: type[BotocoreClientError]
     RepositoryNotEmptyException: type[BotocoreClientError]
     RepositoryNotFoundException: type[BotocoreClientError]
@@ -460,6 +473,16 @@ class ECRClient(AioBaseClient):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ecr/client/#describe_registry)
         """
 
+    async def describe_replication_backfill_results(
+        self, **kwargs: Unpack[DescribeReplicationBackfillResultsRequestTypeDef]
+    ) -> DescribeReplicationBackfillResultsResponseTypeDef:
+        """
+        Returns the status, progress, and per-image results for a replication backfill.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr/client/describe_replication_backfill_results.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ecr/client/#describe_replication_backfill_results)
+        """
+
     async def describe_repositories(
         self, **kwargs: Unpack[DescribeRepositoriesRequestTypeDef]
     ) -> DescribeRepositoriesResponseTypeDef:
@@ -609,6 +632,17 @@ class ECRClient(AioBaseClient):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ecr/client/#list_pull_time_update_exclusions)
         """
 
+    async def list_replication_backfills(
+        self, **kwargs: Unpack[ListReplicationBackfillsRequestTypeDef]
+    ) -> ListReplicationBackfillsResponseTypeDef:
+        """
+        Lists the replication backfills for a registry, including their status and
+        progress.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr/client/list_replication_backfills.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ecr/client/#list_replication_backfills)
+        """
+
     async def list_tags_for_resource(
         self, **kwargs: Unpack[ListTagsForResourceRequestTypeDef]
     ) -> ListTagsForResourceResponseTypeDef:
@@ -750,6 +784,26 @@ class ECRClient(AioBaseClient):
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ecr/client/#start_lifecycle_policy_preview)
         """
 
+    async def start_replication_backfill(
+        self, **kwargs: Unpack[StartReplicationBackfillRequestTypeDef]
+    ) -> StartReplicationBackfillResponseTypeDef:
+        """
+        Starts a replication backfill for a registry.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr/client/start_replication_backfill.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ecr/client/#start_replication_backfill)
+        """
+
+    async def stop_replication_backfill(
+        self, **kwargs: Unpack[StopReplicationBackfillRequestTypeDef]
+    ) -> StopReplicationBackfillResponseTypeDef:
+        """
+        Stops an in progress replication backfill for a registry.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr/client/stop_replication_backfill.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ecr/client/#stop_replication_backfill)
+        """
+
     async def tag_resource(self, **kwargs: Unpack[TagResourceRequestTypeDef]) -> dict[str, Any]:
         """
         Adds specified tags to a resource with the specified ARN.
@@ -852,6 +906,17 @@ class ECRClient(AioBaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["describe_replication_backfill_results"]
+    ) -> DescribeReplicationBackfillResultsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr/client/get_paginator.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ecr/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["describe_repositories"]
     ) -> DescribeRepositoriesPaginator:
         """
@@ -887,6 +952,17 @@ class ECRClient(AioBaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_images"]
     ) -> ListImagesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ecr/client/get_paginator.html)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ecr/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_replication_backfills"]
+    ) -> ListReplicationBackfillsPaginator:
         """
         Create a paginator for an operation.
 

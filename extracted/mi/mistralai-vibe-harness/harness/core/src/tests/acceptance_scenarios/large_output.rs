@@ -261,6 +261,55 @@ fn direct_large_output_is_written_before_the_effective_result_is_committed() {
 }
 
 ///
+/// *Prepare*: A direct provided tool returns JSON above the configured Core limit, so its
+/// private filesystem write is pending.
+/// *Do*: Restore a checkpoint with a field a newer build wrote on every object of the batch:
+/// the execution, its source and the source's call, the pending write and its original result.
+/// *Assert*: The next checkpoint writes each field back on its own object (ADR 0044 rule 7).
+///
+#[test]
+fn a_pending_large_output_write_writes_back_the_fields_a_newer_build_wrote() {
+    // Prepare
+    let turn_id = "turn-large-output-fields";
+    let call_id = "direct-large";
+    let value = json!({"text": "x".repeat(200)});
+    let serialized = serde_json::to_string_pretty(&value).unwrap();
+    let mut runtime = SynchronousRuntime::new(large_output_config(ProvidedToolExposure::Direct));
+    let first_completion = runtime.start_turn(turn_id, "look up the large result");
+    let direct_action = runtime
+        .complete_with_tool_calls(
+            turn_id,
+            &first_completion,
+            &[tool_call(call_id, "large_lookup", json!({}))],
+            [provided_action(json!({}))],
+        )
+        .only_action();
+    runtime.apply(
+        structured_tool_success(&direct_action, value),
+        running(turn_id)
+            .dispatch(filesystem_write(
+                "tool-results/large_lookup-direct-large.json",
+            ))
+            .observe(serialized_observation(
+                turn_id,
+                call_id,
+                "large_lookup",
+                serialized.encode_utf16().count(),
+            )),
+    );
+    let saved = runtime.checkpoint_with_a_newer_field_on_every_batch_object();
+
+    // Do
+    runtime.restore_checkpoint_value(
+        saved.clone(),
+        large_output_config(ProvidedToolExposure::Direct),
+    );
+
+    // Assert
+    assert_eq!(runtime.checkpoint_value(), saved);
+}
+
+///
 /// *Prepare*: A direct provided tool call sent to the Runtime, restored from a checkpoint whose
 /// execution object and call object each hold a field a newer build wrote.
 /// *Do*: The tool returns JSON above the configured Core limit, so the call's private

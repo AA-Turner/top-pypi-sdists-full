@@ -12,6 +12,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from probe.generated.api_paths import ME
+
 from ....foundation.safe_warn import safe_warn
 from ....foundation.read_only_seat import SeatMark, clear_seat_mark, save_seat_mark
 from . import seat_memory
@@ -50,7 +52,7 @@ def ask_role(config: Path, token: str, base_url: str) -> bool:
 
     transport = Transport(Settings(base_url=base_url, token=token), max_retries=0)
     try:
-        response = transport.request("GET", "/v1/me", idempotent=True, timeout=seat_memory.ASK_TIMEOUT_S)
+        response = transport.request("GET", ME, idempotent=True, timeout=seat_memory.ASK_TIMEOUT_S)
         me = response.json() if response.content else None
         role = _get_role(me)
         if role:

@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+import numpy as np
+
 from openevolve.config import DatabaseConfig, EvaluatorConfig, PromptConfig
 from openevolve.database import Program, ProgramDatabase
 from openevolve.evaluation_result import EvaluationResult
@@ -99,6 +101,36 @@ class TestDatabaseArtifacts(unittest.TestCase):
         retrieved = self.database.get_artifacts(self.program.id)
         self.assertEqual(retrieved, artifacts)
 
+    def test_store_numpy_artifacts(self):
+        """Test that numpy payloads are stored inline as plain values"""
+        artifacts = {
+            "stderr": "residuals above tolerance",
+            "residuals": np.array([0.5, 1.5]),
+            "cases": [{"id": np.int64(3), "score": np.float32(0.25)}],
+        }
+
+        self.database.store_artifacts(self.program.id, artifacts)
+
+        self.assertEqual(
+            self.database.get_artifacts(self.program.id),
+            {
+                "stderr": "residuals above tolerance",
+                "residuals": [0.5, 1.5],
+                "cases": [{"id": 3, "score": 0.25}],
+            },
+        )
+
+    def test_store_large_numpy_artifact(self):
+        """Test that a large array goes to disk in full, not as numpy's shortened repr"""
+        values = np.arange(20000)
+
+        self.database.store_artifacts(self.program.id, {"values": values})
+
+        self.assertIsNone(self.program.artifacts_json)
+        self.assertEqual(
+            self.database.get_artifacts(self.program.id)["values"], str(values.tolist())
+        )
+
     def test_store_large_artifacts(self):
         """Test storing large artifacts to disk"""
         large_content = "x" * (50 * 1024)  # 50KB
@@ -113,6 +145,32 @@ class TestDatabaseArtifacts(unittest.TestCase):
         # Check that program has artifact_dir set
         program = self.database.get(self.program.id)
         self.assertIsNotNone(program.artifact_dir)
+
+    def test_store_large_artifacts_keeps_names(self):
+        """Test that large artifacts keep their names, so similar names do not collide"""
+        large_content = "x" * (50 * 1024)  # 50KB
+        artifacts = {
+            name: large_content + name for name in ("train loss", "train/loss", "trainloss", "100%")
+        }
+
+        self.database.store_artifacts(self.program.id, artifacts)
+
+        retrieved = self.database.get_artifacts(self.program.id)
+        self.assertEqual(sorted(retrieved), sorted(artifacts))
+        self.assertEqual(retrieved, artifacts)
+
+    def test_store_large_artifacts_with_unusual_names(self):
+        """Test that names a filename can't hold in full still keep their content"""
+        large_content = "x" * (50 * 1024)  # 50KB
+
+        self.database.store_artifacts(
+            self.program.id, {"word " * 40: large_content + "1", "a\ud800": large_content + "2"}
+        )
+
+        self.assertEqual(
+            self.database.get_artifacts(self.program.id),
+            {"word" * 40: large_content + "1", "a?": large_content + "2"},
+        )
 
     def test_store_mixed_artifacts(self):
         """Test storing both small and large artifacts"""

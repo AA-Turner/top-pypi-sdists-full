@@ -222,6 +222,14 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any, NamedTuple, NoReturn, TypeVar, overload
 
 from pynecore import lib
+from pynecore.core.broker.attached_stop import (
+    ATTACHED_STOP_CLEARED,
+    ATTACHED_STOP_REPLACED,
+    AttachedStopRecord,
+    attached_stop_of,
+    choose_attached_stop,
+    mark_attached_stop,
+)
 from pynecore.core.broker.disappearance import (
     accept_missing_before_resume,
     note_seen_after_resume,
@@ -287,6 +295,7 @@ from pynecore.core.broker.models import (
     CapabilityLevel,
     CloseIntent,
     DispatchEnvelope,
+    AttachedStop,
     BrokerNativeFailsafeExternalEditEvent,
     BrokerNativeFailsafeUnavailableEvent,
     EntryDeferredCancelDispositionPendingEvent,
@@ -2052,6 +2061,17 @@ class OrderSyncEngine:
         caps = broker.get_capabilities()
         self._oca_cancel_native = caps.oca_cancel is CapabilityLevel.NATIVE
         self._tp_sl_bracket_native = caps.tp_sl_bracket is CapabilityLevel.NATIVE
+        # Stop attached to the entry order (:meth:`_attached_stop_for`): what
+        # the last sync's script asked for, and whether the journal may hold a
+        # stop that still waits for its exit (``True`` until the first scan, for
+        # what an earlier process sent).
+        self._script_exits: list[ExitIntent] = []
+        self._script_entry_keys: set[str] = set()
+        self._attached_stops_open = True
+        # Entries whose attached stop came from an exit this process has seen:
+        # only there is a missing exit one the script withdrew
+        # (:meth:`_settle_attached_stops`).
+        self._attached_stop_exit_seen: set[str] = set()
         # Capability cache for the partial-qty bracket dispatch switch.
         # The companion ``partial_qty_bracket_exit_pyramiding`` level
         # is enforced once at startup by ``validate_at_startup``;
@@ -2795,7 +2815,8 @@ class OrderSyncEngine:
         # returns ``None`` — and the ``cancelled`` branch of
         # :meth:`_route_event` would otherwise log it as an EXTERNAL cancel,
         # even though it confirms the engine's OWN strategy-driven cancel.
-        # Seeded on the MAIN thread by :meth:`_dispatch_cancel` before the
+        # Seeded on the MAIN thread by :meth:`_dispatch_cancel` (and by a
+        # cancel-tentative retry that confirms the cancel) before the
         # mapping is popped, consumed one-shot by the ``cancelled`` branch of
         # :meth:`_route_event`. Bounded FIFO
         # (:data:`_MODIFY_PARKED_CANCEL_IDS_CAP`); in-memory only.
@@ -2847,6 +2868,10 @@ class OrderSyncEngine:
         # protection may be in it: a position-attached bracket has no venue
         # order id until it fires, so its fill is matched by the exit instead.
         self._adopted_reduction_exits: frozenset[tuple[str, str | None]] = frozenset()
+        # The same for the stops that entries carried and no exit had replaced
+        # when it was booked: no live exit answers for such a stop, and its fill
+        # comes under the name of the exit it was taken from.
+        self._adopted_reduction_attached: frozenset[tuple[str, str | None]] = frozenset()
         # The entry ids a close-out of handed-over exposure
         # (:meth:`_close_out_handed_over_exposure`) closed: a late ``CLOSE`` fill
         # labelled with one of them may be that close reported by the plugin.
@@ -3032,6 +3057,12 @@ class OrderSyncEngine:
         # serialisation contract; not worth the surface area until a
         # real restart-during-park incident motivates it.
         self._modify_old_intents: dict[str, Intent] = {}
+        #: Client order ids of parked in-place amends (the plugin declared it
+        #: cancelled no predecessor); see :meth:`_verify_pending_dispatches`.
+        self._parked_amends: set[str] = set()
+        #: Intent keys whose amend lost its answer while the order rests on:
+        #: the diff sends the amend once more (:meth:`_repeat_amend`).
+        self._amends_to_repeat: set[str] = set()
 
         # The plugin causes (:meth:`_note_plugin_cause`) reported again since
         # the last reconcile resolved its causes: such a cause cannot end in
@@ -5102,6 +5133,7 @@ class OrderSyncEngine:
         resolved = [self._resolve_ticks(i) for i in raw]
         verdicts, self._restart_interceptor_verdicts = self._restart_interceptor_verdicts, None
         final = self._apply_interceptors(resolved, verdicts)
+        self._note_script_orders(raw, resolved, final)
         final = self._clamp_close_intents(final)
         # Measured live (bybit-spot cycle 348, 2026-10-26): a bar-later
         # ``strategy.exit`` re-issue with new levels amended the fee-netted
@@ -5208,6 +5240,9 @@ class OrderSyncEngine:
         # no plugin dispatcher is installed or the manager has nothing
         # queued.
         self.drive_native_failsafe(now_ms=self._native_failsafe_now_ms())
+        # After the fail-safe: its stop is what replaces an entry's own stop
+        # when the exits are software legs.
+        self._settle_attached_stops()
         # End-of-sync clear: the defensive-close markers populated during
         # this sync (whether by an ``apply_async_events`` drain on this
         # bar or by the in-line ``_drain_events`` above) have now been
@@ -5519,6 +5554,12 @@ class OrderSyncEngine:
         ``'rejected'`` clears the park *and* drops the active intent so the
         next sync re-dispatches the original Pine intent.
 
+        A parked in-place amend is different: its order rests on the exchange
+        whether or not the amend arrived, and of a bracket's two legs perhaps
+        only the first was amended. The open order ends the park, never proves
+        the amend, so the amend is sent once more (:meth:`_repeat_amend`)
+        unless the order shows the terms it asked for.
+
         A pending entry that does *not* show up stays parked — the engine
         deliberately does not re-dispatch because the original may still land
         (slow network round-trip). The user can inspect
@@ -5530,15 +5571,23 @@ class OrderSyncEngine:
             return
         orders = self._run_async_read(self._broker.get_open_orders(self._symbol))
         by_coid = {o.client_order_id: o for o in orders if o.client_order_id}
+        by_id = {o.id: o for o in orders}
         for coid in list(self._pending_verification):
             order = by_coid.get(coid)
+            if order is None:
+                order = self._amended_order(coid, by_id)
             if order is None:
                 continue
             envelope = self._pending_verification.pop(coid)
             key = envelope.intent.intent_key
             current = self._order_mapping.setdefault(key, [])
+            before_amend = self._modify_old_intents.pop(key, None)
             if order.id not in current:
                 current.append(order.id)
+            elif (before_amend is not None
+                    and not self._shows_amended_entry(order, before_amend, envelope.intent)):
+                self._amends_to_repeat.add(key)
+            self._parked_amends.discard(coid)
             if self._store_ctx is not None:
                 self._owe_unpark(coid)
             self._maybe_attach_defensive_close_ref(key, order.id)
@@ -5582,6 +5631,8 @@ class OrderSyncEngine:
             if order is None:
                 continue
             anchor = self._persisted_pending_anchors.pop(coid)
+            if anchor.dispatch_kind == 'modify' and order.id in anchor.order_ids:
+                self._amends_to_repeat.add(anchor.key)
             current = self._order_mapping.setdefault(anchor.key, [])
             if order.id not in current:
                 current.append(order.id)
@@ -6288,6 +6339,40 @@ class OrderSyncEngine:
                 "wait while the bot reads the order's execution from the venue and books it",
                 format_intent_key(key), coid, order_id, single_line=True,
             )
+
+    def _amended_order(
+            self, coid: str, open_orders: dict[str, ExchangeOrder],
+    ) -> ExchangeOrder | None:
+        """The resting order of an amend parked under an id of its own.
+
+        A venue whose amends carry their own id never lists an order under it.
+        A plugin that journals its amend commands judges them itself
+        (:meth:`~pynecore.core.broker.storage.RunContext.record_resolution`).
+
+        :param coid: The parked client order id.
+        :param open_orders: The venue's open orders by venue id.
+        """
+        if (coid not in self._parked_amends
+                or (self._store_ctx is not None and self._store_ctx.get_order(coid) is not None)):
+            return None
+        key = self._pending_verification[coid].intent.intent_key
+        return next((open_orders[order_id] for order_id in self._order_mapping.get(key, ())
+                     if order_id in open_orders), None)
+
+    def _shows_amended_entry(self, order: ExchangeOrder, old: Intent, new: Intent) -> bool:
+        """Whether a resting entry order shows the terms its amend asked for.
+
+        ``False`` when the order alone cannot tell: an exit has a second leg, a
+        stop-limit a second price, and a changed size may be rounded by the venue.
+        """
+        if (not isinstance(old, EntryIntent) or not isinstance(new, EntryIntent)
+                or old.qty != new.qty):
+            return False
+        shown, wanted = ((order.price, new.limit) if new.order_type is OrderType.LIMIT
+                         else (order.stop_price, new.stop))
+        return (shown is not None and wanted is not None
+                and (new.limit is None or new.stop is None)
+                and abs(shown - wanted) <= 0.5 * self._mintick * (1.0 + 1e-6))
 
     def _consume_plugin_resolutions(self) -> None:
         """Apply plugin-driven resolutions written via ``record_resolution``.
@@ -7891,6 +7976,10 @@ class OrderSyncEngine:
         close fill a plugin delivers later re-prices them to its own price and
         fee, once (its receipt).
 
+        On spot, what a delivered close left of its trade below the least
+        sellable quantity is no lost close: it is booked closed with that
+        close (:meth:`~BrokerPosition.book_restored_dust`).
+
         :param exch_pos: The venue position this reconcile pass read.
         """
         position = self._position
@@ -7912,6 +8001,19 @@ class OrderSyncEngine:
         if now - observed[1] < grace:
             return
         self._restored_held_observed = None
+        dust_threshold = getattr(
+            getattr(self._broker, 'spot_inventory_port', None),
+            'position_dust_threshold', Decimal(0))
+        if isinstance(dust_threshold, Decimal) and dust_threshold > 0:
+            dust = position.book_restored_dust(dust_threshold)
+            if dust:
+                _blog_info(
+                    "the close of restored trade(s) %s left non-tradable dust (below the "
+                    "least sellable %s) — booked closed with it",
+                    [(trade.entry_id, float(trade.size)) for trade in dust], dust_threshold,
+                )
+            if not position.restored_held:
+                return
         held = [(trade.entry_id, float(trade.size), float(trade.entry_price))
                 for trade in position.restored_held]
         closed = position.close_out_restored_held(time.time())
@@ -9299,6 +9401,7 @@ class OrderSyncEngine:
         self._adopted_reduction_order_ids |= possible
         self._adopted_reduction_known_ids |= ids
         self._adopted_reduction_exits |= self._exits_mapped_to(possible)
+        self._adopted_reduction_attached |= self._standing_attached_stops()
         if proven is None:
             self._adopted_reduction_view_unverified = True
 
@@ -9335,6 +9438,7 @@ class OrderSyncEngine:
         self._adopted_reduction_order_ids = frozenset()
         self._adopted_reduction_known_ids = frozenset()
         self._adopted_reduction_exits = frozenset()
+        self._adopted_reduction_attached = frozenset()
         self._adopted_reduction_entry_ids = frozenset()
         self._adopted_reduction_view_unverified = False
         self._adopted_reduction_closes = []
@@ -9345,8 +9449,8 @@ class OrderSyncEngine:
         A fill of an order that was live and not proven resting at the
         adoption may be. So may a fired position-attached bracket's: its venue
         order id is new to the bot, and it belongs to an exit whose bracket was
-        live then. An order the bot learned of after the adoption was not part
-        of it.
+        live then, or to a stop an entry carried that still stood then. An order
+        the bot learned of after the adoption was not part of it.
         """
         order_id = event.order.id
         if order_id in self._adopted_reduction_order_ids:
@@ -9358,7 +9462,8 @@ class OrderSyncEngine:
             return False
         return (event.leg_type in (LegType.TAKE_PROFIT, LegType.STOP_LOSS,
                                    LegType.TRAILING_STOP)
-                and (event.pine_id, event.from_entry) in self._adopted_reduction_exits)
+                and (event.pine_id, event.from_entry) in (
+                    self._adopted_reduction_exits | self._adopted_reduction_attached))
 
     def _hold_fill_against_adopted_reduction(self, event: OrderEvent) -> bool:
         """Hold back a fill that the adopted external reduction may already contain.
@@ -15625,6 +15730,7 @@ class OrderSyncEngine:
         # first-park-wins ``setdefault`` would otherwise resurrect the
         # STALE snapshot into a later, unrelated park reusing this key.
         self._modify_old_intents.pop(key, None)
+        self._amends_to_repeat.discard(key)
         # Drop the recovered-close-anchor tag in lockstep with the
         # envelope. The tag was seeded by
         # :meth:`_verify_pending_dispatches` (or its persisted-anchor
@@ -18980,6 +19086,20 @@ class OrderSyncEngine:
             if remainder_dead:
                 self._order_mapping.pop(intent_key, None)
         else:
+            if via != 'order_event':
+                # The retry's answer came before the venue's ``CANCELLED``
+                # push. The mapping goes below, so the late push will match no
+                # intent and end nothing: mark its order as the engine's own
+                # cancel, and retire the parent's native fail-safe here, while
+                # the legs and the envelope still resolve its ref. An order
+                # that filled gets no such push, and a position still open
+                # under the entry id keeps its fail-safe.
+                if outcome is not CancelDispositionOutcome.FILLED_AND_CLOSED:
+                    for order_id in self._order_mapping.get(intent_key, ()):
+                        if order_id:
+                            self._strategy_cancel_expected_ids.add(order_id)
+                if self._parent_open_exposure(intent_key)[0] <= 0.0:
+                    self._retire_native_failsafe_for_entry(intent_key)
             self._partial_bracket_engine.confirm_cancel_tentative(
                 intent_key,
                 reason=f'cancel_tentative_resolved_{outcome.value}',
@@ -24783,7 +24903,10 @@ class OrderSyncEngine:
                     # next diff would observe Pine == active and skip
                     # arming the engine legs.
                     continue
+                self._amends_to_repeat.discard(key)
                 self._active_intents[key] = intent
+            elif key in self._amends_to_repeat:
+                self._repeat_amend(key, intent)
             elif isinstance(intent, EntryIntent):
                 # Value-equal re-emission of an active entry: either the
                 # sticky sentinel of a consumed fill, or a genuine
@@ -24793,6 +24916,43 @@ class OrderSyncEngine:
                     key, intent, skipped_entry_ids_this_sync,
                 )
             # else: unchanged — skip
+
+    def _repeat_amend(self, key: str, intent: Intent) -> None:
+        """Send an amend whose answer was lost once more, with the same terms.
+
+        A leg that has them already takes the repeat as unchanged. It waits
+        while something else is under way with the position, and ends with an
+        order that has nothing left to amend.
+        """
+        if isinstance(intent, ExitIntent):
+            if (intent.from_entry in self._pending_defensive_close
+                    or intent.from_entry in self._cancel_disposition_pending
+                    or self._reversal_close_consuming(intent.from_entry) is not None):
+                return
+        elif (not isinstance(intent, EntryIntent)
+                or self._entry_cycle_consumed(key, intent.qty)):
+            self._amends_to_repeat.discard(key)
+            return
+        self._amends_to_repeat.discard(key)
+        if not self._order_mapping.get(key):
+            return
+        _blog_info("the answer to the amend of %s was lost — sending it once more",
+                   format_intent_key(key))
+        try:
+            self._dispatch_modify(intent, intent)
+        except OrderSkippedByPlugin as e:
+            self._log_plugin_skip(e)
+            self._active_intents.pop(key, None)
+        except (_MarketClosedModifyDeferred, _ParentEntryParkedModifyDeferred,
+                _PartialBracketModifyDeferred, _QuarantineModifyDeferred):
+            self._amends_to_repeat.add(key)
+        except _RejectedModifyDeferred:
+            # The order stays on its previous terms, and the refused ones are
+            # not sent again until the script changes them.
+            pass
+        except Exception:
+            self._amends_to_repeat.add(key)
+            raise
 
     def _entry_cycle_consumed(self, key: str, qty: float) -> bool:
         """Whether the entry cycle tracked under ``key`` has nothing left working.
@@ -25732,6 +25892,10 @@ class OrderSyncEngine:
         # never appear in ``get_open_orders`` (e.g. Capital.com
         # position-attached brackets).
         self._consumed_attached_coids.discard(coid)
+        if kind == 'modify' and error.predecessor_cancel_ids == ():
+            self._parked_amends.add(coid)
+        else:
+            self._parked_amends.discard(coid)
         if kind == 'modify' and old_intent is not None:
             # First-park-wins: a chained modify (Pine flips parameters
             # while a previous amend is still parked) overwrites the
@@ -27106,6 +27270,7 @@ class OrderSyncEngine:
 
     def _dispatch_new(
             self, intent: Intent, *, _coid_spent_retry: int = 0, _reject_retry: int = 0,
+            _attach_stop: bool = True,
     ) -> None:
         # ``_coid_spent_retry`` counts the internal re-dispatches of the
         # :class:`ClientOrderIdSpentError` recovery below (never passed by
@@ -27386,6 +27551,12 @@ class OrderSyncEngine:
         # up on a refusal).
         if isinstance(intent, EntryIntent):
             self._enforce_short_gate(intent)
+            stop = self._attached_stop_for(intent) if _attach_stop else None
+            if stop != intent.attached_stop:
+                intent = dataclasses.replace(intent, attached_stop=stop)
+            if stop is not None:
+                self._attached_stops_open = True
+                self._attached_stop_exit_seen.add(intent.pine_id)
         envelope = self._build_envelope(intent)
         write_coid = self._dispatch_coid(envelope)
         _blog_info("dispatching %s", intent)
@@ -27827,7 +27998,7 @@ class OrderSyncEngine:
                 self._release_spent_exit_legs(intent)
             self._dispatch_new(
                 intent, _coid_spent_retry=_coid_spent_retry + 1,
-                _reject_retry=_reject_retry,
+                _reject_retry=_reject_retry, _attach_stop=_attach_stop,
             )
         except ExchangeOrderRejectedError as e:
             # The exchange rejected the order outright — no parent fill (the
@@ -27893,6 +28064,18 @@ class OrderSyncEngine:
                 )
                 raise
             self._reanchor_envelope_after_reject(intent.intent_key)
+            if e.attached_stop_refused and intent.attached_stop is not None:
+                _blog_warning(
+                    "entry %s refused because of the stop %s it carried (%s); sending "
+                    "it without the stop, the exit protects it once it filled",
+                    format_intent_key(intent.intent_key), intent.attached_stop.level, e,
+                )
+                # Past the one-shot transforms, like a re-send under a fresh id.
+                self._dispatch_new(
+                    intent, _coid_spent_retry=max(_coid_spent_retry, 1),
+                    _reject_retry=_reject_retry, _attach_stop=False,
+                )
+                return
             if _reject_retry == 0 and e.level_crossed and _is_triggerable_entry(intent):
                 self._dispatch_crossed_entry(intent, e)
                 return
@@ -27910,6 +28093,182 @@ class OrderSyncEngine:
         except Exception as e:
             self._log_dispatch_failure(intent, e)
             raise
+
+    # === Stop attached to the entry order ===
+
+    @property
+    def _takes_attached_stops(self) -> bool:
+        """Whether an entry of this run may carry the script's stop.
+
+        Never without a store: what was sent could not be journaled, and the
+        plugin's guard would take the stop for somebody else's.
+        """
+        return (self._store_ctx is not None and self._market_entry_stop in (
+            CapabilityLevel.NATIVE, CapabilityLevel.PARTIAL_NATIVE))
+
+    @property
+    def _market_entry_stop(self) -> CapabilityLevel:
+        """The plugin's :attr:`~ExchangeCapabilities.market_entry_stop` now.
+
+        Asked at every use: it may depend on the account (one stop per position
+        or one per entry), which the plugin knows only once it is connected, and
+        the engine is built before that.
+        """
+        return self._broker.get_capabilities().market_entry_stop
+
+    def _note_script_orders(
+            self, raw: list[Intent], resolved: list[Intent], final: list[Intent],
+    ) -> None:
+        """Keep what the script asks for this sync, for the stop an entry carries.
+
+        Taken after the interceptors and before the exits are bound to the held
+        quantity: an exit placed together with its entry holds nothing yet. An
+        exit given in ticks keeps them, although the entry id may already hold a
+        position they were resolved against: the entry about to be sent fills at
+        its own price. An interceptor that moved the resolved stop has the last
+        word.
+        """
+        if not self._takes_attached_stops:
+            return
+        ticks = {
+            asked.intent_key: (asked.loss_ticks, priced.sl_price)
+            for asked, priced in zip(raw, resolved, strict=True)
+            if isinstance(asked, ExitIntent) and isinstance(priced, ExitIntent)
+            and asked.loss_ticks is not None
+        }
+        self._script_exits = []
+        for intent in final:
+            if isinstance(intent, ExitIntent):
+                loss_ticks, sl_price = ticks.get(intent.intent_key, (None, None))
+                if loss_ticks is not None and intent.sl_price == sl_price:
+                    intent = dataclasses.replace(intent, loss_ticks=loss_ticks)
+                self._script_exits.append(intent)
+        self._script_entry_keys = {
+            intent.intent_key for intent in final if isinstance(intent, EntryIntent)}
+
+    def _attached_stop_for(self, intent: EntryIntent) -> AttachedStop | None:
+        """The script's stop to send on ``intent`` itself, ``None`` for a bare entry.
+
+        Judged at the send, not when the script placed the entry: a
+        close-then-open reversal sends its entry long after. Only a MARKET entry
+        that adds exposure carries one; an order that reduces an opposite
+        position leaves nothing for its stop to protect. On a venue with one
+        stop per position (``PARTIAL_NATIVE``) the entry must also open the
+        position from flat, with no other entry under way that the stop would
+        close as well.
+        """
+        if intent.order_type is not OrderType.MARKET or not self._takes_attached_stops:
+            return None
+        size = self._position.size
+        if size * (1.0 if intent.side == 'buy' else -1.0) < 0.0:
+            return None
+        if self._market_entry_stop is CapabilityLevel.PARTIAL_NATIVE:
+            if size != 0.0 or self._another_entry_may_fill(intent.intent_key):
+                return None
+        return choose_attached_stop(
+            intent, self._script_exits, reference=self._last_price,
+            mintick=self._mintick,
+            held_qty=self._position.bound_exposure(intent.pine_id)[0],
+        )
+
+    def _another_entry_may_fill(self, key: str) -> bool:
+        """Whether an entry other than ``key`` can still open exposure.
+
+        A filled entry can stay the script's order: it opens nothing any more.
+        One the script withdrew may still fill until the venue confirmed the
+        cancel. Asked on a flat book, where no tracked entry holds a position.
+        """
+        tracked = {*self._cancel_disposition_pending, *(
+            each for intents in (self._active_intents, self._forced_cancel_pending)
+            for each, intent in intents.items() if isinstance(intent, EntryIntent))}
+        return bool(tracked - {key}) or any(
+            self._entry_still_opening(each) for each in self._script_entry_keys - {key})
+
+    def _settle_attached_stops(self) -> None:
+        """End the attached stops whose exit reached the venue or was withdrawn.
+
+        A stop stays while its exit is on the way, is refused or waits: it is
+        then all the protection there is. It is done with once an exit of the
+        entry stands on the venue (:meth:`_exit_stands`), whose write took its
+        place. An exit the
+        script no longer asks for takes the stop with it, provided this process
+        saw the exit: after a restart the script may never repeat an exit it
+        placed on its signal bar, and the stop is then kept. A removal that did
+        not get through is tried again on the next sync.
+        """
+        if not self._attached_stops_open or self._store_ctx is None:
+            return
+        waiting = False
+        for row in list(self._store_ctx.iter_live_orders()):
+            record = attached_stop_of(row)
+            if record is None or not record.standing:
+                continue
+            entry_id = row.pine_entry_id or ''
+            exits = [each for each in self._script_exits if each.from_entry == entry_id]
+            if exits:
+                self._attached_stop_exit_seen.add(entry_id)
+            if any(self._exit_stands(each.intent_key, row.client_order_id) for each in exits):
+                mark_attached_stop(self._store_ctx, row, ATTACHED_STOP_REPLACED)
+                continue
+            if (exits or entry_id not in self._attached_stop_exit_seen
+                    or self._position.bound_exposure(entry_id)[0] <= 0.0
+                    or not self._remove_attached_stop(row, record)):
+                waiting = True
+        self._attached_stops_open = waiting
+
+    def _standing_attached_stops(self) -> frozenset[tuple[str, str | None]]:
+        """``(exit id, entry id)`` of the attached stops that may still fire."""
+        if not self._attached_stops_open or self._store_ctx is None:
+            return frozenset()
+        return frozenset(
+            (record.stop.exit_id, row.pine_entry_id)
+            for row in self._store_ctx.iter_live_orders()
+            if (record := attached_stop_of(row)) is not None and record.standing)
+
+    def _exit_stands(self, key: str, entry_ref: str) -> bool:
+        """Whether the venue holds the protection of the exit under ``key``.
+
+        An exit parked with an unknown outcome is active too, but no venue order
+        is mapped to it before it is seen there. The software legs of a partial
+        exit are mapped from the moment they are armed, often before the entry
+        filled, yet none of them is on the venue: what stands there for them is
+        the native fail-safe stop, once the venue took it.
+
+        :param entry_ref: The client order id of the entry the exit belongs to.
+        """
+        failsafe = self._native_failsafe_manager.get_state(entry_ref)
+        if (failsafe is not None
+                or self._partial_bracket_engine.has_active_legs_for_intent(key)):
+            return failsafe is not None and failsafe.stop_landed
+        return key in self._active_intents and bool(self._order_mapping.get(key))
+
+    def _remove_attached_stop(self, row: OrderRow, record: AttachedStopRecord) -> bool:
+        """Take the attached stop of a withdrawn exit off the position.
+
+        :return: Whether it is gone; ``False`` leaves it for the next sync.
+        """
+        assert self._store_ctx is not None
+        if self.venue_writes_blocked:
+            return False
+        try:
+            gone = self._run_async_write(
+                self._broker.clear_attached_stop(row.client_order_id),
+                client_order_id=row.client_order_id)
+        except (ExchangeConnectionError, ExchangeOrderRejectedError, ExchangeRateLimitError,
+                OrderDispositionUnknownError) as e:
+            _blog_warning(
+                "the stop %s sent with entry %r outlived its exit %r and could not be "
+                "removed (%s: %s); trying again on the next sync",
+                record.stop.level, row.pine_entry_id, record.stop.exit_id, type(e).__name__, e,
+            )
+            return False
+        if gone:
+            _blog_info(
+                "the script withdrew exit %r before it reached the venue: the stop sent "
+                "with entry %r is removed", record.stop.exit_id, row.pine_entry_id,
+            )
+            mark_attached_stop(self._store_ctx, row, ATTACHED_STOP_CLEARED)
+        return gone
 
     def _park_reported_dispatch(
             self, envelope: DispatchEnvelope, report: BrokerManualInterventionError,

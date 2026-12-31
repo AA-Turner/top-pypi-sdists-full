@@ -9,15 +9,19 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from pyrit.models import PresetEntry, PresetIssue, ScenarioPreset, StoredPreset
+from pyrit.models import PresetEntry, PresetIssue, ScenarioDatasetSettings, ScenarioPreset, StoredPreset
 from pyrit.registry.instance_registry import DefaultInstanceRegistry, InstanceRegistry
 from pyrit.registry.registry import Registry
 from pyrit.registry.registry_metadata import RegistryMetadata
 from pyrit.registry.scenario_preset_storage import ScenarioPresetConflictError, ScenarioPresetStorage
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from typing import Any
+
     from pyrit.registry.components.scenario_registry import ScenarioMetadata
-    from pyrit.scenario.core.technique_tokens import TechniqueIssueKind
+    from pyrit.registry.components.scenario_suite_registry import ScenarioSuitePresetUsage
+    from pyrit.scenario.attack_techniques.technique_tokens import TechniqueIssueKind
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +41,36 @@ class ScenarioPresetNameRegisteredError(ValueError):
             f"Scenario preset '{name}' is registered by code in this deployment and cannot be "
             f"saved as a document. Unlike a version conflict, re-reading will not clear this."
         )
+
+
+class ScenarioPresetInUseError(Exception):
+    """A stored preset cannot be deleted while a scenario suite references it, or might."""
+
+    def __init__(self, *, name: str, suite_names: list[str], unreadable_suite_names: list[str] | None = None) -> None:
+        """
+        Initialize the error with the suites that reference the preset or can't be checked.
+
+        Args:
+            name (str): The preset that was not deleted.
+            suite_names (list[str]): The suites whose entries reference it, sorted by name.
+            unreadable_suite_names (list[str] | None): Stored suites that can't be read, so they
+                might reference it, sorted by name. Defaults to ``None``, meaning none.
+        """
+        self.name = name
+        self.suite_names = suite_names
+        self.unreadable_suite_names = unreadable_suite_names or []
+        sentences = []
+        if suite_names:
+            sentences.append(
+                f"Scenario preset '{name}' is used by scenario suite(s) {', '.join(suite_names)}; "
+                f"remove it from them before deleting it"
+            )
+        if self.unreadable_suite_names:
+            sentences.append(
+                f"Scenario preset '{name}' was not deleted because scenario suite(s) "
+                f"{', '.join(self.unreadable_suite_names)} can't be read and may use it; fix or delete them first"
+            )
+        super().__init__(". ".join(sentences))
 
 
 @dataclass(frozen=True)
@@ -168,7 +202,7 @@ class ScenarioPresetRegistry(Registry["ScenarioPreset", ScenarioPresetMetadata])
         """
         entries = {
             name: PresetEntry(preset=stored.preset, origin="stored", version=stored.version)
-            for name, stored in self._get_storage().list_presets().items()
+            for name, stored in self._get_storage().list_presets(dataset_defaults=_get_dataset_defaults).items()
         }
         for entry in self.instances.get_all_instances():
             entries.setdefault(entry.name, PresetEntry(preset=entry.instance, origin="registered"))
@@ -189,7 +223,7 @@ class ScenarioPresetRegistry(Registry["ScenarioPreset", ScenarioPresetMetadata])
         Raises:
             ValueError: If *name* is not a legal preset name.
         """
-        stored = self._get_storage().load_preset(name)
+        stored = self._get_storage().load_preset(name, dataset_defaults=_get_dataset_defaults)
         if stored is not None:
             return PresetEntry(preset=stored.preset, origin="stored", version=stored.version)
 
@@ -276,30 +310,71 @@ class ScenarioPresetRegistry(Registry["ScenarioPreset", ScenarioPresetMetadata])
             return False
         return True
 
-    def delete_preset(self, *, name: str) -> bool:
+    def delete_preset(self, *, name: str, expected_version: str | None = None) -> bool:
         """
         Delete one stored preset, reporting whether it was there to delete.
 
-        The delete is unconditional: a version guards an edit from discarding content,
-        and a delete has none to lose. The answer comes from the delete itself rather
-        than a preceding existence check, so when two callers race to remove the same
-        preset exactly one is told it did.
+        Without *expected_version* the delete is unconditional. With it, the delete is
+        refused if the preset changed after the caller read it, so confirming a delete
+        cannot discard an edit the caller never saw. The answer comes from the delete
+        itself rather than a preceding existence check, so when two callers race to
+        remove the same preset exactly one is told it did.
+
+        A suite entry that names a deleted preset leaves the suite unable to launch, so the
+        delete is refused while a suite references the stored preset, unless code registers
+        a preset of the same name that the entry falls back to. A stored suite that can't be
+        read might reference it, so it also refuses the delete. Suites and presets are
+        separate documents, so a suite saved between this check and the delete is not caught.
 
         Args:
             name (str): The preset name.
+            expected_version (str | None): The version the caller read, or ``None`` to
+                delete whatever is stored. Defaults to ``None``.
 
         Returns:
             bool: True if a document was stored under *name*, False if nothing was. A
             preset registered by code is not a document and is never deleted here.
 
         Raises:
+            ScenarioPresetInUseError: If a suite references the stored preset, or a stored
+                suite can't be read to check.
+            ScenarioPresetConflictError: If the stored version does not match *expected_version*.
             ValueError: If *name* is not a legal preset name.
             TimeoutError: If a local delete could not acquire the document lock.
         """
-        deleted = self._get_storage().delete_preset(name)
+        usage = self._suites_depending_on(name=name)
+        if (usage.suite_names or usage.unreadable_suite_names) and self.get_preset_version(name=name) is not None:
+            raise ScenarioPresetInUseError(
+                name=name,
+                suite_names=list(usage.suite_names),
+                unreadable_suite_names=list(usage.unreadable_suite_names),
+            )
+        deleted = self._get_storage().delete_preset(name, expected_version=expected_version)
         if deleted:
             logger.info(f"Deleted scenario preset '{name}'.")
         return deleted
+
+    def _suites_depending_on(self, *, name: str) -> ScenarioSuitePresetUsage:
+        """
+        Name the suites that would lose a preset if the stored document under *name* went away.
+
+        Args:
+            name (str): The preset name.
+
+        Returns:
+            ScenarioSuitePresetUsage: Suites whose entries reference *name*, and stored suites
+            that can't be read to check. Both are empty when code registers a preset of that
+            name, because suite entries fall back to it.
+        """
+        from pyrit.registry.components.scenario_suite_registry import (
+            ScenarioSuitePresetUsage,
+            ScenarioSuiteRegistry,
+        )
+
+        if self.instances.get(name) is not None:
+            return ScenarioSuitePresetUsage()
+
+        return ScenarioSuiteRegistry.get_registry_singleton().find_suites_using_preset(preset_name=name)
 
     def resolve_preset(self, *, name: str, expected_version: str | None) -> PresetEntry | None:
         """
@@ -324,7 +399,7 @@ class ScenarioPresetRegistry(Registry["ScenarioPreset", ScenarioPresetMetadata])
                 *expected_version*.
             ValueError: If *name* is not a legal preset name.
         """
-        stored = self._get_storage().load_preset(name)
+        stored = self._get_storage().load_preset(name, dataset_defaults=_get_dataset_defaults)
         if stored is not None:
             if expected_version is not None and expected_version != stored.version:
                 raise ScenarioPresetConflictError(
@@ -370,6 +445,7 @@ class ScenarioPresetRegistry(Registry["ScenarioPreset", ScenarioPresetMetadata])
             *_technique_issues(preset=preset, metadata=metadata),
             *_parameter_issues(preset=preset, metadata=metadata),
             *_forbidden_baseline_issues(preset=preset, metadata=metadata),
+            *_launch_default_issues(preset=preset, metadata=metadata),
         ]
 
     def _get_storage(self) -> ScenarioPresetStorage:
@@ -401,6 +477,29 @@ class ScenarioPresetRegistry(Registry["ScenarioPreset", ScenarioPresetMetadata])
             return None
 
 
+def _get_dataset_defaults(document: Mapping[str, Any]) -> ScenarioDatasetSettings:
+    """
+    Find the default dataset settings of a stored preset's scenario.
+
+    Returns:
+        ScenarioDatasetSettings: The defaults, or empty settings when this deployment can't configure the
+            scenario, which ``check_preset`` reports.
+    """
+    from pyrit.registry.components.scenario_registry import ScenarioRegistry
+
+    try:
+        return ScenarioRegistry.get_registry_singleton().get_dataset_defaults(
+            document["scenario_name"], scenario_params=document.get("scenario_params")
+        )
+    except Exception:
+        logger.warning(
+            f"Could not read the default datasets of scenario '{document.get('scenario_name')}', so a stored "
+            "preset's limit for each of them was left out.",
+            exc_info=True,
+        )
+        return ScenarioDatasetSettings()
+
+
 def _technique_issues(*, preset: ScenarioPreset, metadata: ScenarioMetadata) -> list[PresetIssue]:
     """
     Report technique references this deployment cannot resolve.
@@ -410,7 +509,8 @@ def _technique_issues(*, preset: ScenarioPreset, metadata: ScenarioMetadata) -> 
     one the launch path would reject.
 
     Issues are grouped by kind because an operator repairing a preset wants one line
-    naming every unknown technique, not one line per token.
+    naming every unknown technique, not one line per token. A technique that PyRIT removed
+    gets its own line, which says what to select instead.
 
     Args:
         preset (ScenarioPreset): The preset to check.
@@ -422,7 +522,7 @@ def _technique_issues(*, preset: ScenarioPreset, metadata: ScenarioMetadata) -> 
     if not preset.techniques:
         return []
 
-    from pyrit.scenario.core import CONVERTER_MODIFIER_PREFIX, resolve_technique_tokens
+    from pyrit.scenario import CONVERTER_MODIFIER_PREFIX, resolve_technique_tokens
 
     resolution = resolve_technique_tokens(
         tokens=preset.techniques,
@@ -436,7 +536,11 @@ def _technique_issues(*, preset: ScenarioPreset, metadata: ScenarioMetadata) -> 
         ("malformed_modifier", f"Technique modifiers must use the '{CONVERTER_MODIFIER_PREFIX}' prefix; got"),
     )
 
-    issues: list[PresetIssue] = []
+    issues = [
+        PresetIssue(field="techniques", message=issue.message)
+        for issue in resolution.issues
+        if issue.kind == "removed_technique"
+    ]
     for kind, description in descriptions:
         names = sorted({issue.name for issue in resolution.issues if issue.kind == kind})
         if names:
@@ -498,3 +602,43 @@ def _forbidden_baseline_issues(*, preset: ScenarioPreset, metadata: ScenarioMeta
             message=f"Scenario '{metadata.registry_name}' does not support a baseline run.",
         )
     ]
+
+
+def _launch_default_issues(*, preset: ScenarioPreset, metadata: ScenarioMetadata) -> list[PresetIssue]:
+    """
+    Report launch defaults the scenario structurally cannot accept.
+
+    Whether a named component is registered is deliberately not checked here: that
+    depends on the deployment and on any launch override, so launch readiness reports it.
+
+    Args:
+        preset (ScenarioPreset): The preset to check.
+        metadata (ScenarioMetadata): Registry metadata for the scenario it names.
+
+    Returns:
+        list[PresetIssue]: A single issue when the preset names a scorer the scenario cannot use.
+    """
+    if preset.launch_defaults is None or preset.launch_defaults.objective_scorer is None:
+        return []
+    if metadata.supports_objective_scorer:
+        return []
+
+    return [
+        PresetIssue(
+            field="launch_defaults.objective_scorer",
+            message=unsupported_objective_scorer_message(scenario_name=metadata.registry_name),
+        )
+    ]
+
+
+def unsupported_objective_scorer_message(*, scenario_name: str) -> str:
+    """
+    Describe a preset scorer that its scenario cannot accept.
+
+    Args:
+        scenario_name (str): Registry name of the scenario the preset names.
+
+    Returns:
+        str: The incompatibility message shared by preset checks and preset resolution.
+    """
+    return f"Scenario '{scenario_name}' does not support a custom objective scorer."

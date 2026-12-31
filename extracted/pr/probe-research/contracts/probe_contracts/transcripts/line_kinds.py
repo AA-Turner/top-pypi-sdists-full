@@ -1,0 +1,197 @@
+"""Which lines of a rendered chat are conversation and which are activity: the one rule search, the engine and agents share."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from enum import Enum
+
+from .harness_text import (
+    AGENT_WORDS,
+    CONTINUATION_PREFIX,
+    HARNESS_TEXT_PREFIXES,
+    IMPORTED_CALL_FIELDS,
+    IMPORTED_COMMAND,
+    IMPORTED_UNKNOWN,
+    MACHINE_NOTE,
+    REPORT_NOTE_PREFIX,
+    REPORT_TAG,
+    REQUEST_HEADING,
+)
+
+
+class LineKind(str, Enum):  # noqa: RUF100, UP042 -- StrEnum is 3.11; the CLI and the tap run on 3.10
+    """CONVERSATION: what a person typed, what the agent said or thought, its own summaries, what another agent wrote to
+    it (a sub-agent's report, a message). ACTIVITY: commands, their errors, machine notes, text the harness writes into
+    the person's turn."""
+
+    CONVERSATION = "conversation"
+    ACTIVITY = "activity"
+
+    __str__ = str.__str__
+    __format__ = str.__format__
+
+
+class Label(str, Enum):  # noqa: RUF100, UP042 -- as LineKind
+    """How the renderer opens a block. Every label it can write is here; text such as `NOTE:` inside a message is not one."""
+
+    USER = "USER"
+    ASSISTANT = "ASSISTANT"
+    THINKING = "ASSISTANT (thinking)"
+    SUMMARY = "COMPACTION SUMMARY"
+    TOOL_USE = "TOOL_USE"
+    TOOL_RESULT = "TOOL_RESULT"
+    SYSTEM = "SYSTEM"
+    #: Claude Code's `queue-operation` event: a prompt typed while the agent was busy, or a machine note.
+    QUEUED = "QUEUE-OPERATION"
+    STOP = "[stop"
+
+    __str__ = str.__str__
+    __format__ = str.__format__
+
+
+#: `SYSTEM (<subtype>)` rows that hold the agent's own summary: Codex, pi, Kimi and Antigravity write theirs there.
+SUMMARY_SUBTYPES = ("compaction", "branch_summary", "away_summary")
+
+_SPOKEN = re.compile(
+    "|".join(re.escape(label) for label in (Label.USER, Label.THINKING, Label.ASSISTANT, Label.SUMMARY, Label.QUEUED))
+)
+_LABEL = re.compile(
+    rf"(?:(?P<spoken>{_SPOKEN.pattern}): |(?P<tool>{Label.TOOL_USE}): "
+    rf"|(?P<result>{Label.TOOL_RESULT})(?: \([^)]*\))?: error"
+    rf"|(?P<system>{Label.SYSTEM})(?:: | \((?P<subtype>[^)]*)\)(?:: |$))|(?P<stop>\[stop): )"
+)
+#: Every line is asked; most are answered by how they start, without the pattern.
+_LABEL_STARTS = tuple(str(label) for label in Label)
+#: The blocks that hold what a person typed, or what an app wrote in their place.
+_TYPED = (Label.USER, Label.QUEUED)
+#: Harness text in the person's turn that is activity. A continued session opens with the agent's summary: conversation.
+_MACHINE_PREFIXES = tuple(prefix for prefix in HARNESS_TEXT_PREFIXES if prefix != CONTINUATION_PREFIX)
+#: The messages Codex writes imported commands into: a person's own can hold one beside what they typed.
+_IMPORTING = (Label.USER, Label.ASSISTANT)
+
+
+
+
+@dataclass(frozen=True, slots=True)
+class LabeledLine:
+    kind: LineKind
+    #: The label of the block the line belongs to; None before the first one. An imported command has the label the
+    #: renderer gives any other command.
+    label: Label | None
+    #: True on the line that carries the label, or an imported command's tag.
+    is_opening: bool
+
+
+def label_lines(lines: Iterable[str]) -> list[LabeledLine]:
+    """One `LabeledLine` per line of a rendered chat, in order. A line with no label belongs to the block above it."""
+    lines = list(lines)
+    labeled: list[LabeledLine] = []
+    # One object for all the other lines of a block: a chat can be a million lines.
+    inside = LabeledLine(LineKind.CONVERSATION, None, False)
+    is_after_blank = True
+    #: The last line of the imported command we are in, and the message that goes on after it.
+    command_end, message = -1, None
+    unclosed_until: dict[str, int] = {}
+    #: The last line of the other agent's words we are in, and whether the note around them can hold a report.
+    words_end, is_report_note, quoted = -1, False, inside
+    for index, line in enumerate(lines):
+        is_block_start, is_after_blank = is_after_blank, not line
+        if index <= command_end or (message is not None and not line):
+            # Output can quote a chat: no line of a command is a label. The blank lines after one go with it.
+            labeled.append(inside)
+            continue
+        if index <= words_end:
+            # As in a command: a report can quote a chat, and stays one piece.
+            labeled.append(quoted)
+            continue
+        if message is not None:
+            inside, message = message, None
+        match = _LABEL.match(line) if line.startswith(_LABEL_STARTS) else None
+        # An event of its own has a blank line before it: any other line that opens like one is text someone quoted.
+        if match and not is_block_start and (match["system"] or match["spoken"] == Label.QUEUED):
+            match = None
+        said = line[match.end():] if match else line
+        opening = LabeledLine(*_read_label(match, said), True) if match else inside
+        if is_block_start and opening.label in _IMPORTING:
+            command = _find_imported_command(lines, index, said, unclosed_until)
+            if command is not None:
+                label, command_end = command
+                message = LabeledLine(opening.kind, opening.label, False)
+                labeled.append(LabeledLine(LineKind.ACTIVITY, label, True))
+                inside = LabeledLine(LineKind.ACTIVITY, label, False)
+                continue
+        if match is None and line.startswith(REQUEST_HEADING) and inside.label in _TYPED:
+            # The app's note ends here: what the person typed under it is theirs.
+            opening = inside = LabeledLine(LineKind.CONVERSATION, inside.label, False)
+        if match and opening.label is not Label.STOP:
+            is_report_note = said.startswith(REPORT_NOTE_PREFIX)
+        if opening.kind is LineKind.ACTIVITY and opening.label in _TYPED and said.startswith("<"):
+            words = AGENT_WORDS.match(said)
+            if words and (words[1] != REPORT_TAG or is_report_note):
+                closed_at = _find_words_end(lines, index, words[1])
+                # Cut short, they go on to the next message.
+                after = LineKind.CONVERSATION if closed_at is None else LineKind.ACTIVITY
+                words_end = index if closed_at is None else closed_at
+                inside, quoted = (LabeledLine(kind, opening.label, False) for kind in (after, LineKind.CONVERSATION))
+                labeled.append(LabeledLine(LineKind.CONVERSATION, opening.label, opening.is_opening))
+                continue
+        labeled.append(opening)
+        # A stop note is always one line: what follows it goes on with the block it stands in.
+        if match and opening.label is not Label.STOP:
+            inside = LabeledLine(opening.kind, opening.label, False)
+    return labeled
+
+
+def _find_imported_command(
+    lines: Sequence[str], start: int, text: str, unclosed_until: dict[str, int]
+) -> tuple[Label, int] | None:
+    """The label and last line of the command that opens at line `start` with `text`; None when none does.
+
+    Codex always closes one in the message it opens in. So a tag with no end before the next message is something somebody
+    wrote about, and no message is ever hidden. The price: output that quotes a rendered chat is read as that chat.
+
+    `unclosed_until`: per closing tag, the line up to which there is none, so no line is searched twice."""
+    if IMPORTED_UNKNOWN.fullmatch(text):
+        return Label.SYSTEM, start
+    match = IMPORTED_COMMAND.fullmatch(text)
+    if match is None or start + 1 == len(lines):
+        return None
+    closing = f"[/{match[1]}]"
+    label = Label.TOOL_USE if match[1].endswith("call") else Label.TOOL_RESULT
+    if label is Label.TOOL_USE and not lines[start + 1].startswith((*IMPORTED_CALL_FIELDS, closing)):
+        return None
+    if start < unclosed_until.get(closing, 0):
+        return None
+    for index in range(start + 1, len(lines)):
+        line = lines[index]
+        if line == closing and (index + 1 == len(lines) or not lines[index + 1]):
+            return label, index
+        if not lines[index - 1] and line.startswith(_LABEL_STARTS) and _LABEL.match(line):
+            break
+    unclosed_until[closing] = index
+    return None
+
+
+def _find_words_end(lines: Sequence[str], start: int, tag: str) -> int | None:
+    """The line that closes the `tag` opened at line `start`; None when the same tag opens again first, or never closes.
+    So no line is read twice for one tag."""
+    opening, closing = f"<{tag}", f"</{tag}>"
+    for index in range(start, len(lines)):
+        if index > start and lines[index].startswith(opening):
+            return None
+        if lines[index].rstrip().endswith(closing):
+            return index
+    return None
+
+
+def _read_label(match: re.Match[str], text: str) -> tuple[LineKind, Label]:
+    label = Label(match["spoken"] or match["tool"] or match["result"] or match["system"] or match["stop"])
+    if label in _TYPED:
+        is_spoken = not text.startswith(_MACHINE_PREFIXES) and not MACHINE_NOTE.match(text)
+    elif label is Label.SYSTEM:
+        is_spoken = match["subtype"] in SUMMARY_SUBTYPES
+    else:
+        is_spoken = match["spoken"] is not None
+    return (LineKind.CONVERSATION if is_spoken else LineKind.ACTIVITY), label

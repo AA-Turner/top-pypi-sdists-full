@@ -25,8 +25,9 @@ idempotent methods (``GET``, ``HEAD``, etc.). POSTs — which include
 are **not** automatically retried, because a server-side 500 on an
 upload might still have persisted the model and a retry would create
 a duplicate. POST failures bubble up as :class:`APIError`; callers can
-implement idempotent retry at their layer if they want. The model upload
-does so for a bare gateway 503 (``upload/model_upload.py``).
+implement idempotent retry at their layer if they want: the model upload
+on a bare gateway 503 (``upload/check_model_request.py``), a run's create under an
+``Idempotency-Key`` (``api/idempotent_create.py``).
 
 **Overload (HTTP 429):** the backend sheds load with ``429`` plus
 ``Retry-After``. A rejected request was not processed, so reads
@@ -245,8 +246,8 @@ class TraceblocClient:
             with the returned token. Must be accompanied by
             ``token_scheme``.
         session: Optional pre-built :class:`requests.Session`. Exposed
-            for tests and advanced users. If omitted, the client builds a
-            file-streaming one with the default retry adapter mounted.
+            for tests and advanced users. If omitted, the client builds an
+            :class:`~tracebloc.api.session.ApiSession` with the retry adapter mounted.
         token_scheme: ``Authorization`` scheme for ``token`` (``Token``
             or ``Bearer``). Required together with ``token``.
         account: The account every request works in, sent as
@@ -278,8 +279,8 @@ class TraceblocClient:
                 raise ValueError("account must be an account key or a positive account id")
 
         if session is None:
-            from tracebloc.api.multipart import StreamingMultipartSession
-            session = StreamingMultipartSession()
+            from tracebloc.api.session import ApiSession
+            session = ApiSession()
             adapter = HTTPAdapter(max_retries=_DEFAULT_RETRY)
             session.mount("http://", adapter)
             session.mount("https://", adapter)
@@ -388,8 +389,8 @@ class TraceblocClient:
 
         Raises:
             APIError: Non-2xx response (only when ``raise_on_error`` is
-                ``True``, except a 426, which always raises), or the
-                request never reached the server.
+                ``True``, except a 426 or a redirected write, which always
+                raise), or the request never reached the server.
         """
         url = self._url(path)
         request_timeout = timeout if timeout is not None else self._config.timeout_seconds

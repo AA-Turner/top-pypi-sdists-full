@@ -431,6 +431,13 @@ class OptimizationTracker:
         # Rolling (monotonic_time, current_metric_calls) samples for the ETA.
         self._budget_samples: list[tuple[float, int]] = []
 
+        # What the whole run decided, as a JSON object with a `kind`, for an optimizer whose
+        # result is not a score per iteration. None sends none.
+        self.decision_evidence: dict[str, Any] | None = None
+        # Held while an update of the open run is sent, and while the run closes, so an
+        # update never lands on serve after the closing record.
+        self._update_lock = threading.Lock()
+
         # Compiled program state (JSON from dump_state)
         self.compiled_program_state: dict[str, Any] | None = None
 
@@ -707,17 +714,20 @@ class OptimizationTracker:
                 logger.exception("Failed to write the interrupted iteration's row")
 
         if self._failure_is_reversible():
-            self.set_interrupted(exception)
-            logger.warning(
-                "Optimization interrupted (%s) and still resumable: re-run against log_dir=%s to continue run %s",
-                self.error_message,
-                self.config.get("log_dir"),
-                self.optimization_run_id,
-            )
-            self._flush_interrupted()
+            # An update being sent still says "running", so it must land before this report.
+            with self._update_lock:
+                self.set_interrupted(exception)
+                logger.warning(
+                    "Optimization interrupted (%s) and still resumable: re-run against log_dir=%s to continue run %s",
+                    self.error_message,
+                    self.config.get("log_dir"),
+                    self.optimization_run_id,
+                )
+                self._flush_interrupted()
             return
 
-        self._finalized = True
+        with self._update_lock:
+            self._finalized = True
         self.set_error(exception)
         try:
             self._flush_terminal()
@@ -875,6 +885,34 @@ class OptimizationTracker:
                 f"({progress_pct:.1f}%), best_score={self.best_score}"
             )
 
+    def send_record_update(self) -> bool:
+        """Write the open run's record to serve again, with its present ``decision_evidence``.
+
+        For an optimizer whose page follows more than the progress patch's counters. The
+        write carries the run and its candidates. It leaves out the datasets, which the
+        first and the closing record send. Blocking, so call it from a background thread.
+
+        Returns whether serve took the update, and never raises. An update after the run
+        closed, or before it has an id, sends nothing. The closing record and
+        the report of an interruption wait for an update being sent, so an older update
+        never replaces them. A run that streams
+        iteration rows sends no update, because serve reads a whole record as a full
+        replacement of its rows.
+        """
+        with self._update_lock:
+            exp = self._active_exporter()
+            if self._finalized or not self.optimization_run_id or exp is None:
+                return False
+            if self.iterations:
+                logger.warning("cmpnd: a run with iteration rows sends no record update")
+                return False
+            try:
+                exp.export_optimization_run(_OpenRunRecord(self))
+            except Exception as e:
+                logger.warning("cmpnd: optimization run %s was not updated (%s)", self.optimization_run_id, e)
+                return False
+            return True
+
     def record_budget_sample(self) -> None:
         """Snapshot (monotonic_time, current_metric_calls) for the rolling ETA.
 
@@ -972,9 +1010,10 @@ class OptimizationTracker:
 
     def finalize(self) -> None:
         """Finalize and export the optimization run."""
-        if self._finalized:
-            return
-        self._finalized = True
+        with self._update_lock:
+            if self._finalized:
+                return
+            self._finalized = True
 
         self.status = "completed"
         # Clear any reason a reversible failure reported earlier in this process. The
@@ -1107,10 +1146,11 @@ class OptimizationTracker:
             self.optimization_run_id = assigned
         logger.debug(f"Exported optimization run {self.optimization_run_id}")
 
-    def to_api_dict(self) -> dict[str, Any]:
+    def to_api_dict(self, *, include_datasets: bool = True) -> dict[str, Any]:
         """Convert to API-compatible dictionary.
 
-        All values are sanitized to ensure JSON serializability.
+        All values are sanitized to ensure JSON serializability. ``include_datasets=False``
+        leaves out the datasets, and keeps the run's hashes of their examples.
         """
         data = {
             "optimization_run_id": str(self.optimization_run_id),
@@ -1141,6 +1181,9 @@ class OptimizationTracker:
             "project": self.project_tags[0] if self.project_tags else None,
             "project_tags": self.project_tags if self.project_tags else [],
         }
+
+        if self.decision_evidence is not None:
+            data["decision_evidence"] = _sanitize_for_json(self.decision_evidence)
 
         if self.end_time is not None:
             data["duration_ms"] = int((self.end_time - self.start_time).total_seconds() * 1000)
@@ -1175,7 +1218,7 @@ class OptimizationTracker:
         has_train = bool(trainset)
         has_val = bool(valset)
 
-        if has_train or has_val:
+        if (has_train or has_val) and include_datasets:
             from .. import dataset_sync
 
             same_split = self.trainset_hash and self.trainset_hash == self.valset_individual_hash
@@ -1222,6 +1265,7 @@ class OptimizationTracker:
                         )
                     )
 
+        if has_train or has_val:
             # Per-run split membership
             def _example_input_hash(ex):
                 inputs, _ = helpers.split_example(ex)
@@ -1252,6 +1296,34 @@ class OptimizationTracker:
         return data
 
 
+class _OpenRunRecord:
+    """An open run as ``send_record_update`` writes it: no datasets, and no statement of its rows."""
+
+    def __init__(self, trk: OptimizationTracker) -> None:
+        self._tracker = trk
+
+    @property
+    def optimizer_type(self) -> str | None:
+        return self._tracker.optimizer_type
+
+    @property
+    def optimization_run_id(self) -> str | None:
+        return self._tracker.optimization_run_id
+
+    def to_api_dict(self) -> dict[str, Any]:
+        data = self._tracker.to_api_dict(include_datasets=False)
+        # A record that states its row count settles the run's rows.
+        for name in ("record_rows", "record_attempt", "iterations"):
+            data.pop(name, None)
+        return data
+
+    def to_progress_dict(self) -> dict[str, Any]:
+        return self._tracker.to_progress_dict()
+
+    def mark_progress_delivered(self, progress: dict[str, Any]) -> None:
+        self._tracker.mark_progress_delivered(progress)
+
+
 def active_cmpnd_callback() -> Any:
     """The CmpndCallback in ``dspy.settings.callbacks``, or None."""
     try:
@@ -1265,22 +1337,30 @@ def active_cmpnd_callback() -> Any:
     return None
 
 
-def start_trace_attribution(trk: OptimizationTracker) -> Callable[[], None]:
+def start_trace_attribution(
+    trk: OptimizationTracker, describe_trace: context.TraceDescriber | None = None
+) -> Callable[[], None]:
     """Start ``trk``'s run and give every trace from here on its id; return the cleanup.
 
     Shared by every optimizer the SDK records. The run starts first, so the id each
     trace carries is the one serve assigned. The id goes on the CmpndCallback as well
     as the context, because evaluator threads need not inherit context variables.
+    ``describe_trace`` gives each of the run's traces its phase, labels and program as it starts
+    (`context.set_trace_describer`).
     """
     cmpnd_cb = active_cmpnd_callback()
     prior_callback_run_id = cmpnd_cb._active_optimization_run_id if cmpnd_cb is not None else None
     prior_context_run_id = context.get_current_optimization_run_id()
     trk.start()
+    if describe_trace is not None and trk.optimization_run_id is not None:
+        context.set_trace_describer(trk.optimization_run_id, describe_trace)
     context.set_current_optimization_run_id(trk.optimization_run_id)
     if cmpnd_cb is not None:
         cmpnd_cb._active_optimization_run_id = trk.optimization_run_id
 
     def restore() -> None:
+        if trk.optimization_run_id is not None:
+            context.set_trace_describer(trk.optimization_run_id, None)
         if cmpnd_cb is not None:
             cmpnd_cb._clear_optimization_trace_state()
             cmpnd_cb._active_optimization_run_id = prior_callback_run_id

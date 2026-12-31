@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Dict, Iterable, List, Optional, Type, TYPE_CHECKING
+from typing import Dict, Optional, Type, TYPE_CHECKING
 import logging
 
 from letschatty.models.company.empresa import EmpresaModel
@@ -42,20 +42,6 @@ class SourceFactory:
             logger.error(f"Error creating source of type {source_type}: {str(e)} {source_data}")
             logger.error(traceback.format_exc())
             raise e
-
-    @staticmethod
-    def instantiate_sources(documents: Iterable[dict]) -> List[Source]:
-        """The sources of a list read from the database. One of a type this version does not know (stored by a
-        newer one) is skipped with a WARNING instead of breaking the list; any other unreadable source raises.
-        Never for a create or update request: that is `instantiate_source`, which rejects an unknown type."""
-        sources: List[Source] = []
-        for document in documents:
-            if SourceFactoryHelpers.is_unknown_type(document.get("type")):
-                logger.warning("[UNKNOWN_SOURCE_TYPE] source skipped id=%s type=%r",
-                               document.get("_id"), document.get("type"))
-                continue
-            sources.append(SourceFactory.instantiate_source(document))
-        return sources
 
     @staticmethod
     def create_whatsapp_default_source(company_id: str, account_id: Optional[str]) -> WhatsAppDefaultSource:

@@ -248,7 +248,7 @@ class ReopenMixin:
             # here, and the barrier just delivered it. A resume never appends
             # onto a completed run; a rewind still may (review of #2019).
             fresh = self.get_run(old["id"])
-            if fresh.get("status") == "completed":
+            if fresh.get("status") == RunStatus.completed:
                 if not is_rewind:
                     self._release_status_writes(held, retire=False)
                     # `_create_run_with_policy` opens the attempt as its retry, as for any completed run (#18).
@@ -284,7 +284,7 @@ class ReopenMixin:
                     # C4: the 7 days were for a run with no data; what the drain just delivered may be its first. A run
                     # this read sees completed is `IncumbentCompleted`, so `auto` opens its linked retry.
                     fresh = self.get_run(old["id"])
-                    if fresh.get("status") == "completed" and not is_rewind and self._older_than_reopen_window(
+                    if fresh.get("status") == RunStatus.completed and not is_rewind and self._older_than_reopen_window(
                         fresh.get("ended_at") or old["ended_at"], fresh
                     ):
                         raise IncumbentCompleted(f"run {name!r} is completed. Resuming would append onto a good record.")
@@ -472,7 +472,7 @@ class ReopenMixin:
                 and (
                     (
                         op.get("method") == "PATCH"
-                        and (op.get("body") or {}).get("status") == "completed"
+                        and (op.get("body") or {}).get("status") == RunStatus.completed
                     )
                     # 2.8: a leased writer's verdict is its queued release.
                     or (

@@ -5,10 +5,10 @@ from typing import Literal, Self
 from pydantic import Field, model_validator
 
 from ...app_server.session.models.configuration import (
-    AgentConfig,
+    AgentHarnessState,
     McpSourceConfiguration,
     MistralConnectorConfiguration,
-    SandboxConfig,
+    SandboxHarnessState,
 )
 from ..model import RuntimeModel
 
@@ -80,8 +80,8 @@ class SessionSubagentConnectors(RuntimeModel):
 
 class SessionDefinition(RuntimeModel):
     capability_provider_id: str | None = Field(default=None, min_length=1)
-    agent_config: AgentConfig
-    sandbox: SandboxConfig | None = None
+    agent_config: AgentHarnessState
+    sandbox: SandboxHarnessState | None = None
     capabilities: tuple[SessionCapabilityDefinition, ...] = ()
     mcps: dict[str, McpSourceConfiguration] = Field(default_factory=dict)
     connectors: MistralConnectorConfiguration | None = None
@@ -93,13 +93,15 @@ class SessionDefinition(RuntimeModel):
     def for_session(self, session_id: str) -> Self:
         return self.model_copy(update={"session_id": session_id})
 
-    def with_agent_config(self, config: AgentConfig) -> Self:
+    def with_agent_config(self, config: AgentHarnessState) -> Self:
         """This definition with ``config``, and the MCP servers and connectors it declares."""
         return self.model_copy(
             update={"agent_config": config, "mcps": config.mcps, "connectors": config.connectors}
         )
 
-    def with_runtime_sandbox(self, *, sandbox: SandboxConfig | None, workdir: str | None) -> Self:
+    def with_runtime_sandbox(
+        self, *, sandbox: SandboxHarnessState | None, workdir: str | None
+    ) -> Self:
         # The bound configuration shares every value it does not replace with this one, often a
         # worker's own definition that every Session opens from. Runtime code replaces configuration
         # values whole and never changes them in place, so sharing is safe; a deep copy of a large

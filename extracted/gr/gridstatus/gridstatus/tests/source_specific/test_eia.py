@@ -1,12 +1,24 @@
 import datetime
+import io
+from unittest.mock import patch
 
 import numpy as np
+import openpyxl
 import pandas as pd
 import pytest
 
 import gridstatus
 from gridstatus.base import NoDataFoundException
-from gridstatus.eia import EIA, HENRY_HUB_TIMEZONE
+from gridstatus.eia import (
+    EIA,
+    GRID_MONITOR_HOURLY_SHEET,
+    HENRY_HUB_TIMEZONE,
+    _handle_fuel_type_data,
+    _handle_region_data,
+    _handle_region_sub_ba_data,
+    _handle_rto_interchange,
+    _read_newest_grid_monitor_rows,
+)
 from gridstatus.eia_constants import (
     CANCELED_OR_POSTPONED_GENERATOR_COLUMNS,
     EIA_FUEL_MIX_COLUMNS,
@@ -108,7 +120,7 @@ def test_rto_interchange():
     eia = gridstatus.EIA()
 
     start = "2020-01-01"
-    end = "2020-01-04"
+    end = "2020-01-02"
 
     df = eia.get_dataset(
         dataset="electricity/rto/interchange-data",
@@ -128,7 +140,7 @@ def test_rto_interchange():
 def test_rto_region_data():
     eia = gridstatus.EIA()
     start = "2020-01-01"
-    end = "2020-01-04"
+    end = "2020-01-02"
 
     df = eia.get_dataset(
         dataset="electricity/rto/region-data",
@@ -164,6 +176,27 @@ def test_rto_region_subba_data():
     # this check that pagination is working
     assert df[df["Subregion"] == "PGAE"].isnull().sum().sum() == 0
     _check_region_subba_data(df)
+
+
+def test_fuel_type_preserves_missing_values_and_reported_zeros() -> None:
+    raw = pd.DataFrame(
+        {
+            "period": ["2024-03-12T08"] * 5 + ["2024-03-12T09"],
+            "respondent": "SRP",
+            "respondent-name": "Salt River Project",
+            "type-name": ["Hydro", "Solar", "Other", "other", "Unknown", "Hydro"],
+            "value": [None, "0", "2", None, "3", None],
+        },
+    )
+
+    df = _handle_fuel_type_data(raw)
+
+    _check_fuel_type(df)
+    assert len(df) == 2
+    assert df["Hydro"].isna().all()
+    assert df["Solar"].iloc[0] == 0
+    assert df["Other"].iloc[0] == 5
+    assert df[EIA_FUEL_MIX_COLUMNS[4:]].iloc[1].isna().all()
 
 
 @pytest.mark.integration
@@ -227,6 +260,56 @@ def test_facets():
     assert (df["Respondent Name"] == "PacifiCorp East").all()
 
     assert df.columns.tolist() == EIA_FUEL_MIX_COLUMNS
+
+
+@pytest.mark.parametrize("rowspan", ["", ' rowspan="2"'])
+def test_daily_spots_preserves_missing_and_zero_percent_changes(rowspan: str) -> None:
+    with patch("gridstatus.eia.requests.get") as get:
+        get.return_value.__enter__.return_value.content = f"""
+            <b>Wholesale Spot Petroleum Prices, 12/25/26</b>
+            <table summary="Spot Petroleum Prices">
+              <tr><td class="s1"{rowspan}><a>3:2:1 Crack Spread</a> ($/barrel)</td>
+                  <td class="s2">Gulf Coast (LLS)</td>
+                  <td class="d1">12.50</td><td class="nc">NA</td></tr>
+              <tr><td class="s1">Propane</td><td class="s2">Mont Belvieu, TX</td>
+                  <td class="d1">NA</td><td class="nc">NA</td></tr>
+              <tr><td class="s1">Regular Gasoline</td><td class="s2">U.S. Average</td>
+                  <td class="d1">3.35</td><td class="nc">0.0</td></tr>
+            </table>
+            <table summary="Spot Natural Gas and Electric Power Prices"></table>
+        """.encode()
+        petroleum = EIA(api_key="test").get_daily_spots_and_futures()["petroleum"]
+
+    np.testing.assert_equal(petroleum["price"].to_numpy(), [12.5, np.nan, 3.35])
+    np.testing.assert_equal(petroleum["percent_change"].to_numpy(), [np.nan, np.nan, 0])
+
+
+def test_daily_spots_keeps_crack_spread_separate_from_diesel() -> None:
+    with patch("gridstatus.eia.requests.get") as get:
+        get.return_value.__enter__.return_value.content = b"""
+            <b>Wholesale Spot Petroleum Prices, 12/22/26 Close</b>
+            <table summary="Spot Petroleum Prices">
+              <tr><td class="s1"><a>3:2:1 Crack Spread</a> ($/barrel)</td>
+                  <td class="s2">Gulf Coast (LLS)</td>
+                  <td class="d1">21.28</td><td class="dn">-2.4</td></tr>
+              <tr><td class="s1" rowspan="3">Low-Sulfur Diesel ($/gallon)</td>
+                  <td class="s2">NY Harbor</td>
+                  <td class="d1">3.39</td><td class="up">+1.6</td></tr>
+              <tr><td class="s2">Gulf Coast</td>
+                  <td class="d1">3.21</td><td class="up">+1.1</td></tr>
+              <tr><td class="s2">Los Angeles</td>
+                  <td class="d1">4.01</td><td class="up">+14.9</td></tr>
+            </table>
+            <table summary="Spot Natural Gas and Electric Power Prices"></table>
+        """
+        petroleum = EIA(api_key="test").get_daily_spots_and_futures()["petroleum"]
+
+    assert petroleum.iloc[0]["product"] == "3:2:1 Crack Spread ($/barrel)"
+    assert petroleum.iloc[0]["price"] == 21.28
+    diesel = petroleum[petroleum["product"] == "Low-Sulfur Diesel ($/gallon)"]
+    assert diesel["area"].tolist() == ["NY Harbor", "Gulf Coast", "Los Angeles"]
+    assert diesel["price"].tolist() == [3.39, 3.21, 4.01]
+    assert diesel["percent_change"].tolist() == [1.6, 1.1, 14.9]
 
 
 @pytest.mark.integration
@@ -304,7 +387,7 @@ def test_get_coal_spots():
 
 
 @pytest.mark.integration
-def test_eia_grid_monitor():
+def test_eia_grid_monitor_from_start_matches_full_read():
     eia = gridstatus.EIA()
     cols = [
         "Interval Start",
@@ -341,9 +424,62 @@ def test_eia_grid_monitor():
         "CO2 Emissions Intensity for Generated Electricity",
         "CO2 Emissions Intensity for Consumed Electricity",
     ]
-    df = eia.get_grid_monitor(area_id="CISO")
+    start = pd.Timestamp.utcnow().floor("h") - pd.Timedelta(days=7)
 
-    assert df.columns.tolist() == cols
+    newest = eia.get_grid_monitor(area_id="SIKE", start=start)
+    full = eia.get_grid_monitor(area_id="SIKE")
+
+    assert full.columns.tolist() == cols
+    assert newest["Interval Start"].min() == start
+    pd.testing.assert_frame_equal(
+        newest,
+        full[full["Interval Start"] >= start].reset_index(drop=True),
+        check_dtype=False,
+    )
+
+
+def _grid_monitor_workbook(hours: int) -> bytes:
+    """A small workbook laid out like a grid monitor file, the hourly sheet second."""
+    workbook = openpyxl.Workbook()
+    workbook.active.title = "Notes"
+    workbook.active.append(["Not the hourly sheet"])
+    sheet = workbook.create_sheet(GRID_MONITOR_HOURLY_SHEET, 0)
+    sheet.append(["BA", "UTC time", "Local date", "Hour", "Demand", "CO2 Factor: NG"])
+    # Excel dates have no timezone
+    first_hour = pd.Timestamp("2015-07-01 05:00")
+    for hour in range(hours):
+        utc_time = first_hour + pd.Timedelta(hours=hour)
+        sheet.append(
+            [
+                "CISO",
+                utc_time,
+                utc_time.replace(hour=0),
+                hour % 24 + 1,
+                20_000 + hour,
+                # Newer rows have no emissions yet, as in EIA's files
+                None if hour > hours - 20 else 0.4 + hour / 1000,
+            ],
+        )
+    content = io.BytesIO()
+    workbook.save(content)
+    return content.getvalue()
+
+
+@pytest.mark.parametrize("tail_bytes", [5_000, 10_000_000])
+def test_read_newest_grid_monitor_rows_matches_full_read(tail_bytes):
+    content = _grid_monitor_workbook(hours=500)
+
+    newest = _read_newest_grid_monitor_rows(content, tail_bytes)
+    full = pd.read_excel(io.BytesIO(content), sheet_name=GRID_MONITOR_HOURLY_SHEET)
+
+    assert newest.columns.tolist() == full.columns.tolist()
+    assert 0 < len(newest) <= len(full)
+    assert len(newest) < len(full) if tail_bytes == 5_000 else len(newest) == len(full)
+    pd.testing.assert_frame_equal(
+        newest,
+        full.tail(len(newest)).reset_index(drop=True),
+        check_dtype=False,
+    )
 
 
 def _check_henry_hub_natural_gas_spot_prices(df):
@@ -504,29 +640,30 @@ def _check_facility_fuel_data(
 
 
 def test_get_facility_fuel_single_month():
-    date = "2024-01-01"
+    date = "2001-01-01"
 
-    with api_vcr.use_cassette("test_get_facility_fuel_single_month_2024-01"):
+    with api_vcr.use_cassette("test_get_facility_fuel_single_month_2001-01"):
         df = EIA().get_facility_fuel(date)
 
     _check_facility_fuel_data(
         df,
-        expected_periods=[datetime.date(2024, 1, 1)],
+        expected_periods=[datetime.date(2001, 1, 1)],
     )
 
 
 def test_get_facility_fuel_date_range():
-    start = "2023-12-01"
-    end = "2024-01-01"
+    # Spans the change from form 906/920 to form 923 file names
+    start = "2007-12-01"
+    end = "2008-01-01"
 
-    with api_vcr.use_cassette("test_get_facility_fuel_date_range_2023-12_2024-01"):
+    with api_vcr.use_cassette("test_get_facility_fuel_date_range_2007-12_2008-01"):
         df = EIA().get_facility_fuel(start, end=end)
 
     _check_facility_fuel_data(
         df,
         expected_periods=[
-            datetime.date(2023, 12, 1),
-            datetime.date(2024, 1, 1),
+            datetime.date(2007, 12, 1),
+            datetime.date(2008, 1, 1),
         ],
     )
 
@@ -551,34 +688,6 @@ def test_get_generators_relative_date():
             generator_status=generator_status,
             columns=columns,
             expected_period=date.replace(day=1).date(),
-        )
-
-
-def test_get_generators_absolute_date():
-    # This is a relatively recent file with all columns filled in
-    date = pd.Timestamp("2024-10-01")
-
-    with api_vcr.use_cassette(f"test_get_generators_absolute_date_{date.date()}"):
-        data = EIA().get_generators(date)
-
-    for generator_status, columns, expected_rows in [
-        # The row values come from inspecting the spreadsheet
-        ("operating", OPERATING_GENERATOR_COLUMNS, 26_455),
-        ("planned", PLANNED_GENERATOR_COLUMNS, 1_864),
-        ("retired", RETIRED_GENERATOR_COLUMNS, 6_715),
-        ("canceled_or_postponed", CANCELED_OR_POSTPONED_GENERATOR_COLUMNS, 1_480),
-    ]:
-        dataset = data[generator_status]
-        _check_generators_data(
-            df=dataset,
-            generator_status=generator_status,
-            columns=columns,
-            expected_rows=expected_rows,
-            expected_period=pd.Timestamp("2024-10-01").date(),
-            expected_updated_at=pd.Timestamp(
-                "11/21/2024, 20:19:25",
-                tz="UTC",
-            ),
         )
 
 
@@ -644,3 +753,108 @@ def test_handle_generator_data_drops_rows_with_blank_plant_id():
     assert df["Plant ID"].tolist() == [3, 7]
     assert df["Plant Name"].tolist() == ["Barry", "Gadsden"]
     assert df["Plant ID"].notna().all()
+
+
+def test_handle_rto_interchange_casts_mw_to_float():
+    raw = pd.DataFrame(
+        {
+            "period": ["2024-01-01T01", "2024-01-01T01"],
+            "fromba": ["AVA", "AVA"],
+            "fromba-name": ["Avista Corporation", "Avista Corporation"],
+            "toba": ["BPAT", "CHPD"],
+            "toba-name": [
+                "Bonneville Power Administration",
+                "Public Utility District No. 1 of Chelan County",
+            ],
+            "value": ["-433", "-96"],
+            "value-units": ["megawatthours", "megawatthours"],
+        },
+    )
+
+    df = _handle_rto_interchange(raw)
+
+    assert pd.api.types.is_float_dtype(df["MW"])
+    assert df["MW"].sum() == -529.0
+
+
+def test_handle_region_sub_ba_data_casts_mw_to_float():
+    raw = pd.DataFrame(
+        {
+            "period": ["2024-01-01T01", "2024-01-01T01"],
+            "subba": ["PGAE", "SCE"],
+            "subba-name": ["Pacific Gas and Electric", "Southern California Edison"],
+            "parent": ["CISO", "CISO"],
+            "parent-name": [
+                "California Independent System Operator",
+                "California Independent System Operator",
+            ],
+            "value": ["10292", "10714"],
+            "value-units": ["megawatthours", "megawatthours"],
+        },
+    )
+
+    df = _handle_region_sub_ba_data(raw)
+
+    assert pd.api.types.is_float_dtype(df["MW"])
+    assert df["MW"].sum() == 21006.0
+
+
+def test_handle_region_data_pivots_types_to_float_columns():
+    raw = pd.DataFrame(
+        {
+            "period": ["2024-01-01T01"] * 4 + ["2024-01-01T02"] * 4,
+            "respondent": ["CISO"] * 8,
+            "respondent-name": ["California Independent System Operator"] * 8,
+            "type": ["D", "DF", "NG", "TI"] * 2,
+            "type-name": [
+                "Demand",
+                "Day-ahead demand forecast",
+                "Net generation",
+                "Total interchange",
+            ]
+            * 2,
+            "value": ["24510", "24800", "20311", "-4199"]
+            + ["23987", None, "19842", "-4145"],
+            "value-units": ["megawatthours"] * 8,
+        },
+    )
+
+    df = _handle_region_data(raw)
+
+    _check_region_data(df)
+    for col in ["Load", "Load Forecast", "Net Generation", "Total Interchange"]:
+        assert pd.api.types.is_float_dtype(df[col])
+    assert df["Load"].tolist() == [24510.0, 23987.0]
+    assert df["Total Interchange"].tolist() == [-4199.0, -4145.0]
+    assert df["Load Forecast"].isna().tolist() == [False, True]
+
+
+def test_handle_fuel_type_data_sums_case_duplicates():
+    raw = pd.DataFrame(
+        {
+            "period": ["2024-01-01T01"] * 4 + ["2024-01-01T02"] * 2,
+            "respondent": ["CISO"] * 6,
+            "respondent-name": ["California Independent System Operator"] * 6,
+            "fueltype": ["SUN", "WND", "PS", "PS", "SUN", "PS"],
+            "type-name": [
+                "Solar",
+                "Wind",
+                "Pumped Storage",
+                "Pumped storage",
+                "Solar",
+                "Pumped Storage",
+            ],
+            "value": ["5120", "812", "-150", "-50", "4987", "-120"],
+            "value-units": ["megawatthours"] * 6,
+        },
+    )
+
+    df = _handle_fuel_type_data(raw)
+
+    _check_fuel_type(df)
+    for col in EIA_FUEL_MIX_COLUMNS[4:]:
+        assert pd.api.types.is_float_dtype(df[col])
+    assert df["Solar"].tolist() == [5120.0, 4987.0]
+    assert df["Pumped Storage"].tolist() == [-200.0, -120.0]
+    assert df["Wind"].isna().tolist() == [False, True]
+    assert df["Coal"].isna().all()

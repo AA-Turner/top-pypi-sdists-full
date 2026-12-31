@@ -11,7 +11,7 @@ from pydantic import AliasChoices, Field
 
 from ..field_facts import PUBLIC_OPEN_FIELD, Column, FieldFacts, Key, ValueType, Worked
 from ..records import Record
-from .vocabulary import ExperimentOutcome
+from .vocabulary import ExperimentOutcome, FieldSource
 
 
 class Experiment(Record):
@@ -43,11 +43,11 @@ class Experiment(Record):
     status: Annotated[str | None, FieldFacts("Status", ValueType.STATUS, home=Worked("probe_contracts.records.experiment.status:get_experiment_status"))] = None
     parent: Annotated[dict | None, FieldFacts("Came from", ValueType.LINK, home=Worked("app.projects.workspaces.canvas.parents:pick_main_parents"))] = None
     conclusion: Annotated[str | None, FieldFacts("Conclusion", ValueType.TEXT, is_public=True)] = None
-    conclusion_source: Annotated[str | None, FieldFacts("Conclusion written by", ValueType.CHOICE, is_public=True)] = None
+    conclusion_source: Annotated[FieldSource | None, FieldFacts("Conclusion written by", ValueType.CHOICE, is_public=True)] = None
     conclusion_by: Annotated[str | None, FieldFacts("Concluded by", ValueType.PERSON)] = None
     outcome: Annotated[ExperimentOutcome | None, FieldFacts("Outcome", ValueType.CHOICE)] = None
     outcome_reason: Annotated[str | None, FieldFacts("Why", ValueType.TEXT)] = None
-    outcome_source: Annotated[str | None, FieldFacts("Outcome written by", ValueType.CHOICE)] = None
+    outcome_source: Annotated[FieldSource | None, FieldFacts("Outcome written by", ValueType.CHOICE)] = None
     outcome_by: Annotated[str | None, FieldFacts("Outcome set by", ValueType.PERSON)] = None
     #: Its headline metric: its own, else its project's.
     metric_key: Annotated[str | None, FieldFacts("Main metric", ValueType.LINK, home=Column("metric_key", table="headline_metrics"))] = None

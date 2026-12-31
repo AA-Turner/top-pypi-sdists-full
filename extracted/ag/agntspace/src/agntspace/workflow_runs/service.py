@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from agntspace.agent.supervisor import RUNNABLE_STEP_KINDS, WorkflowDef
@@ -19,6 +20,7 @@ from agntspace.workflow_runs.model import (
     definition_from_dict,
     definition_to_dict,
 )
+from agntspace.workflow_runs.standing import compact_standing, standing
 from agntspace.workflow_runs.store import WorkflowRunStore
 
 log = logging.getLogger(__name__)
@@ -56,6 +58,12 @@ def for_model(payload: dict[str, Any], gated: str | None) -> dict[str, Any]:
             run["attempts"] = [{**a, **{k: _WITHHELD for k in _ATTEMPT_TEXT if a.get(k)}} for a in run["attempts"]]
         if "events" in run:
             run["events"] = [{**e, "reason": _WITHHELD if e.get("reason") else "", "data": {}} for e in run["events"]]
+        if isinstance(run.get("standing"), dict) and run["standing"].get("steps"):
+            run["standing"] = {**run["standing"], "steps": [
+                {**s, "failure": {**s["failure"], "detail": _WITHHELD}}
+                if isinstance(s.get("failure"), dict) and s["failure"].get("detail") else s
+                for s in run["standing"]["steps"]
+            ]}
         return run
 
     out = dict(payload)
@@ -90,12 +98,19 @@ class WorkflowRunService:
         catalog: Any,
         exists: Exists,
         activity: Any = None,
+        remediation: Any = None,
+        costs: Any = None,
     ) -> None:
         self._store = store
         self._engine = engine
         self._catalog = catalog
         self._exists = exists
         self._activity = activity
+        # WFL1-03: a failed step explains itself from the failure catalog
+        # (Rule 26) and each step shows what it cost; both optional, so a
+        # missing one shows no explanation or no cost rather than a false one.
+        self._remediation = remediation
+        self._costs = costs
 
     # ── start ─────────────────────────────────────────────────────────
 
@@ -157,8 +172,30 @@ class WorkflowRunService:
         states = {s["step_id"]: s["state"] for s in run.get("steps") or []}
         out = {k: v for k, v in run.items() if k not in ("steps", "definition")}
         out["counts"] = count_steps(wf, states) if wf is not None else {}
+        out["phases"] = [
+            {"id": p.id, "label": p.label, "counts": count_steps(wf, states, phase=p.id)}
+            for p in wf.phases
+        ] if wf is not None else []
         out["steps"] = self._steps(wf, run.get("steps") or []) if wf is not None else []
+        out["standing"] = compact_standing(wf, run, run.get("steps") or []) if wf is not None else None
         return out
+
+    async def attention(self) -> dict[str, Any]:
+        """What the agent's ambient line shows (WFL1-03): every run still going
+        and every run that failed lately (``runs.yaml`` ``ambient``), each with
+        its counts and the step it is at, from the same standing as the page.
+        ``total`` is the true number of such runs; ``items`` may be fewer."""
+        cfg = self._engine.config
+        since = (datetime.now(UTC) - timedelta(hours=float(cfg.ambient_failed_hours))).isoformat()
+        page = await self._store.attention_runs(failed_since=since, limit=int(cfg.ambient_max_runs))
+        items = []
+        for run in page["items"]:
+            wf = self._definition_for(run)
+            if wf is None:
+                continue
+            items.append({"id": run["id"], "workflow_name": run["workflow_name"], "status": run["status"],
+                          **compact_standing(wf, run, run["steps"])})
+        return {"items": items, "total": page["total"]}
 
     def _definition_for(self, run: dict[str, Any]) -> WorkflowDef | None:
         if isinstance(run.get("definition"), dict) and run["definition"]:
@@ -195,14 +232,28 @@ class WorkflowRunService:
             step["result_preview"] = str(last["result"] or "")[:_PREVIEW] if last else ""
             step["cause"] = str(last["cause"] or "") if last else ""
             step["detail"] = str(last["detail"] or "") if last else ""
-        out["phases"] = [{"id": p.id, "label": p.label} for p in wf.phases]
         out["attempts"] = [
             {k: v for k, v in a.items() if k != "result"} | {"result_preview": str(a["result"] or "")[:_PREVIEW]}
             for a in attempts
         ]
         out["events"] = await self._store.events(run_id)
         out["artifacts"] = await self._store.artifacts(run_id)
+        out["standing"] = standing(
+            wf, run, run["steps"], attempts=attempts, cost_by_step=await self._step_costs(run_id),
+            catalog=self._remediation,
+        )
         return out
+
+    async def _step_costs(self, run_id: str) -> dict[str, float] | None:
+        """What each step cost, or None when it cannot be read (the page then
+        shows no cost rather than a false zero)."""
+        if self._costs is None:
+            return None
+        try:
+            return await self._costs.get_run_step_costs(run_id)
+        except Exception:  # noqa: BLE001 — a cost read must never break reading a run
+            log.debug("workflow run cost read failed", exc_info=True)
+            return None
 
     # ── cancel and retry ──────────────────────────────────────────────
 

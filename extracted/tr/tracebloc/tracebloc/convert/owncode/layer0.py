@@ -62,7 +62,7 @@ def owned_by_layer0(path: Path) -> bool:
     with tempfile.TemporaryDirectory(prefix="tracebloc_owncode_") as raw:
         try:
             sources = python_sources(model_file, Path(raw))
-            texts = [source.read_text(encoding="utf-8") for source in sources]
+            texts = [source.read_text(encoding="utf-8-sig") for source in sources]
         except (OSError, UnicodeDecodeError, zipfile.BadZipFile):
             return True
     for text in texts:

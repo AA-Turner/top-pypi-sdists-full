@@ -98,6 +98,7 @@ Usage::
         SearchRoutingProfilesPaginator,
         SearchRulesPaginator,
         SearchSecurityProfilesPaginator,
+        SearchTaskTemplatesPaginator,
         SearchTestCasesPaginator,
         SearchUserHierarchyGroupsPaginator,
         SearchUsersPaginator,
@@ -196,6 +197,7 @@ Usage::
     search_routing_profiles_paginator: SearchRoutingProfilesPaginator = client.get_paginator("search_routing_profiles")
     search_rules_paginator: SearchRulesPaginator = client.get_paginator("search_rules")
     search_security_profiles_paginator: SearchSecurityProfilesPaginator = client.get_paginator("search_security_profiles")
+    search_task_templates_paginator: SearchTaskTemplatesPaginator = client.get_paginator("search_task_templates")
     search_test_cases_paginator: SearchTestCasesPaginator = client.get_paginator("search_test_cases")
     search_user_hierarchy_groups_paginator: SearchUserHierarchyGroupsPaginator = client.get_paginator("search_user_hierarchy_groups")
     search_users_paginator: SearchUsersPaginator = client.get_paginator("search_users")
@@ -386,6 +388,8 @@ from .type_defs import (
     SearchRulesResponseTypeDef,
     SearchSecurityProfilesRequestPaginateTypeDef,
     SearchSecurityProfilesResponseTypeDef,
+    SearchTaskTemplatesRequestPaginateTypeDef,
+    SearchTaskTemplatesResponseTypeDef,
     SearchTestCasesRequestPaginateTypeDef,
     SearchTestCasesResponseTypeDef,
     SearchUserHierarchyGroupsRequestPaginateTypeDef,
@@ -495,6 +499,7 @@ __all__ = (
     "SearchRoutingProfilesPaginator",
     "SearchRulesPaginator",
     "SearchSecurityProfilesPaginator",
+    "SearchTaskTemplatesPaginator",
     "SearchTestCasesPaginator",
     "SearchUserHierarchyGroupsPaginator",
     "SearchUsersPaginator",
@@ -2342,6 +2347,27 @@ class SearchSecurityProfilesPaginator(_SearchSecurityProfilesPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/paginator/SearchSecurityProfiles.html#Connect.Paginator.SearchSecurityProfiles.paginate)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/paginators/#searchsecurityprofilespaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _SearchTaskTemplatesPaginatorBase = Paginator[SearchTaskTemplatesResponseTypeDef]
+else:
+    _SearchTaskTemplatesPaginatorBase = Paginator  # type: ignore[assignment]
+
+
+class SearchTaskTemplatesPaginator(_SearchTaskTemplatesPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/paginator/SearchTaskTemplates.html#Connect.Paginator.SearchTaskTemplates)
+    [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/paginators/#searchtasktemplatespaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[SearchTaskTemplatesRequestPaginateTypeDef]
+    ) -> PageIterator[SearchTaskTemplatesResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/paginator/SearchTaskTemplates.html#Connect.Paginator.SearchTaskTemplates.paginate)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/paginators/#searchtasktemplatespaginator)
         """
 
 

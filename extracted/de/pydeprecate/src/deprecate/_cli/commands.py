@@ -12,11 +12,13 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, NamedTuple, Optional, Protocol, Union
+from typing import TYPE_CHECKING, Callable, NamedTuple, Optional, Union
+from urllib.parse import unquote
 
 from deprecate._cli._pkg import _safe_module_name
 from deprecate._cli.config import (
@@ -25,7 +27,6 @@ from deprecate._cli.config import (
     _ConfigBool,
     _ConfigFlag,
     _ConfigList,
-    _is_missing_packaging_import_error,
     _load_pydeprecate_config,
     _resolve_exclude,
     _resolve_gate,
@@ -47,15 +48,16 @@ from deprecate._cli.report import (
     _RUN_RECORD,
     _ensure_run_record,
     _Gap,
-    _gap_recorded,
     _join_tables,
     _print,
-    _print_gap,
+    _print_found_gaps,
+    _record_exempt,
     _record_findings,
     _record_options,
     _record_scan,
     _record_scanned_path,
     _record_table,
+    _recorded_gaps,
     _Reporter,
     _RunRecord,
     _ScanRecord,
@@ -70,7 +72,7 @@ from deprecate._cli.scan import (
 )
 from deprecate._cli.static import _report_unresolved, _static_policy_findings
 from deprecate._cli.suppress import _Suppressor
-from deprecate._gaps import _GapKind
+from deprecate._gaps import _INNER_DEPRECATION, _GapKind
 from deprecate._static.checks import _resolved
 from deprecate._static.consts import _EXPIRY_KEYWORDS
 from deprecate.audit import (
@@ -78,132 +80,27 @@ from deprecate.audit import (
     PolicyRule,
     TableStyle,
 )
-from deprecate.audit._findings import _Check, _Finding, _Rule, _wrapper_findings
-from deprecate.audit._lifecycle import _expiry_findings
-from deprecate.audit._policy import _build_policy_spec, _policy_findings
+from deprecate.audit._evaluate import _evaluate_expiry, _evaluate_policy, _GapLog, _PolicyFindings
+from deprecate.audit._findings import _Check, _Finding, _id_symbol, _Rule, _wrapper_findings
+from deprecate.audit._policy import _policy_findings
 from deprecate.audit._report import _render_deprecation_table, _resolve_table_version
 from deprecate.audit._scan import _is_excluded
-from deprecate.audit._wrappers import _format_subject
 
 if TYPE_CHECKING:
-    from deprecate.audit._policy import _OnUnparsableVersion, _PolicySpec
+    from deprecate.audit._policy import _PolicySpec
 
 #: The ``path`` argument of every subcommand: one path, or several scanned in one run; a direct call may pass a
 #: :class:`pathlib.Path` (or any ``os.PathLike``) wherever a string is accepted.
 _PathArg = Union[str, "os.PathLike[str]", Sequence[Union[str, "os.PathLike[str]"]]]
 
 
-class _PolicyFindings(Protocol):
-    """How a ``policy`` run evaluates scanned wrappers: :func:`_policy_findings`, or the per-rule static variant."""
-
-    def __call__(
-        self,
-        wrappers: list[DeprecationWrapperInfo],
-        spec: "_PolicySpec",
-        /,
-        *,
-        on_unparsable: Optional["_OnUnparsableVersion"] = None,
-    ) -> list[_Finding]:
-        """Return the policy findings of *wrappers*, handing each version the grace rule skipped to *on_unparsable*."""
-
-
-def _do_expiry_prescanned(wrappers: list[DeprecationWrapperInfo], version: Optional[str]) -> Optional[list[_Finding]]:
-    """Derive expired wrapper messages from an already-scanned wrapper list, without rescanning.
-
-    Used by both ``cmd_expiry`` and ``cmd_all`` after their single scan. Every way this can fail is advisory: an
-    explicit ``--version`` is validated up front (exit 2), so only an auto-detected version reaches here, and
-    neither an unresolvable nor an unparsable one is a usage error the user can be blamed for, so the expiry gate
-    is skipped with a message instead of failing the run.
-
-    A wrapper whose own ``remove_in`` is not PEP 440 is skipped by the check, which only warns about it. The check
-    hands each such wrapper back to :func:`_record_remove_in_gap`, which records it as a
-    :attr:`_GapKind.REMOVE_IN_INVALID` gap, since the warning can be silenced by the audited package; the expired list
-    and the exit code are unchanged.
-
-    Args:
-        wrappers: Pre-scanned wrapper list to compare against *version*.
-        version: Resolved package version, or None when it could not be resolved at all.
-
-    Returns:
-        One ``expired`` finding per overdue wrapper (may be empty), or None when the check could not run
-        (advisory — the reason is already printed to stderr).
-
-    """
-    if version is None:
-        _print_gap(_GapKind.VERSION_UNRESOLVED, "Cannot check expiry: version not resolved. Pass --version explicitly.")
-        return None
-    try:
-        # The audit layer only warns about a `remove_in` it skips and hands the wrapper back, so the gap is recorded
-        # here and the audit layer stays free of CLI imports. An unusable `version` fails before any wrapper is read,
-        # so it is reported once (below) and never as a per-wrapper gap.
-        return _expiry_findings(wrappers, version, on_unparsable=_record_remove_in_gap)
-    except ImportError:
-        _print_gap(
-            _GapKind.PACKAGING_MISSING,
-            "The 'expiry' subcommand requires the 'packaging' library.\n"
-            "Install it with: `pip install 'pyDeprecate[audit]'`",
-        )
-        return None
-    except ValueError:
-        # Only an auto-detected version reaches here — an explicit one is rejected up front with exit 2.
-        # A package whose own metadata version is not PEP 440 is not a usage error, so the check degrades
-        # to an advisory skip rather than aborting the run with an unhandled parse failure.
-        _print_gap(
-            _GapKind.VERSION_INVALID,
-            f"Cannot check expiry: the auto-detected version `{version}` is not a valid PEP 440 version "
-            "string. Pass `--version` explicitly for a definitive check.",
-        )
-        return None
-
-
-#: Gap kind of each wrapper version field that a check skips when it is not PEP 440.
-_INVALID_VERSION_GAPS: dict[str, _GapKind] = {
-    "deprecated_in": _GapKind.DEPRECATED_IN_INVALID,
-    "remove_in": _GapKind.REMOVE_IN_INVALID,
-}
-
-
-def _invalid_version_subject(info: DeprecationWrapperInfo, field_name: str) -> str:
-    """Name the wrapper and its version *field_name* that is not PEP 440: the opening of every such gap's detail."""
-    value = getattr(info.deprecated_info, field_name)
-    return f"{_format_subject(info)} has `{field_name}` `{value}`, which is not a valid PEP 440 version string,"
-
-
-def _record_remove_in_gap(info: DeprecationWrapperInfo) -> None:
-    """Record a wrapper whose ``remove_in`` is not PEP 440 as a gap: its removal deadline was never checked."""
-    _print_gap(
-        _GapKind.REMOVE_IN_INVALID,
-        f"{_invalid_version_subject(info, 'remove_in')} so its removal deadline was not checked.",
-        subject=(info.module, info.function),
-    )
-
-
-def _record_grace_version_gap(info: DeprecationWrapperInfo, field_name: str) -> None:
-    """Record an invalid version or forward epoch change that left the grace window unchecked.
-
-    ``all`` runs the expiry check first on the same scan, and it already names a wrapper whose ``remove_in`` it skipped;
-    the policy pass then adds no second gap for it. When the expiry check did not run (no usable version), it named no
-    wrapper, so the policy pass records the gap itself.
-
-    """
-    if field_name == "epoch":
-        config = info.deprecated_info
-        _print_gap(
-            _GapKind.EPOCH_CHANGE,
-            f"{_format_subject(info)} spans `{config.deprecated_in}` to `{config.remove_in}`; "
-            "its `min-grace` grace window was not checked.",
-            subject=(info.module, info.function),
-        )
-        return
-    kind = _INVALID_VERSION_GAPS[field_name]
-    subject = _invalid_version_subject(info, field_name)
-    if _gap_recorded(kind, subject):
-        return
-    _print_gap(
-        kind,
-        f"{subject} so its `{PolicyRule.MIN_GRACE.value}` grace window was not checked.",
-        subject=(info.module, info.function),
-    )
+#: The shared evaluation prints each gap as a ``pydeprecate gap:`` line and names the command-line options.
+_CLI_GAPS = _GapLog(
+    lambda gap: _print_found_gaps((gap,)),
+    _recorded_gaps,
+    version_option="--version",
+    expiry_name="The 'expiry' subcommand",
+)
 
 
 def _save_table(markdown: str, output: str) -> None:
@@ -219,42 +116,9 @@ def _save_table(markdown: str, output: str) -> None:
     """
     out_path = Path(output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(markdown, encoding="utf-8")
+    # a name UTF-8 cannot encode is written escaped, as on the console
+    out_path.write_text(markdown, encoding="utf-8", errors="backslashreplace")
     _print(f"→ Saved to: {out_path}", stderr=True)
-
-
-def _policy_violations_without_packaging(
-    wrappers: list[DeprecationWrapperInfo], spec: "_PolicySpec", findings: Optional[_PolicyFindings] = None
-) -> Optional[list[_Finding]]:
-    """Handle a missing-``packaging`` failure from :func:`_policy_findings`.
-
-    Prints an advisory naming the version-dependent rule *spec* had enabled (``min_grace``) — it is skipped.
-    ``message_required`` needs no version parsing, so when it is enabled it is re-run standalone and its
-    violations still gate the exit code; only the fully-disabled case falls through to an advisory no-op.
-
-    Args:
-        wrappers: Pre-scanned wrapper list to re-check for ``message_required`` alone.
-        spec: The originally requested (unsatisfiable) policy configuration.
-        findings: The policy evaluation to re-run, :func:`_static_policy_findings` for a ``--static`` scan; ``None``
-            runs :func:`_policy_findings`, looked up at call time.
-
-    Returns:
-        The ``message_required``-only violations list, or ``None`` when ``message_required`` is disabled and there
-        is nothing left to check.
-
-    """
-    # ``min-grace`` is the only version-dependent policy rule, so it is the one skipped without ``packaging``.
-    _print_gap(
-        _GapKind.PACKAGING_MISSING,
-        f"The `packaging` library is required for the `{PolicyRule.MIN_GRACE.value}` policy rule; skipping it.\n"
-        "Install it with: `pip install 'pyDeprecate[audit]'`",
-    )
-    if not spec.message_required:
-        return None
-    # `message_required` needs no version parsing at all, so a spec with the grace-window rule switched off keeps
-    # the version machinery — and with it the ImportError just handled — out of this second pass entirely.
-    evaluate = findings if findings is not None else _policy_findings
-    return evaluate(wrappers, _build_policy_spec(None, True))
 
 
 #: The checks whose error findings fail each gate subcommand, as the report's ``options.gates`` lists them; ``all``
@@ -326,6 +190,8 @@ class _RunOptions:
     #: Whether each path is judged against its own auto-detected version (``expiry``, ``all`` and ``status`` without a
     #: typed ``--version``), so a covered path with a version of its own cannot be folded into another path's scan.
     own_versions: bool = False
+    #: Also list symbols deprecated only with PEP 702 (``status --include-pep702``); never set for a gating subcommand.
+    include_pep702: bool = False
 
 
 @dataclass(frozen=True)
@@ -474,8 +340,13 @@ def _worker_scan(
     policy = None
     if plan.policy is not None:
         spec = plan.policy[0]
+        # a window travels as the one-key unit table `_build_policy_spec` accepts, a per-kind table keyed by kind name
         grace = None if spec.grace is None else {spec.grace.unit.value: spec.grace.count}
-        policy = {"grace": grace, "message": spec.message_required}
+        kinds = {
+            kind.value: None if window is None else {window.unit.value: window.count}
+            for kind, window in spec.overrides.items()
+        }
+        policy = {"grace": kinds or grace, "message": spec.message_required}
     request = {
         "sys_path": list(sys.path),
         "command": command,
@@ -485,6 +356,7 @@ def _worker_scan(
         "wants_report": bool(active and active.wants_report),
         "recursive": options.recursive,
         "include_members": options.include_members,
+        "include_pep702": options.include_pep702,
         "version": version,
         "resolve_version": resolve_version,
         "covered": list(plan.covered),
@@ -593,6 +465,7 @@ def _scan_plans(
             record=record,
             static=options.static,
             covered=plan.covered,
+            include_pep702=options.include_pep702,
         )
         if scan is None:
             return None
@@ -642,64 +515,191 @@ _SKIPPED_WRAPPER_RULES: dict[_GapKind, frozenset[str]] = {
 }
 
 
-def _skipped_wrapper_ids(gaps: list[_Gap]) -> set[str]:
-    """Return the finding ids the gaps naming one wrapper kept from being derived: each skipped rule of that wrapper.
+def _published_field_ids(modules: Collection[str], candidates: Collection[str]) -> set[tuple[str, str, str]]:
+    """Return the field-rename IDs of *candidates* in *modules* that serve a class under a name the gap does not know.
+
+    Only a hook ID tells a renamed field from an ordinary member there, so the old names are read from its aliases.
 
     Examples:
-        >>> grace = _Gap(_GapKind.DEPRECATED_IN_INVALID, "...", subject=("pkg", "old"))
-        >>> _skipped_wrapper_ids([grace, _Gap(_GapKind.VERSION_UNRESOLVED, "...")])
-        {'min-grace:pkg:old'}
+        >>> ids = ["expired:pkg:[weight]Parcel.__init__", "expired:pkg:Parcel.__init__"]
+        >>> sorted(_published_field_ids({"pkg"}, ids))
+        [('expired', 'pkg', 'Parcel.weight'), ('expired', 'pkg', '[weight]Parcel.__init__')]
 
     """
-    return {
-        f"{rule}:{gap.subject[0]}:{gap.subject[1]}"
-        for gap in gaps
-        if gap.subject is not None
-        for rule in (gap.rules if gap.rules is not None else _SKIPPED_WRAPPER_RULES.get(gap.kind, ()))
-    }
+    found: set[tuple[str, str, str]] = set()
+    for candidate in candidates:
+        rule, _, target = candidate.partition(":")
+        module, _, symbol = target.partition(":")
+        aliases, separator, hook_symbol = symbol.partition("]")
+        cls, _, hook = hook_symbol.rpartition(".")
+        # only a qualified field hook, never an ordinary constructor
+        is_field_hook = separator and aliases.startswith("[") and hook in {"__init__", "__setstate__"}
+        if module not in modules or not is_field_hook:
+            continue
+        found.add((rule, module, symbol))
+        # A hand-edited baseline can hold an alias that decodes to no name, so it covers no field.
+        with suppress(UnicodeDecodeError):
+            names = [unquote(alias, errors="surrogatepass") for alias in aliases[1:].split(",")]
+            found.update((rule, module, f"{cls}.{name}") for name in names)
+    return found
+
+
+@dataclass(frozen=True)
+class _UncheckedBaseline:
+    """Index the exact skipped wrappers and unresolved source subtrees of one scan path."""
+
+    wrappers: set[tuple[str, str, str]]
+    subtrees: set[str]
+    partial_subtrees: dict[str, frozenset[str]]
+    #: Partial subtrees whose own name carries the hooks of the unread field renames; a second name of a class does not.
+    field_owners: set[str]
+    inner_schedules: set[str]
+
+    @classmethod
+    def from_gaps(cls, gaps: list[_Gap], candidates: Collection[str]) -> "_UncheckedBaseline":
+        """Read each gap once before comparing the baseline IDs *candidates* against it."""
+        publishing = {gap.subject[0] for gap in gaps if gap.subject is not None and gap.field_class == "*"}
+        wrappers = _published_field_ids(publishing, candidates) if publishing else set()
+        subtrees: set[str] = set()
+        partial_subtrees: dict[str, frozenset[str]] = {}
+        field_owners: set[str] = set()
+        inner_schedules: set[str] = set()
+        for gap in gaps:
+            # The outer wrapper still supplies its own migration message when its inner schedule is unreadable.
+            if gap.kind in {_GapKind.MODULE_NOT_AUDITED, _GapKind.STATIC_UNRESOLVED} and gap.detail.endswith(
+                f": {_INNER_DEPRECATION}"
+            ):
+                inner_schedules.add(gap.detail.removesuffix(f": {_INNER_DEPRECATION}"))
+                continue
+            if gap.kind is _GapKind.MODULE_NOT_AUDITED:
+                # it can also name a class the scan failed to inspect, or a wrapper it read only in part
+                subtrees.add(gap.detail.partition(":")[0])
+            if gap.subject is not None:
+                rules = gap.rules if gap.rules is not None else _SKIPPED_WRAPPER_RULES.get(gap.kind, ())
+                wrappers.update((rule, *gap.subject) for rule in rules)
+            if gap.kind is not _GapKind.STATIC_UNRESOLVED or gap.rules is not None:
+                continue
+            # Source gaps open with the qualified name they could not resolve.
+            unread = gap.detail.partition(": ")[0]
+            if gap.settled_members is None:
+                subtrees.add(unread)
+            else:
+                earlier = partial_subtrees.get(unread, gap.settled_members)
+                partial_subtrees[unread] = earlier & gap.settled_members
+                if gap.field_class is not None:
+                    field_owners.add(unread)
+        return cls(wrappers, subtrees, partial_subtrees, field_owners, inner_schedules)
+
+    def contains(self, finding_id: str) -> bool:
+        """Return whether a gap could prevent deriving this ID on this scan path."""
+        rule, _, wrapper = finding_id.partition(":")
+        module, _, symbol = wrapper.partition(":")
+        if (rule, module, symbol) in self.wrappers:
+            return True
+        # A leading bracket pair qualifies a field hook; brackets elsewhere can be part of a literal field name.
+        hook = symbol.startswith("[")
+        name = symbol.partition("]")[2] if hook else symbol
+        qualified = f"{module}.{name}"
+        if qualified in self.inner_schedules and rule in {_Rule.EXPIRED.value, _Rule.MIN_GRACE.value}:
+            return True
+        prefix = qualified
+        # Stop at the ID's own module. A gap about a module does not cover every wrapper in it.
+        while prefix != module:
+            if prefix in self.subtrees:
+                return True
+            settled = self.partial_subtrees.get(prefix)
+            if settled is not None and prefix != qualified:
+                # A literal alias can contain dots; compare its whole name with the settled methods.
+                member = qualified[len(prefix) + 1 :]
+                if prefix in self.field_owners if hook else member not in settled:
+                    return True
+            prefix = prefix.rpartition(".")[0]
+        return False
+
+
+def _evaluated_rules(plan: _PathPlan, subcommand: str) -> set[str]:
+    """Return the rules *subcommand* evaluates on the path of *plan*, without a policy rule its settings switch off."""
+    rules = {rule.value for rule in _Rule if _level(rule, subcommand) is not None}
+    if plan.policy is not None:
+        spec = plan.policy[0]
+        if not spec.checks_grace:
+            rules.discard(_Rule.MIN_GRACE.value)
+        if not spec.message_required:
+            rules.discard(_Rule.MESSAGE_REQUIRED.value)
+    return rules
 
 
 def _report_suppression(record: _RunRecord, plans: list[_PathPlan], subcommand: str) -> None:
     """Say how many findings the ignore lists and baselines suppressed, and count the entries that matched none.
 
     A baseline id counts as stale only for a rule this subcommand evaluates and whose check actually ran on the path
-    whose baseline holds it and on its wrapper (no gap such as ``remove_in not PEP 440`` names the wrapper), in a module
-    that path's scan audited (inside the scanned package, not excluded, imported), and only when no path matched it; it
-    is reported once on stderr and never fails the run. Unused ignore entries — matched on no path — are only counted
-    for the report: an entry for a check that did not run is legitimately unused.
+    whose baseline holds it and on its wrapper (no gap such as ``remove_in not PEP 440`` names the wrapper, and no
+    setting such as ``min-grace = {instance = false}`` exempts its kind), in a module that path's scan audited (inside
+    the scanned package, not excluded, imported), and only when no path matched it; it is reported once on stderr and
+    never fails the run. Unused ignore entries — matched on no path — are only counted for the report: an entry for a
+    check that did not run is legitimately unused.
 
     """
     kinds = Counter({item.finding.id: item.kind for item in record.suppressed}.values())
     if kinds:
         total = sum(kinds.values())
         _print(f"\n{total} finding(s) suppressed (ignore: {kinds['ignore']}, baseline: {kinds['baseline']}).")
-    evaluated = {rule.value for rule in _Rule if _level(rule, subcommand) is not None}
     planned = {plan.path for plan in plans}
     entries: set[str] = set()
     used_entries: set[str] = set()
     expected_ids: set[str] = set()
     used_ids: set[str] = set()
+    skipped_ids: set[str] = set()
+    exempt_ids: set[str] = set()
+    unlisted_modules: set[str] = set()
     for plan in plans:
         if plan.suppressor is None:
             continue
+        evaluated = _evaluated_rules(plan, subcommand)
         own_gaps = [gap for gap in record.gaps if gap.path == plan.path or gap.path not in planned]
         skipped = {rule for gap in own_gaps for rule in _SKIPPED_RULES.get(gap.kind, ())}
         not_audited = frozenset(
-            gap.detail.split(":", 1)[0] for gap in own_gaps if gap.kind is _GapKind.MODULE_NOT_AUDITED
+            gap.detail.split(":", 1)[0]
+            for gap in own_gaps
+            if gap.kind is _GapKind.MODULE_NOT_AUDITED and not gap.detail.endswith(f": {_INNER_DEPRECATION}")
         )
         entries |= {entry.text for entry in plan.suppressor.ignore}
         used_entries |= plan.suppressor.used_entries
-        expected_ids |= plan.suppressor.evaluated_baseline(
+        # the accepted ids this path could have matched: their rule ran and their module was audited
+        candidates = plan.suppressor.evaluated_baseline(
             evaluated - skipped, partial(plan.audits, not_audited=not_audited)
-        ) - _skipped_wrapper_ids(own_gaps)
+        )
+        # Keep skipped entries apart from genuinely stale IDs and from IDs checked on another path.
+        unchecked = _UncheckedBaseline.from_gaps(own_gaps, candidates)
+        skipped_here = {item for item in candidates - plan.suppressor.used_ids if unchecked.contains(item)}
+        skipped_ids.update(skipped_here)
+        # Whole-check or module gaps also omit accepted entries that a regenerated report cannot carry forward.
+        if skipped or not_audited:
+            in_scope = plan.suppressor.evaluated_baseline(evaluated, plan.audits)
+            skipped_ids.update(in_scope - candidates)
+        exempt = candidates & record.exempt_ids.get(plan.path, set())
+        exempt_ids.update(exempt)
+        expected_ids.update(candidates - skipped_here - exempt)
+        unlisted_modules.update(gap.subject[0] for gap in own_gaps if gap.subject and gap.field_class == "*")
         used_ids |= plan.suppressor.used_ids
     record.ignore_unmatched = len(entries - used_entries)
-    record.baseline_unmatched = len(expected_ids - used_ids)
+    stale_ids = expected_ids - used_ids
+    record.baseline_unmatched = len(stale_ids)
     if record.baseline_unmatched:
         verb = "entry matches" if record.baseline_unmatched == 1 else "entries match"
+        # A fresh report omits skipped IDs until every check affecting those acceptances actually runs. An ID counted as
+        # stale can also be an old field name, in a module that may serve the class under a name the gap does not know.
+        unlisted = any(item.partition(":")[2].partition(":")[0] in unlisted_modules for item in stale_ids)
+        steps = []
+        if unlisted or skipped_ids - used_ids:
+            steps.append("resolve the gaps affecting accepted baseline entries before regenerating")
+        # A fresh report omits acceptances for kinds exempted by the active policy.
+        if exempt_ids - used_ids:
+            steps.append("retain unchecked entries for exempt kinds when updating the baseline")
+        advice = " and ".join(steps) or "regenerate the baseline from a full-scope run"
         _print(
             f"pydeprecate: {record.baseline_unmatched} baseline {verb} no finding of this run"
-            " (stale, or outside a narrowed scan); regenerate the baseline from a full-scope run.",
+            f" (stale, or outside a narrowed scan); {advice}.",
             stderr=True,
         )
 
@@ -759,6 +759,8 @@ def _worker_findings(scan: _ScanRecord, check: str) -> Optional[list[_Finding]]:
     phase = scan.worker["phases"][check]
     sys.stdout.write(phase["stdout"])
     sys.stderr.write(phase["stderr"])
+    if check == "policy":
+        _record_exempt(scan.worker["exempt_ids"])
     raw = scan.worker["checks"][check]
     if raw is None:
         return None
@@ -771,9 +773,10 @@ def _worker_findings(scan: _ScanRecord, check: str) -> Optional[list[_Finding]]:
     return _record_findings(findings)
 
 
-def _check_derive(wrappers: list[DeprecationWrapperInfo]) -> list[_Finding]:
-    """Record and return the active configuration findings of already-scanned wrappers."""
-    return _record_findings([finding for info in wrappers for finding in _wrapper_findings(info)])
+def _check_derive(wrappers: list[DeprecationWrapperInfo], *, rule: Optional[_Rule] = None) -> list[_Finding]:
+    """Record and return the active configuration findings of already-scanned wrappers, or only those of *rule*."""
+    found = [finding for info in wrappers for finding in _wrapper_findings(info)]
+    return _record_findings([finding for finding in found if rule is None or finding.rule is rule])
 
 
 def _run_check(record: _RunRecord, scanned: list[tuple[_PathPlan, _ScanRecord]]) -> None:
@@ -800,13 +803,13 @@ def _expiry_derive(
     """Record and return the active ``expired`` findings, or ``None`` when the check could not run (gap printed).
 
     A ``--static`` scan (*static*) checks the wrappers whose ``remove_in`` the source settled; a ``not statically
-    resolvable`` gap names each one it left out, printed only once the check has run — when it could not (no version,
-    an invalid one, no ``packaging``) it has already printed why, and a gap per wrapper would imply that the others were
+    resolvable`` gap names each one it left out, printed only once the check has run — when it could not (no version, an
+    invalid one, no ``packaging``) it has already printed why, and a gap per wrapper would imply that the others were
     checked.
 
     """
     checked = _resolved(wrappers, _EXPIRY_KEYWORDS) if static else wrappers
-    derived = _do_expiry_prescanned(checked, version)
+    derived = _evaluate_expiry(checked, version, _CLI_GAPS)
     if derived is None:
         return None
     if static:
@@ -840,8 +843,8 @@ def _policy_derive(
     """Record and return the active policy violations, or ``None`` when no rule could run (gap printed).
 
     A wrapper the ``min-grace`` rule skips because its ``deprecated_in`` or ``remove_in`` is not PEP 440 is recorded as
-    a gap (:func:`_record_grace_version_gap`), as is a forward epoch change that cannot be measured; strict mode then
-    fails the run on it. An unset version is a deliberate choice and records nothing.
+    a gap, as is a forward epoch change that cannot be measured; strict mode then fails the run on it. An unset
+    version is a deliberate choice and records nothing.
 
     Args:
         wrappers: The scanned wrappers of one path.
@@ -851,17 +854,17 @@ def _policy_derive(
             :func:`_policy_findings`, looked up at call time.
 
     """
-    try:
-        evaluate = findings if findings is not None else _policy_findings
-        violations = evaluate(wrappers, spec, on_unparsable=_record_grace_version_gap)
-    except ImportError as exc:
-        if not _is_missing_packaging_import_error(exc):
-            raise
-        fallback = _policy_violations_without_packaging(wrappers, spec, findings)
-        if fallback is None:
-            return None
-        violations = fallback
-    return _record_findings(violations)
+    derive = findings if findings is not None else _policy_findings
+    violations = _evaluate_policy(wrappers, spec, _CLI_GAPS, derive=derive)
+    if spec.checks_grace:
+        exempt = [info for info in wrappers if spec.grace_for(info) is None]
+        _record_exempt(
+            [
+                f"{_Rule.MIN_GRACE.value}:{info.module}:{_id_symbol(info.function, info._field_aliases)}"
+                for info in exempt
+            ]
+        )
+    return None if violations is None else _record_findings(violations)
 
 
 def _policy_render(violations: list[_Finding], *, advisory: bool) -> None:
@@ -912,20 +915,15 @@ def _run_policy(record: _RunRecord, scanned: list[tuple[_PathPlan, _ScanRecord]]
         _policy_render(advisory, advisory=True)
 
 
-def _chain_derive(wrappers: list[DeprecationWrapperInfo]) -> list[_Finding]:
-    """Record and return the active ``chain`` findings of already-scanned wrappers."""
-    return _record_findings(
-        [finding for info in wrappers for finding in _wrapper_findings(info) if finding.rule is _Rule.CHAIN]
-    )
-
-
 def _run_chains(record: _RunRecord, scanned: list[tuple[_PathPlan, _ScanRecord]]) -> None:
     """Derive the deprecation chains of every scanned path and print them as one section."""
     chains = _derive_each(
         record,
         scanned,
         lambda _plan, scan: (
-            _worker_findings(scan, "chains") if scan.worker is not None else _chain_derive(scan.wrappers)
+            _worker_findings(scan, "chains")
+            if scan.worker is not None
+            else _check_derive(scan.wrappers, rule=_Rule.CHAIN)
         ),
     )
     if not chains:
@@ -1147,10 +1145,11 @@ def cmd_policy(
             Useful for advisory CI steps that should report but never block.
         min_grace: Minimum distance between ``deprecated_in`` and ``remove_in`` as a version-shaped delta with
             two or three components — ``1.0`` one major, ``0.3`` three minors, ``0.0.2`` two patches (a bare
-            ``1`` is rejected as ambiguous) — or, in ``pyproject.toml`` and a direct call only, a one-key unit table
-            (``{"minor": 3}``); built-in default ``0.3``, ``None`` skips the rule. The removal must be one clean
-            bump of a single component (``1.2`` → ``1.5`` or ``2.0``, never ``2.3``); a coarser bump always clears
-            a finer window.
+            ``1`` is rejected as ambiguous). A config file also takes a unit table (``{ minor = 3 }``) or a per-kind
+            table (``{ class = "1.0", instance = false }``); a direct call takes either as a dict, with ``None`` in
+            place of ``false``. Each omitted kind uses the built-in ``0.3`` window. The flag overrides the file with a
+            single window for every kind. Use ``None`` to skip the rule. The removal must be one clean bump of a single
+            component (``1.2`` → ``1.5`` or ``2.0``), and a coarser bump always clears a finer window.
         message_required: Require every wrapper to name a replacement (built-in default True).
         exclude: Module-name glob patterns to leave out of the scan — one pattern or a comma-separated string
             (``--exclude='my_package.tests,*._legacy*'``), or a list in a direct call; the scan itself never imports
@@ -1433,6 +1432,7 @@ def cmd_status(
     include_members: bool = True,
     output: Optional[str] = None,
     exclude: _ConfigFlag = _FROM_PYPROJECT,
+    include_pep702: bool = False,
 ) -> int:
     """Print a markdown deprecation status table to stdout.
 
@@ -1456,6 +1456,9 @@ def cmd_status(
             (``--exclude='my_package.tests,*._legacy*'``), or a list in a direct call; the scan itself never imports
             a matching package nor descends into it. Default: the ``exclude`` list of ``[tool.pydeprecate]`` in the
             nearest ``pyproject.toml``, else nothing.
+        include_pep702: Also list symbols deprecated only with PEP 702 (``warnings.deprecated`` or
+            ``typing_extensions.deprecated``), which carry no versions (default False). Pass ``--include-pep702`` for
+            a full inventory; only ``status`` takes it, because the gates evaluate a schedule those symbols lack.
 
     Returns:
         0 once the table is rendered — status is not a pass/fail gate; 2 for a usage error on any path, before anything
@@ -1475,7 +1478,9 @@ def cmd_status(
         valid = ", ".join(s.value for s in TableStyle)
         _print(f"Invalid `--style` {style!r}; expected one of: {valid}.", stderr=True)
         return 2
-    options = _RunOptions(recursive, exclude, include_members, gating=False, own_versions=version is None)
+    options = _RunOptions(
+        recursive, exclude, include_members, gating=False, own_versions=version is None, include_pep702=include_pep702
+    )
     plans = _plan_paths(_as_paths(path), options)
     if plans is None:
         return 2

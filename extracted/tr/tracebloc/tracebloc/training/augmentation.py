@@ -81,7 +81,7 @@ class AugmentationConfig:
         self._height_shift_range: Any = 0.0
         self._brightness_range: Any = "None"
         self._shear_range: float = 0.0
-        self._zoom_range: Any = 0.0
+        self._zoom_range: float = 0.0
         self._channel_shift_range: float = 0.0
         self._fill_mode: str = "constant"
         self._cval: float = 0.0
@@ -197,11 +197,16 @@ class AugmentationConfig:
     def zoom_range(self, zoom_range: object) -> None:
         if self._framework in _NON_IMAGE_FRAMEWORKS:
             self._on_invalid("zoom_range", _image_aug_unsupported("zoom_range", self._framework))
-        elif type(zoom_range) == float or type(zoom_range) == list:
+        elif type(zoom_range) == float:
             self._zoom_range = zoom_range
             self._on_valid("zoom_range")
         else:
-            self._on_invalid("zoom_range", "zoom_range:Invalid input type given for zoom_range\n")
+            # A [lower, upper] list too: the platform stores one float, and the
+            # request would carry a list as repeated form values.
+            self._on_invalid("zoom_range",
+                "zoom_range:Invalid input type given for zoom_range; "
+                "give one float from 0 to 1, such as 0.2\n"
+            )
 
     def drop_colour_settings(self, data_type: str) -> list[str]:
         """Clear the colour augmentations ``data_type`` cannot take, set before

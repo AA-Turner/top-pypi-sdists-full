@@ -10,11 +10,13 @@ from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timezone
 from typing import Any
 
+from probe.generated.units import BYTES_PER_MIB
+
 from .....generated.samples import MAX_LIVE_TURN_BYTES
 from ..wire import cut_tail, to_storable_text
 
 #: One call's turns at most, in bytes of content: a watch's first snapshot keeps its newest turns.
-MAX_SNAPSHOT_BYTES = 1024 * 1024
+MAX_SNAPSHOT_BYTES = BYTES_PER_MIB
 #: A turn's text is cut to this before the scrubber runs (its cost is about 0.5 s per MiB), then to 64 KiB.
 _PRE_SCRUB_BYTES = 2 * MAX_LIVE_TURN_BYTES
 MAX_ROLE_CHARS = 64

@@ -536,7 +536,7 @@ def upload_now(
     kind: str | None,
     content_type: str | None,
     meta: dict | None,
-    span_id: str | None,
+    timeline_event_id: str | None,
     step_index: int | None,
     anchor: str = Anchor.RUN.value,
     anchor_id: str | None = None,
@@ -575,7 +575,7 @@ def upload_now(
             "content_type": content_type,
             "kind": kind,
             "meta": meta,
-            "span_id": span_id,
+            "timeline_event_id": timeline_event_id,
             "step_index": step_index,
             **({"coords": coords} if coords else {}),
             **({"labels": labels} if labels else {}),
@@ -686,13 +686,13 @@ def _say_out_of_time(outcome: str, reason: str | None = None) -> str:
     if outcome == "ended" and reason == "artifact_deleted":  # a rerun would bring back what someone deleted
         return f"{stopped}. Its artifact was deleted while it uploaded: do not upload it again unless the researcher asks"
     # Only the daemon sets the kill time, while it records the chat. The main agent's `probe artifact add` is then
-    # the daemon's write and refused unless the researcher asked for it (`--directed`, `write_gate`): the daemon
+    # the daemon's write and refused unless the researcher asked for it (`--manual`, `write_gate`): the daemon
     # never hands that flag on by itself, so the researcher decides.
     unknown = outcome == "unknown"  # the server may still be verifying it whole
     return (f"{stopped}. Do not run it again from here: it would stop the same way. Say in your reply that this file "
             + ("may not be recorded" if unknown else "was not recorded")
             + " (name it by its full path), so the researcher can decide whether to add it; at their ask the main "
-            "agent runs that `probe artifact add` with `--directed`, outside this time limit"
+            "agent runs that `probe artifact add` with `--manual`, outside this time limit"
             + (", only if it still does not show as recorded a few minutes later" if unknown else ""))
 
 

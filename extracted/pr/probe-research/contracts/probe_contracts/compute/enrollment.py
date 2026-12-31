@@ -10,6 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..compat import StrEnum
+from ..units import SECONDS_PER_DAY
 from .compute import (
     MAX_GPUS_PER_NODE,
     MAX_LABELS,
@@ -161,7 +162,7 @@ class EnrollOut(BaseModel):
 
 
 #: probe-node renews its install's reusable token this long before it expires (D16).
-RENEW_BEFORE_SECONDS = 30 * 24 * 3600
+RENEW_BEFORE_SECONDS = 30 * SECONDS_PER_DAY
 
 
 class EnrollmentTokenStatus(BaseModel):

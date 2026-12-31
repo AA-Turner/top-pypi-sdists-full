@@ -10,9 +10,10 @@ import logging
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
+from pyrit.backend.services.scenario_configuration_resolver import ScenarioConfigurationResolver
 from pyrit.backend.services.scenario_run_service import ScenarioRunService, get_scenario_run_service
 from pyrit.models import (
     LaunchScenarioSuiteRequest,
@@ -23,14 +24,18 @@ from pyrit.models import (
     ScenarioSuiteExecutionSummary,
     ScenarioSuiteSubmissionState,
 )
+from pyrit.models.scenario_readiness import ScenarioReadiness
 from pyrit.registry import (
     ResolvedScenarioSuiteEntry,
     ScenarioPresetRegistry,
+    ScenarioRegistry,
     ScenarioSuiteLaunchResolver,
+    ScenarioSuiteNotRunnableError,
     ScenarioSuiteRegistry,
 )
 
 if TYPE_CHECKING:
+    from pyrit.models import ScenarioSuiteReadinessRequest
     from pyrit.models.catalog import ScenarioRunSummary, ScenarioSuiteRegistryEntry
 
 logger = logging.getLogger(__name__)
@@ -52,11 +57,32 @@ class ScenarioSuiteExecutionCapacityError(RuntimeError):
     """Active suite executions fill the transient coordinator capacity."""
 
 
+def _entry_role_attribution(
+    *, entry: ResolvedScenarioSuiteEntry, role: str, remediation: str | None = None
+) -> dict[str, Any]:
+    """
+    Attribute a readiness role to its suite entry and, for the objective scorer, to its source.
+
+    An objective scorer issue takes the entry's remediation when the resolver gives one.
+
+    Returns:
+        dict[str, Any]: Field updates for a readiness issue or binding.
+    """
+    update: dict[str, Any] = {"entry_id": entry.entry_id}
+    if role != "objective_scorer":
+        return update
+    update["source"] = entry.objective_scorer_source
+    if remediation is not None and entry.objective_scorer_remediation is not None:
+        update["remediation"] = entry.objective_scorer_remediation
+    return update
+
+
 @dataclass
 class _ExecutionEntryState:
     """Mutable process-local submission state for one resolved entry."""
 
     resolved: ResolvedScenarioSuiteEntry
+    role_references: dict[str, str] = field(default_factory=dict)
     state: ScenarioSuiteExecutionEntryState = ScenarioSuiteSubmissionState.PENDING
     scenario_result_id: str | None = None
     error: str | None = None
@@ -117,12 +143,14 @@ class ScenarioSuiteExecutionService:
         *,
         suite_registry: ScenarioSuiteRegistry | None = None,
         preset_registry: ScenarioPresetRegistry | None = None,
+        scenario_registry: ScenarioRegistry | None = None,
         run_service: ScenarioRunService | None = None,
     ) -> None:
         """Initialize the coordinator with injectable registries and run service."""
         self._resolver = ScenarioSuiteLaunchResolver(
             suite_registry=suite_registry,
             preset_registry=preset_registry,
+            scenario_registry=scenario_registry,
         )
         self._run_service = run_service
         self._executions: OrderedDict[UUID, _ExecutionState] = OrderedDict()
@@ -159,6 +187,17 @@ class ScenarioSuiteExecutionService:
             name=name,
             request=request,
         )
+        if request.initializers:
+            await self._get_run_service()._run_initializers_async(request=resolved_launch.entries[0].request)
+            # Initializers can register a scorer a preset names, so bind preset values after they run.
+            resolved_launch = await asyncio.to_thread(self._resolver.resolve, name=name, request=request)
+        readiness, references = await self._resolve_roles_async(entries=resolved_launch.entries)
+        if readiness.issues:
+            raise ScenarioSuiteNotRunnableError(
+                "\n".join(
+                    f"{issue.component}, {issue.role}: {issue.reason} {issue.remediation}" for issue in readiness.issues
+                )
+            )
         if self._stopping:
             raise RuntimeError("Scenario suite launch scheduling is stopping.")
 
@@ -171,7 +210,10 @@ class ScenarioSuiteExecutionService:
             state = _ExecutionState(
                 execution_id=uuid4(),
                 suite=resolved_launch.suite,
-                entries=[_ExecutionEntryState(resolved=entry) for entry in resolved_launch.entries],
+                entries=[
+                    _ExecutionEntryState(resolved=entry, role_references=references[entry.entry_id])
+                    for entry in resolved_launch.entries
+                ],
                 created_at=now,
                 updated_at=now,
             )
@@ -181,6 +223,67 @@ class ScenarioSuiteExecutionService:
             self._tasks.add(task)
             task.add_done_callback(self._submission_done)
         return await self._build_summary_async(state=state)
+
+    async def get_readiness_async(
+        self, *, name: str, request: LaunchScenarioSuiteRequest | ScenarioSuiteReadinessRequest
+    ) -> ScenarioReadiness:
+        """
+        Check whether every child run can start, without submitting or persisting executable work.
+
+        Returns:
+            ScenarioReadiness: Combined child bindings, entry-specific issues, and each entry's
+                missing datasets.
+        """
+        launch = await asyncio.to_thread(self._resolver.resolve, name=name, request=request)
+        readiness, _ = await self._resolve_roles_async(entries=launch.entries)
+        return readiness
+
+    @staticmethod
+    async def _resolve_roles_async(
+        *,
+        entries: tuple[ResolvedScenarioSuiteEntry, ...],
+    ) -> tuple[ScenarioReadiness, dict[UUID, dict[str, str]]]:
+        result = ScenarioReadiness()
+        references: dict[UUID, dict[str, str]] = {}
+        for entry in entries:
+            # One entry at a time, so a suite holds at most one of the shared dataset reads.
+            readiness = await ScenarioConfigurationResolver.resolve_readiness_async(
+                scenario_name=entry.request.scenario_name, request=entry.request
+            )
+            prefix = f"Entry {entry.entry_position} ({entry.preset_name})"
+            result.missing_datasets.extend(f"{prefix}: {name}" for name in readiness.missing_datasets)
+            # The resolver's issue for an unbound preset scorer replaces what readiness found for that role.
+            scorer_unbound = entry.objective_scorer_issue is not None
+            if entry.objective_scorer_issue is not None:
+                result.issues.append(
+                    entry.objective_scorer_issue.model_copy(
+                        update={"component": f"{prefix}: {entry.objective_scorer_issue.component}"}
+                    )
+                )
+            result.issues.extend(
+                issue.model_copy(
+                    update={
+                        "component": f"{prefix}: {issue.component}",
+                        **_entry_role_attribution(entry=entry, role=issue.role, remediation=issue.remediation),
+                    }
+                )
+                for issue in readiness.issues
+                if not (scorer_unbound and issue.role == "objective_scorer")
+            )
+            bindings = [
+                binding for binding in readiness.bindings if not (scorer_unbound and binding.role == "objective_scorer")
+            ]
+            result.bindings.extend(
+                binding.model_copy(
+                    update={
+                        "component": prefix,
+                        **_entry_role_attribution(entry=entry, role=binding.role),
+                    }
+                )
+                for binding in bindings
+            )
+            references[entry.entry_id] = {f"{binding.role}_hash": binding.identifier.hash for binding in bindings}
+        return result, references
 
     async def get_execution_async(self, *, execution_id: UUID) -> ScenarioSuiteExecutionSummary | None:
         """
@@ -240,11 +343,18 @@ class ScenarioSuiteExecutionService:
                     entry.state = ScenarioSuiteSubmissionState.SUBMITTING
                     task = asyncio.create_task(
                         self._get_run_service().start_run_async(
-                            request=entry.resolved.request,
-                            initial_metadata=entry.resolved.metadata(
-                                suite_execution_id=state.execution_id,
-                                suite=state.suite,
+                            # The suite tracks the stored run, so each start returns before its datasets load
+                            # or generate again instead of holding the run service's preparation lock.
+                            request=entry.resolved.request.model_copy(
+                                update={"initializers": None, "initializer_args": None, "prepare_in_background": True}
                             ),
+                            initial_metadata={
+                                **entry.resolved.metadata(
+                                    suite_execution_id=state.execution_id,
+                                    suite=state.suite,
+                                ),
+                                "scenario_expected_role_references_v1": entry.role_references,
+                            },
                         )
                     )
                     entry.submission_task = task
@@ -520,8 +630,9 @@ class ScenarioSuiteExecutionService:
             }
         ):
             return ScenarioSuiteExecutionStatus.IN_PROGRESS
-        if ScenarioRunState.CANCELLED in states:
-            return ScenarioSuiteExecutionStatus.CANCELLED
+        # Failed work outranks cancellation: cancelling after a child run failed
+        # stops the remaining entries, and the aggregate must still surface the
+        # failure instead of reporting a clean cancellation.
         if states.intersection(
             {
                 ScenarioSuiteSubmissionState.SUBMISSION_FAILED,
@@ -529,6 +640,8 @@ class ScenarioSuiteExecutionService:
             }
         ):
             return ScenarioSuiteExecutionStatus.FAILED
+        if ScenarioRunState.CANCELLED in states:
+            return ScenarioSuiteExecutionStatus.CANCELLED
         return ScenarioSuiteExecutionStatus.COMPLETED
 
     def _submission_done(self, task: asyncio.Task[None]) -> None:

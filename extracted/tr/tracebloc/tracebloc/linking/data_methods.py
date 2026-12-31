@@ -6,11 +6,16 @@ this mixin; they read and write the facade's own attributes."""
 from __future__ import annotations
 
 import json
+import logging
 import numbers
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
+
+from termcolor import colored
 
 from tracebloc.api.responses import error_text
 from tracebloc.client import BUSY_MESSAGE
+from tracebloc.console.logger import say
+from tracebloc.exceptions import APIError
 from tracebloc.training import subdataset
 from tracebloc.training.subdataset import class_set_error, dataset_error, request_error
 from tracebloc.utils.data_probes import get_images_count
@@ -27,6 +32,15 @@ if TYPE_CHECKING:
     from tracebloc.training.plan import TrainingPlan
     from tracebloc.training.preprocessing import PreprocessingConfig
     from tracebloc.training.shape import DataShapeConfig
+
+
+def _json_object(body: bytes) -> dict[str, Any]:
+    """``body`` as a JSON object; ``{}`` for a proxy's HTML page or any other JSON."""
+    try:
+        content: object = json.loads(body.decode("utf-8"))
+    except ValueError:  # not JSON, or not UTF-8
+        return {}
+    return cast("dict[str, Any]", content) if isinstance(content, dict) else {}
 
 
 class DataPlanMethods:
@@ -82,7 +96,7 @@ class DataPlanMethods:
         if not isinstance(training_dataset, dict):  # pyright: ignore[reportUnnecessaryIsInstance] - a user's value
             self._print_error(
                 "training_classes",
-                "trainingClasses: input must be a dict mapping class names to "
+                "training_classes: input must be a dict mapping class names to "
                 f"image counts, got {type(training_dataset).__name__}\n",
             )
             return
@@ -101,11 +115,6 @@ class DataPlanMethods:
         if problem := request_error(training_dataset, class_names, self._total_images):
             self._print_error("training_classes", problem)
             return
-        self._training_classes = training_dataset
-        held = subdataset.any_held(training_dataset)  # a sum no number states
-        self._training_dataset_size = (
-            None if held else get_images_count(training_dataset)
-        )
         return self._apply_training_classes(training_dataset)
 
     def _check_class_counts(
@@ -129,7 +138,7 @@ class DataPlanMethods:
                 # get from ``df["col"].value_counts().to_dict()``.
                 if isinstance(value, bool) or not isinstance(value, numbers.Integral):
                     error_msg = (
-                        f"trainingClasses: num of images for class {class_name} "
+                        f"training_classes: num of images for class {class_name} "
                         f"must be an integer, got {type(value).__name__}\n"
                     )
                     self._print_error("training_classes", error_msg)
@@ -139,8 +148,8 @@ class DataPlanMethods:
                 training_dataset[class_name] = value
                 if not least_data < value <= num_images:
                     error_msg = (
-                        f"trainingClasses: Please provide num of images for class {class_name}\n "
-                        f"greater than 5 and less than equal to {num_images}\n"
+                        f"training_classes: Please provide num of images for class {class_name}\n "
+                        f"greater than {least_data} and less than equal to {num_images}\n"
                     )
                     self._print_error("training_classes", error_msg)
                     return False
@@ -160,47 +169,65 @@ class DataPlanMethods:
             "type": "recalculate_image_count_per_edge",
             "dataset_key": self._dataset_id,
         }
-        re = self._client.post(
-            "check-model/", data=data, raise_on_error=False, retry_on_429=True
-        )
+        try:
+            re = self._client.post(
+                "check-model/", data=data, raise_on_error=False, retry_on_429=True
+            )
+        except APIError as error:  # no answer, or a 426: start() must not run on all the data
+            self._print_error("training_classes", f"training_classes: {error.message}\n")
+            raise
         busy = re.status_code == 429  # wait budget spent: no body to parse
-        content: dict[str, Any] = (
-            {"message": BUSY_MESSAGE}
-            if busy
-            else json.loads(re.content.decode("utf-8"))
-        )
-        if re.status_code == 200:
-            per_edge = content["total_data_per_edge"]
+        content = {"message": BUSY_MESSAGE} if busy else _json_object(re.content)
+        per_edge = content.get("total_data_per_edge")
+        if re.status_code == 200 and isinstance(per_edge, dict) and per_edge:
             if problem := subdataset.resolved_error(per_edge, training_dataset):
                 return self._print_error(
                     "training_classes", problem
                 )  # never start on 0 or all (#947)
-            self._data_per_edge = per_edge
-            # The plan's split state, which the facade keeps in step with the counts.
-            self._plan._data_per_edge = self._data_per_edge  # pyright: ignore[reportPrivateUsage]
-            if self._plan._validation_split < self._plan._minimum_validation_split():  # pyright: ignore[reportPrivateUsage]
-                self._plan._validation_split = self._plan._minimum_validation_split()  # pyright: ignore[reportPrivateUsage]
-            self._data_per_class = json.dumps(training_dataset)  # sub-dataset counts
-            self._subdataset = json.dumps(
-                {
-                    "training_dataset_size": self._training_dataset_size,
-                    "training_classes": self._training_classes,
-                }
-            )
-            if "training_size" in self._error_method:  # same sub-dataset written
-                self._error_method.remove("training_size")
-            self._remove_error_method("training_classes")
+            self._store_subset(training_dataset, cast("dict[str, Any]", per_edge))
         else:
-            if not busy and not self._client.config.verbose_errors:  # (#534)
-                self._print_error(
-                    "training_classes",
-                    "trainingClasses:Error while setting subdataset\n",
-                )
-            else:
-                self._print_error(
-                    "training_classes",
-                    error_text(content) or "trainingClasses:Error while setting subdataset\n",
-                )
+            # Terse in production, the platform's reason elsewhere (#534).
+            shown = busy or self._client.config.verbose_errors
+            self._print_error(
+                "training_classes",
+                (error_text(content) if shown else None)
+                or "training_classes:Error while setting subdataset\n",
+            )
+
+    def _store_subset(
+        self, training_dataset: dict[str, Any], per_edge: dict[str, Any]
+    ) -> None:
+        """Store the sub-dataset the platform split over the edges, and clear its errors."""
+        self._training_classes = training_dataset
+        held = subdataset.any_held(training_dataset)  # a sum no number states
+        self._training_dataset_size = (
+            None if held else get_images_count(training_dataset)
+        )
+        self._data_per_edge = per_edge
+        # The plan's split state, which the facade keeps in step with the counts.
+        self._plan._data_per_edge = self._data_per_edge  # pyright: ignore[reportPrivateUsage]
+        split = self._plan._validation_split  # pyright: ignore[reportPrivateUsage]
+        minimum = self._plan._minimum_validation_split()  # pyright: ignore[reportPrivateUsage]
+        if split < minimum:
+            self._plan._validation_split = minimum  # pyright: ignore[reportPrivateUsage]
+            say(
+                colored(
+                    f"validation_split changed from {split} to {minimum}, "
+                    "the smallest split this sub-dataset allows.",
+                    "yellow",
+                ),
+                level=logging.WARNING,
+            )
+        self._data_per_class = json.dumps(training_dataset)  # sub-dataset counts
+        self._subdataset = json.dumps(
+            {
+                "training_dataset_size": self._training_dataset_size,
+                "training_classes": self._training_classes,
+            }
+        )
+        if "training_size" in self._error_method:  # same sub-dataset written
+            self._error_method.remove("training_size")
+        self._remove_error_method("training_classes")
 
     def training_size(self, size: int) -> None:
         """
@@ -229,7 +256,7 @@ class DataPlanMethods:
 
     def feature_points(self, value: int) -> None:
         """
-        Set number of feature points for tabular models
+        Set number of feature points for tabular classification and time-to-event models
         parameters: integer. value must be positive
         example: trainingObject.feature_points(10)
         default: based on model input
@@ -350,10 +377,10 @@ class DataPlanMethods:
         """
         allowed_types = list(IMAGE_DATA_TYPES)
         if type(data_type) is not str:
-            self._print_error("data_type", "dataType:enter image type as string\n")
+            self._print_error("data_type", "data_type:enter image type as string\n")
             return
         if data_type.lower() not in allowed_types:
-            self._print_error("data_type", f"dataType:Enter values from {allowed_types}\n")
+            self._print_error("data_type", f"data_type:Enter values from {allowed_types}\n")
             return
         previous = (self._data_type, self._channels)
         self._data_type = data_type.lower()
@@ -371,7 +398,7 @@ class DataPlanMethods:
         if dropped:
             self._warn_unsupported(
                 "data_type",
-                f"dataType:{', '.join(dropped)} cleared: data_type "
+                f"data_type:{', '.join(dropped)} cleared: data_type "
                 f"{self._data_type!r} does not take it\n",
             )
         self._remove_error_method("data_type")

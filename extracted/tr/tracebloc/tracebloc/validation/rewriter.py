@@ -25,7 +25,6 @@ from typing import Any
 
 from tracebloc.utils.constants import (
     PYTORCH_FRAMEWORK,
-    TORCH_HUB_PATTERN,
     SKLEARN_FRAMEWORK,
     Framework,
     TaskCategory,
@@ -37,6 +36,8 @@ from tracebloc.validation.header_rules import (
     check_choice,
     header_values,
     required_values,
+    uses_torch_hub,
+    warn_of_hub_token,
     whole_number,
 )
 
@@ -157,6 +158,7 @@ class ModelFileRewriter:
     def prepare_file(self, temp_file: str) -> None:
         try:
             main_file, remove_lines, filelines = self.get_variables(temp_file)
+            warn_of_hub_token(temp_file, filelines)
             if self.framework == PYTORCH_FRAMEWORK and main_file:
                 self.tmp_file = os.path.join(self.tmp_file_path, self.file_name)
                 self.edit_file(temp_file, filelines, remove_lines)
@@ -185,14 +187,14 @@ class ModelFileRewriter:
         main_file = False
         remove_lines: list[int] = []
         with open(temp_file, "r", encoding="utf-8-sig") as tmp_fp:
-            filedata = tmp_fp.read()
-            if TORCH_HUB_PATTERN in filedata:
-                self.file_not_allowed = True
+            lines = tmp_fp.read().split("\n")
+        if uses_torch_hub(lines):
+            self.file_not_allowed = True
 
         # Hub fields declared IN THIS FILE (not shared self.* state), so a hub
         # reference in an auxiliary file of a multi-file upload is caught too.
         declared_hf_fields: list[str] = []
-        for attribute, value in header_values(filedata.split("\n")):
+        for attribute, value in header_values(lines):
             # Canonicalise model_type; engine/backend want it stripped-lower.
             if attribute == "model_type" and isinstance(value, str):
                 value = value.strip().lower()
@@ -233,11 +235,9 @@ class ModelFileRewriter:
                 raise Exception("Category parameter missing from file")
             check_choice("category", self.category, TaskCategory)
             check_category(self.category, self.expected_category)
-            lines = filedata.split("\n")
             for name in required_values(self.framework, self.category):
                 setattr(self, name, whole_number(name, getattr(self, name), lines))
-            # Optional: absent or ``None`` means no cap; a declared value must
-            # be a whole number of at least 1.
+            # Optional: absent or ``None`` means no cap.
             if self.max_batch_size is not None:
                 self.max_batch_size = whole_number(
                     "max_batch_size", self.max_batch_size, lines, minimum=1
@@ -245,7 +245,7 @@ class ModelFileRewriter:
             # sequence_length is held to the model's own limit once the model
             # is built: tracebloc.utils.sequence_length, via TorchNLPModelerBase.
 
-        return main_file, remove_lines, filedata.split("\n")
+        return main_file, remove_lines, lines
 
     def edit_file(
         self, temp_file: str, filelines: list[str], remove_lines: Iterable[int] | None = None

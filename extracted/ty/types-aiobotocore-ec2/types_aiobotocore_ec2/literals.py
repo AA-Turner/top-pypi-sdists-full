@@ -30,6 +30,7 @@ __all__ = (
     "AccountVpcEncryptionControlModeType",
     "AccountVpcEncryptionControlStateType",
     "ActivityStatusType",
+    "AdditionalKeyExchangeRequirementType",
     "AddressAttributeNameType",
     "AddressFamilyType",
     "AddressTransferStatusType",
@@ -65,6 +66,8 @@ __all__ = (
     "AvailabilityModeType",
     "AvailabilityZoneOptInStatusType",
     "AvailabilityZoneStateType",
+    "AwsOrganizationsFeatureStateValueType",
+    "AwsOrganizationsFeatureType",
     "BandwidthWeightingTypeType",
     "BareMetalType",
     "BatchStateType",
@@ -99,6 +102,7 @@ __all__ = (
     "CapacityReservationTenancyType",
     "CapacityReservationTypeType",
     "CapacityTenancyType",
+    "CapacityUnitType",
     "CarrierGatewayStateType",
     "ChronologicalOrderType",
     "ClientCertificateRevocationListStatusCodeType",
@@ -203,6 +207,7 @@ __all__ = (
     "DescribeMacHostsPaginatorName",
     "DescribeMacModificationTasksPaginatorName",
     "DescribeManagedPrefixListsPaginatorName",
+    "DescribeMetricCategoriesPaginatorName",
     "DescribeMovingAddressesPaginatorName",
     "DescribeNatGatewaysPaginatorName",
     "DescribeNetworkAclsPaginatorName",
@@ -212,6 +217,8 @@ __all__ = (
     "DescribeNetworkInsightsPathsPaginatorName",
     "DescribeNetworkInterfacePermissionsPaginatorName",
     "DescribeNetworkInterfacesPaginatorName",
+    "DescribeNetworkingFlexCostAllocationPoliciesPaginatorName",
+    "DescribeNetworkingFlexCostAllocationPolicyAssociationsPaginatorName",
     "DescribePrefixListsPaginatorName",
     "DescribePrincipalIdFormatPaginatorName",
     "DescribePublicIpv4PoolsPaginatorName",
@@ -225,6 +232,9 @@ __all__ = (
     "DescribeScheduledInstanceAvailabilityPaginatorName",
     "DescribeScheduledInstancesPaginatorName",
     "DescribeSecondaryInterfacesPaginatorName",
+    "DescribeSecondaryNetworkAclAssociationsPaginatorName",
+    "DescribeSecondaryNetworkAclEntriesPaginatorName",
+    "DescribeSecondaryNetworkAclsPaginatorName",
     "DescribeSecondaryNetworksPaginatorName",
     "DescribeSecondarySubnetsPaginatorName",
     "DescribeSecurityGroupRulesPaginatorName",
@@ -259,6 +269,14 @@ __all__ = (
     "DescribeVerifiedAccessInstanceLoggingConfigurationsPaginatorName",
     "DescribeVerifiedAccessInstancesPaginatorName",
     "DescribeVerifiedAccessTrustProvidersPaginatorName",
+    "DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsPaginatorName",
+    "DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsPaginatorName",
+    "DescribeVirtualEdgeNetworkGatewayRouteTableFibPaginatorName",
+    "DescribeVirtualEdgeNetworkGatewayRouteTableRibPaginatorName",
+    "DescribeVirtualEdgeNetworkGatewayRouteTablesPaginatorName",
+    "DescribeVirtualEdgeNetworkGatewayRoutesPaginatorName",
+    "DescribeVirtualEdgeNetworkGatewaysPaginatorName",
+    "DescribeVirtualEdgeNetworkRouteServerPeersPaginatorName",
     "DescribeVolumeStatusPaginatorName",
     "DescribeVolumesModificationsPaginatorName",
     "DescribeVolumesPaginatorName",
@@ -304,11 +322,14 @@ __all__ = (
     "ExportTaskCancelledWaiterName",
     "ExportTaskCompletedWaiterName",
     "ExportTaskStateType",
+    "FailoverReadinessType",
     "FastLaunchResourceTypeType",
     "FastLaunchStateCodeType",
     "FastSnapshotRestoreStateCodeType",
     "FilterByDimensionType",
     "FindingsFoundType",
+    "FirewallModeType",
+    "FirewallOnboardingStatusType",
     "FleetActivityStatusType",
     "FleetCapacityReservationTenancyType",
     "FleetCapacityReservationUsageStrategyType",
@@ -322,6 +343,11 @@ __all__ = (
     "FleetReservationTypeType",
     "FleetStateCodeType",
     "FleetTypeType",
+    "FlexCostAllocationAssociationModeType",
+    "FlexCostAllocationCostDimensionType",
+    "FlexCostAllocationNetworkResourceScopeTypeType",
+    "FlexCostAllocationNetworkResourceTypeType",
+    "FlexCostAllocationReportingGranularityType",
     "FlexibleEnaQueuesSupportType",
     "FlowLogsResourceTypeType",
     "FpgaImageAttributeNameType",
@@ -334,6 +360,7 @@ __all__ = (
     "GetCapacityManagerMetricDimensionsPaginatorName",
     "GetCapacityManagerMonitoredTagKeysPaginatorName",
     "GetGroupsForCapacityReservationPaginatorName",
+    "GetImageFindingsPaginatorName",
     "GetInstanceTypesFromInstanceRequirementsPaginatorName",
     "GetIpamAddressHistoryPaginatorName",
     "GetIpamDiscoveredAccountsPaginatorName",
@@ -500,7 +527,10 @@ __all__ = (
     "ModifyAvailabilityZoneOptInStatusType",
     "MonitoringStateType",
     "MoveStatusType",
+    "MultiAzConfigurationTypeType",
     "MulticastSupportValueType",
+    "MultipathResilienceModeType",
+    "MultipathResilienceStatusType",
     "NatGatewayAddressStatusType",
     "NatGatewayApplianceModifyStateType",
     "NatGatewayApplianceStateType",
@@ -510,6 +540,7 @@ __all__ = (
     "NatGatewayStateType",
     "NestedVirtualizationSpecificationType",
     "NetworkCardInterfaceTypeType",
+    "NetworkFirewallConnectivityTypeType",
     "NetworkInterfaceAttributeType",
     "NetworkInterfaceAvailableWaiterName",
     "NetworkInterfaceCreationTypeType",
@@ -533,6 +564,7 @@ __all__ = (
     "PaymentOptionType",
     "PeriodTypeType",
     "PermissionGroupType",
+    "PermissionTypeType",
     "PhcSupportType",
     "PlacementGroupStateType",
     "PlacementGroupStrategyType",
@@ -550,6 +582,7 @@ __all__ = (
     "RegionName",
     "ReplaceRootVolumeTaskStateType",
     "ReplacementStrategyType",
+    "ReplicationDataStateType",
     "ReportInstanceReasonCodesType",
     "ReportStateType",
     "ReportStatusTypeType",
@@ -589,11 +622,22 @@ __all__ = (
     "SearchTransitGatewayRoutesPaginatorName",
     "SecondaryInterfaceStatusType",
     "SecondaryInterfaceTypeType",
+    "SecondaryInterfaceVlanModeType",
+    "SecondaryNetworkAclAddressTypeType",
+    "SecondaryNetworkAclAssociationCreateCompleteWaiterName",
+    "SecondaryNetworkAclAssociationDeleteCompleteWaiterName",
+    "SecondaryNetworkAclAssociationStateType",
+    "SecondaryNetworkAclCreateCompleteWaiterName",
+    "SecondaryNetworkAclDeleteCompleteWaiterName",
+    "SecondaryNetworkAclEntryActionType",
+    "SecondaryNetworkAclEntryDirectionType",
+    "SecondaryNetworkAclStateType",
     "SecondaryNetworkCidrBlockAssociationStateType",
     "SecondaryNetworkCreateCompleteWaiterName",
     "SecondaryNetworkDeleteCompleteWaiterName",
     "SecondaryNetworkStateType",
     "SecondaryNetworkTypeType",
+    "SecondaryNetworkVlanModeType",
     "SecondarySubnetCidrBlockAssociationStateType",
     "SecondarySubnetCreateCompleteWaiterName",
     "SecondarySubnetDeleteCompleteWaiterName",
@@ -610,6 +654,7 @@ __all__ = (
     "ServiceName",
     "ServiceStateType",
     "ServiceTypeType",
+    "SeverityLabelType",
     "ShutdownBehaviorType",
     "SnapshotAttributeNameType",
     "SnapshotBlockPublicAccessStateType",
@@ -638,6 +683,8 @@ __all__ = (
     "SubnetCidrReservationTypeType",
     "SubnetStateType",
     "SummaryStatusType",
+    "SupportabilityMarketTypeType",
+    "SupportabilityScoreType",
     "SupportedAdditionalProcessorFeatureType",
     "SystemStatusOkWaiterName",
     "TaggableResourceTypeType",
@@ -658,6 +705,9 @@ __all__ = (
     "TrafficTypeType",
     "TransferTypeType",
     "TransitGatewayAssociationStateType",
+    "TransitGatewayAttachmentNatGatewaySupportStateType",
+    "TransitGatewayAttachmentNatGatewaySupportValueType",
+    "TransitGatewayAttachmentNatSystemRouteSupportValueType",
     "TransitGatewayAttachmentResourceTypeType",
     "TransitGatewayAttachmentStateType",
     "TransitGatewayAttachmentStatusTypeType",
@@ -667,6 +717,9 @@ __all__ = (
     "TransitGatewayMeteringPolicyStateType",
     "TransitGatewayMulitcastDomainAssociationStateType",
     "TransitGatewayMulticastDomainStateType",
+    "TransitGatewayNatRuleStateType",
+    "TransitGatewayPeeringAttachmentMultipathResilienceModeType",
+    "TransitGatewayPeeringAttachmentMultipathResilienceStatusType",
     "TransitGatewayPolicyTableEntryStateType",
     "TransitGatewayPolicyTableStateType",
     "TransitGatewayPrefixListReferenceStateType",
@@ -678,6 +731,8 @@ __all__ = (
     "TransitGatewayRouteTypeType",
     "TransitGatewayStateType",
     "TransportProtocolType",
+    "TrimOnAttachType",
+    "TrimStateType",
     "TrustProviderTypeType",
     "TunnelInsideIpVersionType",
     "UnlimitedSupportedInstanceFamilyType",
@@ -690,6 +745,31 @@ __all__ = (
     "VerifiedAccessEndpointStatusCodeType",
     "VerifiedAccessEndpointTypeType",
     "VerifiedAccessLogDeliveryStatusCodeType",
+    "VirtualEdgeNetworkGatewayAllowedAdvertisementStateType",
+    "VirtualEdgeNetworkGatewayAllowedAdvertisementTypeType",
+    "VirtualEdgeNetworkGatewayCreateCompleteWaiterName",
+    "VirtualEdgeNetworkGatewayDeleteCompleteWaiterName",
+    "VirtualEdgeNetworkGatewayRouteAnnouncementTargetType",
+    "VirtualEdgeNetworkGatewayRouteBorderScopeType",
+    "VirtualEdgeNetworkGatewayRouteFilteredReasonType",
+    "VirtualEdgeNetworkGatewayRouteInternetScopeType",
+    "VirtualEdgeNetworkGatewayRouteOriginType",
+    "VirtualEdgeNetworkGatewayRouteReachabilityScopeType",
+    "VirtualEdgeNetworkGatewayRouteStatusType",
+    "VirtualEdgeNetworkGatewayRouteTableAddressTypeType",
+    "VirtualEdgeNetworkGatewayRouteTableAssociationCreateCompleteWaiterName",
+    "VirtualEdgeNetworkGatewayRouteTableAssociationDeleteCompleteWaiterName",
+    "VirtualEdgeNetworkGatewayRouteTableAssociationStateType",
+    "VirtualEdgeNetworkGatewayRouteTableCreateCompleteWaiterName",
+    "VirtualEdgeNetworkGatewayRouteTableDeleteCompleteWaiterName",
+    "VirtualEdgeNetworkGatewayRouteTableStateType",
+    "VirtualEdgeNetworkGatewayRouteTargetTypeType",
+    "VirtualEdgeNetworkGatewayStateType",
+    "VirtualEdgeNetworkRouteServerPeerCreateCompleteWaiterName",
+    "VirtualEdgeNetworkRouteServerPeerDeleteCompleteWaiterName",
+    "VirtualEdgeNetworkRouteServerPeerEndpointType",
+    "VirtualEdgeNetworkRouteServerPeerLivenessDetectionType",
+    "VirtualEdgeNetworkRouteServerPeerStateType",
     "VirtualizationTypeType",
     "VolumeAttachmentStateType",
     "VolumeAttributeNameType",
@@ -766,6 +846,7 @@ AccountVpcEncryptionControlStateType = Literal[
     "transitions-successful",
 ]
 ActivityStatusType = Literal["error", "fulfilled", "pending_fulfillment", "pending_termination"]
+AdditionalKeyExchangeRequirementType = Literal["optional", "required"]
 AddressAttributeNameType = Literal["domain-name"]
 AddressFamilyType = Literal["ipv4", "ipv6"]
 AddressTransferStatusType = Literal["accepted", "disabled", "pending"]
@@ -837,6 +918,8 @@ AvailabilityZoneOptInStatusType = Literal["not-opted-in", "opt-in-not-required",
 AvailabilityZoneStateType = Literal[
     "available", "constrained", "impaired", "information", "unavailable"
 ]
+AwsOrganizationsFeatureStateValueType = Literal["disabled", "enabled"]
+AwsOrganizationsFeatureType = Literal["image-organization-path-stamping"]
 BandwidthWeightingTypeType = Literal["default", "ebs-1", "vpc-1"]
 BareMetalType = Literal["excluded", "included", "required"]
 BatchStateType = Literal[
@@ -953,6 +1036,7 @@ CapacityReservationStateType = Literal[
 CapacityReservationTenancyType = Literal["dedicated", "default"]
 CapacityReservationTypeType = Literal["capacity-block", "default"]
 CapacityTenancyType = Literal["dedicated", "default"]
+CapacityUnitType = Literal["instances", "vcpus"]
 CarrierGatewayStateType = Literal["available", "deleted", "deleting", "pending"]
 ChronologicalOrderType = Literal["forward", "reverse"]
 ClientCertificateRevocationListStatusCodeType = Literal["active", "pending"]
@@ -1097,6 +1181,7 @@ DescribeLocalGatewaysPaginatorName = Literal["describe_local_gateways"]
 DescribeMacHostsPaginatorName = Literal["describe_mac_hosts"]
 DescribeMacModificationTasksPaginatorName = Literal["describe_mac_modification_tasks"]
 DescribeManagedPrefixListsPaginatorName = Literal["describe_managed_prefix_lists"]
+DescribeMetricCategoriesPaginatorName = Literal["describe_metric_categories"]
 DescribeMovingAddressesPaginatorName = Literal["describe_moving_addresses"]
 DescribeNatGatewaysPaginatorName = Literal["describe_nat_gateways"]
 DescribeNetworkAclsPaginatorName = Literal["describe_network_acls"]
@@ -1110,6 +1195,12 @@ DescribeNetworkInsightsAnalysesPaginatorName = Literal["describe_network_insight
 DescribeNetworkInsightsPathsPaginatorName = Literal["describe_network_insights_paths"]
 DescribeNetworkInterfacePermissionsPaginatorName = Literal["describe_network_interface_permissions"]
 DescribeNetworkInterfacesPaginatorName = Literal["describe_network_interfaces"]
+DescribeNetworkingFlexCostAllocationPoliciesPaginatorName = Literal[
+    "describe_networking_flex_cost_allocation_policies"
+]
+DescribeNetworkingFlexCostAllocationPolicyAssociationsPaginatorName = Literal[
+    "describe_networking_flex_cost_allocation_policy_associations"
+]
 DescribePrefixListsPaginatorName = Literal["describe_prefix_lists"]
 DescribePrincipalIdFormatPaginatorName = Literal["describe_principal_id_format"]
 DescribePublicIpv4PoolsPaginatorName = Literal["describe_public_ipv4_pools"]
@@ -1127,6 +1218,11 @@ DescribeScheduledInstanceAvailabilityPaginatorName = Literal[
 ]
 DescribeScheduledInstancesPaginatorName = Literal["describe_scheduled_instances"]
 DescribeSecondaryInterfacesPaginatorName = Literal["describe_secondary_interfaces"]
+DescribeSecondaryNetworkAclAssociationsPaginatorName = Literal[
+    "describe_secondary_network_acl_associations"
+]
+DescribeSecondaryNetworkAclEntriesPaginatorName = Literal["describe_secondary_network_acl_entries"]
+DescribeSecondaryNetworkAclsPaginatorName = Literal["describe_secondary_network_acls"]
 DescribeSecondaryNetworksPaginatorName = Literal["describe_secondary_networks"]
 DescribeSecondarySubnetsPaginatorName = Literal["describe_secondary_subnets"]
 DescribeSecurityGroupRulesPaginatorName = Literal["describe_security_group_rules"]
@@ -1174,6 +1270,28 @@ DescribeVerifiedAccessInstanceLoggingConfigurationsPaginatorName = Literal[
 DescribeVerifiedAccessInstancesPaginatorName = Literal["describe_verified_access_instances"]
 DescribeVerifiedAccessTrustProvidersPaginatorName = Literal[
     "describe_verified_access_trust_providers"
+]
+DescribeVirtualEdgeNetworkGatewayAllowedAdvertisementsPaginatorName = Literal[
+    "describe_virtual_edge_network_gateway_allowed_advertisements"
+]
+DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsPaginatorName = Literal[
+    "describe_virtual_edge_network_gateway_route_table_associations"
+]
+DescribeVirtualEdgeNetworkGatewayRouteTableFibPaginatorName = Literal[
+    "describe_virtual_edge_network_gateway_route_table_fib"
+]
+DescribeVirtualEdgeNetworkGatewayRouteTableRibPaginatorName = Literal[
+    "describe_virtual_edge_network_gateway_route_table_rib"
+]
+DescribeVirtualEdgeNetworkGatewayRouteTablesPaginatorName = Literal[
+    "describe_virtual_edge_network_gateway_route_tables"
+]
+DescribeVirtualEdgeNetworkGatewayRoutesPaginatorName = Literal[
+    "describe_virtual_edge_network_gateway_routes"
+]
+DescribeVirtualEdgeNetworkGatewaysPaginatorName = Literal["describe_virtual_edge_network_gateways"]
+DescribeVirtualEdgeNetworkRouteServerPeersPaginatorName = Literal[
+    "describe_virtual_edge_network_route_server_peers"
 ]
 DescribeVolumeStatusPaginatorName = Literal["describe_volume_status"]
 DescribeVolumesModificationsPaginatorName = Literal["describe_volumes_modifications"]
@@ -1237,6 +1355,7 @@ ExportEnvironmentType = Literal["citrix", "microsoft", "vmware"]
 ExportTaskCancelledWaiterName = Literal["export_task_cancelled"]
 ExportTaskCompletedWaiterName = Literal["export_task_completed"]
 ExportTaskStateType = Literal["active", "cancelled", "cancelling", "completed"]
+FailoverReadinessType = Literal["insufficient-data", "not-ready", "ready"]
 FastLaunchResourceTypeType = Literal["snapshot"]
 FastLaunchStateCodeType = Literal[
     "disabling", "disabling-failed", "enabled", "enabled-failed", "enabling", "enabling-failed"
@@ -1265,6 +1384,8 @@ FilterByDimensionType = Literal[
     "tenancy",
 ]
 FindingsFoundType = Literal["false", "true", "unknown"]
+FirewallModeType = Literal["enforce", "monitor"]
+FirewallOnboardingStatusType = Literal["active", "disabling", "pending"]
 FleetActivityStatusType = Literal[
     "error", "fulfilled", "pending_fulfillment", "pending_termination"
 ]
@@ -1290,8 +1411,18 @@ FleetStateCodeType = Literal[
     "submitted",
 ]
 FleetTypeType = Literal["instant", "maintain", "request"]
+FlexCostAllocationAssociationModeType = Literal["direct", "scope"]
+FlexCostAllocationCostDimensionType = Literal["data-processing", "data-transfer"]
+FlexCostAllocationNetworkResourceScopeTypeType = Literal["account", "subnet", "vpc"]
+FlexCostAllocationNetworkResourceTypeType = Literal["ec2", "natgw", "pcx"]
+FlexCostAllocationReportingGranularityType = Literal[
+    "account", "cidr", "ec2", "eni", "peering-id", "subnet", "vpc"
+]
 FlexibleEnaQueuesSupportType = Literal["supported", "unsupported"]
 FlowLogsResourceTypeType = Literal[
+    "CoreNetwork",
+    "CoreNetworkAttachment",
+    "CoreNetworkEdge",
     "NetworkInterface",
     "RegionalNatGateway",
     "Subnet",
@@ -1311,6 +1442,7 @@ GetCapacityManagerMetricDataPaginatorName = Literal["get_capacity_manager_metric
 GetCapacityManagerMetricDimensionsPaginatorName = Literal["get_capacity_manager_metric_dimensions"]
 GetCapacityManagerMonitoredTagKeysPaginatorName = Literal["get_capacity_manager_monitored_tag_keys"]
 GetGroupsForCapacityReservationPaginatorName = Literal["get_groups_for_capacity_reservation"]
+GetImageFindingsPaginatorName = Literal["get_image_findings"]
 GetInstanceTypesFromInstanceRequirementsPaginatorName = Literal[
     "get_instance_types_from_instance_requirements"
 ]
@@ -2970,7 +3102,9 @@ IpamMeteredAccountType = Literal["ipam-owner", "resource-owner"]
 IpamNetworkInterfaceAttachmentStatusType = Literal["available", "in-use"]
 IpamOverlapStatusType = Literal["ignored", "nonoverlapping", "overlapping"]
 IpamPolicyManagedByType = Literal["account", "delegated-administrator-for-ipam"]
-IpamPolicyResourceTypeType = Literal["alb", "eip", "rds", "rnat"]
+IpamPolicyResourceTypeType = Literal[
+    "alb", "eip", "igw-firewall", "lambda-network-connector", "rds", "rnat"
+]
 IpamPolicyStateType = Literal[
     "create-complete",
     "create-failed",
@@ -2986,9 +3120,16 @@ IpamPolicyStateType = Literal[
     "restore-in-progress",
 ]
 IpamPoolAllocationResourceTypeType = Literal[
-    "anycast-ip-list", "custom", "ec2-public-ipv4-pool", "eip", "ipam-pool", "subnet", "vpc"
+    "anycast-ip-list",
+    "custom",
+    "ec2-public-ipv4-pool",
+    "eip",
+    "ipam-pool",
+    "subnet",
+    "virtual-edge-network-gateway-allowed-advertisement",
+    "vpc",
 ]
-IpamPoolAwsServiceType = Literal["ec2", "global-services"]
+IpamPoolAwsServiceType = Literal["ec2", "global-services", "virtual-edge-network"]
 IpamPoolCidrFailureCodeType = Literal["cidr-not-available", "limit-exceeded"]
 IpamPoolCidrStateType = Literal[
     "deprovisioned",
@@ -3108,6 +3249,7 @@ IpamRoutingPolicyRegistrationStateType = Literal[
     "create-in-progress",
     "delete-complete",
     "delete-in-progress",
+    "disable-complete",
     "pending-activate",
     "update-complete",
     "update-in-progress",
@@ -3194,6 +3336,11 @@ MarketTypeType = Literal[
 MembershipTypeType = Literal["igmp", "static"]
 MetadataDefaultHttpTokensStateType = Literal["no-preference", "optional", "required"]
 MetricType = Literal[
+    "avg-inst-az-count-per-requested-vcpu",
+    "capacity-request-fulfillment-rate",
+    "capacity-total-fulfilled-vcpu",
+    "capacity-total-requested-vcpu",
+    "inst-az-fulfillment-rate",
     "reservation-avg-committed-size-inst",
     "reservation-avg-committed-size-vcpu",
     "reservation-avg-future-size-inst",
@@ -3228,7 +3375,12 @@ MetricType = Literal[
     "reserved-total-estimated-cost",
     "reserved-total-usage-hrs-inst",
     "reserved-total-usage-hrs-vcpu",
+    "spot-avg-inst-az-count-per-requested-vcpu",
     "spot-avg-run-time-before-interruption-inst",
+    "spot-capacity-request-fulfillment-rate",
+    "spot-capacity-total-fulfilled-vcpu",
+    "spot-capacity-total-requested-vcpu",
+    "spot-inst-az-fulfillment-rate",
     "spot-interruption-rate-inst",
     "spot-interruption-rate-vcpu",
     "spot-max-run-time-before-interruption-inst",
@@ -3248,7 +3400,10 @@ MetricTypeType = Literal["aggregate-latency"]
 ModifyAvailabilityZoneOptInStatusType = Literal["not-opted-in", "opted-in"]
 MonitoringStateType = Literal["disabled", "disabling", "enabled", "pending"]
 MoveStatusType = Literal["movingToVpc", "restoringToClassic"]
+MultiAzConfigurationTypeType = Literal["multi-az-1"]
 MulticastSupportValueType = Literal["disable", "enable"]
+MultipathResilienceModeType = Literal["always-on"]
+MultipathResilienceStatusType = Literal["disabled", "enabled", "pending"]
 NatGatewayAddressStatusType = Literal[
     "assigning", "associating", "disassociating", "failed", "succeeded", "unassigning"
 ]
@@ -3262,6 +3417,9 @@ NatGatewayDeletedWaiterName = Literal["nat_gateway_deleted"]
 NatGatewayStateType = Literal["available", "deleted", "deleting", "failed", "pending"]
 NestedVirtualizationSpecificationType = Literal["disabled", "enabled"]
 NetworkCardInterfaceTypeType = Literal["efa", "efa-only", "interface", "secondary"]
+NetworkFirewallConnectivityTypeType = Literal[
+    "az-unsupported", "bidirectional", "exclude", "flexible", "outbound-only"
+]
 NetworkInterfaceAttributeType = Literal[
     "associatePublicIpAddress", "attachment", "description", "groupSet", "sourceDestCheck"
 ]
@@ -3316,6 +3474,7 @@ PeriodTypeType = Literal[
     "fifteen-minutes", "five-minutes", "one-day", "one-hour", "one-week", "three-hours"
 ]
 PermissionGroupType = Literal["all"]
+PermissionTypeType = Literal["transit-gateway-attachment", "vpc-endpoint"]
 PhcSupportType = Literal["supported", "unsupported"]
 PlacementGroupStateType = Literal["available", "deleted", "deleting", "pending"]
 PlacementGroupStrategyType = Literal["cluster", "partition", "spread"]
@@ -3351,6 +3510,7 @@ ReplaceRootVolumeTaskStateType = Literal[
     "failed", "failed-detached", "failing", "in-progress", "pending", "succeeded"
 ]
 ReplacementStrategyType = Literal["launch", "launch-before-terminate"]
+ReplicationDataStateType = Literal["catching-up", "in-sync", "insufficient-data", "out-of-sync"]
 ReportInstanceReasonCodesType = Literal[
     "instance-stuck-in-state",
     "not-accepting-credentials",
@@ -3406,6 +3566,7 @@ ResourceTypeType = Literal[
     "elastic-ip",
     "export-image-task",
     "export-instance-task",
+    "fca-policy",
     "fleet",
     "fpga-image",
     "host-reservation",
@@ -3439,6 +3600,7 @@ ResourceTypeType = Literal[
     "local-gateway-virtual-interface",
     "local-gateway-virtual-interface-group",
     "mac-modification-task",
+    "metric-category",
     "natgateway",
     "network-acl",
     "network-insights-access-scope",
@@ -3457,6 +3619,8 @@ ResourceTypeType = Literal[
     "route-table",
     "secondary-interface",
     "secondary-network",
+    "secondary-network-acl",
+    "secondary-network-acl-association",
     "secondary-subnet",
     "security-group",
     "security-group-rule",
@@ -3484,6 +3648,10 @@ ResourceTypeType = Literal[
     "verified-access-instance",
     "verified-access-policy",
     "verified-access-trust-provider",
+    "virtual-edge-network-gateway",
+    "virtual-edge-network-gateway-route-table",
+    "virtual-edge-network-gateway-route-table-association",
+    "virtual-edge-network-route-server-peer",
     "volume",
     "vpc",
     "vpc-block-public-access-exclusion",
@@ -3538,6 +3706,40 @@ SearchTransitGatewayMulticastGroupsPaginatorName = Literal[
 SearchTransitGatewayRoutesPaginatorName = Literal["search_transit_gateway_routes"]
 SecondaryInterfaceStatusType = Literal["available", "in-use"]
 SecondaryInterfaceTypeType = Literal["secondary"]
+SecondaryInterfaceVlanModeType = Literal["access"]
+SecondaryNetworkAclAddressTypeType = Literal["ipv4", "ipv6"]
+SecondaryNetworkAclAssociationCreateCompleteWaiterName = Literal[
+    "secondary_network_acl_association_create_complete"
+]
+SecondaryNetworkAclAssociationDeleteCompleteWaiterName = Literal[
+    "secondary_network_acl_association_delete_complete"
+]
+SecondaryNetworkAclAssociationStateType = Literal[
+    "create-complete",
+    "create-failed",
+    "create-in-progress",
+    "delete-complete",
+    "delete-failed",
+    "delete-in-progress",
+    "update-complete",
+    "update-failed",
+    "update-in-progress",
+]
+SecondaryNetworkAclCreateCompleteWaiterName = Literal["secondary_network_acl_create_complete"]
+SecondaryNetworkAclDeleteCompleteWaiterName = Literal["secondary_network_acl_delete_complete"]
+SecondaryNetworkAclEntryActionType = Literal["allow", "deny"]
+SecondaryNetworkAclEntryDirectionType = Literal["egress", "ingress"]
+SecondaryNetworkAclStateType = Literal[
+    "create-complete",
+    "create-failed",
+    "create-in-progress",
+    "delete-complete",
+    "delete-failed",
+    "delete-in-progress",
+    "update-complete",
+    "update-failed",
+    "update-in-progress",
+]
 SecondaryNetworkCidrBlockAssociationStateType = Literal[
     "associated",
     "associating",
@@ -3556,7 +3758,8 @@ SecondaryNetworkStateType = Literal[
     "delete-failed",
     "delete-in-progress",
 ]
-SecondaryNetworkTypeType = Literal["rdma"]
+SecondaryNetworkTypeType = Literal["rdma", "virtual-edge"]
+SecondaryNetworkVlanModeType = Literal["access"]
 SecondarySubnetCidrBlockAssociationStateType = Literal[
     "associated",
     "associating",
@@ -3596,9 +3799,12 @@ ServiceConnectivityTypeType = Literal["ipv4", "ipv6"]
 ServiceLinkVirtualInterfaceConfigurationStateType = Literal[
     "available", "deleted", "deleting", "pending"
 ]
-ServiceManagedType = Literal["alb", "nlb", "rds", "rnat"]
+ServiceManagedType = Literal[
+    "alb", "igw-firewall", "lambda-network-connector", "nlb", "rds", "rnat"
+]
 ServiceStateType = Literal["Available", "Deleted", "Deleting", "Failed", "Pending"]
 ServiceTypeType = Literal["Gateway", "GatewayLoadBalancer", "Interface"]
+SeverityLabelType = Literal["critical", "high", "informational", "low", "medium"]
 ShutdownBehaviorType = Literal["stop", "terminate"]
 SnapshotAttributeNameType = Literal["createVolumePermission", "productCodes"]
 SnapshotBlockPublicAccessStateType = Literal["block-all-sharing", "block-new-sharing", "unblocked"]
@@ -3649,6 +3855,8 @@ SubnetStateType = Literal[
     "available", "failed", "failed-insufficient-capacity", "pending", "unavailable"
 ]
 SummaryStatusType = Literal["impaired", "initializing", "insufficient-data", "not-applicable", "ok"]
+SupportabilityMarketTypeType = Literal["on-demand", "spot"]
+SupportabilityScoreType = Literal["high", "low", "medium", "unsupported"]
 SupportedAdditionalProcessorFeatureType = Literal["amd-sev-snp", "nested-virtualization"]
 SystemStatusOkWaiterName = Literal["system_status_ok"]
 TaggableResourceTypeType = Literal["auto-scaling-group", "instance", "network-interface"]
@@ -3685,12 +3893,18 @@ TransferTypeType = Literal["standard", "time-based"]
 TransitGatewayAssociationStateType = Literal[
     "associated", "associating", "disassociated", "disassociating"
 ]
+TransitGatewayAttachmentNatGatewaySupportStateType = Literal[
+    "disabled", "disabling", "enabled", "enabling"
+]
+TransitGatewayAttachmentNatGatewaySupportValueType = Literal["disable", "enable"]
+TransitGatewayAttachmentNatSystemRouteSupportValueType = Literal["disable", "enable"]
 TransitGatewayAttachmentResourceTypeType = Literal[
     "client-vpn",
     "connect",
     "direct-connect-gateway",
     "network-function",
     "peering",
+    "sse-connect",
     "tgw-peering",
     "vpc",
     "vpn",
@@ -3732,6 +3946,11 @@ TransitGatewayMulitcastDomainAssociationStateType = Literal[
     "rejected",
 ]
 TransitGatewayMulticastDomainStateType = Literal["available", "deleted", "deleting", "pending"]
+TransitGatewayNatRuleStateType = Literal["activated", "deactivated", "deleting", "pending"]
+TransitGatewayPeeringAttachmentMultipathResilienceModeType = Literal["always-on"]
+TransitGatewayPeeringAttachmentMultipathResilienceStatusType = Literal[
+    "disabled", "enabled", "pending"
+]
 TransitGatewayPolicyTableEntryStateType = Literal["active", "deleted"]
 TransitGatewayPolicyTableStateType = Literal["available", "deleted", "deleting", "pending"]
 TransitGatewayPrefixListReferenceStateType = Literal[
@@ -3744,12 +3963,14 @@ TransitGatewayRouteTableAnnouncementStateType = Literal[
     "available", "deleted", "deleting", "failed", "failing", "pending"
 ]
 TransitGatewayRouteTableStateType = Literal["available", "deleted", "deleting", "pending"]
-TransitGatewayRouteTypeType = Literal["propagated", "static"]
+TransitGatewayRouteTypeType = Literal["propagated", "static", "system"]
 TransitGatewayStateType = Literal["available", "deleted", "deleting", "modifying", "pending"]
 TransportProtocolType = Literal["tcp", "udp"]
+TrimOnAttachType = Literal["disabled", "enabled"]
+TrimStateType = Literal["disabled", "enabled"]
 TrustProviderTypeType = Literal["device", "user"]
 TunnelInsideIpVersionType = Literal["ipv4", "ipv6"]
-UnlimitedSupportedInstanceFamilyType = Literal["t2", "t3", "t3a", "t4g", "t8i"]
+UnlimitedSupportedInstanceFamilyType = Literal["t2", "t3", "t3a", "t4g", "t8i", "t9g"]
 UnsuccessfulInstanceCreditSpecificationErrorCodeType = Literal[
     "IncorrectInstanceState",
     "InstanceCreditSpecification.NotSupported",
@@ -3766,6 +3987,110 @@ VerifiedAccessEndpointStatusCodeType = Literal[
 ]
 VerifiedAccessEndpointTypeType = Literal["cidr", "load-balancer", "network-interface", "rds"]
 VerifiedAccessLogDeliveryStatusCodeType = Literal["failed", "success"]
+VirtualEdgeNetworkGatewayAllowedAdvertisementStateType = Literal[
+    "create-complete",
+    "create-failed",
+    "create-in-progress",
+    "delete-complete",
+    "delete-failed",
+    "delete-in-progress",
+]
+VirtualEdgeNetworkGatewayAllowedAdvertisementTypeType = Literal["aws-global-network", "internet"]
+VirtualEdgeNetworkGatewayCreateCompleteWaiterName = Literal[
+    "virtual_edge_network_gateway_create_complete"
+]
+VirtualEdgeNetworkGatewayDeleteCompleteWaiterName = Literal[
+    "virtual_edge_network_gateway_delete_complete"
+]
+VirtualEdgeNetworkGatewayRouteAnnouncementTargetType = Literal[
+    "aws-global-network", "internet", "local"
+]
+VirtualEdgeNetworkGatewayRouteBorderScopeType = Literal["continental", "global", "region"]
+VirtualEdgeNetworkGatewayRouteFilteredReasonType = Literal[
+    "another-route-preferred",
+    "bogon-or-martian",
+    "dampened",
+    "internal-error",
+    "invalid-prepend-value",
+    "invalid-scope-community-value",
+    "prefix-length-exceeded",
+    "prefix-limit-exceeded",
+    "prefix-not-allowed",
+    "private-prefix-requires-community",
+    "route-propagation-disabled",
+    "transit-violation",
+]
+VirtualEdgeNetworkGatewayRouteInternetScopeType = Literal["city"]
+VirtualEdgeNetworkGatewayRouteOriginType = Literal[
+    "create-virtual-edge-network-gateway-route",
+    "route-server-peer-endpoint-1",
+    "route-server-peer-endpoint-2",
+]
+VirtualEdgeNetworkGatewayRouteReachabilityScopeType = Literal["aws-global-network", "internet"]
+VirtualEdgeNetworkGatewayRouteStatusType = Literal["active", "mismatch"]
+VirtualEdgeNetworkGatewayRouteTableAddressTypeType = Literal["ipv4", "ipv6"]
+VirtualEdgeNetworkGatewayRouteTableAssociationCreateCompleteWaiterName = Literal[
+    "virtual_edge_network_gateway_route_table_association_create_complete"
+]
+VirtualEdgeNetworkGatewayRouteTableAssociationDeleteCompleteWaiterName = Literal[
+    "virtual_edge_network_gateway_route_table_association_delete_complete"
+]
+VirtualEdgeNetworkGatewayRouteTableAssociationStateType = Literal[
+    "create-complete",
+    "create-failed",
+    "create-in-progress",
+    "delete-complete",
+    "delete-failed",
+    "delete-in-progress",
+    "update-complete",
+    "update-failed",
+    "update-in-progress",
+]
+VirtualEdgeNetworkGatewayRouteTableCreateCompleteWaiterName = Literal[
+    "virtual_edge_network_gateway_route_table_create_complete"
+]
+VirtualEdgeNetworkGatewayRouteTableDeleteCompleteWaiterName = Literal[
+    "virtual_edge_network_gateway_route_table_delete_complete"
+]
+VirtualEdgeNetworkGatewayRouteTableStateType = Literal[
+    "create-complete",
+    "create-failed",
+    "create-in-progress",
+    "delete-complete",
+    "delete-failed",
+    "delete-in-progress",
+    "update-complete",
+    "update-failed",
+    "update-in-progress",
+]
+VirtualEdgeNetworkGatewayRouteTargetTypeType = Literal["blackhole", "internet", "subnet"]
+VirtualEdgeNetworkGatewayStateType = Literal[
+    "create-complete",
+    "create-failed",
+    "create-in-progress",
+    "delete-complete",
+    "delete-failed",
+    "delete-in-progress",
+    "update-complete",
+    "update-failed",
+    "update-in-progress",
+]
+VirtualEdgeNetworkRouteServerPeerCreateCompleteWaiterName = Literal[
+    "virtual_edge_network_route_server_peer_create_complete"
+]
+VirtualEdgeNetworkRouteServerPeerDeleteCompleteWaiterName = Literal[
+    "virtual_edge_network_route_server_peer_delete_complete"
+]
+VirtualEdgeNetworkRouteServerPeerEndpointType = Literal["endpoint-1", "endpoint-2"]
+VirtualEdgeNetworkRouteServerPeerLivenessDetectionType = Literal["bfd", "bgp-keepalive"]
+VirtualEdgeNetworkRouteServerPeerStateType = Literal[
+    "create-complete",
+    "create-failed",
+    "create-in-progress",
+    "delete-complete",
+    "delete-failed",
+    "delete-in-progress",
+]
 VirtualizationTypeType = Literal["hvm", "paravirtual"]
 VolumeAttachmentStateType = Literal["attached", "attaching", "busy", "detached", "detaching"]
 VolumeAttributeNameType = Literal["autoEnableIO", "productCodes"]
@@ -3776,7 +4101,7 @@ VolumeModificationStateType = Literal["completed", "failed", "modifying", "optim
 VolumeStateType = Literal["available", "creating", "deleted", "deleting", "error", "in-use"]
 VolumeStatusInfoStatusType = Literal["impaired", "insufficient-data", "ok", "warning"]
 VolumeStatusNameType = Literal["initialization-state", "io-enabled", "io-performance"]
-VolumeTypeType = Literal["gp2", "gp3", "io1", "io2", "sc1", "st1", "standard"]
+VolumeTypeType = Literal["gp2", "gp3", "gp3a", "io1", "io2", "io2a", "sc1", "st1", "standard"]
 VpcAttributeNameType = Literal[
     "enableDnsHostnames", "enableDnsSupport", "enableNetworkAddressUsageMetrics"
 ]
@@ -3844,22 +4169,28 @@ WeekDayType = Literal["friday", "monday", "saturday", "sunday", "thursday", "tue
 ZeroSizePreferenceType = Literal["default", "retain"]
 EC2ServiceName = Literal["ec2"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -3869,18 +4200,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -3913,6 +4247,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -3951,9 +4286,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -3991,6 +4331,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -4134,17 +4475,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -4200,7 +4545,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -4240,6 +4587,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -4352,6 +4700,7 @@ PaginatorName = Literal[
     "describe_mac_hosts",
     "describe_mac_modification_tasks",
     "describe_managed_prefix_lists",
+    "describe_metric_categories",
     "describe_moving_addresses",
     "describe_nat_gateways",
     "describe_network_acls",
@@ -4361,6 +4710,8 @@ PaginatorName = Literal[
     "describe_network_insights_paths",
     "describe_network_interface_permissions",
     "describe_network_interfaces",
+    "describe_networking_flex_cost_allocation_policies",
+    "describe_networking_flex_cost_allocation_policy_associations",
     "describe_prefix_lists",
     "describe_principal_id_format",
     "describe_public_ipv4_pools",
@@ -4374,6 +4725,9 @@ PaginatorName = Literal[
     "describe_scheduled_instance_availability",
     "describe_scheduled_instances",
     "describe_secondary_interfaces",
+    "describe_secondary_network_acl_associations",
+    "describe_secondary_network_acl_entries",
+    "describe_secondary_network_acls",
     "describe_secondary_networks",
     "describe_secondary_subnets",
     "describe_security_group_rules",
@@ -4408,6 +4762,14 @@ PaginatorName = Literal[
     "describe_verified_access_instance_logging_configurations",
     "describe_verified_access_instances",
     "describe_verified_access_trust_providers",
+    "describe_virtual_edge_network_gateway_allowed_advertisements",
+    "describe_virtual_edge_network_gateway_route_table_associations",
+    "describe_virtual_edge_network_gateway_route_table_fib",
+    "describe_virtual_edge_network_gateway_route_table_rib",
+    "describe_virtual_edge_network_gateway_route_tables",
+    "describe_virtual_edge_network_gateway_routes",
+    "describe_virtual_edge_network_gateways",
+    "describe_virtual_edge_network_route_server_peers",
     "describe_volume_status",
     "describe_volumes",
     "describe_volumes_modifications",
@@ -4427,6 +4789,7 @@ PaginatorName = Literal[
     "get_capacity_manager_metric_dimensions",
     "get_capacity_manager_monitored_tag_keys",
     "get_groups_for_capacity_reservation",
+    "get_image_findings",
     "get_instance_types_from_instance_requirements",
     "get_ipam_address_history",
     "get_ipam_discovered_accounts",
@@ -4478,6 +4841,10 @@ WaiterName = Literal[
     "nat_gateway_deleted",
     "network_interface_available",
     "password_data_available",
+    "secondary_network_acl_association_create_complete",
+    "secondary_network_acl_association_delete_complete",
+    "secondary_network_acl_create_complete",
+    "secondary_network_acl_delete_complete",
     "secondary_network_create_complete",
     "secondary_network_delete_complete",
     "secondary_subnet_create_complete",
@@ -4491,6 +4858,14 @@ WaiterName = Literal[
     "store_image_task_complete",
     "subnet_available",
     "system_status_ok",
+    "virtual_edge_network_gateway_create_complete",
+    "virtual_edge_network_gateway_delete_complete",
+    "virtual_edge_network_gateway_route_table_association_create_complete",
+    "virtual_edge_network_gateway_route_table_association_delete_complete",
+    "virtual_edge_network_gateway_route_table_create_complete",
+    "virtual_edge_network_gateway_route_table_delete_complete",
+    "virtual_edge_network_route_server_peer_create_complete",
+    "virtual_edge_network_route_server_peer_delete_complete",
     "volume_available",
     "volume_deleted",
     "volume_in_use",
@@ -4532,6 +4907,7 @@ RegionName = Literal[
     "me-south-1",
     "mx-central-1",
     "sa-east-1",
+    "sa-west-1",
     "us-east-1",
     "us-east-2",
     "us-west-1",

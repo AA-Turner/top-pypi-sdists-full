@@ -10,6 +10,7 @@ import errno
 import os
 import stat
 import tempfile
+import time
 from pathlib import Path
 
 STATE_ROOT_NAME = "mistralai-vibe-harness"
@@ -141,3 +142,26 @@ def secure_posix_directory(descriptor: int, path: Path) -> None:
     mode = stat.S_IMODE(os.fstat(descriptor).st_mode)
     if mode != 0o700:
         raise PrivateDirectoryError(path, f"cannot be made private (mode {mode:#o})")
+
+
+_WINDOWS_TRANSIENT_REPLACE_ERRORS = frozenset({5, 32})
+_WINDOWS_REPLACE_ATTEMPTS = 6
+_WINDOWS_REPLACE_BASE_DELAY_SECONDS = 0.05
+
+
+def replace_file(source: str | os.PathLike[str], target: str | os.PathLike[str]) -> None:
+    """Replace ``target`` with ``source``, retrying transient Windows file-sharing locks."""
+    if os.name != "nt":
+        os.replace(source, target)
+        return
+    for attempt in range(_WINDOWS_REPLACE_ATTEMPTS):
+        try:
+            os.replace(source, target)
+            return
+        except OSError as error:
+            if (
+                getattr(error, "winerror", None) not in _WINDOWS_TRANSIENT_REPLACE_ERRORS
+                or attempt == _WINDOWS_REPLACE_ATTEMPTS - 1
+            ):
+                raise
+            time.sleep(_WINDOWS_REPLACE_BASE_DELAY_SECONDS * (2**attempt))

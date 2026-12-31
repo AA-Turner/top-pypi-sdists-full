@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import JsonValue
 
-from ...app_server.session.models.configuration import AgentConfig, PartialAgentConfig
+from ...app_server.session.models.configuration import AgentHarnessState, PartialAgentHarnessState
 from ...core import protocol as core_protocol
 from ...core._native import ContextDoesNotFitError, InvalidConfigurationError
 from ..completion.config import parse_completion_config, response_format_provider
@@ -135,6 +135,7 @@ def build_default_harness_settings(
     large_output: core_protocol.LargeOutputPolicy | None = None,
     bash_timeout: core_protocol.BashTimeoutSettings | None = None,
     bash: core_protocol.BashSettings | None = None,
+    catalogs: core_protocol.CatalogPlacement | None = None,
     permissions: core_protocol.PermissionPolicy | None = None,
     file_system: bool = True,
     skills: bool = True,
@@ -148,8 +149,10 @@ def build_default_harness_settings(
 
     ``bash_timeout`` is what the Host runs bash commands with; ``None`` is
     ``BASH_TIMEOUT``. ``bash`` is the Host's bash settings, such as whether the
-    bash input offers an optional ``description``. ``compaction_model`` holds the facts of a
-    separate compaction model; ``None`` when compaction runs on the agent model.
+    bash input offers an optional ``description``. ``catalogs`` is where Core places its
+    catalogs (system prompt by default, omitted on wire, or keyed user-role instructions).
+    ``compaction_model`` holds the facts of a separate compaction model; ``None`` when
+    compaction runs on the agent model.
     """
 
     return core_protocol.HarnessSettings(
@@ -167,6 +170,7 @@ def build_default_harness_settings(
             compaction_model_max_images=(
                 compaction_model.max_images if compaction_model is not None else None
             ),
+            catalogs=catalogs,
         ),
         tools=core_protocol.ToolSettings(
             programmatic=core_protocol.ProgrammaticToolSettings(
@@ -249,7 +253,7 @@ WRITABLE_CONFIG_FIELDS = frozenset(
         "skill_sources",
     }
 )
-"""The `AgentConfig` fields, besides the writable keys of `completion` and
+"""The `AgentHarnessState` fields, besides the writable keys of `completion` and
 `compaction_completion`, that `config/write` changes on a running Session."""
 MOVE_WRITABLE_CONFIG_FIELDS = frozenset(
     {
@@ -257,7 +261,7 @@ MOVE_WRITABLE_CONFIG_FIELDS = frozenset(
         "instructions",
     }
 )
-"""Besides `WRITABLE_CONFIG_FIELDS`, the `AgentConfig` fields a `config/write` that moves the
+"""Besides `WRITABLE_CONFIG_FIELDS`, the `AgentHarnessState` fields a `config/write` that moves the
 Session to another folder changes: the folder, and what the new folder brings."""
 
 _COMPLETION_FIELDS = frozenset({"completion", "compaction_completion"})
@@ -265,8 +269,8 @@ _RESPONSE_FORMAT_KEY = "response_format"
 
 
 def refused_config_fields(
-    current: AgentConfig,
-    written: AgentConfig,
+    current: AgentHarnessState,
+    written: AgentHarnessState,
     *,
     writable: frozenset[str],
 ) -> tuple[str, ...]:
@@ -318,7 +322,7 @@ def _provider_keys(completion: Mapping[str, object]) -> dict[str, object]:
 
 
 def refused_patch_fields(
-    patch: PartialAgentConfig,
+    patch: PartialAgentHarnessState,
     *,
     writable: frozenset[str],
     writable_completion_keys: frozenset[str],
@@ -377,14 +381,16 @@ def config_refusal_code(
     return None
 
 
-def merge_config_patch(current: AgentConfig, patch: PartialAgentConfig) -> AgentConfig:
+def merge_config_patch(
+    current: AgentHarnessState, patch: PartialAgentHarnessState
+) -> AgentHarnessState:
     """`current` with `patch` applied, validated as a whole.
 
     A field `patch` leaves out keeps its value and a field it sets replaces it, null
     included. The keys `patch` gives in `completion` and `compaction_completion` replace
     those keys and keep the others; a compaction model added to a configuration without one
     starts from the patched `completion`. Raises `pydantic.ValidationError` when the result is not
-    a valid `AgentConfig`.
+    a valid `AgentHarnessState`.
     """
     merged = {field_name: getattr(current, field_name) for field_name in type(current).model_fields}
     for field_name in patch.model_fields_set:
@@ -400,7 +406,7 @@ def merge_config_patch(current: AgentConfig, patch: PartialAgentConfig) -> Agent
         merged["compaction_completion"] = _merge_completion(
             compaction_base, patch.compaction_completion
         )
-    return AgentConfig.model_validate(merged, by_name=True).model_copy(deep=True)
+    return AgentHarnessState.model_validate(merged, by_name=True).model_copy(deep=True)
 
 
 def _merge_completion(

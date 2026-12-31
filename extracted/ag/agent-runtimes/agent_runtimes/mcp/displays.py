@@ -21,6 +21,13 @@ A call whose result carries a display returns a ``ToolReturn``:
 
 A result without a display passes through as pydantic-ai maps it.
 
+A tool that ships an MCP App (its ``_meta.ui.resourceUri`` names a ``ui://``
+page) answers the same way: pydantic-ai keeps the server's whole result beside
+what the model reads, and the toolset hands it to the page as a display
+(``agent_runtimes.mcp.apps.app_display``), which the chat's ``mcp-apps``
+renderer draws. The toolset's client declares the MCP Apps extension to its
+server at ``initialize``.
+
 A server that no longer knows the toolset's session (its process restarted,
 its replica changed, or it reaped the session as idle) answers 404 "Session
 not found". The MCP spec says the client then opens a new session; the SDK's
@@ -49,10 +56,12 @@ import personal_agent_protocol.ui  # noqa: F401
 from fastmcp.client.client import CallToolResult
 from fastmcp.exceptions import McpError, ToolError
 from mcp.types import INVALID_REQUEST, TextContent
+from pydantic_ai._mcp_apps import MCP_APP_METADATA_KEY
 from pydantic_ai.mcp import MCPToolset
 from pydantic_ai.messages import ToolReturn, ToolReturnPart
 from reactor.ui import DISPLAY_META_KEY, DISPLAY_TYPES, DisplayWire
 
+from agent_runtimes.mcp.apps import app_display, apps_extension
 from agent_runtimes.mcp.held_calls import HELD_META_KEY
 
 __all__ = [
@@ -66,6 +75,7 @@ __all__ = [
     "mcp_server_of",
     "model_view_of",
     "page_meta",
+    "page_view",
     "returned",
     "session_lost",
 ]
@@ -262,6 +272,67 @@ def page_meta(part: object) -> dict[str, Any] | None:
     return None if display is None else {DISPLAY_META_KEY: display}
 
 
+def page_view(view: Any, meta: dict[str, Any]) -> dict[str, Any]:
+    """
+    A result as the page receives it: the model's, with ``_meta`` beside it.
+
+    Parameters
+    ----------
+    view : Any
+        The result as the model reads it: a display's model view (an object),
+        or what a tool that ships an MCP App answered (words, a list).
+    meta : dict[str, Any]
+        ``{"reactor.ui/display": …}``.
+
+    Returns
+    -------
+    dict[str, Any]
+        An object's own fields with ``_meta``; anything else under ``result``
+        with ``_meta``, since only an object carries one.
+    """
+    if isinstance(view, dict):
+        return {**view, "_meta": meta}
+    return {"result": view, "_meta": meta}
+
+
+def _with_app(value: Any, tool_name: str, ctx: Any) -> Any:
+    """
+    A call's result, its MCP App handed to the page as a display.
+
+    Parameters
+    ----------
+    value : Any
+        What pydantic-ai's toolset returned: for a tool that ships an app, a
+        ``ToolReturn`` whose metadata holds the MCP Apps record.
+    tool_name : str
+        The tool, as its server names it.
+    ctx : Any
+        The run's context: its ``tool_call_id`` is the display's id.
+
+    Returns
+    -------
+    Any
+        The same return with the record replaced by the app's display
+        (``_meta["reactor.ui/display"]`` for the page); ``value`` itself for
+        a tool without an app. A server whose toolset has no id of its own
+        cannot be reached by the app's host: the model's value alone.
+    """
+    if not isinstance(value, ToolReturn) or not isinstance(value.metadata, dict):
+        return value
+    record = value.metadata.get(MCP_APP_METADATA_KEY)
+    if record is None:
+        return value
+    if not record.get("toolset_id"):
+        return value.return_value
+    display = app_display(
+        record,
+        tool_name=tool_name,
+        tool_call_id=str(getattr(ctx, "tool_call_id", "") or ""),
+        value=value.return_value,
+    )
+    return dataclasses.replace(value, metadata={DISPLAY_META_KEY: display})
+
+
 #: How long an MCP server has to answer its handshake, in seconds, when the
 #: toolset is not told otherwise. pydantic-ai's own default is 5 s, and a cold
 #: gateway worker takes 7 to 10 s to start and answer `initialize`: in 5 s
@@ -286,6 +357,104 @@ class McpServerUnreachable(RuntimeError):
     """An MCP server a run needs did not open: said in a sentence, the run ends."""
 
 
+#: The ``meta`` op of a session's ui socket that says a task of an MCP tool
+#: call changed: its body's one key, and the prefix of its id.
+TASK_OP = "mcp_task"
+
+
+def _waits_for(handle: Any) -> str:
+    """Who a task waits for: while it asks (``input_required``), and while it
+    works on a message whose member's turn stopped on somebody (the server
+    says ``waits for <who>`` of a task that is still ``working``).
+    """
+    if handle.is_terminal:
+        return ""
+    return handle.waits_for or ""
+
+
+#: The attribute of a held session holding since when each of its tasks
+#: waits: ``{task id: (who it waits for, since)}``, for the tasks that wait now.
+_WAITS = "_mcp_task_waits"
+
+
+def _waits_since(live: Any, handle: Any, waits_for: str) -> str:
+    """Since when a task waits for who it waits for now, as an ISO 8601 time.
+
+    Kept with the session while the task waits, so the same wait told again
+    says the same time; forgotten once the task goes on or ends. ``""`` for
+    a task that waits for nobody.
+    """
+    held = getattr(live, _WAITS, None)
+    if held is None:
+        held = {}
+        setattr(live, _WAITS, held)
+    if handle.is_terminal or not (waits_for or handle.status == "input_required"):
+        held.pop(handle.task_id, None)
+        return ""
+    who, since = held.get(handle.task_id, ("", ""))
+    if not since or who != waits_for:
+        from datetime import datetime, timezone  # noqa: PLC0415
+
+        since = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        held[handle.task_id] = (waits_for, since)
+    return str(since)
+
+
+def task_told(conversation: str, server: str, handle: Any, *, to: str = "") -> None:
+    """
+    Tell a conversation's page that a task one of its tool calls became changed.
+
+    The ``meta`` op ``mcp_task`` on the session's ui socket, its id
+    ``mcp_task:<task id>``: the task, its status (``working``,
+    ``input_required``, ``completed``, ``failed``, ``cancelled``), what the
+    server says of it, and who has to answer while it waits for somebody,
+    with since when (``since``, said only while it waits).
+    The same op again is the same task later: a page keeps the last.
+    Nothing is told for a run in no session, or one this runtime no longer
+    holds, and nothing here ever fails a tool call.
+
+    Parameters
+    ----------
+    conversation : str
+        The uid of the session the call was made in; ``""`` for none.
+    server : str
+        The id of the toolset the tool is of.
+    handle : TaskHandle
+        The task, as the server last said it.
+    to : str
+        The member of an agent team the task is a message to (its uid), said
+        in the op as ``to``: a page says who waits; ``""`` for any other task.
+    """
+    if not conversation:
+        return
+    try:
+        from reactor.ui import MetaOp  # noqa: PLC0415
+
+        from agent_runtimes.agents.sessions import session_of  # noqa: PLC0415
+
+        live = session_of(conversation)
+        if live is None:
+            return
+        waits_for = _waits_for(handle)
+        since = _waits_since(live, handle, waits_for)
+        body = {
+            TASK_OP: {
+                "task_id": handle.task_id,
+                "server": server,
+                "status": handle.status,
+                "message": handle.status_message or "",
+                "waits_for": waits_for,
+                **({"since": since} if since else {}),
+                **({"to": to} if to else {}),
+            }
+        }
+        live.show_op(
+            MetaOp(scope=live.uid, id=f"{TASK_OP}:{handle.task_id}", body=body)
+        )
+    except Exception as error:  # noqa: BLE001 - a page not told fails no call
+        logger.debug("A task's change was not told to its conversation: %s", error)
+
+
 class DisplayMCPToolset(MCPToolset):
     """
     An MCP toolset whose results' displays reach the page, not the model.
@@ -308,6 +477,8 @@ class DisplayMCPToolset(MCPToolset):
             # A pre-built Client carries its own; passing one beside it is refused.
             kwargs.setdefault("init_timeout", MCP_INIT_TIMEOUT)
         self._init_timeout = kwargs.get("init_timeout")
+        named = given if given is not None else kwargs.get("url")
+        self._address = named if isinstance(named, str) else ""
         self._renew_token = kwargs.pop("renew_token", None)
         on_held = kwargs.pop("on_held", None)
         self._bearer_client = kwargs.get("http_client")
@@ -324,6 +495,10 @@ class DisplayMCPToolset(MCPToolset):
             # read before anything raises, and given to the model as what it is.
             raises = kw.get("raise_on_error", True)
             kw["raise_on_error"] = False
+            # The tool an approval names, when its call becomes a task that asks.
+            from agent_runtimes.mcp.task_inputs import calling  # noqa: PLC0415
+
+            calling(str(kw.get("name") or (a[0] if a else "")))
             result = await call(*a, **kw)
             if isinstance(result, CallToolResult) and result.is_error:
                 held = (result.meta or {}).get(HELD_META_KEY)
@@ -361,6 +536,67 @@ class DisplayMCPToolset(MCPToolset):
             return result
 
         self.client.call_tool = call_tool
+
+    def _build_client(self, *, auth: Any, headers: Any) -> Any:
+        """Build pydantic-ai's client for the server, declaring MCP Apps to it.
+
+        The extension is one of the client's own (``Client(extensions=...)``,
+        which pydantic-ai's builder does not take): added to what the client
+        declares at ``initialize``, before it has connected.
+        """
+        client = super()._build_client(auth=auth, headers=headers)
+        client._extensions_arg = [
+            *(client._extensions_arg or ()),
+            apps_extension(),
+            *self._tasks_extension(),
+        ]
+        client._session_kwargs.update(client._build_extension_kwargs())
+        return client
+
+    def _tasks_extension(self) -> list[Any]:
+        """
+        Say the Tasks extension this client declares, when its server is Datalayer's.
+
+        The Datalayer MCP server answers a long tool (``team_ask``,
+        ``team_wait``) as a task to a client that declares the extension: the
+        call is followed to its end on one ``subscriptions/listen`` stream
+        (`agent_runtimes.mcp.tasks.TasksClient`) and answers the tool's
+        result, so the agent calls it as any tool. Any other server is
+        called as before: nothing is declared to it.
+
+        Returns
+        -------
+        list[Any]
+            The extension, told of each change of a task for the
+            conversation the toolset is in (`task_told`), and answering what
+            a task asks by that conversation's person
+            (`agent_runtimes.mcp.task_inputs`); empty for a server that is
+            not the Datalayer MCP server.
+        """
+        from agent_runtimes.mcp.datalayer_gateway import gateway_url  # noqa: PLC0415
+
+        if self._address.split("?")[0].rstrip("/") != gateway_url():
+            return []
+        from agent_runtimes.mcp.held_calls import SESSION_HEADER  # noqa: PLC0415
+        from agent_runtimes.mcp.tasks import TaskHandle, TasksClient  # noqa: PLC0415
+
+        headers = getattr(self._bearer_client, "headers", None) or {}
+        conversation = str(headers.get(SESSION_HEADER) or "")
+        server = str(getattr(self, "_id", None) or "")
+
+        def on_status(handle: TaskHandle) -> None:
+            task_told(conversation, server, handle)
+
+        async def on_input(handle: TaskHandle) -> Any:
+            # What the task asks of this client, answered by the session's
+            # person where they answer approvals; sent back with tasks/update.
+            from agent_runtimes.mcp.task_inputs import (  # noqa: PLC0415
+                answered_by_the_person,
+            )
+
+            return await answered_by_the_person(conversation, server, handle)
+
+        return [TasksClient(on_status=on_status, on_input=on_input)]
 
     def _once_more_on_a_lost_session(self, request: Any) -> Any:
         """``request`` on the client, asked again once in a new session when
@@ -483,7 +719,26 @@ class DisplayMCPToolset(MCPToolset):
         finally:
             _caught.reset(token)
         if not caught:
-            return value
+            return _with_app(value, name, ctx)
         if len(caught) > 1:
             raise RuntimeError(f"Tool {name!r} answered with {len(caught)} displays")
         return returned(caught[0])
+
+    async def call_tool_for_app(
+        self, name: str, arguments: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Call a tool for an MCP App's page as pydantic-ai does, as a call of
+        this toolset: a display its result carries is the page's already
+        (the result goes to the app whole), and a token whose execution has
+        ended is renewed as for the model's calls.
+        """
+        token = _caught.set([])
+        try:
+            return await super().call_tool_for_app(name, arguments)
+        except ConnectionNotRenewed as not_renewed:
+            return {
+                "content": [{"type": "text", "text": str(not_renewed)}],
+                "isError": True,
+            }
+        finally:
+            _caught.reset(token)

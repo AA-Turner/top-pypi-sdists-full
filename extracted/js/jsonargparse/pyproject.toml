@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "jsonargparse"
 dynamic = ["version"]
-description = "Minimal effort CLIs derived from type hints and parse from command line, config files and environment variables."
+description = "Minimal-effort configurable Python apps and CLIs from type hints, parsing config files, command line and environment variables"
 authors = [
     {name = "Mauricio Villegas", email = "mauricio@omnius.com"},
 ]
@@ -14,6 +14,28 @@ readme = "README.rst"
 license = "MIT"
 license-files = ["LICENSE.rst"]
 requires-python = ">=3.10"
+
+keywords = [
+    "python",
+    "cli",
+    "command-line",
+    "argparse",
+    "argparse-alternative",
+    "argument-parser",
+    "type-hints",
+    "configuration",
+    "configuration-files",
+    "environment-variables",
+    "dataclasses",
+    "pydantic",
+    "dependency-injection",
+    "json",
+    "yaml",
+    "toml",
+    "jsonnet",
+    "jsonschema",
+    "omegaconf",
+]
 
 classifiers = [
     "Development Status :: 5 - Production/Stable",
@@ -26,23 +48,22 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: 3.15",
+    "Environment :: Console",
     "Intended Audience :: Developers",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
     "Operating System :: POSIX :: Linux",
     "Operating System :: MacOS",
     "Operating System :: Microsoft :: Windows",
-]
-
-dependencies = [
-    "PyYAML>=3.13",
 ]
 
 [project.optional-dependencies]
 all = [
     "jsonargparse[signatures]",
     "jsonargparse[yaml]",
-    "jsonargparse[jsonschema]",
-    "jsonargparse[jsonnet]",
     "jsonargparse[toml]",
+    "jsonargparse[jsonnet]",
+    "jsonargparse[jsonschema]",
     "jsonargparse[urls]",
     "jsonargparse[fsspec]",
     "jsonargparse[ruamel]",
@@ -50,15 +71,16 @@ all = [
     "jsonargparse[typing-extensions]",
 ]
 signatures = [
+    "jsonargparse[docstrings]",
+    "jsonargparse[typeshed]",
     "jsonargparse[typing-extensions]",
-    "docstring-parser>=0.17",
-    "typeshed-client>=2.8.2",
 ]
 yaml = [
     "PyYAML>=3.13",
 ]
 toml = [
-    "toml>=0.10.2",
+    "tomli>=2.0.1; python_version < '3.11'",
+    "tomli-w>=1.0.0",
 ]
 jsonnet = [
     "jsonnet>=0.21.0",
@@ -73,8 +95,7 @@ fsspec = [
     "fsspec>=0.8.4",
 ]
 shtab = [
-    # 1.8.2 and 1.9.0 generate corrupted *_COMPGEN values, fixed in 1.9.1
-    "shtab>=1.7.1,!=1.8.2,!=1.9.0",
+    "shtab>=1.9.1",
 ]
 argcomplete = [
     "argcomplete>=3.5.1",
@@ -82,11 +103,14 @@ argcomplete = [
 ruamel = [
     "ruamel.yaml>=0.18.15",
 ]
-ruyaml = [
-    "jsonargparse[ruamel]",
-]
 omegaconf = [
-    "omegaconf>=2.1.1",
+    "omegaconf>=2.4.0",
+]
+docstrings = [
+    "docstring-parser>=0.17",
+]
+typeshed = [
+    "typeshed-client>=2.8.2",
 ]
 typing-extensions = [
     "typing-extensions>=4.12.0; python_version < '3.11'",
@@ -95,8 +119,8 @@ test = [
     "jsonargparse[test-no-urls]",
     "jsonargparse[shtab]",
     "jsonargparse[argcomplete]",
-    "types-PyYAML>=6.0.11",
-    "types-requests>=2.28.9,<2.34",
+    "types-PyYAML>=6.0.11",  # required by test_stubs_resolver
+    "types-requests>=2.28.9,<2.34",  # required by test_stubs_resolver
     "requests<2.34",
     "responses>=0.12.0",
     "pydantic>=2.3.0",
@@ -163,6 +187,7 @@ source = ["jsonargparse"]
 
 
 [tool.mypy]
+python_version = "3.12"
 allow_redefinition = true
 warn_unused_ignores = true
 disable_error_code = "annotation-unchecked"
@@ -194,9 +219,7 @@ Villegas = "Villegas"
 [tool.tox]
 legacy_tox_ini = """
 [tox]
-envlist = py{310,311,312,313,314,315}-{all-extras,no-extras,argparse},omegaconf,pydantic-v1,without-pyyaml,without-future-annotations
-labels =
-    coverage = py{310,311,312,313,314,315}-{all-extras,no-extras},omegaconf,pydantic-v1,without-pyyaml,without-future-annotations
+envlist = py{310,311,312,313,314,315}-{all-extras,no-extras,argparse},omegaconf,docstring-parser-v1,pydantic-v1,without-future-annotations
 skip_missing_interpreters = true
 
 [testenv]
@@ -235,6 +258,12 @@ setenv =
 commands =
     python -m pytest {posargs}
 
+[testenv:docstring-parser-v1]
+extras = test,coverage,all
+deps = docstring-parser>=1.0.0a1
+commands =
+    python -m pytest {posargs}
+
 [testenv:pydantic-v1]
 extras = coverage
 # editable, so that changes in the tests source are picked up without recreating the env
@@ -261,12 +290,6 @@ commands =
     "
     uv pip install --python {envpython} "pydantic>=2"
     python -m pytest {posargs} {envtmpdir}/test_pydantic.py
-
-[testenv:without-pyyaml]
-extras = test,coverage,all
-commands =
-    uv pip uninstall --python {envpython} argcomplete omegaconf pyyaml responses ruamel.yaml ruamel.yaml.clib types-PyYAML
-    python -m pytest {posargs}
 
 [testenv:without-future-annotations]
 extras = test,coverage,all

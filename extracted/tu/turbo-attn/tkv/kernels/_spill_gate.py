@@ -133,18 +133,17 @@ def _nvcc() -> str:
 def _torch_includes() -> tuple[str, ...]:
     import sysconfig  # noqa: PLC0415
 
-    # torch's CUDA include_paths raises "CUDA_HOME not set" under a CPU-only
-    # torch build (no auto-detect). When nvcc resolves but CUDA_HOME isn't
-    # exported (e.g. a heterogeneous CI runner), derive it from the nvcc
-    # location so the probe is self-sufficient anywhere a toolkit exists.
-    if not (os.environ.get("CUDA_HOME") or os.environ.get("CUDA_PATH")):
-        nvcc = _nvcc()
-        if os.path.exists(nvcc):
-            os.environ["CUDA_HOME"] = os.path.dirname(os.path.dirname(nvcc))
+    from torch.utils import cpp_extension
 
-    from torch.utils.cpp_extension import include_paths  # noqa: PLC0415
-
-    incs = list(include_paths(device_type="cuda"))
+    # CPU torch leaves cpp_extension.CUDA_HOME unset even with a working
+    # toolkit on PATH. Get the torch headers without asking it for CUDA
+    # in that case. The same nvcc we launch determines the CUDA headers.
+    if cpp_extension.CUDA_HOME is None:
+        incs = list(cpp_extension.include_paths(device_type="cpu"))
+        toolkit = os.path.dirname(os.path.dirname(os.path.realpath(_nvcc())))
+        incs.append(os.path.join(toolkit, "include"))
+    else:
+        incs = list(cpp_extension.include_paths(device_type="cuda"))
     # torch/extension.h -> python_headers.h -> <Python.h>, so the CPython
     # include dir must be on the path too (cpp_extension adds it via the host
     # compiler env; a bare nvcc call does not).

@@ -374,6 +374,16 @@ def _print_cold_boot_banner_once() -> None:
     )
 
 
+def _met_oom(exc: BaseException) -> bool:
+    "Whether ``exc`` is the allocator refusing; its idle blocks are returned first."
+    from tkv.runtime.attend.verify_split_scratch import is_oom
+
+    if not is_oom(exc):
+        return False
+    torch.cuda.empty_cache()
+    return True
+
+
 def _run_autotune(
     wrapper,
     kv_cache,
@@ -383,8 +393,14 @@ def _run_autotune(
     inherited: dict[tuple[int, int], tuple[str, int, int, int, int]] | None = None,
     time_call: TimeDecodeCall = _time_decode_call,
     ladder: list[tuple[str, int, int, int, int]] | None = None,
+    oom_cells: list[tuple[int, int]] | None = None,
 ) -> dict[tuple[int, int], tuple[str, int, int, int, int]]:
-    "Sweeps decode kernel configurations and returns picks keyed by batch and sequence-length bucket. An empty result indicates deferral."
+    """Sweeps decode kernel configurations and returns picks keyed by batch and sequence-length bucket.
+
+    An empty result indicates deferral. A cell where a candidate ran out of memory is left out of
+    the table and appended to ``oom_cells`` when given: a pick among the candidates that happened to
+    fit is not a measurement of the cell.
+    """
     table: dict[tuple[int, int], tuple[str, int, int, int, int]] = {}
     #: ``{bucket: {batch: {(kind, splits, tt, mb, hpw): ms}}}`` — every timing
     #: the sweep took, kept for :func:`_collapse_batch_axis`.
@@ -497,6 +513,10 @@ def _run_autotune(
                         ),
                     )
                 except Exception as e:
+                    if oom_cells is not None and _met_oom(e):
+                        oom_cells.append((b, bucket))
+                        best_cfg = None
+                        break
                     print(
                         f"[TKV autotune] bucket={bucket} batch={b} {kind} "
                         f"splits={splits} tt={tt} mb={mb} hpw={h} ERR: "
@@ -690,8 +710,14 @@ def _run_mtp_autotune(
     max_num_seqs: int | None = None,
     seq_len_buckets: tuple[int, ...] = _MTP_WARM_SEQ_LEN_BUCKETS,
     time_call: TimeMtpCall = _time_mtp_call,
+    oom_cells: list[tuple[int, int]] | None = None,
+    scratch_pages: int = 0,
 ) -> dict[tuple[int, int], tuple[int, int]]:
-    "Sweeps MTP split counts and tile-token width for one block size; returns picks keyed by sequence count and bucket."
+    """Sweeps MTP split counts and tile-token width for one block size; returns picks keyed by sequence count and bucket.
+
+    ``oom_cells`` is :func:`_run_autotune`'s; a refused scratch appends ``(0, 0)``.
+    ``scratch_pages`` sizes the scratch below its default.
+    """
     table: dict[tuple[int, int], tuple[int, int]] = {}
     failures: list[tuple[int, int, int, str, str]] = []
     t0 = time.perf_counter()
@@ -704,8 +730,11 @@ def _run_mtp_autotune(
     from tkv.runtime._autotune_warm import _alloc_scratch_kv_cache
 
     try:
-        scratch = _alloc_scratch_kv_cache(wrapper, kv_cache, max(batch_grid))
-    except Exception as e:  # pragma: no cover - OOM at autotune is non-fatal
+        size = (scratch_pages,) if scratch_pages else ()
+        scratch = _alloc_scratch_kv_cache(wrapper, kv_cache, max(batch_grid), *size)
+    except Exception as e:  # OOM at autotune is non-fatal
+        if oom_cells is not None and _met_oom(e):
+            oom_cells.append((0, 0))
         # No scratch (capture-time VRAM pressure): defer LOUDLY rather than
         # risk the live-cache OOB.
         print(
@@ -817,6 +846,10 @@ def _run_mtp_autotune(
                         tile_tokens=tile_tokens,
                     )
                 except Exception as e:
+                    if oom_cells is not None and _met_oom(e):
+                        oom_cells.append((b, bucket))
+                        per_split.clear()
+                        break
                     print(
                         f"[TKV mtp-autotune] bucket={bucket} b={b} splits={splits} "
                         f"tt={tile_tokens} ERR: {type(e).__name__}: {e}",

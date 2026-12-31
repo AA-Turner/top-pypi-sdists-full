@@ -5,12 +5,14 @@ from .deployment import (
     SCHEMA_VERSION,
     SELF_HOSTED_KEY_TAG,
     DeploymentAddresses,
+    DeploymentClients,
     DeploymentDocument,
     DeploymentLinks,
     DeploymentSignIn,
     DeploymentSwitches,
     Operator,
     PageSources,
+    PluginSource,
 )
 
 __all__ = [
@@ -18,10 +20,12 @@ __all__ = [
     "SCHEMA_VERSION",
     "SELF_HOSTED_KEY_TAG",
     "DeploymentAddresses",
+    "DeploymentClients",
     "DeploymentDocument",
     "DeploymentLinks",
     "DeploymentSignIn",
     "DeploymentSwitches",
     "Operator",
     "PageSources",
+    "PluginSource",
 ]

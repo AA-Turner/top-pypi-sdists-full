@@ -9,7 +9,7 @@ from typing import TypedDict
 import torch
 
 from tracebloc.datasets.base import SyntheticDataset
-from tracebloc.utils import declared_classes as shared_methods
+from tracebloc.datasets import declared_classes as shared_methods
 
 
 class DetectionTarget(TypedDict):

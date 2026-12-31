@@ -12,6 +12,7 @@ Layers, the later one winning:
     metadata   the legacy loose keys: risk_threshold, risk_halt_at, risk_review_hours, risk_review_mode,
                budget_usd, budget_tokens
     profile    metadata.governance.policy: the gateway profile's runtime_policy, stamped by Sutram
+    lineage    metadata.governance.tighter: what the tenant set for this lineage or DNA; tighten only, like the next
     dna        metadata.mission_dna.governance.overrides: tighten only (a lower budget or risk bar, a higher
                confidence bar, more step classes held, enforce over shadow, halt over review, hold over warn)
 
@@ -21,6 +22,8 @@ from __future__ import annotations
 
 import copy
 from typing import Any, Dict, Optional, Tuple
+
+from guardianhub.agents.setting_rules import describe, tighten
 
 DEFAULTS: Dict[str, Any] = {
     "mode": "shadow",
@@ -41,10 +44,33 @@ LEGACY = {
     "budget_tokens": ("budget", "tokens"),
 }
 
-# For overrides: how a value is tightened
-_RANK = {"mode": ("shadow", "enforce"), "on_halt": ("review", "halt"), "on_over": ("warn", "hold")}
-_LOWER_IS_STRICTER = {("risk", "hold_at"), ("risk", "halt_at"), ("review", "timeout_hours")}
-_LIMITS = {("budget", "usd"), ("budget", "tokens")}     # lower is stricter; 0 means no limit
+# The settings every agent has, and how each may be made stricter (setting_rules). A person sets them on the gateway
+# profile and, for one kind of work, on the lineage or the DNA.
+def _setting(section: str, field: str, kind: str, way: str, say: str, **more: Any) -> Dict[str, Any]:
+    return {"type": kind, "x-tighten": way, "description": say, "default": DEFAULTS[section][field], **more}
+
+
+COMMON: Dict[str, Any] = {"type": "object", "properties": {
+    "mode": {"type": "string", "enum": ["shadow", "enforce"], "x-tighten": "higher", "default": DEFAULTS["mode"],
+             "description": "Watch and record only, or really stop the work"},
+    "risk": {"type": "object", "properties": {
+        "hold_at": _setting("risk", "hold_at", "number", "lower", "The risk from which a person reviews the plan", minimum=0, maximum=1),
+        "halt_at": _setting("risk", "halt_at", "number", "lower", "The risk from which the work ends", minimum=0, maximum=1),
+        "on_halt": _setting("risk", "on_halt", "string", "higher", "Hold a stopped plan for a person, or end the work", enum=["review", "halt"])}},
+    "budget": {"type": "object", "properties": {
+        "usd": _setting("budget", "usd", "number", "lower", "Limit on AI cost per run, in dollars (0: none)", minimum=0, **{"x-zero-is-none": True}),
+        "tokens": _setting("budget", "tokens", "number", "lower", "Limit on AI tokens per run (0: none)", minimum=0, **{"x-zero-is-none": True}),
+        "on_over": _setting("budget", "on_over", "string", "higher", "Past the limit: warn, or wait for a person", enum=["warn", "hold"])}},
+    "plan": {"type": "object", "properties": {
+        "min_confidence": _setting("plan", "min_confidence", "number", "higher", "Hold a plan the agent is less sure of than this", minimum=0, maximum=1)}},
+    "steps": {"type": "object", "properties": {
+        "hold": _setting("steps", "hold", "array", "more", "Kinds of steps that wait for a person", items={"enum": ["write", "destructive", "external_send"]})}},
+    "purpose": {"type": "object", "properties": {
+        "required": _setting("purpose", "required", "boolean", "on", "Hold the work until it has a purpose")}},
+    "review": {"type": "object", "properties": {
+        "approver": _setting("review", "approver", "string", "fixed", "Who clears a hold"),
+        "timeout_hours": _setting("review", "timeout_hours", "number", "lower", "Hours without a decision that count as no")}}}}
+_WAYS = describe(COMMON)
 
 
 def _num(value: Any) -> Optional[float]:
@@ -66,7 +92,7 @@ def _clean(raw: Any) -> Dict[str, Any]:
     except Exception:
         out: Dict[str, Any] = {}
         for section, fields in _dict(raw).items():
-            if section == "mode" and fields in _RANK["mode"]:
+            if section == "mode" and fields in ("shadow", "enforce"):
                 out["mode"] = fields
             elif section in DEFAULTS and isinstance(fields, dict):
                 try:
@@ -92,38 +118,13 @@ def _layer(policy: Dict[str, Any], sources: Dict[str, str], partial: Dict[str, A
 
 def _tighten(policy: Dict[str, Any], sources: Dict[str, str], partial: Dict[str, Any], source: str) -> None:
     for section, value in partial.items():
-        if section == "mode":
-            ranks = _RANK["mode"]
-            if ranks.index(value) > ranks.index(policy.get("mode", "shadow")):
-                policy["mode"], sources["mode"] = value, source
-            continue
-        for field, v in _dict(value).items():
-            cur = policy.setdefault(section, {}).get(field)
-            key = (section, field)
-            new = cur
-            if field in _RANK:
-                ranks = _RANK[field]
-                new = v if cur not in ranks or ranks.index(v) > ranks.index(cur) else cur
-            elif key in _LIMITS:
-                a, b = _num(cur), _num(v)
-                if b is not None and b > 0 and (a is None or a <= 0 or b < a):
-                    new = v
-            elif key in _LOWER_IS_STRICTER:
-                a, b = _num(cur), _num(v)
-                new = v if b is not None and (a is None or b < a) else cur
-            elif key == ("plan", "min_confidence"):
-                a, b = _num(cur), _num(v)
-                new = v if b is not None and (a is None or b > a) else cur
-            elif key == ("steps", "hold"):
-                merged = list(dict.fromkeys(list(cur or []) + list(v or [])))
-                new = merged if merged != list(cur or []) else cur
-            elif key == ("purpose", "required"):
-                new = bool(cur) or bool(v)
-            elif key == ("review", "approver"):
-                new = cur or v           # the DNA cannot replace the profile's approver
+        for path, v in {"mode": value}.items() if section == "mode" else {f"{section}.{f}": x for f, x in _dict(value).items()}.items():
+            holder, field = (policy, "mode") if path == "mode" else (policy.setdefault(section, {}), path.split(".", 1)[1])
+            cur = holder.get(field)
+            # An approver may be named where none is; a named one is never replaced
+            new = (cur or v) if path == "review.approver" else tighten(_WAYS[path], cur, copy.deepcopy(v))[0]
             if new != cur:
-                policy[section][field] = new
-                sources[f"{section}.{field}"] = source
+                holder[field], sources[path] = new, source
 
 
 def _legacy(metadata: Dict[str, Any]) -> Dict[str, Any]:
@@ -155,6 +156,10 @@ def policy(metadata: Optional[Dict[str, Any]], agent_defaults: Optional[Dict[str
     _layer(pol, sources, _legacy(meta), "metadata")
     stamp = stamped(meta)
     _layer(pol, sources, _clean(stamp.get("policy")), "profile")
+    # What the tenant made stricter for this lineage and DNA (agent_settings), stamped by Sutram: [{level, policy}]
+    for level in stamp.get("tighter") or []:
+        if isinstance(level, dict):
+            _tighten(pol, sources, _clean(level.get("policy")), str(level.get("level") or "lineage"))
     _tighten(pol, sources, _clean(dna_governance(meta).get("overrides")), "dna")
     if _num(pol["risk"].get("halt_at")) is not None and _num(pol["risk"].get("hold_at")) is not None:
         pol["risk"]["halt_at"] = max(float(pol["risk"]["halt_at"]), float(pol["risk"]["hold_at"]))

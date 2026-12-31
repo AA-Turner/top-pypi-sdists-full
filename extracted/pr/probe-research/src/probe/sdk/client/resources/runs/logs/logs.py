@@ -9,8 +9,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
+from probe.generated.api_paths import RUN_LOG, RUN_LOGS, RUN_LOG_DOWNLOAD
+
 from ..... import errors
-from ......generated.models import RunLogOut
+from ......generated.sdk_models import RunLogOut
 from ....resource import Resource
 
 #: A delete refused for the key's scope: logs need the `delete` scope, which a write-only key lacks.
@@ -54,7 +56,7 @@ class RunLogsMixin:
             )
             if value is not None
         }
-        return self.transport.get(f"/v1/runs/{quote(run, safe='')}/logs", params=query or None)
+        return self.transport.get(RUN_LOGS.format(run_ref=quote(run, safe='')), params=query or None)
 
     def download_run_log(
         self, run: str, stream: str, path: str | os.PathLike, *, write_epoch: int | None = None
@@ -66,7 +68,7 @@ class RunLogsMixin:
         ``path`` and moved onto it once whole: a download that fails leaves what was there."""
         query = {"write_epoch": write_epoch} if write_epoch is not None else None
         answer = self.transport.request(
-            "GET", f"/v1/runs/{quote(run, safe='')}/logs/{quote(stream, safe='')}/download", params=query, idempotent=True,
+            "GET", RUN_LOG_DOWNLOAD.format(run_ref=quote(run, safe=''), stream=quote(stream, safe='')), params=query, idempotent=True,
             is_redirect_expected=True,
         )
         if not answer.is_redirect:
@@ -86,7 +88,7 @@ class RunLogsMixin:
         for good. ConflictError while the run is live, NotFoundError when it has no such stream,
         ScopeError (`CANNOT_DELETE_LOGS`) for a key without the `delete` scope."""
         try:
-            self.transport.delete(f"/v1/runs/{quote(run, safe='')}/logs/{quote(stream, safe='')}")
+            self.transport.delete(RUN_LOG.format(run_ref=quote(run, safe=''), stream=quote(stream, safe='')))
         except errors.WorkspaceLockedError:
             raise  # the workspace's own refusal, already worded
         except errors.ScopeError as exc:

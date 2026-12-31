@@ -31,6 +31,22 @@ inline void need(bool ok, const char* what)
     if (!ok) throw std::runtime_error(std::string("int8 prefill: ") + what);
 }
 
+// The kernel a role launches.
+inline const char* role_kernel(int role)
+{
+    switch (role) {
+    case kNi8QuantizeQ: return "ni8_quantize_q_kernel";
+    case kNi8Vmax: return "ni8_vmax_kernel";
+    case kNi8Predecode: return "ni8_predecode_kernel";
+    case kNi8Prefill: return "ni8_prefill_kernel";
+    case kNi8PrefillPair: return "ni8_prefill_pair_kernel";
+    case kNi8SparseTiles: return "ni8_sparse_tiles_kernel";
+    case kNi8SparseMark: return "ni8_sparse_mark_kernel";
+    case kNi8SparseScan: return "ni8_sparse_scan_kernel";
+    }
+    return "";
+}
+
 // Which launches of a call run.
 enum Phase : int64_t { kQuantiseQ = 1, kDecodeKeys = 2, kMainloop = 4, kAll = 7 };
 
@@ -85,9 +101,10 @@ inline KeyRows key_rows(const Ni8Meta& m, const Call& c)
     const int64_t vpad = vt ? (keys + 63) / 64 * 64 : 0;
     const int64_t heads = c.fixed.num_kv_heads;
     const int64_t rows = m.fresh ? c.fresh_rows * heads : c.num_seqs * (vt ? vpad : keys) * heads;
-    // Per row: s8 K and V, their two scales; a fresh build's V scale also has
-    // its reciprocal.
-    return {keys, vpad, rows, rows * (2 * m.d + (m.fresh ? 12 : 8))};
+    // Per row: s8 K and V, their two scales; a fresh or score-folded build's V
+    // scale also has its reciprocal.
+    const bool has_iv = m.fresh || m.vfold;
+    return {keys, vpad, rows, rows * (2 * m.d + (has_iv ? 12 : 8))};
 }
 
 // M-blocks of the mainloop's grid. `q0` is the run's first row in the batch: a
@@ -260,7 +277,7 @@ inline void emit(const Ni8Meta& m, const Call& c, Out& out, int64_t q0 = 0)
         p.pd_v = (const int8_t*)(s + pd.rows * D);
         p.pd_kn = (const float*)(s + 2 * pd.rows * D);
         p.pd_vn = (const float*)(s + 2 * pd.rows * D + 4 * pd.rows);
-        if (fresh_build) p.pd_iv = (const float*)(s + 2 * pd.rows * D + 8 * pd.rows);
+        if (fresh_build || m.vfold) p.pd_iv = (const float*)(s + 2 * pd.rows * D + 8 * pd.rows);
         // The product of a relative bias rides behind the keys when it fits.
         const int64_t at = (pd.bytes + 15) / 16 * 16, table = (int64_t)f.rel_e * 32;
         if (m.relbias == 3 && f.rel_e > 0 && c.key_scratch_bytes >= at + table)

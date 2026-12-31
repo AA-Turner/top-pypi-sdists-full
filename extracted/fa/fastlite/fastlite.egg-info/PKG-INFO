@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: fastlite
-Version: 0.2.12
+Version: 0.2.15
 Summary: A bit of extra usability for sqlite
 Author-email: Jeremy Howard <info@fast.ai>
 License-Expression: Apache-2.0
@@ -15,7 +15,7 @@ Classifier: Programming Language :: Python :: 3 :: Only
 Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: fastcore>=2.3.45
+Requires-Dist: fastcore>=2.3.49
 Requires-Dist: apswutils>=0.1.6
 Requires-Dist: sqlite-minutils>=4.0.10
 Provides-Extra: dev
@@ -597,7 +597,7 @@ diagram(db.t['Artist','Album','Track','Genre','MediaType'], size=8, ratio=0.4)
 
 ### Importing CSV/TSV/etc
 
-[source](https://github.com/AnswerDotAI/fastlite/blob/main/fastlite/core.py#L149)
+[source](https://github.com/AnswerDotAI/fastlite/blob/main/fastlite/core.py#L141)
 
 ### Database.import\_file
 

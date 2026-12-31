@@ -10,7 +10,19 @@ from ....delivery.transport.pages import iter_pages
 from ....delivery.transport.transport import Page
 import json
 from typing import Any
-from .....generated.models import (
+
+from probe.generated.api_paths import (
+    RUN_COORDINATES,
+    RUN_METRICS,
+    RUN_METRICS_EXPORT,
+    RUN_METRICS_GROUPED,
+    RUN_METRICS_WIDE,
+    RUN_SERIES,
+    RUN_SERIES_DIGEST,
+)
+
+from .....generated.enums import SourceReadContractEnum
+from .....generated.sdk_models import (
     CoordinateOut,
     ExportPoint,
     GroupedSeriesResult,
@@ -20,7 +32,6 @@ from .....generated.models import (
     MetricViewData,
     MetricViewOut,
     SeriesQueryResult,
-    SourceReadContractEnum,
     WideSeriesResult,
 )
 from ....reads import nonfinite
@@ -93,13 +104,13 @@ class RunMetricsMixin:
         limit: int | None = None,
         dimensions: dict[str, Any] | None = None,
         labels: dict[str, Any] | None = None,
-        span_id: str | None = None,
+        timeline_event_id: str | None = None,
         step_from: int | None = None,
         step_to: int | None = None,
     ) -> list[dict]:
         """Raw metric points for a run: the synchronous point query. :meth:`run_series` is the summarized view;
         :meth:`query_series` is the multi-run comparison. ``dimensions`` / ``labels`` match by type-faithful
-        JSON containment (``{"sample": 1}`` is not ``{"sample": "1"}``); a ``labels`` or ``span_id`` filter needs
+        JSON containment (``{"sample": 1}`` is not ``{"sample": "1"}``); a ``labels`` or ``timeline_event_id`` filter needs
         ``key``. A logged NaN / +inf / -inf comes back as that float (see :mod:`probe.sdk.reads.nonfinite`)."""
         params = {
             k: v
@@ -109,13 +120,13 @@ class RunMetricsMixin:
                 "limit": limit,
                 "dimensions": json.dumps(dimensions) if dimensions is not None else None,
                 "labels": json.dumps(labels) if labels is not None else None,
-                "span_id": span_id,
+                "timeline_event_id": timeline_event_id,
                 "step_from": step_from,
                 "step_to": step_to,
             }.items()
             if v is not None
         }
-        rows = self.transport.get(f"/v1/runs/{run_id}/metrics", params=params or None)
+        rows = self.transport.get(RUN_METRICS.format(run_ref=run_id), params=params or None)
         return [nonfinite.to_float(row) for row in rows]
 
     def delete_series(
@@ -137,12 +148,14 @@ class RunMetricsMixin:
         params = {"kind": kind, "key": key}
         if dimensions is not None:
             params["dimensions"] = json.dumps(dimensions)
-        self.transport.request("DELETE", f"/v1/runs/{run_id}/series", params=params)
+        self.transport.request("DELETE", RUN_SERIES.format(run_ref=run_id), params=params)
 
-    def run_series(self, run_id: str, *, search: str | None = None) -> list[dict]:
+    def run_series(self, run_id: str, *, search: str | None = None, is_stored: bool = False) -> list[dict]:
         """Per-series summary for a run (key/kind/dimensions + first/last/min/max): every series, the route's
-        pages followed to the end. `search` keeps keys containing it, any case."""
-        return list(iter_pages(self.transport, f"/v1/runs/{run_id}/series", _build_catalog_query(search=search)))
+        pages followed to the end. `search` keeps keys containing it, any case. `is_stored`: Probe's own copy, also
+        while the run's metrics are read live from W&B."""
+        query = _build_catalog_query(search=search, is_stored=is_stored)
+        return list(iter_pages(self.transport, RUN_SERIES.format(run_ref=run_id), query))
 
     def run_series_page(
         self, run_id: str, *, limit: int | None = None, cursor: str | None = None, search: str | None = None,
@@ -152,7 +165,7 @@ class RunMetricsMixin:
         the `cursor` for the next. No `limit` = the server's largest page. `kind` keeps one kind (a server
         older than the filter ignores it, so a caller still narrows the rows itself)."""
         return self.transport.get_page(
-            f"/v1/runs/{run_id}/series",
+            RUN_SERIES.format(run_ref=run_id),
             params=_build_catalog_query(limit=limit, cursor=cursor, search=search, kind=kind),
         )
 
@@ -164,7 +177,7 @@ class RunMetricsMixin:
         params: dict = {"keys": list(keys), "kind": kind}
         if by_dimensions:
             params["by_dimensions"] = "true"
-        return self.transport.get(f"/v1/runs/{run_id}/series/digest", params=params)
+        return self.transport.get(RUN_SERIES_DIGEST.format(run_ref=run_id), params=params)
 
     # -- coordinate reads (below-run coordinates, research-os 0059-0062) -----
     def get_metrics_grouped(
@@ -214,7 +227,7 @@ class RunMetricsMixin:
                 }.items()
                 if value is not None
             }
-            page = self.transport.get(f"/v1/runs/{run_id}/metrics/grouped", params=params)
+            page = self.transport.get(RUN_METRICS_GROUPED.format(run_ref=run_id), params=params)
             if merged is None:
                 merged = page
             else:
@@ -263,7 +276,7 @@ class RunMetricsMixin:
                 }.items()
                 if value is not None
             }
-            page = self.transport.get(f"/v1/runs/{run_id}/metrics/wide", params=params or None)
+            page = self.transport.get(RUN_METRICS_WIDE.format(run_ref=run_id), params=params or None)
             if merged is None:
                 merged = page
             else:
@@ -309,7 +322,7 @@ class RunMetricsMixin:
                 }.items()
                 if value is not None
             }
-            page = self.transport.get(f"/v1/runs/{run_id}/metrics/export", params=params or None)
+            page = self.transport.get(RUN_METRICS_EXPORT.format(run_ref=run_id), params=params or None)
             for point in page.get("points") or ():
                 yield nonfinite.to_float(point)
             next_after_id = page.get("next_after_id")
@@ -324,25 +337,27 @@ class RunMetricsMixin:
     def list_run_coordinates(self, run_id: str) -> list[dict]:
         """The run's coordinate catalog (0060): every non-empty coordinate any
         fact has landed on, with which fact tables have it — enumeration for
-        split/overlay pickers without scanning points/spans/artifacts. The
+        split/overlay pickers without scanning points/timeline_events/artifacts. The
         route's pages followed to the end."""
-        return list(iter_pages(self.transport, f"/v1/runs/{run_id}/coordinates"))
+        return list(iter_pages(self.transport, RUN_COORDINATES.format(run_ref=run_id)))
 
     def run_coordinates_page(self, run_id: str, *, limit: int | None = None, cursor: str | None = None) -> Page:
         """One page of `list_run_coordinates` in first-seen order; `next_cursor` (None on the last page) is the
         `cursor` for the next. No `limit` = the server's largest page."""
         query = {name: value for name, value in (("limit", limit), ("cursor", cursor)) if value is not None}
-        return self.transport.get_page(f"/v1/runs/{run_id}/coordinates", params=query)
+        return self.transport.get_page(RUN_COORDINATES.format(run_ref=run_id), params=query)
 
 
 def _build_catalog_query(
-    *, limit: int | None = None, cursor: str | None = None, search: str | None = None, kind: str | None = None
+    *, limit: int | None = None, cursor: str | None = None, search: str | None = None, kind: str | None = None,
+    is_stored: bool = False,
 ) -> dict:
     """A `GET /v1/runs/{id}/series` query (`search` goes as `q`). No `limit`: the server's default page is its
     largest."""
     query: dict[str, Any] = {"source_read_contract": SOURCE_READ_CONTRACT}
     # An empty `search` is no filter: the route refuses `q=` (at least one character).
-    for name, value in (("limit", limit), ("cursor", cursor), ("q", search or None), ("kind", kind or None)):
+    for name, value in (("limit", limit), ("cursor", cursor), ("q", search or None), ("kind", kind or None),
+                        ("stored", "true" if is_stored else None)):
         if value is not None:
             query[name] = value
     return query
@@ -357,22 +372,22 @@ class MetricsResource(Resource):
     def list(
         self, run_id: str, *, key: str | None = None, kind: str | None = None,
         limit: int | None = None, dimensions: dict[str, Any] | None = None, labels: dict[str, Any] | None = None,
-        span_id: str | None = None, step_from: int | None = None, step_to: int | None = None,
+        timeline_event_id: str | None = None, step_from: int | None = None, step_to: int | None = None,
     ) -> builtins.list[MetricPointOut]:
         """`Client.run_metrics` as `MetricPointOut`s."""
         return self._to_models(
             MetricPointOut,
             self._client.run_metrics(
-                run_id, key=key, kind=kind, limit=limit, dimensions=dimensions, labels=labels, span_id=span_id,
+                run_id, key=key, kind=kind, limit=limit, dimensions=dimensions, labels=labels, timeline_event_id=timeline_event_id,
                 step_from=step_from, step_to=step_to,
             ),
         )
 
-    def list_series(self, run_id: str, *, search: str | None = None) -> builtins.list[MetricSeriesOut]:
+    def list_series(self, run_id: str, *, search: str | None = None, is_stored: bool = False) -> builtins.list[MetricSeriesOut]:
         """`Client.run_series` as `MetricSeriesOut`s."""
-        # `search` only when asked: a Client subclass overriding the older `run_series(run_id)` keeps working.
-        rows = self._client.run_series(run_id) if search is None else self._client.run_series(run_id, search=search)
-        return self._to_models(MetricSeriesOut, rows)
+        # An option only when asked: a Client subclass overriding the older `run_series(run_id)` keeps working.
+        asked: dict[str, Any] = {**({} if search is None else {"search": search}), **({"is_stored": is_stored} if is_stored else {})}
+        return self._to_models(MetricSeriesOut, self._client.run_series(run_id, **asked))
 
     def get_grouped(
         self, run_id: str, key: str, *, kind: str | None = None, agg: str | None = None,

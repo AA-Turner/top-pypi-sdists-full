@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from .. import errors
 from ...foundation.keep_secrets import KEEP_SECRETS_HEADER
 from ...foundation.safe_warn import safe_warn
+from ...generated.units import BYTES_PER_MIB, format_file_size
 from ..secret_gate import SEND_AS_IS
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -72,9 +73,9 @@ def bytes_figure(value: Any) -> str:
     """A 402 figure as a size: storage refusals send GiB (`storage_guard._gib`); a figure too big for GiB is bytes."""
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         return str(value)
-    if value >= 1 << 20:
+    if value >= BYTES_PER_MIB:
         return human_bytes(int(value))
-    return f"{value:g} GB"
+    return f"{value:g} GiB"
 
 
 def describe(exc: BaseException, what: str) -> str:
@@ -187,12 +188,5 @@ def warn_not_queued(client: Any, what: str, exc: BaseException | None = None) ->
 
 
 def human_bytes(n: Any) -> str:
-    """`41.2 GB` (decimal units, as the plan's examples print)."""
-    if not isinstance(n, (int, float)) or isinstance(n, bool):
-        return "-"
-    value = float(n)
-    for unit in ("B", "kB", "MB", "GB", "TB"):
-        if abs(value) < 1000 or unit == "TB":
-            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
-        value /= 1000
-    return f"{value:.1f} PB"
+    """`38.4 GiB` (`format_file_size`); `-` for a size nobody knows."""
+    return format_file_size(n) if isinstance(n, (int, float)) and not isinstance(n, bool) else "-"

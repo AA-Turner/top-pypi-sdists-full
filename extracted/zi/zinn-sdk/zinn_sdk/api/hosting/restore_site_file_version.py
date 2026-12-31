@@ -92,9 +92,10 @@ def sync_detailed(
     """Put a saved previous version of a file back.
 
      Writes the saved copy back byte for byte (line endings included). The current file is saved as a
-    version first, so a restore can itself be undone. With `expected_sha256` the restore is refused when
-    the file changed since it was read. Audited with the path, the version and the new hash — never the
-    content. Requires `sites.view` and `sites.panel_access`. Fleet only.
+    version first, so a restore can itself be undone. It also brings back a file that `deleteSiteFile`
+    removed, at any size. With `expected_sha256` the restore is refused when the file changed since it
+    was read. Audited with the path, the version and the new hash — never the content. Requires
+    `sites.view` and `sites.panel_access`. Fleet only.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -130,9 +131,10 @@ def sync(
     """Put a saved previous version of a file back.
 
      Writes the saved copy back byte for byte (line endings included). The current file is saved as a
-    version first, so a restore can itself be undone. With `expected_sha256` the restore is refused when
-    the file changed since it was read. Audited with the path, the version and the new hash — never the
-    content. Requires `sites.view` and `sites.panel_access`. Fleet only.
+    version first, so a restore can itself be undone. It also brings back a file that `deleteSiteFile`
+    removed, at any size. With `expected_sha256` the restore is refused when the file changed since it
+    was read. Audited with the path, the version and the new hash — never the content. Requires
+    `sites.view` and `sites.panel_access`. Fleet only.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -163,9 +165,10 @@ async def asyncio_detailed(
     """Put a saved previous version of a file back.
 
      Writes the saved copy back byte for byte (line endings included). The current file is saved as a
-    version first, so a restore can itself be undone. With `expected_sha256` the restore is refused when
-    the file changed since it was read. Audited with the path, the version and the new hash — never the
-    content. Requires `sites.view` and `sites.panel_access`. Fleet only.
+    version first, so a restore can itself be undone. It also brings back a file that `deleteSiteFile`
+    removed, at any size. With `expected_sha256` the restore is refused when the file changed since it
+    was read. Audited with the path, the version and the new hash — never the content. Requires
+    `sites.view` and `sites.panel_access`. Fleet only.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -199,9 +202,10 @@ async def asyncio(
     """Put a saved previous version of a file back.
 
      Writes the saved copy back byte for byte (line endings included). The current file is saved as a
-    version first, so a restore can itself be undone. With `expected_sha256` the restore is refused when
-    the file changed since it was read. Audited with the path, the version and the new hash — never the
-    content. Requires `sites.view` and `sites.panel_access`. Fleet only.
+    version first, so a restore can itself be undone. It also brings back a file that `deleteSiteFile`
+    removed, at any size. With `expected_sha256` the restore is refused when the file changed since it
+    was read. Audited with the path, the version and the new hash — never the content. Requires
+    `sites.view` and `sites.panel_access`. Fleet only.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

@@ -207,7 +207,8 @@ exclude = ["tkv.*.tests*"]
 
 [tool.setuptools.package-data]
 # PEP 561: the package ships inline annotations, so type checkers use them.
-"tkv" = ["py.typed"]
+# Standalone zero-libtorch C ABI artifacts staged under tkv/_c_api/ when built.
+"tkv" = ["py.typed", "_c_api/include/*.h", "_c_api/lib/*.so", "_c_api/lib/*.fatbin"]
 "tkv.kernels" = ["*.cu", "*.cuh", "*.h", "*.cpp"]
 "tkv.kernels.mamba2" = ["*.cu"]
 # BSD-3-Clause obliges a redistribution of the vendored flash_attn.cute
@@ -364,12 +365,6 @@ source_modules = [
 ]
 forbidden_modules = ["vllm", "sglang"]
 unmatched_ignore_imports_alerting = "error"
-# SHRINKING-ONLY (see the layers contract): tkv.runtime.bypass_bf16 imports vllm
-# at module level today.
-
-ignore_imports = [
-    "tkv.runtime.bypass_bf16 -> vllm",
-]
 
 [[tool.importlinter.contracts]]
 name = "engines do not import each other"

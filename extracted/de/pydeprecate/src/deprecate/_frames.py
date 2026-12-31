@@ -1,9 +1,9 @@
 """Caller-frame walk that points every pyDeprecate warning at user code.
 
-Every warning pyDeprecate raises — deprecation notices at call time and configuration notices at decoration time — must
-report the first frame outside the ``deprecate`` package, whatever internal path led to the warn call (stacked wrappers,
-the class front door, proxy dunders, descriptor accessors).  Counting those frames by hand at each site broke whenever a
-helper was extracted; :func:`_caller_stacklevel` measures the distance at the moment of warning instead.
+Every warning pyDeprecate raises — deprecation notices at call time and configuration notices at decoration time —
+must report the first frame outside the ``deprecate`` package, whatever internal path led to the warn call (stacked
+wrappers, the class front door, proxy dunders, descriptor accessors).  Counting those frames by hand at each site broke
+whenever a helper was extracted; :func:`_caller_stacklevel` measures the distance at the moment of warning instead.
 
 The module is private and dependency-free so every other ``deprecate`` module can import it without cycles.
 
@@ -63,7 +63,7 @@ def _is_import_bootstrap(frame: FrameType) -> bool:
     return "importlib" in filename and "_bootstrap" in filename
 
 
-def _caller_stacklevel() -> int:
+def _caller_stacklevel(*, skip_modules: tuple[str, ...] = ()) -> int:
     """Return the ``stacklevel`` that makes a ``warnings.warn`` issued from the calling frame point at user code.
 
     The caller is the frame that is about to call :func:`warnings.warn` (or a ``stream``): level ``1`` is that frame.
@@ -77,6 +77,9 @@ def _caller_stacklevel() -> int:
     3.9 and 3.10 it adds one logging frame and the record points one frame short (bpo-45171).  A pure-Python stream
     that itself calls ``warnings.warn(msg, stacklevel=stacklevel)`` adds its own frame and also lands one frame short.
     Other docstrings and docs refer here for this rule.
+
+    Args:
+        skip_modules: Additional forwarding modules to step through on this warning path.
 
     Returns:
         A ``stacklevel`` value of at least ``1``.
@@ -92,7 +95,12 @@ def _caller_stacklevel() -> int:
         return 1
     level = 1
     # keep walking outward while inside this package, up to the frame cap
-    while frame is not None and level < _MAX_FRAMES and _is_internal(frame):
+    while frame is not None and level < _MAX_FRAMES:
+        name = frame.f_globals.get("__name__")
+        # stop at the first frame outside the package, unless its module only forwards the call; ``exec`` code may bind
+        # ``__name__`` to an object whose comparison raises, so only a string is compared
+        if not _is_internal(frame) and not (isinstance(name, str) and name in skip_modules):
+            break
         frame = frame.f_back
         while frame is not None and _is_import_bootstrap(frame):
             frame = frame.f_back

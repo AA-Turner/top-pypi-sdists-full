@@ -23,11 +23,11 @@ class Paper(Record):
     project_id: Annotated[UUID, FieldFacts("Project", ValueType.LINK)]
     title: Annotated[str, FieldFacts("Name", ValueType.NAME, is_public=True)]
     authors: Annotated[str | None, FieldFacts("Authors", ValueType.TEXT, is_public=True)] = None
-    source_url: Annotated[str | None, FieldFacts("Address", ValueType.LINK, is_public=True, public_cut="app.accounts.sharing.schemas:to_public_link")] = None
-    repo_url: Annotated[str | None, FieldFacts("Code", ValueType.LINK, is_public=True, public_cut="app.accounts.sharing.schemas:to_public_link")] = None
+    source_url: Annotated[str | None, FieldFacts("Source", ValueType.LINK, is_public=True, public_cut="app.accounts.sharing.schemas:to_public_link")] = None
+    repo_url: Annotated[str | None, FieldFacts("Repository", ValueType.LINK, is_public=True, public_cut="app.accounts.sharing.schemas:to_public_link")] = None
     summary_md: Annotated[str | None, FieldFacts("Summary", ValueType.TEXT, is_public=True)] = None
     discrepancies_md: Annotated[str | None, FieldFacts("What does not match", ValueType.TEXT, is_public=True)] = None
-    relevance: Annotated[str | None, FieldFacts("Why it matters", ValueType.TEXT)] = None
+    relevance: Annotated[str | None, FieldFacts("Relevance note", ValueType.TEXT)] = None
     tags: Annotated[list[str], FieldFacts("Tags", ValueType.TEXT, is_list=True)] = Field(default_factory=list)
     extracted_title: Annotated[str | None, FieldFacts("Title in the paper", ValueType.NAME, is_public=True)] = None
     extracted_abstract: Annotated[str | None, FieldFacts("Abstract", ValueType.TEXT, is_public=True)] = None
@@ -38,7 +38,7 @@ class Paper(Record):
     title_customized: Annotated[bool, FieldFacts("Name typed by a person", ValueType.YES_NO)] = False
     authors_customized: Annotated[bool, FieldFacts("Authors typed by a person", ValueType.YES_NO)] = False
     lineage_state: Annotated[PaperLineageState | None, FieldFacts("Where it was found", ValueType.STATUS)] = None
-    created_at: Annotated[datetime, FieldFacts("Created", ValueType.TIME, is_public=True)]
+    created_at: Annotated[datetime, FieldFacts("Added", ValueType.TIME, is_public=True)]
     updated_at: Annotated[datetime, FieldFacts("Updated", ValueType.TIME, is_public=True)]
     extraction_metadata: Annotated[dict | None, OPEN_FIELD] = None
     # Keys of `extraction_metadata` our code reads. The database copies `status` into the column (0783).

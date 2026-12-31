@@ -16,7 +16,8 @@
 //     costs no SMEM (and so no residency) beyond the fp16 arm's.
 //     A table whose scaled entries are all fp16 values (an fp16-exact
 //     table, exact_table_one_term) has zero mid and lo terms: its hi term
-//     alone is staged, as a vq2 side's is.
+//     alone is staged, as a vq2 side's is. The direct walk stages no tile:
+//     it tables the entries' terms once per CTA (exact_term_store).
 //   * a recent-ring row is s8 values, exact in fp16; its row scale is the
 //     token's factor in place of the norm.
 //   * K's factor (norm over the table scale, or the ring scale) multiplies
@@ -130,6 +131,139 @@ __device__ __forceinline__ void exact_accumulate_pv3_a(VF&& vf, const PFrag3& pf
         mma_t<__half>(a, r[0], r[1], r[2], r[3], pf.h0, pf.h1);
         mma_t<__half>(b, r[0], r[1], r[2], r[3], pf.m0, pf.m1);
         mma_t<__half>(b, r[0], r[1], r[2], r[3], pf.l0, pf.l1);
+        o[mb][0] = fmaf(o[mb][0], pf.sc_a, (a[0] + b[0]) * up);
+        o[mb][1] = fmaf(o[mb][1], pf.sc_b, (a[1] + b[1]) * up);
+        o[mb][2] = fmaf(o[mb][2], pf.sc_a, (a[2] + b[2]) * up);
+        o[mb][3] = fmaf(o[mb][3], pf.sc_b, (a[3] + b[3]) * up);
+    }
+}
+
+// ── The exact direct walk's scalar sides ────────────────────────────────
+// Whether a scalar entry's lo term is carried. hi + mid hold 22 of an fp32
+// entry's 24 bits and a sign, so what lo adds is at most the entry's last
+// bit. Of V that is far below the 16-bit output's rounding. Of K it reaches
+// the fp32 LSE: a bias there on the token-parallel walk, and below the
+// summation's own rounding on the sliced one, which adds D/64 partial sums.
+constexpr bool kLoTermV = !TQ_MMA_FAST;
+constexpr bool kLoTermK = true;
+constexpr bool kLoTermSlicedK = !TQ_MMA_FAST;
+
+// A scalar side's fp32 table sits in SMEM as its terms: word i holds fp16
+// (hi, mid) of entry i times the table's scale (exact_table_scale), `lo[i]`
+// its lo term. A code pair's fragment words are then table reads, one per dim
+// for hi and mid together, where the staged arm decodes and splits every
+// element of the sub-tile once per term. Each thread holds its share of the
+// table, entries tid, tid + nthreads, ... (zeros past its end).
+
+// The largest |entry| of this warp's share, on every lane.
+template <int N>
+__device__ __forceinline__ float exact_warp_max(const float (&mine)[N])
+{
+    float mx = 0.0f;
+    #pragma unroll
+    for (int j = 0; j < N; ++j) mx = fmaxf(mx, fabsf(mine[j]));
+    #pragma unroll
+    for (int o = 16; o > 0; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(kFull, mx, o));
+    return mx;
+}
+
+// exact_table_scale of the table whose shares' largest entries are `mx`.
+template <int W>
+__device__ __forceinline__ float exact_scale_of(const float (&mx)[W])
+{
+    float m = 0.0f;
+    #pragma unroll
+    for (int i = 0; i < W; ++i) m = fmaxf(m, mx[i]);
+    float up = 1.0f, down = 1.0f;
+    if (m > 0.0f) pow2_bracket(m, up, down);
+    return down * 32768.0f;
+}
+
+// Stores this thread's share as terms; whether the warp's has no mid term
+// (exact_table_one_term).
+template <bool Lo, int N>
+__device__ __forceinline__ bool exact_term_store(const float (&mine)[N], float* tab, uint16_t* lo,
+                                                 int n, float tsc, int tid, int nthreads)
+{
+    bool one = true;
+    #pragma unroll
+    for (int j = 0; j < N; ++j) {
+        const int i = tid + j * nthreads;
+        if (i >= n) continue;
+        uint32_t h, m, l;
+        split3_h(mine[j] * tsc, 0.0f, h, m, l);
+        reinterpret_cast<uint32_t*>(tab)[i] = (h & 0xFFFFu) | (m << 16);
+        if (Lo) lo[i] = (uint16_t)(l & 0xFFFFu);
+        one = one && (m & 0x7FFFu) == 0u;
+    }
+    return __all_sync(kFull, one);
+}
+
+// The fp16 pair words of a 2 BW-bit code field `f`: w[0] hi, w[1] mid, w[2]
+// lo. A vq2 entry is its hi word alone; `one` (the scaled table is
+// fp16-exact) leaves mid and lo unread.
+template <int BW, bool VQ, bool Lo>
+__device__ __forceinline__ void exact_pair_words(uint32_t f, const float* tab, const uint16_t* lo,
+                                                 bool one, uint32_t (&w)[3])
+{
+    const uint32_t* t = reinterpret_cast<const uint32_t*>(tab);
+    w[1] = w[2] = 0u;
+    if constexpr (VQ) {
+        w[0] = t[f];
+    } else {
+        const uint32_t i0 = f & ((1u << BW) - 1u), i1 = f >> BW;
+        const uint32_t e0 = t[i0], e1 = t[i1];
+        w[0] = __byte_perm(e0, e1, 0x5410);
+        w[1] = __byte_perm(e0, e1, 0x7632);
+        if (Lo && !one) w[2] = (uint32_t)lo[i0] | ((uint32_t)lo[i1] << 16);
+    }
+}
+
+// Run `run` of a row's codes, each N fields of 2 BW bits, shifted to start at
+// bit 0 of `w`. Past a run that starts inside a word one word more
+// is read: the norm words follow the codes in every row.
+template <int BW, int N, int kW>
+__device__ __forceinline__ void exact_run_words(const uint8_t* codes, int run, uint32_t (&w)[kW])
+{
+    constexpr int kBits = N * 2 * BW;
+    static_assert(kW == (kBits + 31) / 32, "a run's whole words");
+    if constexpr (kBits % 32 == 0) {
+        constexpr int kB = kBits / 8;
+        lds_words<kW, kB % 16 == 0 ? 16 : (kB % 8 == 0 ? 8 : 4)>(w, codes + run * kB);
+    } else {
+        const int b0 = run * kBits;
+        const uint32_t* p = reinterpret_cast<const uint32_t*>(codes) + (b0 >> 5);
+        uint32_t raw[kW + 1];
+        #pragma unroll
+        for (int i = 0; i <= kW; ++i) raw[i] = p[i];
+        #pragma unroll
+        for (int i = 0; i < kW; ++i)
+            w[i] = __funnelshift_r(raw[i], raw[i + 1], (unsigned)b0 & 31u);
+    }
+}
+
+// exact_accumulate_pv3_a for a V in three terms, `vf(mb, r)` giving r[term]:
+// the leading product alone in one accumulator, every lower one (down to
+// 2^-22 of it) in the other, so O takes the sub-tile in one rounding.
+template <int D, typename VF>
+__device__ __forceinline__ void exact_accumulate_pv33_a(VF&& vf, const PFrag3& pf, float up,
+                                                        bool one, float (&o)[D / 16][4])
+{
+    #pragma unroll
+    for (int mb = 0; mb < D / 16; ++mb) {
+        uint32_t r[3][4];
+        vf(mb, r);
+        float a[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float b[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        mma_t<__half>(a, r[0][0], r[0][1], r[0][2], r[0][3], pf.h0, pf.h1);
+        mma_t<__half>(b, r[0][0], r[0][1], r[0][2], r[0][3], pf.m0, pf.m1);
+        mma_t<__half>(b, r[0][0], r[0][1], r[0][2], r[0][3], pf.l0, pf.l1);
+        if (!one) {
+            mma_t<__half>(b, r[1][0], r[1][1], r[1][2], r[1][3], pf.h0, pf.h1);
+            mma_t<__half>(b, r[1][0], r[1][1], r[1][2], r[1][3], pf.m0, pf.m1);
+            if constexpr (kLoTermV)
+                mma_t<__half>(b, r[2][0], r[2][1], r[2][2], r[2][3], pf.h0, pf.h1);
+        }
         o[mb][0] = fmaf(o[mb][0], pf.sc_a, (a[0] + b[0]) * up);
         o[mb][1] = fmaf(o[mb][1], pf.sc_b, (a[1] + b[1]) * up);
         o[mb][2] = fmaf(o[mb][2], pf.sc_a, (a[2] + b[2]) * up);

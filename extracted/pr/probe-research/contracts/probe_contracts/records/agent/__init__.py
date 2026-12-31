@@ -1,6 +1,6 @@
 """The Agent record."""
 
 from .agent import Agent
-from .vocabulary import ActionStatus, Template
+from .vocabulary import ActionKind, ActionStatus, Template
 
-__all__ = ["ActionStatus", "Agent", "Template"]
+__all__ = ["ActionKind", "ActionStatus", "Agent", "Template"]

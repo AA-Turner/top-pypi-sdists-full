@@ -5,6 +5,10 @@ directly. The generated module is a build artifact (see ``tools/codegen/gen_mode
 this seam means a change to how it is generated is a one-line update, not a
 sweep across the SDK.
 
+A model comes from ``generated.sdk_models`` and an enum from ``generated.enums``:
+``generated.models`` holds the whole API, and building it costs every script and
+command over a second. A new one: import it below, then run ``make gen-models``.
+
 When the backend contract moves: refresh ``schema/openapi.json``
 (``tools/codegen/dump_openapi.py``) and run ``make gen-models``. If a field the SDK
 references was renamed or removed, the import or attribute use below fails fast,
@@ -22,8 +26,8 @@ generated and validated like every other write path.
 
 from __future__ import annotations
 
-from .generated.models import (
-    AnchorLevel,
+from .generated.enums import AnchorLevel, LineageEntityType, LineageRelation, ParentRelation, RunStatus
+from .generated.sdk_models import (
     ArtifactCreate,
     ArtifactPinImpact,
     ArtifactVersionCreate,
@@ -45,8 +49,6 @@ from .generated.models import (
     IngestRunRequest,
     LatestScalarsRequest,
     LineageEdgeOut,
-    LineageEntityType,
-    LineageRelation,
     MetricBatch,
     MetricPointIn,
     MetricViewCreate,
@@ -56,7 +58,6 @@ from .generated.models import (
     MetricViewPreviewRequest,
     MetricViewSpec,
     PaperCitationsOut,
-    ParentRelation,
     ProjectCreate,
     ProjectExperimentCreate,
     ProjectExperimentDetailOut,
@@ -72,9 +73,8 @@ from .generated.models import (
     RunGroupPatch,
     RunOut,
     RunPatch,
-    RunStatus,
-    SpanBatch,
-    SpanCreate,
+    TimelineEventBatch,
+    TimelineEventCreate,
     StepCreate,
     TokenCreate,
     TokenCreated,
@@ -89,18 +89,18 @@ from .generated.models import (
 # The citation graph's two enums carry generic generated names (the schema now
 # has two `Direction`s, so FastAPI names this one by its module; `GraphState`);
 # they are re-exported under names that say what they are.
-from .generated.models import AppPapersCitationStoreDirection as CitationDirection
-from .generated.models import GraphState as CitationGraphState
+from .generated.enums import AppPapersCitationStoreDirection as CitationDirection
+from .generated.enums import GraphState as CitationGraphState
 
 # The research literature (`Client.find_papers`, `probe paper find`).
-from .generated.models import PaperExpansion, PaperMode
+from .generated.enums import PaperExpansion, PaperMode
 
 #: What a scope id or slug names (`GET /v1/scopes/...`): project, experiment or
 #: run. The generator names it after its server module.
-from .generated.models import AppProjectsTwinScopeKind as ScopeKind
+from .generated.enums import AppProjectsTwinScopeKind as ScopeKind
 #: A token's auth scope (read, write, admin, ...). A later enum took the bare name `Scope`.
-from .generated.models import ScopeModel as Scope
-from .generated.models import ProjectKind
+from .generated.enums import ScopeModel as Scope
+from .generated.enums import ProjectKind
 
 #: The experiment create body. `/v1/experiments` was retired by 0231 and its
 #: `ExperimentCreate` with it; the light experiments' experiment API creates
@@ -174,8 +174,8 @@ __all__ = [
     "RunPatch",
     "RunStatus",
     "Scope",
-    "SpanBatch",
-    "SpanCreate",
+    "TimelineEventBatch",
+    "TimelineEventCreate",
     "StepCreate",
     "TokenCreate",
     "TokenCreated",

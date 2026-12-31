@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 #: Whether the caller is fenced ("1"/"0"), set by the service only (D27).
 from probe.foundation.service_api.env import CALLER_FENCED_ENV  # noqa: F401 -- re-exported
+from probe.foundation.service_api.paths import HOST_ROOT_ENV
 
 #: Set by the service in a `cli.run` child: the shim's pid. Never the caller's word (`commands.child`).
 CALLER_PID_ENV = "PROBE_CALLER_PID"
@@ -40,6 +41,12 @@ class Caller:
             if start is None or _is_same_process(int(raw), start):
                 return cls(int(raw), start, True)
         return cls(os.getpid())
+
+    @property
+    def is_in_its_service(self) -> bool:
+        """Does this command run in the very service it asks (which can't stop before it ends)? Not where another
+        copy's service runs it on the machine's (`paths.HOST_ROOT_ENV`)."""
+        return self.is_remote and not os.environ.get(HOST_ROOT_ENV)
 
     @staticmethod
     def adopt(pid: int, start: str | None) -> None:

@@ -306,7 +306,7 @@ class OllamaCompletionProvider(HttpStreamProvider):
                     raise ValueError(f"Invalid Ollama NDJSON payload: {line}") from exc
 
                 if "error" in data:
-                    raise utils.ProviderStreamError(f"Ollama stream error: {data['error']}")
+                    raise utils.provider_stream_error("Ollama", data["error"])
 
                 # Ollama names the model on every line but has no response id.
                 if identity := response_identity_chunk(None, data.get("model")):

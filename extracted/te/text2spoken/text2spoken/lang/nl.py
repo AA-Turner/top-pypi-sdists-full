@@ -1,9 +1,9 @@
 """Dutch: nl-NL, the default variety, nl-BE and nl-SR.
 
 The module reads cardinals, ordinals, decimals, fractions, percentages, expressions, units, currencies, symbols,
-titles, abbreviations, years, clock times and telephone numbers. Number words come from numtag, dates from
-chronologia, and unit, currency and symbol names from CLDR 49. The comma is the decimal mark and the full stop
-is the group mark.
+titles, abbreviations, the Roman numerals of rulers, years, clock times and telephone numbers. Number words come
+from numtag, dates from chronologia, and unit, currency and symbol names from CLDR 49. The comma is the decimal mark
+and the full stop is the group mark.
 
 The rules and their sources are in docs/languages/nl.md.
 """
@@ -11,15 +11,16 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from bisect import bisect_left
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 
 from text2spoken.core.currencies import currency_name, currency_symbols, currency_table
 from text2spoken.core.language import LanguageSpec, Request, Variety, drop_affixes, plural_category
 from text2spoken.core.letters import Letters, reading, speak_letters
-from text2spoken.core.numbers import GROUP_SPACES, SIGNS, Number, written_amount
-from text2spoken.core.recognizers import (PHONE_PLANS, SHARED, SPACE_GROUPS, OrdinalMark, Telephone, amount_words,
-                                          digit_run_matches,
+from text2spoken.core.numbers import GROUP_SPACES, SIGNS, THIN_SPACES, Number, written_amount
+from text2spoken.core.recognizers import (PHONE_PLANS, SHARED, SPACE_GROUPS, VULGAR_FRACTIONS, Fraction, OrdinalMark,
+                                          Telephone, TimeClock, amount_words, digit_run_matches,
                                           numbers_in, signed, speak_abbreviation, speak_cardinal, speak_decimal,
                                           speak_expression, speak_lexicon, speak_ordinal, speak_percent,
                                           speak_spoken_date, speak_telephone)
@@ -33,6 +34,18 @@ from text2spoken.core.tokens import Token, digit_script, fold_digits, is_bounded
 from text2spoken.core.units import unit_reading, units_at
 from text2spoken.errors import DeclinedReading
 from text2spoken.params import OPTIONS, FrozenMap, Form, freeze
+
+RATE_SIGNS = ("%", "\u2030")
+"""The percent sign and the per mille sign."""
+
+LIST_AFTER = re.compile(r"([ ]*[,/&\u2013-][ ]*|[ ]+(en|of|tot|t/m)[ ]+)[IVX]+")
+"""A second Roman numeral that a list mark or word joins to the numeral of a ruler, as in `Willem I, II en III`."""
+
+_VULGAR_CHARS = "".join(VULGAR_FRACTIONS)
+VULGAR = re.compile(f"⅟[0-9]*|[{_VULGAR_CHARS}]")
+NUMBER_AFTER = re.compile(f"[ \u00a0\u202f]*[-+\u2212€$£¥(]*[ \u00a0\u202f]?[0-9⅟{_VULGAR_CHARS}]")
+"""A number after a vulgar fraction, with a sign, a currency sign or a bracket before it or none."""
+WALL = "qqq"
 
 FRACTION_ONE = "een"
 """The numerator 1 of a fraction, as Onze Taal writes "een derde"."""
@@ -48,6 +61,10 @@ word to a word, as in `euro's` and `euro-cent`."""
 DIGIT_BEFORE = re.compile("[0-9][ \u00a0\u202f/:.,–-]?$")
 DIGIT_AFTER = re.compile("[ \u00a0\u202f/:.,–-]?[0-9]")
 """A digit run that continues a number of groups after one space or one mark, as in a phone number."""
+
+_DATE_MIDDLE = "(?:/[0-9]{1,2}/|[.][0-9]{1,2}[.]|-[0-9]{1,2}-)"
+DATE_SHAPE = re.compile(f"[0-9]{{1,2}}{_DATE_MIDDLE}[0-9]{{4}}|[0-9]{{4}}{_DATE_MIDDLE}[0-9]{{1,2}}")
+"""The shape of a numeric date, as `12-03-2024` and `2024-03-12`."""
 
 KEPT_GROUPS = re.compile(f"[0-9]{{1,3}}(?:[{GROUP_SPACES}][0-9]{{3}})+"
                          f"(?:,[0-9]{{1,3}}(?:[{GROUP_SPACES}][0-9]{{1,3}})*)?"
@@ -77,8 +94,10 @@ _MARKED = (("accent aigu", "aá eé ií oó uú"), ("accent grave", "aà eè iì
            ("accent circonflexe", "aâ eê iî oô uû"), ("trema", "aä eë iï oö uü"),
            ("cedille", "cç"), ("tilde", "nñ"))
 """Each mark and its letters, as pairs of the plain letter and the letter with the mark."""
-_ROMAN = [tens + unit for tens in ("", "X", "XX", "XXX")
-          for unit in ("", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX") if len(tens + unit) > 1]
+_ROMAN_VALUES = {tens + unit: 10 * ten + one for ten, tens in enumerate(("", "X", "XX", "XXX"))
+                 for one, unit in enumerate(("", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"))
+                 if tens + unit}
+_ROMAN = [numeral for numeral in _ROMAN_VALUES if len(numeral) > 1]
 """The Roman numerals from II to XXXIX. A numeral with L, C, D or M is left out, because `CD`, `CV` and `MC` are
 initialisms."""
 
@@ -87,6 +106,7 @@ DATA = freeze({
     "sign_words": {"-": "min", "+": "plus"},
     "digit_words": ["nul", "één", "twee", "drie", "vier", "vijf", "zes", "zeven", "acht", "negen"],
     "decimal_word": "komma",
+    "decimal_break": ",",
     "mixed_word": "en",
     "mixed_half": {"other": "een half"},
     "leads": {"nr. ": "nummer", "Nr. ": "Nummer"},
@@ -96,8 +116,12 @@ DATA = freeze({
     "currencies": {"JPY": {"symbols": ["¥"]}},
     "subunits": {"EUR": "cent"},
     "currency_words": {"euro": "EUR", "Euro": "EUR", "EURO": "EUR"},
+    "defaults": {"date_order": "DMY"},
     "year_words": ["in het jaar", "anno"],
+    "version_words": ["versie", "versies", "versienummer", "release", "v", "artikel", "paragraaf", "§"],
     "year_prepositions": ["in"],
+    "months": ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober",
+               "november", "december"],
     "scales": {"miljoen": "miljoen", "miljard": "miljard"},
     "unit_symbols": ["kg", "g", "km", "m", "cm", "mm", "l", "ml"],
     "unit_aliases": {"km/h": "km/u", "KM": "km", "KG": "kg", "CM": "cm", "MM": "mm",
@@ -113,6 +137,24 @@ DATA = freeze({
                       "d.w.z.": "dat wil zeggen", "i.p.v.": "in plaats van", "m.b.t.": "met betrekking tot",
                       "ca.": "circa", "evt.": "eventueel"},
     "sentence_final": ["enz."],
+    "final_titles": ["dr.", "Dr.", "drs.", "Drs.", "ir.", "Ir.", "ing.", "Ing.", "prof.", "Prof.", "mr."],
+    "sentence_starters": ["Daarna", "Daarom", "Dat", "Dit", "En", "Er", "Het", "Hij", "Ik", "Je", "Jij", "Maar", "Nu",
+                          "Ook", "Toen", "Wat", "Wij", "We", "Ze", "Zij", "Zijn"],
+    "regnal_names": ["Albert", "Alexander", "Benedictus", "Bonifatius", "Boudewijn", "Christiaan", "Clemens",
+                     "Edward", "Elisabeth", "Elizabeth", "Ferdinand", "Filip", "Filips", "Frans", "Frederik",
+                     "George", "Gregorius", "Gustaaf", "Hendrik", "Innocentius", "Johannes", "Julius", "Karel",
+                     "Leo", "Leopold", "Lodewijk", "Maximiliaan", "Napoleon", "Nicolaas", "Paulus", "Pius",
+                     "Ramses", "Richard", "Rudolf", "Sixtus", "Urbanus", "Willem"],
+    "cardinal_numerals": {"Willem": ["I", "II", "III"]},
+    "titled_names": ["Frans"],
+    "ruler_titles": ["keizer", "keizerin", "koning", "koningin", "paus"],
+    "other_ranks": ["aartshertog", "graaf", "hertog", "keizer", "prins", "stadhouder"],
+    "home_country": "Nederland",
+    "verse_words": ["hoofdstuk", "vers", "verzen"],
+    "street_words": ["laan", "lei", "plein", "straat"],
+    "one_and_half_nouns": {"jaar": "anderhalf", "miljoen": "anderhalf", "uur": "anderhalf",
+                           "bladzijde": "anderhalve", "maand": "anderhalve", "meter": "anderhalve",
+                           "minuut": "anderhalve", "week": "anderhalve"},
     "number_abbreviations": {"blz.": "bladzijde"},
     "symbols": {"%": "percent", "€": "money", "$": "money", "£": "money", "¥": "money", "°": "measure",
                 "×": "measure"},
@@ -155,7 +197,8 @@ DATA = freeze({
     "time_suffixes": [" uur"],
     "time_words": ["om"],
     "time_leads": ["het is"],
-    "time_vetoes": ["per", "euro", "Euro", "EURO", "cent", "EUR", "kg", "g", "km", "m", "cm", "mm", "l", "ml"],
+    "time_vetoes": ["per", "procent", "procentpunt", "percent", "promille", "euro", "Euro", "EURO", "cent", "EUR",
+                    "kg", "g", "km", "m", "cm", "mm", "l", "ml"],
     "phone_shapes": [],
     "phone_unit_shapes": [],
     "phone_kept_shapes": [],
@@ -229,18 +272,34 @@ class DutchSpeller:
         if bounded_integer(denominator) == 2:
             return f"{top} half"
         if bounded_integer(denominator) == 4:
-            return f"{top} kwart"
+            return "driekwart" if bounded_integer(numerator) == 3 else f"{top} kwart"
         return f"{top} {self.ordinal(denominator, features, request)}"
 
 
 SPELLER = DutchSpeller()
 
 
+def _hidden_date(match: re.Match) -> str:
+    """The match as `x`, or as it is when a digit, or a digit and a date mark, joins it on either side."""
+    text, (start, end) = match.string, match.span()
+    marks = "/.–-"
+    joined = text[start - 1:start].isdecimal() \
+        or text[start - 1:start] in tuple(marks) and text[start - 2:start - 1].isdecimal()
+    goes_on = text[end:end + 1].isdecimal() or text[end:end + 1] in tuple(marks) and text[end + 1:end + 2].isdecimal()
+    return match[0] if joined or goes_on else "x" * len(match[0])
+
+
+def group_text(text: str) -> str:
+    """The text with its digits folded and the digits of each numeric date as `x`, so that the number after or before
+    a date, as in `12-03-2024 10 000 euro`, is no part of a longer run of groups. The offsets do not change."""
+    return DATE_SHAPE.sub(_hidden_date, fold_digits(text))
+
+
 def is_group_run(folded: str, start: int, end: int, leading_zero: bool = False) -> bool:
     """Whether the run of digit groups from `start` to `end` is one number: no digit run continues it, and its first
     group does not start with 0, as the phone number `020 123 4567` does, unless `leading_zero` is true. The groups of
     another run read alone."""
-    return (leading_zero or folded[start] != "0") and not DIGIT_BEFORE.search(folded, 0, start) \
+    return (leading_zero or folded[start] != "0") and not DIGIT_BEFORE.search(folded, max(start - 3, 0), start) \
         and not DIGIT_AFTER.match(folded, end)
 
 
@@ -248,7 +307,7 @@ def spaced_numbers(text: str, leading_zero: bool = False) -> tuple[Number, ...]:
     """The numbers written with a space between groups of three digits, as in `12 000`, and with a decimal comma
     after the groups, as in `12 000,50`. A sign right before the digits belongs to the number. With `leading_zero`,
     a run whose first group starts with 0, as in `012 000`, is a number too."""
-    folded = fold_digits(text)
+    folded = group_text(text)
     found = []
     for match in digit_run_matches(SPACE_GROUPS, folded):
         start, end = match.span()
@@ -342,12 +401,12 @@ class KeptGroups:
     form: Form = Form.CARDINAL
 
     def find(self, text: str, tokens: Sequence[Token], request: Request) -> Iterator[Span]:
-        folded = fold_digits(text)
+        folded = group_text(text)
         for match in digit_run_matches(KEPT_GROUPS, folded):
             start, end = match.span()
             script = digit_script(text[start:end])
             integer, comma, _ = match.group().partition(",")
-            leading_zero = bool(comma) and len(re.sub("[^0-9]", "", integer)) > 1
+            leading_zero = bool(comma)
             if script is None or not is_group_run(folded, start, end, leading_zero):
                 continue
             yield Span(start, end, Form.CARDINAL,
@@ -355,10 +414,62 @@ class KeptGroups:
                                   "script": script}), recognizer=self.name, keep=True)
 
 
+def version_before(text: str, start: int, request: Request) -> bool:
+    """Whether an entry of `version_words`, with an optional colon, stands right before `start`: a word, `§`, or `v`
+    with or without its full stop."""
+    end = start
+    while end and text[end - 1] in f":{GROUP_SPACES}{THIN_SPACES}":
+        end -= 1
+    if text.endswith("§", 0, end):
+        return "§" in request.data["version_words"]
+    if text[max(0, end - 2):end].lower() == "v.":
+        end -= 1
+    begin = end
+    while begin and text[begin - 1].isalpha():
+        begin -= 1
+    return text[begin:end].lower() in request.data["version_words"]
+
+
+@dataclass(frozen=True)
+class NumericDate:
+    """A numeric date in the order day, month, year, or year, month, day: `12-03-2024`, `12/3/2024`, `12.03.2024`
+    and `2024-03-12` (Taaladvies.net, "Datumnotatie"; Onze Taal, "Datumnotatie"). A date that fits the order
+    month, day, year only, a number with full stops after a word of `version_words` and a run that reads as a phone
+    number, as in `Bel 12-03-2024`, are no dates."""
+    name: str = "date_numeric"
+    form: Form = Form.DATE
+
+    def find(self, text: str, tokens: Sequence[Token], request: Request) -> Iterator[Span]:
+        phones = [(phone.start, phone.end) for phone in Telephone(plans=PLANS).find(text, tokens, request)
+                  if not phone.keep]
+        for span in SHARED["date_numeric"].find(text, tokens, request):
+            written = text[span.start:span.end]
+            if span.fields["written_order"] == "MDY" or "." in written and version_before(text, span.start, request):
+                continue
+            index = bisect_left(phones, (span.end,))
+            if index and phones[index - 1][1] > span.start:
+                continue
+            yield span
+
+
+def speak_date(span: Span, context: SpanContext) -> str:
+    """The day and the month as `chronologia` reads them, then the year. A year from 1100 to 2099 reads in the year
+    form of this file, and any other year as a cardinal."""
+    year = span.fields["year"]
+    if year is None:
+        return speak_spoken_date(span, context)
+    spell = SPELLER.year if 1100 <= year <= 2099 else SPELLER.cardinal
+    words = spell(str(year), Features(), context.request)
+    if span.fields["month"] is None:
+        return words
+    day_month = speak_spoken_date(replace(span, fields=FrozenMap({**span.fields, "year": None})), context)
+    return f"{day_month} {words}"
+
+
 @dataclass(frozen=True)
 class KeptDate:
-    """A numeric date such as `12-03-2024`, kept as written: no source of the file gives its words, so the span
-    keeps its digits from the cardinal recognizer, as the core language does (design.md#design-6-1)."""
+    """A numeric date that `NumericDate` refuses, as `12-13-2024`, kept as written: the span keeps its digits from
+    the cardinal recognizer, as the core language does (design.md#design-6-1)."""
     name: str = "kept_date"
     form: Form = Form.CARDINAL
 
@@ -385,10 +496,35 @@ def counted(text: str, end: int, request: Request) -> bool:
     return word in request.data["time_vetoes"] or word.islower() and word not in request.data["function_words"]
 
 
+def month_year(text: str, start: int, end: int, request: Request) -> bool:
+    """Whether text[start:end] is the year of a date with a month name, in any case, as in `1 mei 1998` and
+    `mei 1998`. A day of 1 to 31 before the month shows a date. With no day, the number can be a count, as `counted`
+    finds it; with a day, only a word of `time_vetoes` after it makes it one."""
+    month = start - 1
+    if month < 1 or text[month] not in GROUP_SPACES:
+        return False
+    first = month
+    while first and text[first - 1].isalpha():
+        first -= 1
+    if text[first:month].lower() not in request.data["months"] or not is_bounded(text, first, month):
+        return False
+    day = first - 1
+    if day > 0 and text[day] in GROUP_SPACES:
+        stop = next((day - len(ending) for ending in ("ste", "de", "e") if text.endswith(ending, 0, day)), day)
+        begin = stop
+        while begin and stop - begin < 3 and text[begin - 1].isdecimal():
+            begin -= 1
+        if begin < stop and 1 <= int(text[begin:stop]) <= 31 and is_bounded(text, begin, day):
+            after = re.match(" ([^\\W\\d_]*)", text[end:end + 16])
+            return after is None or after[1] not in request.data["time_vetoes"]
+    return not counted(text, end, request)
+
+
 @dataclass(frozen=True)
 class Year:
     """A year from 1000 to 2099 right after an entry of the `year_words` table, in any case, with one space, one
-    no-break space or one narrow no-break space between them, as in `in het jaar 1998` and `Anno 1650`. After `jaar`
+    no-break space or one narrow no-break space between them, as in `in het jaar 1998` and `Anno 1650`, or right after
+    a month name, as `month_year` finds it. After `jaar`
     alone, after another preposition, after a mark, after a line break or after two spaces, a number is often a count,
     as in `vorig jaar 1450 verkeersdoden`, `gedurende het jaar 1450 bezoekers` and `het jaar, 1450 mensen`, so it
     reads as a cardinal."""
@@ -404,6 +540,9 @@ class Year:
                     and any(text[max(0, number.start - len(phrase) - 1):number.start - 1].lower() == phrase
                             and is_bounded(text, number.start - len(phrase) - 1, number.start - 1)
                             for phrase in request.data["year_words"]):
+                yield Span(number.start, number.end, Form.YEAR, FrozenMap({"digits": number.integer}),
+                           recognizer=self.name)
+            elif month_year(text, number.start, number.end, request):
                 yield Span(number.start, number.end, Form.YEAR, FrozenMap({"digits": number.integer}),
                            recognizer=self.name)
             elif 1100 <= int(number.integer) and text[number.start - 1:number.start] == " " \
@@ -506,13 +645,211 @@ def ordinal_ending_fits(text: str, number: Number, mark: str, request: Request) 
 
 @dataclass(frozen=True)
 class Abbreviation(CoreAbbreviation):
-    """The shared abbreviations, where a key that one mark joins to a word or a number before it, as in `0-blz.` and
-    `4_Dr.`, stays as written. A key joined to a digit would wait on the digit while the number waits on the key,
-    and a second pass, which reads the number as a word, would read both."""
+    """The shared abbreviations. A title of `final_titles` keeps its full stop at the end of the text and before a
+    word of `sentence_starters`, which starts a sentence and is no name.
+
+    A key that one mark joins to a word or a number before it, as in `0-blz.` and `4_Dr.`, stays as written. A key
+    joined to a digit would wait on the digit while the number waits on the key, and a second pass, which reads the
+    number as a word, would read both."""
 
     def refuses(self, text: str, position: int, table: str, data) -> bool:
         return position >= 2 and not text[position - 1].isspace() and not is_word_char(text[position - 1]) \
             and is_word_char(text[position - 2])
+
+    def find(self, text: str, tokens: Sequence[Token], request: Request) -> Iterator[Span]:
+        data = request.data
+        for span in super().find(text, tokens, request):
+            if span.fields["key"] in data["final_titles"]:
+                rest = text[span.end:].lstrip()
+                word = re.match(r"([^\W\d_]*)([-'\u2019][^\W\d_])?", rest)
+                if not rest or word[2] is None and word[1] in data["sentence_starters"]:
+                    span = replace(span, trail=".")
+            yield span
+
+
+@dataclass(frozen=True)
+class ClockBeforePercent(TimeClock):
+    """The shared clock times, without a number before a percent or per mille sign, as in `het is 3.30%`."""
+
+    def find(self, text: str, tokens: Sequence[Token], request: Request) -> Iterator[Span]:
+        for span in super().find(text, tokens, request):
+            if not text[span.end:].lstrip(GROUP_SPACES).startswith(RATE_SIGNS):
+                yield span
+
+
+@dataclass(frozen=True)
+class KeptRateFraction(Fraction):
+    """The shared fractions, where one and a half or a number and three quarters before a percent or per mille sign,
+    as in `1 1/2 %`, stays as written, as it does with no space before the sign."""
+
+    def find(self, text: str, tokens: Sequence[Token], request: Request) -> Iterator[Span]:
+        for span in super().find(text, tokens, request):
+            fields = span.fields
+            if (fields["whole"] == "1" or fields["whole"] and fields["numerator"] == "3") \
+                    and text[span.end:].lstrip(GROUP_SPACES).startswith(RATE_SIGNS):
+                span = replace(span, keep=True)
+            yield span
+
+
+def word_before(text: str, end: int) -> str:
+    """The letters before the spaces, or before the line break, that end at *end*, or an empty string."""
+    if text[end - 1:end] == "\n":
+        end -= 1
+    while text[end - 1:end] == " ":
+        end -= 1
+    start = end
+    while text[start - 1:start].isalpha():
+        start -= 1
+    return text[start:end]
+
+
+def attached_end(text: str, at: int) -> int:
+    """The end of the letters and digits at *at*, also after a hyphen, an apostrophe or a low line."""
+    while True:
+        joiner = text[at:at + 1] in ("-", "'", "\u2019", "_")
+        if not text[at + joiner:at + joiner + 1].isalnum():
+            return at
+        at += joiner + 1
+
+
+def number_start(text: str, end: int) -> int:
+    """The start of the number right before `end`, with no space or one space between them, or `end` with none. Digit
+    groups that one space or mark joins are one number. The digits after `⅟` are its denominator, no number."""
+    start = end - 1 if end and text[end - 1] in GROUP_SPACES else end
+    if not (start and text[start - 1].isdecimal()):
+        return end
+    while start and (text[start - 1].isdecimal()
+                     or text[start - 1] in ".," + GROUP_SPACES and start > 1 and text[start - 2].isdecimal()):
+        start -= 1
+    return end if text[start - 1:start] == "⅟" else start
+
+
+def own_number(text: str, start: int, end: int) -> bool:
+    """Whether the number from `start`, one space before the vulgar fraction at `end`, is no whole part of it: a year
+    or another number of four digits or more in a row, a number with a mark, as `3.30`, or the minutes of a time."""
+    if start == end or text[end - 1] not in GROUP_SPACES:
+        return False
+    number = text[start:end - 1]
+    return bool(re.search("[.,]|[0-9]{4}", number)) or text[start - 1:start] == ":"
+
+
+def slash_text(text: str) -> tuple[str, list[int], dict[int, int]]:
+    """The text with each vulgar fraction written with a slash, after a space when a digit comes before it, so that
+    `1½` gives `1 1/2`. The second value is the position in `text` of each character of the result, and the third is
+    the position of each slash fraction in the result by the position of its vulgar fraction.
+
+    `WALL`, a word that no rule reads, parts a fraction from a number that is not its own: a number before it that is
+    no whole part (`own_number`), and a number after it, which would make `2 3/4 3` of `2¾ 3`. A half needs no wall
+    after it, because it reads only before a word that the file knows."""
+    written, positions, fractions = [], [], {}
+    done = 0
+    for match in VULGAR.finditer(text):
+        start, end = match.span()
+        fraction = VULGAR_FRACTIONS.get(match[0])
+        part = "/".join(fraction) if fraction else "1/" + match[0][1:]
+        if own_number(text, number_start(text, start), start):
+            part = f"{WALL} {part}"
+        elif start and text[start - 1].isdecimal():
+            part = " " + part
+        offset = len(part) - len(part.lstrip(" " + WALL))
+        wall = f" {WALL}" if fraction != ("1", "2") and NUMBER_AFTER.match(text, end) else ""
+        written.append(text[done:start])
+        positions.extend(range(done, start))
+        fractions[start] = len(positions) + offset
+        written.append(part + wall)
+        positions.extend([start] * (len(part) - 1) + [end - 1] * (1 + len(wall)))
+        done = end
+    written.append(text[done:])
+    positions.extend(range(done, len(text)))
+    return "".join(written), positions, fractions
+
+
+@dataclass(frozen=True)
+class VulgarFraction:
+    """A vulgar fraction, as `½` and `2¾`, reads as the same text written with a slash, `1/2` and `2 3/4`. It stays
+    as written with the number before it where the fraction recognizer does not claim that number and the slash form
+    together, and where a word is attached to it, also after a hyphen, an apostrophe or a low line, so that no part
+    of it reads alone."""
+    name: str = "vulgar_fraction"
+    form: Form = Form.FRACTION
+
+    def find(self, text: str, tokens: Sequence[Token], request: Request) -> Iterator[Span]:
+        written, positions, fractions = slash_text(text)
+        if not fractions:
+            return
+        spans = list(KeptRateFraction().find(written, tokens, request))
+        index = claimed = 0
+        for match in VULGAR.finditer(text):
+            if match.start() < claimed:
+                continue
+            at = fractions[match.start()]
+            while index < len(spans) and spans[index].end <= at:
+                index += 1
+            span = spans[index] if index < len(spans) and spans[index].start <= at else None
+            claimed = attached_end(text, match.end())
+            start = number_start(text, match.start())
+            if own_number(text, start, match.start()):
+                start = match.start()
+            if span is not None and claimed == match.end() and (span.fields["whole"] or start == match.start()):
+                yield replace(span, start=positions[span.start], end=positions[span.end - 1] + 1,
+                              recognizer=self.name)
+            else:
+                yield Span(start, claimed, Form.FRACTION,
+                           FrozenMap({"whole": "", "numerator": "", "denominator": "", "sign": ""}),
+                           recognizer=self.name, keep=True)
+
+
+@dataclass(frozen=True)
+class RegnalNumber:
+    """A Roman numeral from I to XXXIX after a name of `regnal_names`, as in `Leopold II`: an ordinal after "de". A
+    name of `titled_names`, also a common noun, reads only right after a word of `ruler_titles`, as `koning Frans I`.
+    A pair of `cardinal_numerals`, as `Willem III`, is a cardinal, for the Dutch kings: not after a word of
+    `other_ranks`, nor before "van" and a place other than `home_country`.
+
+    Before a word of `street_words`, with a space or a hyphen, the numeral is a cardinal. Another hyphen, an apostrophe
+    or a capitalised word after the numeral can make it part of the name of a thing, so there it stays as written,
+    except for a cardinal pair, which reads before a capitalised word too. A list of numerals, a Bible reference and a
+    single letter with a full stop before a word, which can be an initial, stay as written."""
+    name: str = "regnal_number"
+    form: Form = Form.ROMAN
+
+    def find(self, text: str, tokens: Sequence[Token], request: Request) -> Iterator[Span]:
+        data = request.data
+        names = "|".join(data["regnal_names"])
+        verses = "|".join(data["verse_words"])
+        for match in re.finditer(f"({names}) ([IVX]+)", text):
+            name, numeral = match.groups()
+            if numeral not in _ROMAN_VALUES or not is_bounded(text, *match.span()):
+                continue
+            rest = text[match.end():]
+            listed = LIST_AFTER.match(rest)
+            if listed and not rest[listed.end():listed.end() + 1].isalnum():
+                continue
+            if re.match(rf",?[ ]*(?:(?:{verses})\b|:\S)", rest) \
+                    or len(numeral) == 1 and re.match(r"[.][ ]*[^\W\d_]", rest):
+                continue
+            title = word_before(text, match.start()).lower()
+            if name in data["titled_names"] and title not in data["ruler_titles"]:
+                continue
+            next_word = re.match(r"[- ]?([^\W\d_]*)", rest)[1]
+            place = re.match(r"[ ]van[ ]([A-Z][^\W\d_]*)", rest)
+            cardinal = numeral in data["cardinal_numerals"].get(name, ()) and title not in data["other_ranks"] \
+                and (place is None or place[1] == data["home_country"])
+            if next_word in data["street_words"]:
+                cardinal = True
+            elif rest[:1] in ("-", "'", "\u2019") or next_word[:1].isupper() and not cardinal:
+                continue
+            yield Span(match.start(2), match.end(), Form.ROMAN,
+                       FrozenMap({"value": _ROMAN_VALUES[numeral], "role": "cardinal" if cardinal else "ordinal"}),
+                       recognizer=self.name)
+
+
+def speak_roman(span: Span, context: SpanContext) -> str:
+    """The number of a ruler with a capital: "de Tweede", or "Twee" for the role "cardinal"."""
+    cardinal = span.fields["role"] == "cardinal"
+    word = (SPELLER.cardinal if cardinal else SPELLER.ordinal)(str(span.fields["value"]), Features(), context.request)
+    word = word[0].upper().replace("\u00c9", "E") + word[1:]
+    return word if cardinal else f"de {word}"
 
 
 @dataclass(frozen=True)
@@ -537,12 +874,15 @@ class Money(CoreMoney):
     def numbers(self, text: str, tokens: Sequence[Token], request: Request) -> Sequence[Number]:
         """The numbers of the text, where a number with a space between its groups replaces the numbers of its
         groups, also when its first group starts with 0, as in `€ 012 000`."""
-        folded = fold_digits(text)
+        folded = group_text(text)
         runs = [match.span() for match in digit_run_matches(SPACE_GROUPS, folded)
                 if is_group_run(folded, *match.span(), leading_zero=True)]
-        return (*(number for number in numbers_in(text, request)
-                  if not any(start < number.end and number.start < end for start, end in runs)),
-                *spaced_numbers(text, leading_zero=True))
+        outside = []
+        for number in numbers_in(text, request):
+            index = bisect_left(runs, (number.end,))
+            if not index or runs[index - 1][1] <= number.start:
+                outside.append(number)
+        return (*outside, *spaced_numbers(text, leading_zero=True))
 
     def _words(self, text: str, tokens: Sequence[Token], request: Request) -> Iterator[Span]:
         """`2,50 euro`: an amount and a currency word of `currency_words` after it, with one space between them. When
@@ -582,9 +922,19 @@ class Money(CoreMoney):
 def speak_fraction(span: Span, context: SpanContext) -> str:
     """The fraction, except 1/2: its word "half" takes the form "halve" before some nouns, and the file does not know
     the noun. A mixed number reads through the core reading, which reads only a half with no word after it. One
-    and a half is the one word "anderhalf", which the file does not give, so `1 1/2` stays as written."""
+    and a half is one word: "anderhalf" with no word after it, and the form of `one_and_half_nouns` before a noun of
+    that table. A whole number and three quarters reads the number and "en driekwart"."""
+    if span.fields["whole"] and (span.fields["numerator"], span.fields["denominator"]) == ("3", "4"):
+        whole = SPELLER.cardinal(span.fields["whole"], Features(), context.request)
+        return signed(f"{whole} {context.request.data['mixed_word']} driekwart", span.fields["sign"], context.request)
     if span.fields["whole"] == "1":
-        raise DeclinedReading("one and a half is anderhalf, which the file does not give")
+        if (span.fields["numerator"], span.fields["denominator"]) != ("1", "2"):
+            raise DeclinedReading("the file reads only a half or three quarters after a whole number 1")
+        noun = context.after[0] if context.after and context.after[0][:1].isalpha() else None
+        word = "anderhalf" if noun is None else context.request.data["one_and_half_nouns"].get(noun)
+        if word is None:
+            raise DeclinedReading(f"the form of anderhalf before {noun!r} is not known")
+        return signed(word, span.fields["sign"], context.request)
     if span.fields["whole"]:
         return core_speak_fraction(span, context)
     if bounded_integer(span.fields["denominator"]) == 2:
@@ -654,17 +1004,20 @@ LANGUAGE = LanguageSpec(
     code="nl",
     varieties=VARIETIES,
     data=DATA,
-    recognizers=(SHARED["lexicon"], Telephone(declines=True, plans=PLANS), Telephone(plans=PLANS), Money(),
-                 SHARED["kept_money"], SpacedMeasure(), SpacedCardinal(), KeptGroups(), KeptDate(), SHARED["time_clock"], SHARED["percent"],
-                 SHARED["measure"], SHARED["expression"], SHARED["fraction"], OrdinalMark(accept=ordinal_ending_fits),
-                 Year(), Abbreviation(), DutchLetters(), LowercaseInitialisms(),
+    recognizers=(SHARED["lexicon"], VulgarFraction(), Telephone(declines=True, plans=PLANS), NumericDate(),
+                 Telephone(plans=PLANS), Money(),
+                 SHARED["kept_money"], SpacedMeasure(), SpacedCardinal(), KeptGroups(), KeptDate(),
+                 ClockBeforePercent(), SHARED["percent"], SHARED["measure"], SHARED["expression"], KeptRateFraction(),
+                 OrdinalMark(accept=ordinal_ending_fits),
+                 Year(), Abbreviation(), RegnalNumber(), DutchLetters(), LowercaseInitialisms(),
                  SHARED["decimal"], SHARED["cardinal"], SHARED["emoji"], SHARED["symbol"]),
     verbalizers={
         Form.LEXICON: speak_lexicon, Form.TELEPHONE: speak_telephone, Form.MONEY: speak_money,
         Form.PERCENT: speak_percent, Form.MEASURE: speak_measure, Form.EXPRESSION: speak_expression,
         Form.FRACTION: speak_fraction,
-        Form.ORDINAL: speak_ordinal, Form.ABBREVIATION: speak_abbreviation, Form.DECIMAL: speak_decimal,
-        Form.CARDINAL: speak_cardinal, Form.YEAR: speak_year, Form.DATE: speak_spoken_date, Form.TIME: speak_time, Form.SYMBOL: speak_symbol, Form.EMOJI: speak_emoji,
+        Form.ORDINAL: speak_ordinal, Form.ROMAN: speak_roman, Form.ABBREVIATION: speak_abbreviation,
+        Form.DECIMAL: speak_decimal,
+        Form.CARDINAL: speak_cardinal, Form.YEAR: speak_year, Form.DATE: speak_date, Form.TIME: speak_time, Form.SYMBOL: speak_symbol, Form.EMOJI: speak_emoji,
         Form.LETTERS: speak_letters,
     },
     writers=("numtag", "unicode-rbnf", parsers.DATES),

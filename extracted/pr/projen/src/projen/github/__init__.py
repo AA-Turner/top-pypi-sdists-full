@@ -196,7 +196,7 @@ class ActionRefs(metaclass=jsii.JSIIMeta, jsii_type="projen.github.ActionRefs"):
     @jsii.member(jsii_name="CODECOV_CODECOV_ACTION")
     @builtins.classmethod
     def CODECOV_CODECOV_ACTION(cls) -> builtins.str:
-        '''(experimental) codecov/codecov-action at v7.1.1 (immutable).
+        '''(experimental) codecov/codecov-action at v7.2.0 (immutable).
 
         :stability: experimental
         '''

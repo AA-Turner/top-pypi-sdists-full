@@ -8,10 +8,11 @@ import logging
 import math
 import time
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Callable  # noqa: TC003 - registry annotation resolution
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping  # registry annotation resolution
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
-from typing import TYPE_CHECKING, Any, Literal
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 from weakref import WeakValueDictionary
 
 import httpx
@@ -34,6 +35,24 @@ if TYPE_CHECKING:
     from a2a.types import a2a_pb2
 
 logger = logging.getLogger(__name__)
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin(url: str) -> tuple[str, bytes, int | None] | None:
+    """
+    Return a URL's scheme, host, and port, with the scheme's default port filled in.
+
+    Returns:
+        tuple[str, bytes, int | None] | None: The origin, comparable across spellings such as an explicit
+            ``:443``, or None if the URL can't be parsed.
+    """
+    try:
+        parsed = httpx.URL(url)
+    except httpx.InvalidURL:
+        return None
+    # Unlike host, raw_host never fails to decode an internationalized name.
+    return parsed.scheme, parsed.raw_host, parsed.port or _DEFAULT_PORTS.get(parsed.scheme)
 
 
 class _BearerTokenAuth(httpx.Auth):
@@ -79,6 +98,10 @@ class A2ATarget(PromptTarget):
     `input-required` tasks are extracted from the task status message.
     """
 
+    # The endpoint has no server setting to fall back to, and the card path has a fixed default.
+    destination_parameters: ClassVar[Mapping[str, bool]] = MappingProxyType(
+        {"endpoint": False, "agent_card_path": False}
+    )
     _DEFAULT_CONFIGURATION: TargetConfiguration = TargetConfiguration(
         capabilities=TargetCapabilities(
             supports_multi_turn=True,
@@ -210,7 +233,9 @@ class A2ATarget(PromptTarget):
             if modalities != frozenset({frozenset({"text"})}):
                 raise ValueError(f"A2ATarget only supports text {name} modality.")
         for capability in CapabilityName:
-            if capability != CapabilityName.MULTI_TURN and capabilities.includes(capability=capability):
+            if capability not in (CapabilityName.MULTI_TURN, CapabilityName.RESPONSES) and capabilities.includes(
+                capability=capability
+            ):
                 raise ValueError(f"A2ATarget does not support {capability.value}.")
 
     def apply_capabilities(self, *, capabilities: TargetCapabilities) -> None:
@@ -314,7 +339,7 @@ class A2ATarget(PromptTarget):
         factory = ClientFactory(config)
 
         if self._protocol_version == "auto":
-            return await factory.create_from_url(self._endpoint, relative_card_path=self._agent_card_path)
+            return factory.create(await self._discover_agent_card_async(http_client=http_client))
 
         card = a2a_pb2.AgentCard(
             name="A2AAgent",
@@ -327,6 +352,47 @@ class A2ATarget(PromptTarget):
             ],
         )
         return factory.create(card)
+
+    async def _discover_agent_card_async(self, *, http_client: httpx.AsyncClient) -> a2a_pb2.AgentCard:
+        """
+        Fetch the agent card and keep only the JSON-RPC interfaces on the endpoint's origin.
+
+        The card is served by the agent, so its interface URLs could name any host. Every request carries
+        this target's credentials, so only interfaces on the endpoint's origin are used.
+
+        Returns:
+            a2a_pb2.AgentCard: The card, with all other interfaces removed.
+
+        Raises:
+            ValueError: If the card lists no JSON-RPC interface on the endpoint's origin.
+        """
+        from a2a.client import A2ACardResolver
+        from a2a.types import a2a_pb2
+        from a2a.utils.constants import TransportProtocol
+
+        card = await A2ACardResolver(http_client, self._endpoint).get_agent_card(
+            relative_card_path=self._agent_card_path
+        )
+        endpoint_origin = _origin(self._endpoint)
+        kept: list[a2a_pb2.AgentInterface] = []
+        for interface in card.supported_interfaces:
+            if interface.protocol_binding == TransportProtocol.JSONRPC and _origin(interface.url) == endpoint_origin:
+                copy = a2a_pb2.AgentInterface()
+                copy.CopyFrom(interface)
+                kept.append(copy)
+        if not kept:
+            listed = (
+                ", ".join(f"{i.url} ({i.protocol_binding} {i.protocol_version})" for i in card.supported_interfaces)
+                or "none"
+            )
+            raise ValueError(
+                f"The agent card for {self._endpoint} lists no JSON-RPC interface on that origin (listed: {listed}). "
+                "Discovery uses only interfaces on the endpoint's origin. To use another JSON-RPC interface, "
+                "set endpoint to its URL and protocol_version to '0.3' or '1.0' to match its version."
+            )
+        card.ClearField("supported_interfaces")
+        card.supported_interfaces.extend(kept)
+        return card
 
     async def _await_task_async(self, *, client: Client, task: a2a_pb2.Task) -> a2a_pb2.Task:
         from a2a.types import a2a_pb2

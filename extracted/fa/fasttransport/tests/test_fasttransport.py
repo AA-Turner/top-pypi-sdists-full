@@ -13,12 +13,18 @@ def _flaky_handler():
     return handler
 
 
+def _sse_handler(req):
+    if req.url.path == "/ok": return httpx2.Response(200, content=b'data: {"delta": "hi"}\n\ndata: [DONE]\n\n')
+    if req.url.path == "/badjson": return httpx2.Response(200, content=b"data: {not json\n\n")
+    return httpx2.Response(200, content=b"data: [1, 2]\n\n")
+
+
 def test_sync_transport_retry_decoding_and_cli():
     flaky = _flaky_handler()
-    st = SyncTransport(client=httpx2.Client(transport=httpx2.MockTransport(flaky)))
+    st = SyncTransport(client=httpx2.AsyncClient(transport=httpx2.MockTransport(flaky)))
     assert st.request("GET", "https://example.com/")["calls"] == 2
 
-    once = SyncTransport(client=httpx2.Client(transport=httpx2.MockTransport(_flaky_handler())), retries=0)
+    once = SyncTransport(client=httpx2.AsyncClient(transport=httpx2.MockTransport(_flaky_handler())), retries=0)
     with pytest.raises(httpx2.ConnectTimeout): once.request("GET", "https://example.com/")
 
     def multi(req):
@@ -29,7 +35,7 @@ def test_sync_transport_retry_decoding_and_cli():
         if req.url.path == "/err": return httpx2.Response(400, json={"error": {"message": "bad input", "type": "invalid_request_error"}})
         return httpx2.Response(200, json=dict(method=req.method, query=req.url.query.decode(), ct=req.headers.get("content-type", ""), body=req.content.decode()))
 
-    cli = HttpCli("https://example.com", client=httpx2.Client(transport=httpx2.MockTransport(multi)), base_headers={"Content-Type": "application/json"})
+    cli = HttpCli("https://example.com", client=httpx2.AsyncClient(transport=httpx2.MockTransport(multi)), base_headers={"Content-Type": "application/json"})
     assert cli.get("items", page=2)["query"] == "page=2"
     assert json.loads(cli.post("items", title="hi")["body"]) == {"title": "hi"}
     assert cli.transport.request("GET", "https://example.com/items", headers={"content-type":"text/csv"})["ct"] == "text/csv"
@@ -39,7 +45,14 @@ def test_sync_transport_retry_decoding_and_cli():
     assert cli.transport.request("GET", "https://example.com/bin") == b"\x00\x01"
     up = cli.transport.request("POST", "https://example.com/up", files={"f": ("a.txt", b"hello")})
     assert up["ct"].startswith("multipart/form-data;")
-    with pytest.raises(TypeError): st.stream("GET", "https://example.com/")
+    s = SyncTransport(client=httpx2.AsyncClient(transport=httpx2.MockTransport(_sse_handler)))
+    assert list(s.stream("POST", "https://example.com/ok")) == [{"delta": "hi"}]
+    with pytest.raises(ProtocolError): list(s.stream("POST", "https://example.com/badjson"))
+    with pytest.raises(ProtocolError): list(s.stream("POST", "https://example.com/arr"))
+    with pytest.raises(TypeError): SyncTransport(client=httpx2.Client())
+    with pytest.raises(TypeError): AsyncTransport(client=httpx2.Client())
+    s.close()
+    assert s.client.is_closed
     with pytest.raises(ValueError): st.request("GET", "unix:///tmp/t.sock")
     if sys.platform != "win32":
         t0 = time.monotonic()
@@ -57,14 +70,7 @@ def test_async_transport_retry_cli_and_sse():
         acli = AsyncHttpCli("https://example.com", transport=at)
         assert (await acli.get("ping"))["ok"] is True
 
-        def sse_handler(req):
-            if req.url.path == "/ok":
-                body = b'data: {"delta": "hi"}\n\ndata: [DONE]\n\n'
-                return httpx2.Response(200, content=body)
-            if req.url.path == "/badjson": return httpx2.Response(200, content=b"data: {not json\n\n")
-            return httpx2.Response(200, content=b"data: [1, 2]\n\n")
-
-        s = AsyncTransport(client=httpx2.AsyncClient(transport=httpx2.MockTransport(sse_handler)))
+        s = AsyncTransport(client=httpx2.AsyncClient(transport=httpx2.MockTransport(_sse_handler)))
         assert [ev async for ev in s.stream("POST", "https://example.com/ok")] == [{"delta": "hi"}]
         with pytest.raises(ProtocolError): [ev async for ev in s.stream("POST", "https://example.com/badjson")]
         with pytest.raises(ProtocolError): [ev async for ev in s.stream("POST", "https://example.com/arr")]
@@ -73,7 +79,7 @@ def test_async_transport_retry_cli_and_sse():
 
 def test_errors_and_events():
     oai = httpx2.Response(401, json={"error": dict(message="Incorrect API key", type="invalid_request_error", code="invalid_api_key")})
-    ant = httpx2.Response(429, json={"type": "error", "error": {"type": "rate_limit_error", "message": "Too many"}}, headers={"request-id": "req_1"})
+    ant = httpx2.Response(429, json={"type": "error", "error": dict(type="rate_limit_error", message="Too many", code=429)})
     gem = httpx2.Response(400, json={"error": dict(code=400, message="API key not valid.", status="INVALID_ARGUMENT")})
     assert oai.error().code == "invalid_api_key"
     assert ant.error().type == "rate_limit_error"
@@ -91,9 +97,9 @@ def test_errors_and_events():
     assert ce.retryable and ce.error_type == "ConnectError" and ce.endpoint == "POST /v1/messages"
 
     oai_evt = api_error_from_event({"code": "rate_limit_exceeded", "message": "Rate limit exceeded"}, provider="openai")
-    ant_evt = api_error_from_event({"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}, provider="anthropic")
-    gem_evt = api_error_from_event({"error": dict(code=429, message="Quota", status="RESOURCE_EXHAUSTED")}, provider="gemini")
-    assert oai_evt.retryable and ant_evt.retryable and gem_evt.code == "RESOURCE_EXHAUSTED"
+    ant_evt = api_error_from_event(ant.json(), provider="anthropic")
+    gem_evt = api_error_from_event(gem.json(), provider="gemini")
+    assert oai_evt.retryable and ant_evt.retryable and ae.code == ant_evt.code == 429 and gem_evt.code == gem.error().code
     assert not APIError("Bad credentials", status_code=401, error_type="authentication_error").retryable
     filled = APIError("boom").with_context(provider="openai", model="gpt-4o", endpoint="POST /v1")
     assert (filled.provider, filled.model, filled.endpoint) == ("openai", "gpt-4o", "POST /v1")

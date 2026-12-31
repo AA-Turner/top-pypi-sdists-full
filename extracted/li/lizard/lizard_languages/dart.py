@@ -2,9 +2,38 @@
 Language parser for Dart
 '''
 
+from collections import deque
+from operator import itemgetter
+import re
+
 from .code_reader import CodeReader
 from .clike import CLikeReader, CLikeStates, \
-    TemplateIdentifierNestingStackStates, clike_tokens
+    TemplateIdentifierNestingStackStates, clike_token_pattern, clike_tokens
+
+
+class _NullableQuestionMark(str):
+    """Dart type punctuation that adds no nesting or decision."""
+
+    is_optional = True
+
+
+class _NullableOperandQuestionMark(_NullableQuestionMark):
+    """The `?` in the type of a cast, a type test or a loop variable.
+
+    The condition counter skips it.
+    """
+
+    is_member_name = True
+
+
+_NULLABLE_QUESTION = _NullableQuestionMark('?')
+_NULLABLE_OPERAND_QUESTION = _NullableOperandQuestionMark('?')
+_AFTER_DECLARATION_NAME = frozenset((',', ')', ']', '}', ';', '='))
+# None of these can start the first branch of a ternary.
+_AFTER_NULLABLE_OPERAND = frozenset((')', ']', '}', '>', ',', ';', ':', '?', '??', '&&', '||'))
+_QUESTION_AFTER_TYPE_OR_BLOCK = re.compile(r'(?:>|\*/)\s*\?(?![?.])')
+_LINE_COMMENT = re.compile(r'//[^\n]*')
+_QUESTION_AFTER_SPACE = re.compile(r'\s*\?(?![?.])')
 
 
 class DartReader(CLikeReader):
@@ -28,8 +57,11 @@ class DartReader(CLikeReader):
         self._switch_stack = []
 
     def process_token(self, token):
+        # A nullable type keeps its source spelling for the signature.
+        if token is _NULLABLE_QUESTION:
+            self.context.add_condition(-1)
         # `on T catch` is one clause: undo the automatic catch decision.
-        if token == 'on':
+        elif token == 'on':
             self._suppress_next_catch = True
         elif token == 'catch' and self._suppress_next_catch:
             self.context.add_condition(-1)
@@ -85,8 +117,10 @@ class DartReader(CLikeReader):
         # quotes; then nullable names, ??=, ??, ?.., ?.
         # `(?!\.)` keeps int?/T? from swallowing the ? of ?. and ?..
         # Closing ?> generics stay the existing <…?> token.
-        return clike_tokens(
-            source_code,
+        # Match common separators before testing literal and operator patterns.
+        separators = '' if addition else r'|[^\S\n]+|[\n(){}\[\],;]'
+        patterns = (
+            separators +
             r"|r'''[\s\S]*?'''" +
             r'|r"""[\s\S]*?"""' +
             r"|'''(?:\\.|(?!''')[^\\])*'''" +
@@ -98,9 +132,103 @@ class DartReader(CLikeReader):
             r"|\?\?" +
             r"|\?\.\." +
             r"|\?\." +
-            addition,
-            token_class
+            addition
         )
+        # A hash can start a directive. Keep caller patterns and token
+        # factories on the shared path as well.
+        if token_class is None and not addition and '#' not in source_code:
+            tokens = map(itemgetter(0), clike_token_pattern(patterns, source_code).finditer(source_code))
+        else:
+            tokens = clike_tokens(source_code, patterns, token_class)
+        # Nullable metric markers belong to the default string token stream.
+        if token_class is None and _may_have_nullable_generic(source_code):
+            # A caller's pattern can split a comment or a name, so the token
+            # after a `?` tells less there.
+            return _mark_nullable_questions(tokens, mark_operands=not addition)
+        return tokens
+
+
+def _may_have_nullable_generic(source):
+    if '?' not in source or '>' not in source:
+        return False
+    if _QUESTION_AFTER_TYPE_OR_BLOCK.search(source):
+        return True
+    # All possible line-comment starts on one line share its end.
+    return any(_QUESTION_AFTER_SPACE.match(source, comment.end())
+               for comment in _LINE_COMMENT.finditer(source))
+
+
+def _mark_nullable_questions(tokens, mark_operands):
+    pending = deque()
+    previous = ''
+    # Count open '<' tokens only in a comparison operand or tear-off.
+    # None means a declaration is possible. Zero means the operand can end.
+    expression_depth = None
+    for token in tokens:
+        while True:
+            if not (token.isspace() or token[:2] in ('//', '/*')):
+                # The shared tokenizer can keep a group such as `<int?>` whole.
+                if token == '?' and (previous == '>' or _is_packed_type_arguments(previous)):
+                    name = _peek_code_token(tokens, pending)
+                    after_name = _peek_code_token(tokens, pending) if name.isidentifier() else ''
+                    if expression_depth != 0 and after_name in _AFTER_DECLARATION_NAME:
+                        token = _NULLABLE_QUESTION
+                    elif mark_operands and _ends_nullable_operand(name, after_name, tokens, pending):
+                        token = _NULLABLE_OPERAND_QUESTION
+                # A type literal or a generic tear-off can end a comparison.
+                # Only at the outermost '>' does '? name =' start a branch.
+                if previous in {'is', 'as', '==', '!=', '<=', '>=', '?.'} or (
+                        previous in {'<', '>'} and expression_depth is None) or (
+                        previous in {')', ']', '!'} and (
+                            token in ('.', '<') or _is_packed_type_arguments(token))):
+                    expression_depth = 0
+                if expression_depth is not None:
+                    if token == '<':
+                        expression_depth += 1
+                    elif token == '>' and expression_depth:
+                        expression_depth -= 1
+                    elif token in (';', '=', '=>', 'return') or (token == '{' and previous == ')'):
+                        # A relational '<' has no matching '>'.
+                        expression_depth = None
+                    elif not expression_depth and not (
+                            token in ('.', '!', '$') or token.isidentifier() or _is_packed_type_arguments(token)):
+                        expression_depth = None
+                previous = token
+            yield token
+            if not pending:
+                break
+            token = pending.popleft()
+
+
+def _is_packed_type_arguments(token):
+    return token[:1] == '<' and token.endswith('>')
+
+
+def _peek_code_token(tokens, pending):
+    for token in tokens:
+        pending.append(token)
+        if not _is_trivia(token):
+            return token
+    return ''
+
+
+def _ends_nullable_operand(name, after_name, tokens, pending):
+    if name not in _AFTER_NULLABLE_OPERAND and (after_name != 'in' or (
+            # `in$x` is one name.
+            _peek_code_token(tokens, pending) == '$' and pending[-2] == 'in')):
+        return False
+    return not any(map(_hides_code, pending))
+
+
+def _hides_code(token):
+    # The tokenizer ends a nested comment too early, and a line comment
+    # at `\r` too late.
+    return (token.startswith('/*') and '/*' in token[2:]
+            or token.startswith('//') and '\r' in token[:-1])
+
+
+def _is_trivia(token):
+    return token.isspace() or token.startswith(('//', '/*'))
 
 
 class DartStates(CLikeStates):  # pylint: disable=R0903

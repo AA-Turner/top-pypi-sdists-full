@@ -37,7 +37,7 @@ EXEC_FINALIZES_ENV = "PROBE_EXEC_FINALIZES"
 #: The job that could not join the run PROBE_RUN_ID named (`<pid>:<digest>`, `fluent.attach.mark_unjoined_run`): for its
 #: own `multiprocessing` workers, never for a job started with a run of its own.
 UNJOINED_RUN_ENV = "PROBE_UNJOINED_RUN"
-#: `attributes.role` on the launcher's `process` span (D1): `submitter` when it SUBMITTED its job
+#: `attributes.role` on the launcher's `process` event (D1): `submitter` when it SUBMITTED its job
 #: (`finalize=False`), so the server reads its exit as the launch command's, never the run's; `job` when it
 #: ran the job, whose exit is the run's. Twin of `app/runs/findings/detectors/process.py` `SUBMITTER_ROLE`.
 SUBMITTER_ROLE = "submitter"
@@ -70,7 +70,7 @@ class ExecuteMixin:
         """Run a local command with deterministic run/process correlation.
 
         This is normal experiment execution capture, not the hook-only session
-        API. Output streams pass through to the caller; a process span records
+        API. Output streams pass through to the caller; a process event records
         argv, cwd, timestamps, and exit state.
 
         D17: the child's stdout/stderr are TEED -- to this process's own streams
@@ -90,9 +90,9 @@ class ExecuteMixin:
         """
         if not argv:
             raise ValueError("argv must not be empty")
-        # Once, for the program, the spans and every capture below: they name one folder.
+        # Once, for the program, the timeline events and every capture below: they name one folder.
         cwd = _program.get_absolute_folder(cwd) if cwd else None
-        # Span attributes are persisted telemetry, not the launch mechanism --
+        # Event attributes are persisted telemetry, not the launch mechanism --
         # they must carry the SAME scrubbed argv the launch block ships, never
         # the raw one. The raw argv is kept only for the actual subprocess
         # invocation and for `snapshot(argv=argv)` below, which scrubs
@@ -116,11 +116,11 @@ class ExecuteMixin:
                 # submits first and waits after (R2): a scheduler never waits on the capture.
                 code_snapshot.wait()
         started_at = _now()
-        # D1: the span says whether this launcher ran the job or only SUBMITTED it (finalize=False), so the
+        # D1: the event says whether this launcher ran the job or only SUBMITTED it (finalize=False), so the
         # server never reads a submit command's exit code as the run's. Every write carries it: a re-push
         # replaces attributes.
         role = {"role": JOB_ROLE if finalize else SUBMITTER_ROLE}
-        span_id = self.span(
+        timeline_event_id = self.timeline_event(
             "process",
             name=os.path.basename(argv[0]),
             status="running",
@@ -308,9 +308,9 @@ class ExecuteMixin:
             failed_attributes = {"argv": scrubbed_argv, "cwd": cwd or os.getcwd(), **role}
             if _program.is_refused_start(exc):
                 failed_attributes["error"] = str(exc)  # X3: why the program never started
-            self.span(
+            self.timeline_event(
                 "process",
-                id=span_id,
+                id=timeline_event_id,
                 name=os.path.basename(argv[0]),
                 status="failed",
                 started_at=started_at,
@@ -351,9 +351,9 @@ class ExecuteMixin:
         }
         if stopped:
             attributes["reason"] = _preempt.STOPPED_REASON
-        self.span(
+        self.timeline_event(
             "process",
-            id=span_id,
+            id=timeline_event_id,
             name=os.path.basename(argv[0]),
             status="completed" if result.returncode == 0 else "failed",
             started_at=started_at,
@@ -362,7 +362,7 @@ class ExecuteMixin:
         )
         # 0205. The launcher is the DESIGNATED FINALIZER for a wrapped run: it
         # is the only party holding the child's exit code. Before this, execute()
-        # recorded the span and returned, so a wrapped run was never closed by
+        # recorded the event and returned, so a wrapped run was never closed by
         # anyone -- it sat 'running' until the reaper, and with no beats the
         # reaper called it 'untracked'. A real exit code became a guess.
         #

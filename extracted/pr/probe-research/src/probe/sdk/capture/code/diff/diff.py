@@ -15,6 +15,8 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from probe.generated.units import BYTES_PER_KIB, BYTES_PER_MIB
+
 from .....generated.code_state import (
     CHANGED_AFTER_START,
     CHANGES_NOT_READ,
@@ -54,7 +56,7 @@ OPEN_TIMEOUT_SECONDS = 10.0
 MAX_LISTED_CHANGES = 5_000
 #: The snapshot row's newline-joined path list is what search matches a run's code on, and every read of the row
 #: carries it.
-MAX_PATHS_TEXT_BYTES = 512 * 1024
+MAX_PATHS_TEXT_BYTES = 512 * BYTES_PER_KIB
 #: Clones inside the repository that it does not track: each is read like a submodule, up to this many.
 MAX_UNTRACKED_REPOSITORIES = 20
 #: Of the time there is, kept from the inner repositories for naming what the command uses and the snapshot lacks.
@@ -529,8 +531,8 @@ class CodeSnapshot:
             if packed is None:
                 continue
             if size + packed.size_bytes > MAX_CODE_DIFF_BYTES:
-                limit = MAX_CODE_DIFF_BYTES // 1024**2
-                repository.drop_diff(f"{(size + packed.size_bytes) / 1024**2:.0f} MB with the other repositories, over {limit} MB")
+                limit = MAX_CODE_DIFF_BYTES // BYTES_PER_MIB
+                repository.drop_diff(f"{(size + packed.size_bytes) / BYTES_PER_MIB:.0f} MB with the other repositories, over {limit} MB")
             else:
                 size += packed.size_bytes
 

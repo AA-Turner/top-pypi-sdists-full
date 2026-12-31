@@ -1,8 +1,6 @@
 
 import sys
 import jmespath
-import os
-import yaml
 import jsonpatch
 import logging
 import traceback
@@ -10,6 +8,7 @@ from urllib.parse import urlparse
 from pathlib import Path
 from .commander import load_resource, load_format, load_client
 from .errors import DuploError, DuploInvalidError
+from .server import HEADLESS_CALLBACK_BIND
 from . import args
 from .commander import Command, get_parser, extract_args, available_resources, VERSION
 from typing import TypeVar
@@ -21,6 +20,8 @@ except ImportError:
   ValidationError = None
 
 T = TypeVar("T")
+# CI providers the DuploCloud wrappers send as X-Duplo-CI
+KNOWN_CI = ("github", "bitbucket", "circleci", "gitlab")
 
 class DuploCtl():
   """Duplo Ctl
@@ -47,11 +48,16 @@ class DuploCtl():
                token: args.TOKEN=None,
                tenant: args.TENANT=None,
                tenant_id: args.TENANT_ID=None,
+               workspace: args.WORKSPACE=None,
+               workspace_id: args.WORKSPACEID=None,
                home_dir: args.HOME_DIR=None,
                config_file: args.CONFIG=None,
                cache_dir: args.CACHE_DIR=None,
                version: args.VERSION=False,
                interactive: args.INTERACTIVE=False,
+               headless: args.HEADLESS=False,
+               headless_port: args.HEADLESS_PORT=None,
+               headless_bind: args.HEADLESS_BIND=None,
                ctx: args.CONTEXT=None,
                nocache: args.NOCACHE=False,
                browser: args.BROWSER=None,
@@ -62,7 +68,9 @@ class DuploCtl():
                wait: args.WAIT=False,
                wait_timeout: args.WAIT_TIMEOUT=None,
                validate: args.VALIDATE=False,
-               auth_cooldown: args.AUTH_COOLDOWN=None):
+               auth_cooldown: args.AUTH_COOLDOWN=None,
+               ci: args.CI=None,
+               waf: args.WAF=None):
     """DuploCtl Constructor
 
     Creates an instance of a duplocloud client configured for a certain portal. All of the arguments are optional and can be set in the environment or in the config file. The types of each of the arguments are annotated types that are used by argparse to create the command line arguments.
@@ -72,11 +80,16 @@ class DuploCtl():
       token: The token to use for authentication.
       tenant: The tenant to use.
       tenant_id: The tenant id to use.
+      workspace: The AI HelpDesk workspace to use.
+      workspace_id: The AI HelpDesk workspace id to use.
       home_dir: The home directory for the client.
       config_file: The config file for the client.
       cache_dir: The cache directory for the client.
       version: The version of the client.
       interactive: The interactive mode for the client.
+      headless: Log in without a browser by pasting back the redirect url. Implies interactive.
+      headless_port: Listen on this port for the headless callback instead of prompting for a paste. Implies headless.
+      headless_bind: Interface the headless callback listens on. Defaults to loopback.
       ctx: The context to use.
       nocache: The nocache flag for the client.
       browser: The browser to use for interactive login.
@@ -85,6 +98,8 @@ class DuploCtl():
       output: The output format for the client.
       loglevel: The log level for the client.
       auth_cooldown: The auth cooldown setting.
+      ci: The CI provider name sent as the X-Duplo-CI header.
+      waf: The secret sent as the X-Duplo-Waf header.
 
     Returns:
       duplo (DuploCtl): An instance of a DuploCtl.
@@ -93,25 +108,41 @@ class DuploCtl():
     if ctx:
       host = None
       token = None
+    # a callback port is only meaningful for a headless login and headless
+    # login is a flavor of interactive login, so each one implies the next
+    headless_port = self._headless_port(headless_port)
+    if headless_port is not None:
+      headless = True
+    if headless:
+      interactive = True
     # ignore the given token with interactive mode
     if token and interactive:
       token = None
     # if a tenant id was given, the tenant name must be ignored
     if tenant_id:
       tenant = None
+    # likewise for the workspace id and name
+    if workspace_id:
+      workspace = None
 
     user_home = Path.home()
     self.home_dir = home_dir or f"{user_home}/.duplo"
     self.config_file = config_file or f"{self.home_dir}/config"
     self.cache_dir = cache_dir or f"{self.home_dir}/cache"
-    self._config = None
+    self._config_svc = None
     self._context = ctx
     self._host = self._sanitize_host(host)
     self._token = token.strip() if token else token
     self._tenant = tenant.strip().lower() if tenant else tenant
     self.tenantid = tenant_id.strip() if tenant_id else tenant_id
+    # workspace names are matched case-insensitively downstream, don't lower
+    self._workspace = workspace.strip() if workspace else workspace
+    self.workspaceid = workspace_id.strip() if workspace_id else workspace_id
     self.version = version
     self.interactive = interactive
+    self.headless = headless
+    self.headless_port = headless_port
+    self.headless_bind = headless_bind or HEADLESS_CALLBACK_BIND
     self.nocache = nocache
     self.browser = browser
     self.isadmin = isadmin
@@ -124,6 +155,13 @@ class DuploCtl():
     self.wait_timeout = wait_timeout
     self.validate = validate
     self.auth_cooldown = auth_cooldown
+    self.ci = self._blank_to_none(ci, lower=True)
+    if self.ci and self.ci not in KNOWN_CI:
+      # still sent as given; the log helps spot values WAF stats split out
+      self.logger.debug(
+        f"DUPLO_CI '{self.ci}' is not one of {', '.join(KNOWN_CI)}")
+    # private so the secret never shows up in a casual attribute dump
+    self._waf = self._blank_to_none(waf)
     self._clients = {}
 
   @staticmethod
@@ -192,6 +230,23 @@ class DuploCtl():
     self._token = value
 
   @property
+  def config_svc(self):
+    """The config resource, loaded as a service and cached.
+
+    All config-file logic lives in the ``config`` resource; the
+    controller loads it through the entry-point system like any other
+    resource and keeps one instance so its parsed-document cache is
+    shared between the controller's read path and any writer that goes
+    through this handle.
+
+    Returns:
+      The config resource instance.
+    """
+    if self._config_svc is None:
+      self._config_svc = self.load("config")
+    return self._config_svc
+
+  @property
   def settings(self) -> dict:
     """Get Config
 
@@ -200,12 +255,7 @@ class DuploCtl():
     Returns:
       settings: The config as a dict.
     """
-    if self._config is None:
-      if not os.path.exists(self.config_file):
-        raise DuploError("Duplo config not found", 500)
-      with open(self.config_file, "r") as f:
-        self._config = yaml.safe_load(f)
-    return self._config
+    return self.config_svc.data
 
   @property
   def context(self) -> dict:
@@ -216,15 +266,7 @@ class DuploCtl():
     Returns:
       The context as a dict.
     """
-    s = self.settings
-    ctx = self._context if self._context else s.get("current-context", None)
-    if ctx is None:
-      raise DuploError(
-        "Duplo context not set, please set 'current-context' to a portals name in your config", 500)
-    try:
-      return [c for c in s["contexts"] if c["name"] == ctx][0]
-    except IndexError:
-      raise DuploError(f"Portal '{ctx}' not found in config", 500)
+    return self.config_svc.get_context(self._context)
 
   @property
   def host(self) -> str:
@@ -264,6 +306,31 @@ class DuploCtl():
       value: The tenant to set.
     """
     self._tenant = value
+
+  @property
+  def workspace(self) -> str:
+    """Get Workspace
+
+    Get the AI HelpDesk workspace name from the global --workspace flag,
+    the DUPLO_WORKSPACE environment variable, or the config context.
+
+    Returns:
+      The workspace name as a string.
+    """
+    if not self.host:
+      raise DuploError("Host for Duplo portal is required", 500)
+    return self._workspace
+
+  @workspace.setter
+  def workspace(self, value: str) -> None:
+    """Set Workspace
+
+    Set the AI HelpDesk workspace for this Duplo client.
+
+    Args:
+      value: The workspace name to set.
+    """
+    self._workspace = value
 
   @property
   def config(self) -> dict:
@@ -323,6 +390,34 @@ Available Resources:
     d = self.filter(d, query=query)
     return self.format(d)
   
+  def _headless_port(self, value) -> int:
+    """Coerce a headless callback port to an int.
+
+    Ports arrive from three places and only one of them is typed: argparse
+    coerces what it parsed itself, but a port from the environment or from
+    the config file arrives as a string.
+
+    Args:
+      value: The port as given, or None.
+
+    Returns:
+      The port as an int, or None when no port was given.
+
+    Raises:
+      DuploInvalidError: If the value is not a number from 1 to 65535.
+    """
+    if value is None or value == "":
+      return None
+    try:
+      port = int(value)
+    except (TypeError, ValueError) as e:
+      raise DuploInvalidError(
+        f"Invalid headless port '{value}', must be a number") from e
+    if not 1 <= port <= 65535:
+      raise DuploInvalidError(
+        f"Invalid headless port '{value}', must be between 1 and 65535")
+    return port
+
   def use_context(self, name: str = None) -> None:
     """Use Context
 
@@ -338,10 +433,18 @@ Available Resources:
     ctx = self.context
 
     # set the context into this config
+    # NOTE: interactive/admin/nocache below hard-default to False, so a
+    # context load clobbers those CLI flags. Known footgun, kept as-is.
     self._host = self._sanitize_host(ctx.get("host", None))
     self._token = ctx.get("token", None)
     self._tenant = ctx.get("tenant", self._tenant)
-    self.interactive = ctx.get("interactive", False)
+    self._workspace = ctx.get("workspace", self._workspace)
+    self.headless_port = self._headless_port(
+      ctx.get("headless_port", self.headless_port))
+    self.headless = (ctx.get("headless", self.headless)
+                     or self.headless_port is not None)
+    self.headless_bind = ctx.get("headless_bind", self.headless_bind)
+    self.interactive = ctx.get("interactive", False) or self.headless
     self.isadmin = ctx.get("admin", False)
     self.nocache = ctx.get("nocache", False)
 
@@ -530,12 +633,29 @@ Available Resources:
     elif self.tenant:
       cmd.append("--tenant")
       cmd.append(self.tenant)
+    # workspace name or id or not at all
+    if self.workspaceid:
+      cmd.append("--workspace-id")
+      cmd.append(self.workspaceid)
+    elif self._workspace:
+      cmd.append("--workspace")
+      cmd.append(self._workspace)
     # only when admin
     if self.isadmin:
       cmd.append("--admin")
     # interactive settings or token
     if self.interactive:
       cmd.append("--interactive")
+      # a generated command runs later in the same place, so it needs the
+      # same browserless login settings this command was given
+      if self.headless:
+        cmd.append("--headless")
+      if self.headless_port is not None:
+        cmd.append("--headless-port")
+        cmd.append(str(self.headless_port))
+      if self.headless_port is not None and self.headless_bind != HEADLESS_CALLBACK_BIND:
+        cmd.append("--headless-bind")
+        cmd.append(self.headless_bind)
       if self.nocache:
         cmd.append("--nocache")
       if self.browser:
@@ -545,6 +665,45 @@ Available Resources:
       cmd.append("--token")
       cmd.append(self._token)
     return cmd
+
+  def request_headers(self) -> dict:
+    """Request Headers
+
+    The identifying headers every DuploCloud request carries. The
+    User-Agent is always set. X-Duplo-CI and X-Duplo-Waf are only set
+    when the ci or waf settings have a value. Each HTTP client merges
+    these under its own auth headers.
+
+    Returns:
+      headers: The header names and values to send.
+
+    Raises:
+      DuploError: If a value contains control characters. The message
+        names the setting but never the value.
+    """
+    headers = {"User-Agent": f"duploctl/{VERSION}"}
+    for name, env, value in (
+      ("X-Duplo-CI", "DUPLO_CI", self.ci),
+      ("X-Duplo-Waf", "DUPLO_WAF", self._waf),
+    ):
+      if value is None:
+        continue
+      if any(ord(c) < 32 or ord(c) == 127 or ord(c) > 255 for c in value):
+        raise DuploError(
+          f"{env} contains control or non-latin-1 characters and cannot be "
+          "sent as a header")
+      headers[name] = value
+    return headers
+
+  @staticmethod
+  def _blank_to_none(value: str, lower: bool = False) -> str:
+    """Strip a setting, treating an empty or blank value as unset."""
+    if value is None:
+      return None
+    value = value.strip()
+    if not value:
+      return None
+    return value.lower() if lower else value
 
   def _sanitize_host(self, host: str) -> str:
     """Sanitize Host

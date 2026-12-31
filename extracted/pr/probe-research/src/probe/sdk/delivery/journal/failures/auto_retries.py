@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from probe.foundation.durable.durable import SYNC_FULL, file_lock, fsync_directory, write_text_atomic
+from probe.generated.units import SECONDS_PER_WEEK
 from probe.sdk.delivery.journal.artifact_names.artifact_names import get_artifact_name, get_name_refusal
 
 #: Stamped on every dead letter: ``{"version", "count", "tried_at"}`` (the newest CLI that retried
@@ -37,7 +38,7 @@ FIRST_REFUSED_KEY = "first_refused_at"
 KEEPS_FIRST_REFUSAL_KEY = "keeps_first_refusal"
 #: How long after its first refusal a dead letter is still re-sent by itself (D8, T21): 7 days, the life of an
 #: upload's staged bytes after its first create (`multipart.STAGED_TTL_SECONDS`). Past it: `probe outbox retry`.
-RETRY_LIFE_SECONDS = 7 * 86_400
+RETRY_LIFE_SECONDS = SECONDS_PER_WEEK
 #: How often the Probe service may read failed/: at least 5 and at most 15 min apart.
 MIN_LOOK_SECONDS = 5 * 60.0
 MAX_LOOK_SECONDS = 15 * 60.0
@@ -333,9 +334,9 @@ def _is_superseded_by_its_close(op: dict) -> bool:
 
     body = op.get("body") if isinstance(op.get("body"), dict) else {}
     write = routes.classify(str(op.get("method") or ""), str(op.get("path") or "")).op
-    if write is routes.WriteOp.SPANS:
-        spans = body.get("spans") if isinstance(body.get("spans"), list) else []
-        return any(isinstance(span, dict) and not span.get("ended_at") for span in spans)
+    if write is routes.WriteOp.TIMELINE_EVENTS:
+        timeline_events = body.get("timeline_events") if isinstance(body.get("timeline_events"), list) else []
+        return any(isinstance(event, dict) and not event.get("ended_at") for event in timeline_events)
     return write is routes.WriteOp.RUN_PATCH and body.get("status") is not None and not _is_run_close(op)
 
 

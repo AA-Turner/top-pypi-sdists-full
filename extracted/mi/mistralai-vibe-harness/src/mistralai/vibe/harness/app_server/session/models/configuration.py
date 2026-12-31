@@ -123,8 +123,11 @@ _REMOVED_TOOL_SELECTION_FIELDS: Final = (
 )
 
 
-class ProgrammaticToolCallingConfig(SessionModel):
-    """Options of an enabled programmatic tool calling feature."""
+class ProgrammaticToolCallingHarnessState(SessionModel):
+    """Options of an enabled programmatic tool calling feature.
+
+    Part of `AgentHarnessState`: what the Harness saves of these options.
+    """
 
     sleep: bool = Field(
         default=True,
@@ -132,8 +135,10 @@ class ProgrammaticToolCallingConfig(SessionModel):
     )
 
 
-class BuiltinsConfig(SessionModel):
+class BuiltinsHarnessState(SessionModel):
     """Harness-owned features the model can use.
+
+    Part of `AgentHarnessState`: what the Harness saves of the built-in features.
 
     A disabled feature has no tool and no guidance in model context.
     """
@@ -149,7 +154,7 @@ class BuiltinsConfig(SessionModel):
             "keeps `send_message` and `wait` to reach the rest of its tree."
         ),
     )
-    programmatic_tool_calling: bool | ProgrammaticToolCallingConfig = Field(
+    programmatic_tool_calling: bool | ProgrammaticToolCallingHarnessState = Field(
         default=True,
         description=(
             "Expose `run_typescript` and the `tools.<group>` catalog, with "
@@ -185,7 +190,7 @@ class BuiltinsConfig(SessionModel):
     @property
     def programmatic_sleep(self) -> bool:
         options = self.programmatic_tool_calling
-        if isinstance(options, ProgrammaticToolCallingConfig):
+        if isinstance(options, ProgrammaticToolCallingHarnessState):
             return options.sleep
         return options
 
@@ -232,8 +237,10 @@ def _omittable_fields(model: type[SessionModel]) -> set[str]:
     }
 
 
-class SubagentBuiltinsConfig(SessionModel):
+class SubagentBuiltinsHarnessState(SessionModel):
     """One partial built-ins layer: omitted fields inherit and present fields replace.
+
+    Part of `SubagentHarnessState`: what the Harness saves of a subagent's built-in features.
 
     Explicit null is accepted only for `background_processes`, where it restores the Host
     default. Serialization preserves field presence.
@@ -241,7 +248,7 @@ class SubagentBuiltinsConfig(SessionModel):
 
     skills: _Omittable[bool] = Field(default_factory=lambda: None)
     subagents: _Omittable[bool] = Field(default_factory=lambda: None)
-    programmatic_tool_calling: _Omittable[bool | ProgrammaticToolCallingConfig] = Field(
+    programmatic_tool_calling: _Omittable[bool | ProgrammaticToolCallingHarnessState] = Field(
         default_factory=lambda: None
     )
     background_processes: bool | None = Field(default_factory=lambda: None)
@@ -262,12 +269,12 @@ class SubagentBuiltinsConfig(SessionModel):
     def serialize_layer(self, handler: SerializerFunctionWrapHandler, info: SerializationInfo):
         return _serialize_present_fields(self, handler, info)
 
-    def apply(self, parent: BuiltinsConfig) -> BuiltinsConfig:
+    def apply(self, parent: BuiltinsHarnessState) -> BuiltinsHarnessState:
         """Return ``parent`` with the fields this layer sets replaced."""
 
-        values = {name: getattr(parent, name) for name in BuiltinsConfig.model_fields}
+        values = {name: getattr(parent, name) for name in BuiltinsHarnessState.model_fields}
         values.update({name: getattr(self, name) for name in self.model_fields_set})
-        return BuiltinsConfig.model_validate(values)
+        return BuiltinsHarnessState.model_validate(values)
 
 
 def reject_removed_tool_selection(data: object, *, owner: str) -> object:
@@ -621,7 +628,9 @@ class MistralConnectorConfiguration(SessionModel):
         return self
 
 
-class SandboxConfig(SessionModel):
+class SandboxHarnessState(SessionModel):
+    """Part of `AgentHarnessState`: what the Harness saves of the sandbox configuration."""
+
     type: Literal["local", "managed"] = "local"
     image: str | None = None
     size: str | None = None
@@ -911,8 +920,10 @@ class SubagentPolicy(SessionModel):
     )
 
 
-class SubagentConfig(SessionModel):
+class SubagentHarnessState(SessionModel):
     """One named partial layer; omitted fields inherit and present collections replace.
+
+    Part of `AgentHarnessState`: what the Harness saves of one subagent's configuration.
 
     Serialization preserves field presence, including explicit null for nullable
     settings, so Workflow inputs retain the author's inheritance choices.
@@ -953,7 +964,7 @@ class SubagentConfig(SessionModel):
             "resets it to the Host's default."
         ),
     )
-    builtins: _Omittable[SubagentBuiltinsConfig] = Field(default_factory=lambda: None)
+    builtins: _Omittable[SubagentBuiltinsHarnessState] = Field(default_factory=lambda: None)
     sandbox_access: SandboxAccess | None = Field(
         default_factory=lambda: None,
         description=(
@@ -980,7 +991,7 @@ class SubagentConfig(SessionModel):
             "or null keeps all of the parent's."
         ),
     )
-    subagents: "_Omittable[dict[str, SubagentConfig]]" = Field(default_factory=lambda: None)
+    subagents: "_Omittable[dict[str, SubagentHarnessState]]" = Field(default_factory=lambda: None)
 
     @model_validator(mode="before")
     @classmethod
@@ -1004,14 +1015,14 @@ class SubagentConfig(SessionModel):
     @field_validator("subagents")
     @classmethod
     def reject_blank_subagent_names(
-        cls, value: "dict[str, SubagentConfig] | None"
-    ) -> "dict[str, SubagentConfig] | None":
+        cls, value: "dict[str, SubagentHarnessState] | None"
+    ) -> "dict[str, SubagentHarnessState] | None":
         return _reject_blank_subagent_names(value) if value is not None else None
 
     @model_validator(mode="before")
     @classmethod
     def reject_removed_fields(cls, data: object) -> object:
-        return reject_removed_tool_selection(data, owner="SubagentConfig")
+        return reject_removed_tool_selection(data, owner="SubagentHarnessState")
 
     @model_validator(mode="after")
     def validate_layer(self) -> Self:
@@ -1049,8 +1060,8 @@ def _serialize_present_fields(
 
 
 def _reject_blank_subagent_names(
-    value: dict[str, SubagentConfig],
-) -> dict[str, SubagentConfig]:
+    value: dict[str, SubagentHarnessState],
+) -> dict[str, SubagentHarnessState]:
     for name in value:
         if not name.strip():
             raise ValueError("Subagent names must not be blank")
@@ -1167,8 +1178,12 @@ def _normalize_mcp_source_discriminators(data: object) -> object:
     return {**data, "mcps": normalized_mcps}
 
 
-class AgentConfig(SessionModel):
-    """Serializable configuration shared by local and remote Session Runtimes."""
+class AgentHarnessState(SessionModel):
+    """Serializable configuration shared by local and remote Session Runtimes.
+
+    It is the state of the configuration that a Session runs: a Host assembles it from
+    `AgentConfig`, the public shape of agent configuration, and the Runtime takes it.
+    """
 
     completion: dict[str, JsonValue] = Field(
         default_factory=lambda: {"type": "mistral", "model": "mistral-small-latest"}
@@ -1251,7 +1266,7 @@ class AgentConfig(SessionModel):
             "inherit them."
         ),
     )
-    builtins: BuiltinsConfig = Field(default_factory=BuiltinsConfig)
+    builtins: BuiltinsHarnessState = Field(default_factory=BuiltinsHarnessState)
     sandbox_access: SandboxAccess | None = Field(
         default=None,
         description=(
@@ -1260,7 +1275,7 @@ class AgentConfig(SessionModel):
             "the model has neither. A level the Host cannot honor fails Session start."
         ),
     )
-    sandbox: SandboxConfig | None = None
+    sandbox: SandboxHarnessState | None = None
     instructions: str = ""
     auto_compact_threshold: Annotated[int | None, Field(gt=0)] = Field(
         default=None,
@@ -1325,7 +1340,7 @@ class AgentConfig(SessionModel):
     )
     hooks: list[HookDefinition] = Field(default_factory=list)
     subagent_policy: SubagentPolicy | None = None
-    subagents: dict[str, SubagentConfig] = Field(default_factory=dict)
+    subagents: dict[str, SubagentHarnessState] = Field(default_factory=dict)
     permission_policy: PermissionPolicy | None = None
 
     def effective_subagent_policy(self) -> SubagentPolicy | None:
@@ -1339,14 +1354,14 @@ class AgentConfig(SessionModel):
     @field_validator("subagents")
     @classmethod
     def reject_blank_subagent_names(
-        cls, value: dict[str, SubagentConfig]
-    ) -> dict[str, SubagentConfig]:
+        cls, value: dict[str, SubagentHarnessState]
+    ) -> dict[str, SubagentHarnessState]:
         return _reject_blank_subagent_names(value)
 
     @model_validator(mode="before")
     @classmethod
     def reject_removed_fields(cls, data: object) -> object:
-        return reject_removed_tool_selection(data, owner="AgentConfig")
+        return reject_removed_tool_selection(data, owner="AgentHarnessState")
 
     @model_validator(mode="after")
     def validate_builtins(self) -> Self:
@@ -1425,11 +1440,12 @@ class AgentConfig(SessionModel):
         return self
 
 
-class PartialAgentConfig(SessionModel):
-    """Changes to an existing `AgentConfig`; each field matches the `AgentConfig` field.
+class PartialAgentHarnessState(SessionModel):
+    """Changes to an existing `AgentHarnessState`; each field matches its `AgentHarnessState`
+    field.
 
     An omitted field keeps the existing value. Null sets a field that accepts null to null,
-    which unsets it; the other fields do not accept null, as in `AgentConfig`. Other fields
+    which unsets it; the other fields do not accept null, as in `AgentHarnessState`. Other fields
     replace the existing value, except `completion` and `compaction_completion`, whose keys
     replace the existing keys of the same name and leave the other keys as they are. The
     changed configuration is validated as a whole, so the checks across fields apply to the
@@ -1465,9 +1481,9 @@ class PartialAgentConfig(SessionModel):
     ] = None
     bash_timeout: BashTimeout | None = None
     large_output: LargeOutput | None = None
-    builtins: BuiltinsConfig | SkipJsonSchema[None] = Field(default_factory=lambda: None)
+    builtins: BuiltinsHarnessState | SkipJsonSchema[None] = Field(default_factory=lambda: None)
     sandbox_access: SandboxAccess | None = None
-    sandbox: SandboxConfig | None = None
+    sandbox: SandboxHarnessState | None = None
     instructions: str | SkipJsonSchema[None] = Field(default_factory=lambda: None)
     auto_compact_threshold: Annotated[int | None, Field(gt=0)] = Field(
         default=None,
@@ -1503,7 +1519,7 @@ class PartialAgentConfig(SessionModel):
     guardrails: list[HookDefinition] | SkipJsonSchema[None] = Field(default_factory=lambda: None)
     hooks: list[HookDefinition] | SkipJsonSchema[None] = Field(default_factory=lambda: None)
     subagent_policy: SubagentPolicy | None = None
-    subagents: dict[str, SubagentConfig] | SkipJsonSchema[None] = Field(
+    subagents: dict[str, SubagentHarnessState] | SkipJsonSchema[None] = Field(
         default_factory=lambda: None
     )
     permission_policy: PermissionPolicy | None = None
@@ -1528,7 +1544,7 @@ class PartialAgentConfig(SessionModel):
     @classmethod
     def reject_null_where_agent_config_does(cls, value: object) -> object:
         # These fields allow None only so that an omitted one reads as None; the schema
-        # skips it, and an explicit null fails here, on the field, as in `AgentConfig`. A
+        # skips it, and an explicit null fails here, on the field, as in `AgentHarnessState`. A
         # field that accepts null reads None both when omitted and when set to null:
         # `model_fields_set` tells them apart.
         if value is None:
@@ -1538,14 +1554,14 @@ class PartialAgentConfig(SessionModel):
     @field_validator("subagents")
     @classmethod
     def reject_blank_subagent_names(
-        cls, value: dict[str, SubagentConfig] | None
-    ) -> dict[str, SubagentConfig] | None:
+        cls, value: dict[str, SubagentHarnessState] | None
+    ) -> dict[str, SubagentHarnessState] | None:
         return _reject_blank_subagent_names(value) if value is not None else None
 
     @model_validator(mode="before")
     @classmethod
     def reject_removed_fields(cls, data: object) -> object:
-        return reject_removed_tool_selection(data, owner="PartialAgentConfig")
+        return reject_removed_tool_selection(data, owner="PartialAgentHarnessState")
 
     @model_validator(mode="before")
     @classmethod

@@ -3,21 +3,110 @@
 from __future__ import annotations
 import hashlib
 import time
+from collections.abc import Collection, Mapping
 from probe.foundation.compat.compat import StrEnum
 from typing import Any
+
+from probe.generated.api_paths import ME
 from .... import errors
 from ....session_marker import SIGN_IN_HINT
 from probe.sdk.delivery.status_fields import StatusField
 
-#: What sends a write where no login is stored: a computer signed out, or one that only ever had a token (a pod).
-NO_LOGIN_HINT = f"{SIGN_IN_HINT}, or send it with the job's own key: `PROBE_TOKEN=<its key> probe outbox drain`"
 #: What `probe outbox drain` says once Probe refused that key: only the key itself can still send them.
 OWN_KEY_REFUSED = "the job's own key needs write access to this run again, then run this command again"
-#: What sends the writes queued under a key of the job's own (`kept_key.is_own_key`): no sign-in does.
-OWN_KEY_HINT = "with the job's own key, `PROBE_TOKEN=<its key> probe outbox drain` sends them"
 
 
-def _settings_for(context: dict | None, env: dict | None = None):
+def get_own_key_variables(stamp: dict | None) -> list[str]:
+    """The variables of the keys the job of this ``stamp`` had for itself, so none of its stored login's: a shell with all
+    of them set sends everything it queued."""
+    from ....settings.settings import INGEST_TOKEN_ENV, TOKEN_ENV
+
+    named = stamp if isinstance(stamp, dict) else {}
+    if "own_keys" in named:  # `Client._list_own_keys`
+        return list(named["own_keys"])
+    if named.get("source") == CredentialSource.CONFIG:
+        return []
+    # An older client's: any ingest key beside it may be the login's.
+    if _is_ingest_only(named):
+        return [INGEST_TOKEN_ENV]
+    return [TOKEN_ENV, INGEST_TOKEN_ENV] if named.get("ingest_fingerprint") else [TOKEN_ENV]
+
+
+def get_key_variables(context: dict | None, *, is_ingest: bool) -> list[str]:
+    """Which of those send one write of the job, by the write's ``context``; [] when that is the login's to send. An
+    `/ingest` write goes out with the ingest key, from a queue the job's other key names (`KeptKey`), so it needs both."""
+    from ....settings.settings import INGEST_TOKEN_ENV, TOKEN_ENV
+
+    stamp = (context or {}).get("principal")
+    own = get_own_key_variables(stamp)
+    if is_ingest:
+        own = own if INGEST_TOKEN_ENV in own else []
+    elif not _is_ingest_only(stamp):
+        own = [name for name in own if name == TOKEN_ENV]
+    return _add_server(own, context)
+
+
+def get_waiting_key_variables(context: dict | None, *, is_ingest: bool) -> list[str]:
+    """Which variables send one write whose key this shell does not have: the job's own, else that of an earlier login,
+    which nothing here has now."""
+    from ....settings.settings import INGEST_TOKEN_ENV, TOKEN_ENV
+
+    if own := get_key_variables(context, is_ingest=is_ingest):
+        return own
+    earlier = [*get_own_key_variables((context or {}).get("principal")), INGEST_TOKEN_ENV] if is_ingest else [TOKEN_ENV]
+    return _add_server(earlier, context)
+
+
+def _add_server(variables: list[str], context: dict | None) -> list[str]:
+    """A key goes only to the server its write was queued for, and a fresh shell means Probe's own."""
+    from probe.sdk.settings.settings import BASE_URL_ENV
+
+    return [*variables, BASE_URL_ENV] if variables and get_other_server(context) else variables
+
+
+def get_other_server(context: dict | None) -> str | None:
+    """The server a write was queued for as a command may print it (`get_recovery_server`); None for Probe's own."""
+    from probe.sdk.delivery.outbox.waiter.incomplete import get_recovery_server
+
+    return get_recovery_server((context or {}).get("base_url"))
+
+
+def _is_ingest_only(stamp: dict | None) -> bool:
+    """A job that only had an ingest key queued all under it: its two fingerprints are one."""
+    named = stamp if isinstance(stamp, dict) else {}
+    return bool(named.get("fingerprint")) and named["fingerprint"] == named.get("ingest_fingerprint")
+
+
+def render_job_key(variables: Collection[str], *, whose: str = "its", server: str | None = None) -> str:
+    """The variables before a command that sends a job's writes: `PROBE_TOKEN=<its key>`, never the key itself. With
+    none known, that one. ``server``: `get_other_server`, where the write is at hand."""
+    from ....settings.settings import BASE_URL_ENV, INGEST_TOKEN_ENV, TOKEN_ENV
+
+    places = {BASE_URL_ENV: server or f"<{whose} server>", TOKEN_ENV: f"<{whose} key>", INGEST_TOKEN_ENV: f"<{whose} ingest key>"}
+    return " ".join(f"{name}={place}" for name, place in places.items() if name in (variables or (TOKEN_ENV,)))
+
+
+def list_job_kinds(keys: Mapping[str, Collection[str]]) -> list[list[str]]:
+    """Of refused job keys (`kept_key.get_refused_key_variables`), each kind of job once: one command sends all of a kind's."""
+    from ....settings.settings import TOKEN_ENV
+
+    return [list(kind) for kind in sorted({tuple(names) for names in keys.values()}, key=lambda kind: (len(kind), TOKEN_ENV not in kind, kind))]
+
+
+def make_own_key_hint(*jobs: Collection[str], server: str | None = None) -> str:
+    """What sends the writes queued under a key of the job's own (`kept_key.is_own_key`): no sign-in does. ``jobs``: the
+    variables of each, one command per kind."""
+    commands = " and ".join(f"`{render_job_key(variables, server=server)} probe outbox drain`" for variables in jobs or [()])
+    return f"with the job's own key, {commands} sends them" if len(jobs) < 2 else f"with each job's own key, {commands} send them"
+
+
+def make_no_login_hint(context: dict | None, *, is_ingest: bool) -> str:
+    """What sends a write of this ``context`` where no login is stored: a computer signed out, or one that only ever had a key (a pod)."""
+    key = render_job_key(get_waiting_key_variables(context, is_ingest=is_ingest), server=get_other_server(context))
+    return f"{SIGN_IN_HINT}, or send it with the job's own key: `{key} probe outbox drain`"
+
+
+def _settings_for(context: dict | None, env: dict | None = None, *, is_ingest: bool = False):
     from ....settings.settings import (
         Settings, keep_stored_keys_home, load_context, resolve,
     )
@@ -62,7 +151,8 @@ def _settings_for(context: dict | None, env: dict | None = None):
         # indistinguishable from a dead ephemeral test port.
         raise errors.AuthError(
             f"no stored credential for pinned endpoint {pinned} "
-            f"(context {name or '<default>'}); {NO_LOGIN_HINT}"
+            f"(context {name or '<default>'}); "
+            + make_no_login_hint(context, is_ingest=is_ingest)
         )
     if pinned:
         settings.base_url = pinned.rstrip("/")
@@ -150,7 +240,7 @@ def _identity_of(settings, transport=None) -> tuple[str, str] | None:
         # Set up from home files (device id, CA bundle): bounded inside a drain's credential lookups.
         transport = build_off_home(lambda: Transport(settings, max_retries=0), config_path().parent)
     try:
-        response = transport.request("GET", "/v1/me", idempotent=True, timeout=5.0)
+        response = transport.request("GET", ME, idempotent=True, timeout=5.0)
         who = response.json() if response.content else {}
     except Exception as exc:
         _IDENTITY_CACHE[key] = (exc, time.monotonic())
@@ -251,7 +341,7 @@ def _find_settings_for_op(
     every case."""
     stamp = (context or {}).get("principal")
     if not isinstance(stamp, dict) or not stamp.get("fingerprint"):
-        return _settings_for(context, env)
+        return _settings_for(context, env, is_ingest=ingest)
     wanted = stamp.get("ingest_fingerprint") if ingest else stamp.get("fingerprint")
     if not wanted:
         raise CredentialNotHere(
@@ -260,7 +350,7 @@ def _find_settings_for_op(
         )
     from ....settings.hosted import is_same_service
     from ....settings.key_home import get_saved_server
-    from ....settings.settings import keep_stored_keys_home, load_context, resolve
+    from ....settings.settings import INGEST_TOKEN_ENV, keep_stored_keys_home, load_context, resolve
     from probe.foundation.durable.home_look import HomeNotAnswering
 
     name = (context or {}).get("name")
@@ -291,7 +381,7 @@ def _find_settings_for_op(
             ambient.base_url = pinned
         return ambient
     try:
-        stored = _settings_for(context, env)
+        stored = _settings_for(context, env, is_ingest=ingest)
         failure = None
     except HomeNotAnswering:
         raise
@@ -300,10 +390,13 @@ def _find_settings_for_op(
     if stored is not None and _route_fingerprint(stored, ingest) == wanted:
         return stored
     if (stamp.get("source") != CredentialSource.CONFIG and adopted is None) or ingest:
+        key = f"a credential from {stamp.get('source') or 'elsewhere'}"
+        if ingest and "own_keys" in stamp:  # its source is that of the job's token: the ingest key may be another's
+            key = "a job's own ingest key" if INGEST_TOKEN_ENV in stamp["own_keys"] else "the ingest key of an earlier login here"
+        variables = render_job_key(get_waiting_key_variables(context, is_ingest=ingest), server=get_other_server(context))
         raise CredentialNotHere(
-            f"queued with a credential from {stamp.get('source') or 'elsewhere'} "
-            f"(fingerprint {wanted}) that this process does not hold; it is delivered by the "
-            "process that queued it, or by `probe outbox drain` run with the same credential"
+            f"queued with {key} (fingerprint {wanted}) that this process does not hold; it is delivered by the "
+            f"process that queued it, or by `{variables} probe outbox drain`"
         )
     record = load_context(name)
     if adopted is not None:

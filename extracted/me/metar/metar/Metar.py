@@ -86,8 +86,9 @@ SKY_RE = re.compile(
     re.VERBOSE,
 )
 TEMP_RE = re.compile(
-    r"""^(?P<temp>(M|-)?\d{1,2}|//|XX|MM)/
-        (?P<dewpt>(M|-)?\d{1,2}|//|XX|MM)?\s+""",
+    # Standalone M is a legacy missing marker; M before digits remains negative.
+    r"""^(?P<temp>(M|-)?\d{1,2}|//|XX|MM|M)/
+        (?P<dewpt>(M|-)?\d{1,2}|//|XX|MM|M)?\s+""",
     re.VERBOSE,
 )
 PRESS_RE = re.compile(
@@ -104,6 +105,11 @@ RECENT_RE = re.compile(
     re.VERBOSE,
 )
 WINDSHEAR_RE = re.compile(r"^(WS\s+)?(ALL\s+RWY|R(WY)?(?P<name>\d\d(RR?|L?|C)?))\s+")
+SEA_SURFACE_RE = re.compile(
+    r"""^W(?P<temp>M?\d\d|//)/
+        (S(?P<state>[\d/]) | H(?P<height>\d{1,3}|///) | //)\s+""",
+    re.VERBOSE,
+)
 COLOR_RE = re.compile(
     r"""^(BLACK)?(BLU|GRN|WHT|RED)\+?
                         (/?(BLACK)?(BLU|GRN|WHT|RED)\+?)*\s*""",
@@ -119,7 +125,7 @@ RUNWAYSTATE_RE = re.compile(
         (?P<friction>(\d\d|//))))\s+""",
     re.VERBOSE,
 )
-TREND_RE = re.compile(r"^(?P<trend>TEMPO|BECMG|FCST|NOSIG)\s+")
+TREND_RE = re.compile(r"^(?P<trend>TEMPO|BECMG|FCST|NOSIG|FM\d{4})\s+")
 
 TRENDTIME_RE = re.compile(r"(?P<when>(FM|TL|AT))(?P<hour>\d\d)(?P<min>\d\d)\s+")
 
@@ -378,6 +384,7 @@ class Metar(object):
         self.time = None  # observation time [datetime]
         self.cycle = None  # observation cycle (0-23) [int]
         self.wind_dir = None  # wind direction [direction]
+        self.wind_dir_missing = False  # wind direction reported as missing
         self.wind_speed = None  # wind speed [speed]
         self.wind_gust = None  # wind gust speed [speed]
         self.wind_dir_from = None  # beginning of range for win dir [direction]
@@ -612,7 +619,7 @@ class Metar(object):
         if self._min < 45:
             self.cycle = self._hour
         else:
-            self.cycle = self._hour + 1
+            self.cycle = (self._hour + 1) % 24
 
     def _handleWind(self, d):
         """
@@ -628,6 +635,7 @@ class Metar(object):
         wind_dir = d["dir"].replace("O", "0")
         if wind_dir != "VRB" and wind_dir != "///" and wind_dir != "MMM":
             self.wind_dir = direction(wind_dir)
+        self.wind_dir_missing = wind_dir in ("///", "MMM")
         wind_speed = d["speed"].replace("O", "0")
         units = d["units"]
         # Ambiguous METAR when no wind speed units are provided
@@ -664,6 +672,9 @@ class Metar(object):
             max_vis      [distance]
             max_vis_dir  [direction]
         """
+        if d["dist"] == "////":
+            # Missing visibility: leave the attributes unset rather than 10000 m.
+            return        
         vis = d["vis"]
         vis_less = None
         vis_dir = None
@@ -773,9 +784,9 @@ class Metar(object):
         """
         temp = d["temp"]
         dewpt = d["dewpt"]
-        if temp and temp != "//" and temp != "XX" and temp != "MM":
+        if temp and temp not in ("//", "XX", "MM", "M"):
             self.temp = temperature(temp)
-        if dewpt and dewpt != "//" and dewpt != "XX" and dewpt != "MM":
+        if dewpt and dewpt not in ("//", "XX", "MM", "M"):
             self.dewpt = temperature(dewpt)
 
     def _handlePressure(self, d):
@@ -835,6 +846,12 @@ class Metar(object):
         else:
             self.windshear.append("ALL")
 
+    def _handleSeaSurface(self, d):
+        """
+        Parse (and ignore) the sea-surface temperature and state group.
+        """
+        pass
+
     def _handleColor(self, d):
         """
         Parse (and ignore) the color groups.
@@ -869,9 +886,17 @@ class Metar(object):
     def _handleSealvlPressRemark(self, d):
         """
         Parse the sea-level pressure remark group.
+
+        The group leaves out the leading 9 or 10, so "SLP500" is either 950.0
+        or 1050.0 hPa. Take the one closer to the altimeter setting.
         """
         value = float(d["press"]) / 10.0
-        if value < 50:
+        if self.press:
+            altimeter = self.press.value("HPA")
+            value = min(
+                value + 900, value + 1000, key=lambda slp: abs(slp - altimeter)
+            )
+        elif value < 50:
             value += 1000
         else:
             value += 900
@@ -882,6 +907,9 @@ class Metar(object):
         Parse a 3-, 6- or 24-hour cumulative preciptation remark group.
         """
         value = float(d["precip"]) / 100.0
+        if value == 0:
+            # "60000" and "70000" report a trace
+            value = d["precip"]
         if d["type"] == "6":
             if self.cycle in [3, 9, 15, 21]:
                 self.precip_3hr = precipitation(value, "IN")
@@ -893,6 +921,9 @@ class Metar(object):
     def _handlePrecip1hrRemark(self, d):
         """Parse an hourly precipitation remark group."""
         value = float(d["precip"]) / 100.0
+        if value == 0:
+            # "P0000" reports a trace
+            value = d["precip"]
         self.precip_1hr = precipitation(value, "IN")
 
     def _handleTemp1hrRemark(self, d):
@@ -1072,6 +1103,7 @@ class Metar(object):
         (SEALVL_PRESS_RE, _handleSealvlPressRemark, False),
         (RECENT_RE, _handleRecent, True),
         (WINDSHEAR_RE, _handleWindShear, True),
+        (SEA_SURFACE_RE, _handleSeaSurface, False),
         (COLOR_RE, _handleColor, True),
         (RUNWAYSTATE_RE, _handleRunwayState, True),
         (TREND_RE, _handleTrend, True),
@@ -1144,7 +1176,7 @@ class Metar(object):
             lines.append("sea-level pressure: %s" % self.press_sea_level.string("hPa"))
         if self.max_temp_6hr:
             lines.append("6-hour max temp: %s" % str(self.max_temp_6hr))
-        if self.max_temp_6hr:
+        if self.min_temp_6hr:
             lines.append("6-hour min temp: %s" % str(self.min_temp_6hr))
         if self.max_temp_24hr:
             lines.append("24-hour max temp: %s" % str(self.max_temp_24hr))
@@ -1182,7 +1214,7 @@ class Metar(object):
             text = REPORT_TYPE[self.type]
         else:
             text = self.type + " report"
-        if self.cycle:
+        if self.cycle is not None:
             text += ", cycle %d" % self.cycle
         if self.mod:
             if self.mod in REPORT_TYPE:
@@ -1206,7 +1238,10 @@ class Metar(object):
         else:
             wind_speed = self.wind_speed.string(units)
             if not self.wind_dir:
-                text = "variable at %s" % wind_speed
+                if self.wind_dir_missing:
+                    text = "missing direction at %s" % wind_speed
+                else:
+                    text = "variable at %s" % wind_speed
             elif self.wind_dir_from:
                 text = "%s to %s at %s" % (
                     self.wind_dir_from.compass(),
@@ -1281,9 +1316,11 @@ class Metar(object):
         for index, (name, low, high, unit) in enumerate(self.runway):
             reportunits = unit if units is None else units
             if low != high:
+                # Keep qualifiers and rounding, sharing the final unit.
+                low_text = low.string(reportunits).rsplit(" ", 1)[0]
                 lines.append(
-                    ("on runway %s, from %d to %s")
-                    % (name, low.value(reportunits), high.string(reportunits))
+                    "on runway %s, from %s to %s"
+                    % (name, low_text, high.string(reportunits))
                 )
             else:
                 lines.append("on runway %s, %s" % (name, low.string(reportunits)))
@@ -1348,7 +1385,7 @@ class Metar(object):
             if otheri:
                 code_parts.append(otheri)
                 text_parts.append(WEATHER_OTHER[otheri])
-            code = " ".join(code_parts)
+            code = "".join(code_parts)
             if code in WEATHER_SPECIAL:
                 text_list.append(WEATHER_SPECIAL[code])
             else:
@@ -1362,7 +1399,7 @@ class Metar(object):
         text_list = []
         for skyi in self.sky:
             (cover, height, cloud) = skyi
-            if cover in ["SKC", "CLR", "NSC"]:
+            if cover in ["SKC", "CLR", "NSC", "NCD"]:
                 text_list.append(SKY_COVER[cover])
             else:
                 if cloud:
@@ -1374,7 +1411,10 @@ class Metar(object):
                 label = "%s %s" % (SKY_COVER[cover], what)
                 # HACK here to account for 'empty' entries with above format
                 label = " ".join(label.strip().split())
-                if cover == "VV":
+                if height is None:
+                    # height not reported, e.g. FEW///, VV/// or //////TCU
+                    pass
+                elif cover == "VV":
                     label += ", vertical visibility to %s" % (str(height),)
                 else:
                     label += " at %s" % (str(height),)

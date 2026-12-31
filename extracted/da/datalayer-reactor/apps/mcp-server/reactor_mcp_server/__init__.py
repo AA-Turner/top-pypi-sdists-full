@@ -24,6 +24,7 @@ protected resource is, what verifies a token, the scopes a tool requires.
 """
 
 from reactor_mcp_server.app import ToolsetRouter, create_mcp_app
+from reactor_mcp_server.bus import Bus, MemoryBus
 from reactor_mcp_server.extension import (
     McpExtension,
     load_extensions,
@@ -62,16 +63,29 @@ from reactor_mcp_server.points import (
     ENTRY_POINT_GROUP,
     PROMPTS,
     PROTECTED_RESOURCES,
+    PROTOCOL_EXTENSIONS,
     RESOURCES,
+    ROUTES,
     TOKEN_VERIFIERS,
     TOOLS,
     TOOLSETS,
+    on_protocol,
     on_toolset,
+)
+from reactor_mcp_server.protocol import (
+    Principal,
+    ProtocolBuild,
+    ProtocolExtension,
+    client_extensions,
+    client_settings,
+    client_supports,
+    current_principal,
 )
 from reactor_mcp_server.server import (
     LIST_SERVER_TOOLSETS,
     BuiltServer,
     McpHost,
+    OnInitialize,
     build_host,
     put_on_server,
 )
@@ -98,7 +112,7 @@ try:
 
     __version__ = _distribution_version("reactor_mcp_server")
 except Exception:  # pragma: no cover - not installed as a distribution
-    __version__ = "1.5.13"
+    __version__ = "1.5.16"
 
 __all__ = [
     "ADMISSIONS",
@@ -107,6 +121,7 @@ __all__ = [
     "APPROVAL_SECONDS",
     "ApprovalRefused",
     "BuiltServer",
+    "Bus",
     "ENTRY_POINT_GROUP",
     "FILES_TOOLS",
     "FILES_TOOLSET",
@@ -119,13 +134,20 @@ __all__ = [
     "JWTVerifier",
     "McpExtension",
     "McpHost",
+    "MemoryBus",
     "OAuth",
+    "OnInitialize",
     "OAuthExtension",
     "PROMPTS",
     "PathOutsideRoot",
     "PROTECTED_RESOURCES",
+    "PROTOCOL_EXTENSIONS",
+    "Principal",
     "ProtectedResource",
+    "ProtocolBuild",
+    "ProtocolExtension",
     "RESOURCES",
+    "ROUTES",
     "Selection",
     "TOKEN_VERIFIERS",
     "TOOLS",
@@ -139,6 +161,10 @@ __all__ = [
     "activation_key",
     "active_toolsets",
     "build_host",
+    "client_extensions",
+    "client_settings",
+    "client_supports",
+    "current_principal",
     "describe_local_mcp_server",
     "files_tool_note",
     "create_mcp_app",
@@ -147,6 +173,7 @@ __all__ = [
     "local_mcp_line",
     "load_extensions",
     "manifest_of",
+    "on_protocol",
     "on_toolset",
     "parse_selection",
     "put_on_server",

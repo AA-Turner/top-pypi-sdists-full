@@ -13,7 +13,8 @@ from dataclasses import KW_ONLY, dataclass, replace
 from typing import TYPE_CHECKING, Literal, Protocol
 
 from text2spoken.core.emoji import emoji_view, sequences_in
-from text2spoken.core.numbers import GROUP_SPACES, SPACE_GROUPS, WHOLE_GROUPS, number_marks
+from text2spoken.core.numbers import (GROUP_SPACES, SPACE_GROUPS, THIN_SPACES, WHOLE_GROUPS, group_view,
+                                      number_marks)
 from text2spoken.core.tokens import (EMOJI_MARKS, Token, context_word, fold_digits, is_mark, is_punctuation,
                                      is_word_char, next_visible)
 from text2spoken.errors import (ArgumentTypeError, DeclinedReading, HintWarning, Text2SpokenError,
@@ -297,6 +298,7 @@ def _claim(text: str, tokens: Sequence[Token], blocks: Sequence[tuple[int, int]]
     (`written_text`). A sequence joins as one character when it holds U+FE0E, U+FE0F or U+20E3, and with `EMOJI` on,
     any sequence does.
     """
+    text = group_view(text)
     emoji = Form.EMOJI in request.params.forms
     sequences = [(start, end) for start, end in sequences_in(text, request.memo)
                  if emoji or any(char in EMOJI_MARKS for char in text[start:end])]
@@ -646,6 +648,25 @@ DECLINED = (DeclinedReading, NotImplementedError)
 does not offer the method of the form. Any other error of a verbalizer is a defect, and it raises."""
 
 
+def _ends_in_digits(written: str, spoken: str, request: Request) -> bool:
+    """Whether the reading ends in the decimal fraction of the written text, read digit by digit. A number that
+    follows such a reading after a space would join its digits."""
+    from text2spoken.core.spellers import spell_digits
+
+    head = written.rstrip("0123456789")
+    return head != written and head.endswith((",", ".")) and spoken.endswith(spell_digits(written[len(head):], request))
+
+
+def _number_first(written: str) -> bool:
+    """Whether the reading of the written text starts with a number: nothing stands before its first numeric
+    character but a decimal mark, or a currency sign with the letters of its code, as in `US$5` and `$.5`."""
+    for index, char in enumerate(written):
+        if char.isnumeric():
+            head = written[:index].rstrip(".," + GROUP_SPACES)
+            return not head or (unicodedata.category(head[-1]) == "Sc" and (len(head) == 1 or head[:-1].isalpha()))
+    return False
+
+
 def render(analysis: Analysis, hints: Mapping[int, Features] | None = None) -> str:
     """The spoken text of an analysis. With `LETTERS` on, a run of capitals in the reading of another form reads
     as the `LETTERS` form reads it, so a second pass leaves the reading unchanged (design.md#design-11). When the
@@ -668,7 +689,7 @@ def _render(analysis: Analysis, hints: Mapping[int, Features] | None, unread_run
     """`render`. With a list in `unread_runs`, the offsets of the unread runs go into it, and no error or warning
     reports them."""
     from text2spoken.core.letters import respell
-    from text2spoken.core.punctuation import punctuation_regions, spoken_gap, sentence_trail
+    from text2spoken.core.punctuation import SPACES, punctuation_regions, spoken_gap, sentence_trail
     from text2spoken.core.say_as import READINGS
 
     if hints is not None:
@@ -686,7 +707,9 @@ def _render(analysis: Analysis, hints: Mapping[int, Features] | None, unread_run
     out: list[str] = []
     passthrough: list[tuple[int, int]] = []
     position = 0
+    digits_end = None
     for span in analysis.spans:
+        previous, digits_end = digits_end, None
         out.append(spoken_gap(analysis.text, position, span.start, marks))
         passthrough.append((position, span.start))
         said = say_as is not None and say_as.claims(span, request)
@@ -701,7 +724,16 @@ def _render(analysis: Analysis, hints: Mapping[int, Features] | None, unread_run
             if letters and span.form not in (Form.LETTERS, Form.LEXICON):
                 spoken = respell(spoken, request)
             spoken = language.attach(spoken, span.fields.get("prefix", ""), span.fields.get("suffix", ""))
-            out.append(span.lead + spoken + sentence_trail(analysis.text, span, request))
+            trail = sentence_trail(analysis.text, span, request)
+            out.append(span.lead + spoken + trail)
+            mark = request.data.get("decimal_break")
+            if mark:
+                gap = analysis.text[position:span.start]
+                if previous is not None and gap and not gap.strip(SPACES + GROUP_SPACES + THIN_SPACES) \
+                        and spoken != written and _number_first(written):
+                    out[previous] += mark
+                if not trail and _ends_in_digits(written, spoken, request):
+                    digits_end = len(out) - 1
         except DECLINED as error:
             if said and span.recognizer != "say_as_ordinal":
                 reason = f"the say-as {say_as.value!r} does not read {written!r} for {request.tag}: {error}"

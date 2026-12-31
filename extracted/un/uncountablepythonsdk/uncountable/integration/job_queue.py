@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from uncountable.integration.queue_runner.datastore import Datastore
 from uncountable.types import queued_job_t
 
@@ -25,3 +27,22 @@ class JobQueue:
                 job_payloads=payloads, job_ref_name=job_ref_name
             )
         ]
+
+    def list_queued_job_metadata(
+        self,
+        *,
+        offset: int = 0,
+        limit: int | None = 100,
+        status: queued_job_t.JobStatus | None = None,
+        job_ref_name: str | None = None,
+        submitted_from: datetime | None = None,
+        submitted_to: datetime | None = None,
+    ) -> list[queued_job_t.QueuedJobMetadata]:
+        return self._datastore.list_queued_job_metadata(
+            offset=offset,
+            limit=limit,
+            status=status,
+            job_ref_name=job_ref_name,
+            submitted_from=submitted_from,
+            submitted_to=submitted_to,
+        )

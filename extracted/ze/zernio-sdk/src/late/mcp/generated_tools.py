@@ -11035,6 +11035,7 @@ def register_generated_tools(mcp, _get_client):
             "skill",
             "community",
             "conversationKeyword",
+            "adCategory",
         ] = "interest",
         geo_type: Literal[
             "all",
@@ -19393,7 +19394,7 @@ def register_generated_tools(mcp, _get_client):
                 welcome=welcome,
                 welcome_theme=welcome_theme,
                 logo_url=logo_url,
-                language=language,
+                language=language if platform == "whatsapp" else None,
                 handoff=handoff,
             )
             return _format_response(response)

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tensor-grep
-Version: 2.1.36
+Version: 2.1.39
 Requires-Dist: typer>=0.12
 Requires-Dist: rich>=13.0
 Requires-Dist: certifi>=2026.10.19
@@ -46,6 +46,7 @@ Requires-Dist: pytest-cov>=5.0 ; extra == 'dev'
 Requires-Dist: pytest-mock>=3.14 ; extra == 'dev'
 Requires-Dist: pytest-asyncio>=0.24 ; extra == 'dev'
 Requires-Dist: pytest-snapshot>=0.9 ; extra == 'dev'
+Requires-Dist: pytest-xdist>=3.8 ; extra == 'dev'
 Requires-Dist: hypothesis>=6.100 ; extra == 'dev'
 Requires-Dist: mutmut>=3.0 ; extra == 'dev'
 Requires-Dist: ruff==0.15.20 ; extra == 'dev'
@@ -70,7 +71,7 @@ Requires-Dist: kvikio-cu12 ; extra == 'gpu'
 Requires-Dist: torch>=2.0 ; extra == 'gpu'
 Requires-Dist: filelock>=4.3.0 ; extra == 'gpu'
 Requires-Dist: setuptools>=84.1.0 ; python_full_version >= '3.12' and extra == 'gpu'
-Requires-Dist: pyarrow>=23.0.1 ; extra == 'gpu'
+Requires-Dist: pyarrow>=26.0.1 ; extra == 'gpu'
 Requires-Dist: fsspec>=2026.6.0 ; extra == 'gpu'
 Requires-Dist: torch>=2.0 ; extra == 'gpu-win'
 Requires-Dist: filelock>=4.3.0 ; extra == 'gpu-win'
@@ -108,7 +109,7 @@ Requires-Python: >=3.11
 Description-Content-Type: text/markdown; charset=UTF-8; variant=GFM
 
 <!--
-release_docs_current_tag: v2.1.36
+release_docs_current_tag: v2.1.39
 -->
 
 <div align="center">
@@ -133,12 +134,12 @@ Install on **Windows, macOS, and Linux** with the managed native script (recomme
 
 ```powershell
 # Windows (PowerShell)
-irm https://raw.githubusercontent.com/oimiragieo/tensor-grep/v2.1.23/scripts/install.ps1 | iex
+irm https://github.com/oimiragieo/tensor-grep/releases/latest/download/install.ps1 | iex
 ```
 
 ```bash
 # macOS / Linux (Bash)
-curl -LsSf https://raw.githubusercontent.com/oimiragieo/tensor-grep/v2.1.23/scripts/install.sh | bash
+curl -LsSf https://github.com/oimiragieo/tensor-grep/releases/latest/download/install.sh | bash
 
 # Or Python package (any OS)
 python -m pip install tensor-grep
@@ -211,7 +212,7 @@ Bounded scans can return partial results. Confidence scores and caller graphs ar
 
 ## Installation & platform channels
 
-Windows (x64), macOS (x64 / Apple Silicon), and Linux (x64 / ARM64) installation options are documented in [docs/installation.md](docs/installation.md) and the [support matrix](docs/SUPPORT_MATRIX.md). Once installed (`v2.1.6+` on macOS/Linux; `v2.1.9+` on Windows managed installs), run `tg update` to stay current (older managed installs should run the tag-pinned install script once). Managed installs auto-provision 4 Node-based LSPs (`python`, `javascript`, `typescript`, `php`), discover 4 system LSPs on `PATH` (`c`, `cpp`, `java`, `lua`), support 3 opt-in toolchain LSPs (`rust`, `go`, `csharp`) via `tg lsp-setup --include-toolchain-providers`, and auto-detect 2 external OS/SDK LSPs (`kotlin`, `swift` via `PATH` or macOS `xcrun`); run `tg doctor --with-lsp` to inspect all 13. `tg doctor --with-lsp` also flags component-less `rustup` `rust-analyzer` proxies (`rustup_proxy_missing_component`) with exact `rustup component add rust-analyzer` remediation. npm, Homebrew, and Winget manifests exist in the repository but are not published to their registries yet.
+Windows (x64), macOS (x64 / Apple Silicon), and Linux (x64 / ARM64) installation options are documented in [docs/installation.md](docs/installation.md) and the [support matrix](docs/SUPPORT_MATRIX.md). Once installed (`v2.1.6+` on macOS/Linux; `v2.1.9+` on Windows managed installs), run `tg update` to stay current (older managed installs should run the install script above once). Managed installs auto-provision 4 Node-based LSPs (`python`, `javascript`, `typescript`, `php`), discover 4 system LSPs on `PATH` (`c`, `cpp`, `java`, `lua`), support 3 opt-in toolchain LSPs (`rust`, `go`, `csharp`) via `tg lsp-setup --include-toolchain-providers`, and auto-detect 2 external OS/SDK LSPs (`kotlin`, `swift` via `PATH` or macOS `xcrun`); run `tg doctor --with-lsp` to inspect all 13. `tg doctor --with-lsp` also flags component-less `rustup` `rust-analyzer` proxies (`rustup_proxy_missing_component`) with exact `rustup component add rust-analyzer` remediation. npm, Homebrew, and Winget manifests exist in the repository but are not published to their registries yet.
 
 ## Canonical docs
 

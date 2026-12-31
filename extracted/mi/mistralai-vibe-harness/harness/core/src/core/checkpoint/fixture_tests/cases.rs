@@ -8,8 +8,8 @@ use crate::core::features::compaction::{
     PartialSummary, PendingCompaction,
 };
 use crate::core::features::programmatic_tool_calling::{
-    PendingProgramOperation, ProgramExecution, ProgramFunctionRecord, ProgramOperation,
-    ProgramOperationRecord,
+    PendingProgramOperation, ProgramExecution, ProgramOperation, ProgramOperationRecord,
+    ToolFunction,
 };
 use crate::core::features::repeated_tool_failure::{FailingCalls, ProgramCalls, ProgramFailure};
 use crate::core::features::skills;
@@ -404,16 +404,22 @@ fn awaiting_state(compaction: Option<CompactionFixturePhase>) -> HarnessState {
         crate::core::features::compaction::EstimateCorrection::restore(1.25)
             .expect("fixture estimate correction is valid");
     state.last_reported_context_tokens = Some(41_000);
-    state.committed_token_usage = Some(CommittedTokenUsage {
-        input_tokens: 96_000,
-        output_tokens: 4_500,
-        cached_input_tokens: 64_000,
-    });
-    state.turn_token_usage = Some(CommittedTokenUsage {
-        input_tokens: 41_000,
-        output_tokens: 1_500,
-        cached_input_tokens: 32_000,
-    });
+    state.committed_token_usage = Some(
+        CommittedTokenUsage {
+            input_tokens: 96_000,
+            output_tokens: 4_500,
+            cached_input_tokens: 64_000,
+        }
+        .into(),
+    );
+    state.turn_token_usage = Some(
+        CommittedTokenUsage {
+            input_tokens: 41_000,
+            output_tokens: 1_500,
+            cached_input_tokens: 32_000,
+        }
+        .into(),
+    );
     state
 }
 
@@ -785,7 +791,6 @@ fn direct_pre_hook_execution() -> ToolExecution {
     let call_id = "direct-pre";
     let call = external_read_call(call_id, ToolOrigin::TopLevel, "pre.txt");
     ToolExecution {
-        unknown: Default::default(),
         call: model_tool_call(call_id, "read_file", json!({ "path": "pre.txt" })),
         state: ToolExecutionState::Direct(PendingExternalCall::awaiting_pre_hook(
             call,
@@ -797,7 +802,6 @@ fn direct_pre_hook_execution() -> ToolExecution {
 fn direct_pending_execution() -> ToolExecution {
     let call_id = "direct-pending";
     ToolExecution {
-        unknown: Default::default(),
         call: model_tool_call(call_id, "read_file", json!({ "path": "pending.txt" })),
         state: ToolExecutionState::Direct(PendingExternalCall::pending(
             external_read_call(call_id, ToolOrigin::TopLevel, "pending.txt"),
@@ -810,7 +814,6 @@ fn direct_skill_pending_execution() -> ToolExecution {
     let call_id = "direct-skill";
     let arguments = json!({ "name": "zeta-review" });
     ToolExecution {
-        unknown: Default::default(),
         call: model_tool_call(call_id, "skill", arguments.clone()),
         state: ToolExecutionState::Direct(PendingExternalCall::pending(
             ExternalToolCall {
@@ -835,7 +838,6 @@ fn direct_post_hook_execution() -> ToolExecution {
     let call_id = "direct-post";
     let call = external_read_call(call_id, ToolOrigin::TopLevel, "post.txt");
     ToolExecution {
-        unknown: Default::default(),
         call: model_tool_call(call_id, "read_file", json!({ "path": "post.txt" })),
         state: ToolExecutionState::Direct(PendingExternalCall {
             stage: ExternalCallStage::AwaitingPostHook {
@@ -843,8 +845,11 @@ fn direct_post_hook_execution() -> ToolExecution {
                 hook_binding_ids: vec!["hook-direct-post".to_string()],
                 result: successful_tool_result("raw direct result"),
                 duration_ms: None,
+                unknown: Default::default(),
+                result_unknown: Default::default(),
             },
             call,
+            call_unknown: Default::default(),
         }),
     }
 }
@@ -852,7 +857,6 @@ fn direct_post_hook_execution() -> ToolExecution {
 fn completed_execution() -> ToolExecution {
     let call_id = "direct-completed";
     ToolExecution {
-        unknown: Default::default(),
         call: model_tool_call(
             call_id,
             "read_file",
@@ -865,32 +869,27 @@ fn completed_execution() -> ToolExecution {
                 }
             }),
         ),
-        state: ToolExecutionState::Completed {
-            message: Message::tool_success_text(
-                call_id.to_string(),
-                "read_file".to_string(),
-                "completed direct result",
-            ),
-        },
+        state: ToolExecutionState::completed(Message::tool_success_text(
+            call_id.to_string(),
+            "read_file".to_string(),
+            "completed direct result",
+        )),
     }
 }
 
 fn completed_failure_execution() -> ToolExecution {
     let call_id = "direct-completed-failure";
     ToolExecution {
-        unknown: Default::default(),
         call: model_tool_call(
             call_id,
             "read_file",
             json!({ "path": "missing-completed.txt" }),
         ),
-        state: ToolExecutionState::Completed {
-            message: Message::tool_failure_text(
-                call_id.to_string(),
-                "read_file".to_string(),
-                "completed direct failure",
-            ),
-        },
+        state: ToolExecutionState::completed(Message::tool_failure_text(
+            call_id.to_string(),
+            "read_file".to_string(),
+            "completed direct failure",
+        )),
     }
 }
 
@@ -911,10 +910,12 @@ fn program_execution(message_count: usize) -> ToolExecution {
     let post_call = external_read_call(&post_id, ToolOrigin::Programmatic, "effective-post.txt");
     let operations = vec![
         ProgramOperationRecord::InternalResolved {
+            unknown: Default::default(),
             id: operation_id("step", 0),
             value: json!(1_700_000_000_000_u64),
         },
         ProgramOperationRecord::InternalRejected {
+            unknown: Default::default(),
             id: operation_id("step", 1),
             error: json!({ "name": "SyntaxError", "message": "unexpected end of JSON" }),
         },
@@ -950,19 +951,24 @@ fn program_execution(message_count: usize) -> ToolExecution {
                         hook_binding_ids: vec!["hook-program-post".to_string()],
                         result: successful_tool_result("raw program result"),
                         duration_ms: None,
+                        unknown: Default::default(),
+                        result_unknown: Default::default(),
                     },
                     call: post_call,
+                    call_unknown: Default::default(),
                 },
                 requested_sleep_seconds: None,
             }),
         },
         ProgramOperationRecord::ExternalResolved {
+            unknown: Default::default(),
             id: resolved_id,
             function: program_function("read_file", json!({ "path": "resolved.txt" })),
             value: json!({ "path": "resolved.txt", "content": "resolved" }),
             content: vec![ContentBlock::image("cHJldmlldw==", "image/png")],
         },
         ProgramOperationRecord::ExternalRejected {
+            unknown: Default::default(),
             id: rejected_id,
             function: program_function("read_file", json!({ "path": "missing.txt" })),
             error: json!({ "code": "not_found", "message": "missing.txt was not found" }),
@@ -970,21 +976,20 @@ fn program_execution(message_count: usize) -> ToolExecution {
         },
     ];
     ToolExecution {
-        unknown: Default::default(),
         call: model_tool_call(
             "program-call",
             "run_typescript",
             json!({ "code": fixture_program_code() }),
         ),
-        state: ToolExecutionState::ProgramPending {
-            execution: ProgramExecution::restore(
+        state: ToolExecutionState::program_pending(
+            ProgramExecution::restore(
                 fixture_program_code().to_string(),
                 operations.into_iter().map(ProgramOperation::from).collect(),
                 0,
                 Default::default(),
             )
             .unwrap(),
-        },
+        ),
     }
 }
 
@@ -1004,8 +1009,9 @@ fn fixture_program_code() -> &'static str {
 }"#
 }
 
-fn program_function(name: &str, arguments: Value) -> ProgramFunctionRecord {
-    ProgramFunctionRecord {
+fn program_function(name: &str, arguments: Value) -> ToolFunction {
+    ToolFunction {
+        unknown: Default::default(),
         name: name.to_string(),
         arguments,
     }

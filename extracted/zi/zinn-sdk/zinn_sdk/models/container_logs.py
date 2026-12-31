@@ -15,6 +15,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.container_logs_cause import ContainerLogsCause
+    from ..models.container_logs_filter_type_0 import ContainerLogsFilterType0
     from ..models.container_logs_pods_item import ContainerLogsPodsItem
 
 
@@ -32,6 +33,7 @@ class ContainerLogs:
             offers a support ticket, never a guess.
         previous (bool): True when this is each pod's last crashed run.
         pods (list[ContainerLogsPodsItem]):
+        filter_ (ContainerLogsFilterType0 | None | Unset): Null unless `q`, `errors`, `since` or `until` was given.
         source (ContainerLogsSource | Unset): Read from the running pods now, or kept from release `release`.
         release (int | Unset): Only with `source` `kept`.
         part (ContainerLogsPartType1 | ContainerLogsPartType2Type1 | ContainerLogsPartType3Type1 | None | Unset): Only
@@ -45,6 +47,7 @@ class ContainerLogs:
     cause: ContainerLogsCause
     previous: bool
     pods: list[ContainerLogsPodsItem]
+    filter_: ContainerLogsFilterType0 | None | Unset = UNSET
     source: ContainerLogsSource | Unset = UNSET
     release: int | Unset = UNSET
     part: ContainerLogsPartType1 | ContainerLogsPartType2Type1 | ContainerLogsPartType3Type1 | None | Unset = UNSET
@@ -53,6 +56,8 @@ class ContainerLogs:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.container_logs_filter_type_0 import ContainerLogsFilterType0  # noqa: PLC0415
+
         lines = self.lines
 
         cause = self.cause.to_dict()
@@ -63,6 +68,14 @@ class ContainerLogs:
         for pods_item_data in self.pods:
             pods_item = pods_item_data.to_dict()
             pods.append(pods_item)
+
+        filter_: dict[str, Any] | None | Unset
+        if isinstance(self.filter_, Unset):
+            filter_ = UNSET
+        elif isinstance(self.filter_, ContainerLogsFilterType0):
+            filter_ = self.filter_.to_dict()
+        else:
+            filter_ = self.filter_
 
         source: str | Unset = UNSET
         if not isinstance(self.source, Unset):
@@ -106,6 +119,8 @@ class ContainerLogs:
                 "pods": pods,
             }
         )
+        if filter_ is not UNSET:
+            field_dict["filter"] = filter_
         if source is not UNSET:
             field_dict["source"] = source
         if release is not UNSET:
@@ -122,6 +137,7 @@ class ContainerLogs:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.container_logs_cause import ContainerLogsCause  # noqa: PLC0415
+        from ..models.container_logs_filter_type_0 import ContainerLogsFilterType0  # noqa: PLC0415
         from ..models.container_logs_pods_item import ContainerLogsPodsItem  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -137,6 +153,23 @@ class ContainerLogs:
             pods_item = ContainerLogsPodsItem.from_dict(pods_item_data)
 
             pods.append(pods_item)
+
+        def _parse_filter_(data: object) -> ContainerLogsFilterType0 | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                filter_type_0 = ContainerLogsFilterType0.from_dict(data)
+
+                return filter_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(ContainerLogsFilterType0 | None | Unset, data)
+
+        filter_ = _parse_filter_(d.pop("filter", UNSET))
 
         _source = d.pop("source", UNSET)
         source: ContainerLogsSource | Unset
@@ -215,6 +248,7 @@ class ContainerLogs:
             cause=cause,
             previous=previous,
             pods=pods,
+            filter_=filter_,
             source=source,
             release=release,
             part=part,

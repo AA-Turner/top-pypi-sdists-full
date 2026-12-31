@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from probe.generated.api_paths import FILING_CANDIDATES
+
 #: The server's caps on the two query values (`app/projects/filing/router.py`).
 REMOTE_MAX_LENGTH = 2048
 MATCH_MAX_LENGTH = 200
@@ -30,4 +32,4 @@ class FilingMixin:
             query["remote"] = scrubbed
         if match and match.strip():
             query["match"] = match.strip()[:MATCH_MAX_LENGTH]
-        return self.transport.get("/v1/filing/candidates", params=query)
+        return self.transport.get(FILING_CANDIDATES, params=query)

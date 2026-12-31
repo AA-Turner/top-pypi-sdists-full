@@ -18,12 +18,16 @@ import pickle
 from typing import Any, cast
 
 from tracebloc.client import TraceblocClient
+from tracebloc.exceptions import ModelValidationError
 from tracebloc.upload.model_upload import Model
 from tracebloc.utils.constants import (
     PRETRAINED_WEIGHTS_FILENAME,
     TRAINED_WEIGHTS_FILENAME,
     AVERAGED_WEIGHTS_PATH,
 )
+from tracebloc.utils.errors import format_exception
+from tracebloc.utils.model_params import pickled_model
+from tracebloc.validation.own_code import own_code_in
 from tracebloc.validation.sklearn_checks import final_estimator
 
 # The canonical ``Pipeline``-unwrap helper lives in ``validation.sklearn_checks``
@@ -107,6 +111,23 @@ class StatisticalModelerBase(Model):
         self.tmp_file_path = ""
         self.loss = None
 
+    def _refuse_own_code(self, fit_error: Exception | None = None) -> None:
+        """Refuse a trained model that holds the model file's own code, before
+        it is pickled: training could not load it.
+
+        ``fit_error`` is what the smoke fit raised, when it never succeeded. It is
+        named too, for it can be the cause: a class that pickles as a library
+        object does so only once it is fitted.
+        """
+        own = own_code_in(pickled_model(self.model, self.framework), self.tmp_dir_path)
+        if own is None:
+            return
+        failed = "" if fit_error is None else f"; fit raised {format_exception(fit_error)}"
+        raise ModelValidationError(
+            f"the trained model holds {own} your model file defines, which training "
+            f"cannot load{failed}; build it from the libraries' own classes"
+        )
+
     def _load_weight_pair(self) -> list[Any]:
         """Load the pretrained/trained estimator pickles for the averaging
         self-check, setting ``average_weights_file_path`` for the save side.
@@ -146,3 +167,13 @@ class StatisticalModelerBase(Model):
 
         except Exception as e:
             raise e
+
+    def _stage_pretrained_weights(self) -> None:
+        """Hold the user's weights file to the declared model, as PyTorch's staging
+        does by loading it, so ``trains`` refuses what the upload refuses."""
+        mismatch = self._pickled_weights_mismatch() if getattr(self, "weights", False) else None
+        if mismatch:
+            raise ModelValidationError(
+                f"{self.framework} weights do not match the model: {mismatch}"
+            )
+        super()._stage_pretrained_weights()

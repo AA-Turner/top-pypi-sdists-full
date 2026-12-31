@@ -2811,7 +2811,7 @@ class ClientMethods(ABC):
         existing_condition_match: identifier_t.IdentifierKey | None = None,
         _request_options: client_config_t.RequestOptions | None = None,
     ) -> upsert_condition_match_t.Data:
-        """Creates or updates a condition match record. Condition matches are used to set goals on outputs. Each call creates a new condition match — there is no idempotent behavior, so the same inputs will produce a new condition match with each invocation. Each condition parameter's match_type selects how it is matched: range matches min_value/max_value bounds, eq matches exact numeric value(s) supplied in categorical_values (each as a string), eqCategorical matches exact categorical value(s) in categorical_values, and all matches any value. Returns modification_made and result_id of the created or updated condition match.
+        """Creates or updates a condition match record. Condition matches are used to set goals on outputs. Each call creates a new condition match — there is no idempotent behavior, so the same inputs will produce a new condition match with each invocation. Each condition parameter's match_type selects how it is matched: range matches min_value/max_value bounds, eq matches exact numeric value(s) supplied in categorical_values (each as a string), eqCategorical matches exact categorical value(s) in categorical_values, and all matches any value. For an analytical method condition parameter, use eqCategorical with an existing analytical method ID in canonical string form, such as "42". Display names, malformed values, and unknown analytical method IDs are rejected. Returns modification_made and result_id of the created or updated condition match.
 
         """
         args = upsert_condition_match_t.Arguments(
@@ -2835,7 +2835,7 @@ class ClientMethods(ABC):
         upserts: list[upsert_condition_matches_t.UpsertArgs],
         _request_options: client_config_t.RequestOptions | None = None,
     ) -> upsert_condition_matches_t.Data:
-        """Bulk variant of upsert_condition_match. Accepts a list of upsert arguments and applies them via a single batched database round-trip per bulk operation (insert, update, delete) through the shared upsert_condition_matches helper. Returns one AsyncBatchActionReturn per input in the same order.
+        """Bulk variant of upsert_condition_match. Accepts a list of upsert arguments and applies them via a single batched database round-trip per bulk operation (insert, update, delete) through the shared upsert_condition_matches helper. Analytical method parameters use eqCategorical with an existing analytical method ID in canonical string form, such as "42". Display names, malformed values, and unknown analytical method IDs are rejected. An invalid analytical method value fails the request before any upsert is written. Returns one AsyncBatchActionReturn per input in the same order.
 
         """
         args = upsert_condition_matches_t.Arguments(

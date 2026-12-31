@@ -3,12 +3,36 @@ tokens, client installations and credential grants
 (twins: app/accounts/auth, app/capture/clients/installations)."""
 
 from __future__ import annotations
-from ....generated.models import ClientInstallationsOut, ServiceTokenOut, TokenOut
+from ....generated.sdk_models import ClientInstallationsOut, ServiceTokenOut, TokenOut
 from ..resource import Resource
 import os
 import sys
 import warnings
 from urllib.parse import quote
+
+from probe.generated.api_paths import (
+    CLIENT_INSTALLATIONS,
+    CLIENT_INSTALLATIONS_CURRENT_CAPABILITIES,
+    CLIENT_INSTALLATIONS_CURRENT_CAPTURE_BY_SOURCE,
+    CLIENT_INSTALLATIONS_CURRENT_CAPTURE_CREDENTIAL,
+    CLIENT_INSTALLATIONS_CURRENT_COMPANION_CREDENTIAL,
+    CLIENT_INSTALLATIONS_CURRENT_MACHINE_KEY,
+    CLIENT_INSTALLATIONS_CURRENT_NAME,
+    CLIENT_INSTALLATIONS_RETIRE,
+    CLIENT_INSTALLATION_CREDENTIALS_CURRENT,
+    CLIENT_INSTALLATION_CREDENTIAL_ATTACHMENT_GRANTS,
+    ME,
+    PROJECT_TOKENS,
+    RUN_TOKENS,
+    RUN_TOKENS_END,
+    RUN_TOKENS_EXTEND,
+    RUN_TOKENS_REVOKE,
+    SERVICE_TOKENS,
+    TOKEN,
+    TOKENS,
+    TOKENS_CURRENT,
+    TOKEN_EXTEND,
+)
 
 
 class AuthMixin:
@@ -65,7 +89,7 @@ class AuthMixin:
     def me(self) -> dict:
         # /v1/me (not the session-only /auth/me): resolves through the unified
         # door, so a `probe_pat` or OAuth token identifies its own tenant/role.
-        return self.transport.get("/v1/me")
+        return self.transport.get(ME)
 
     def logout(self) -> dict:
         """Release the calling token from THIS machine.
@@ -81,13 +105,13 @@ class AuthMixin:
         arrives as `{}` -- callers must treat a missing `revoked` key as "this
         server could not tell me", never as "nothing happened".
         """
-        return self.transport.delete("/v1/tokens/current") or {}
+        return self.transport.delete(TOKENS_CURRENT) or {}
 
     # -- tokens -------------------------------------------------------------
     def list_tokens(self) -> list[dict]:
         """My live (unrevoked) tokens. Secrets are never returned — only
         ``token_prefix``, which is what a human matches against."""
-        return self.transport.get("/v1/tokens")
+        return self.transport.get(TOKENS)
 
     def create_token(
         self,
@@ -148,7 +172,7 @@ class AuthMixin:
 
     def list_team_keys(self) -> list[dict]:
         """The team's live API keys (``GET /v1/service-tokens``): names and prefixes, never secrets."""
-        return self.transport.get("/v1/service-tokens")
+        return self.transport.get(SERVICE_TOKENS)
 
     def create_project_token(self, project_id: str, *, name: str, ttl_seconds: int) -> dict:
         """``POST /v1/projects/{project_id}/tokens`` -- an SDK key: a ``probe_pat_`` that writes to this project
@@ -157,7 +181,7 @@ class AuthMixin:
         project_id, expires_at, ...}``; ``["token"]`` exists this once. Not retried: a lost reply mints nothing
         anyone sees, a retry would mint a second key."""
         return self.transport.post(
-            f"/v1/projects/{quote(project_id, safe='')}/tokens",
+            PROJECT_TOKENS.format(project_ref=quote(project_id, safe='')),
             json_body={"name": name, "ttl_seconds": int(ttl_seconds)},
         )
 
@@ -172,12 +196,12 @@ class AuthMixin:
             canonical = str(UUID(token_id))
         except (AttributeError, TypeError, ValueError):
             raise ValueError("token_id is not an SDK key's id (a uuid)") from None
-        return self.transport.post(f"/v1/tokens/{canonical}/extend", json_body={"ttl_seconds": int(ttl_seconds)})
+        return self.transport.post(TOKEN_EXTEND.format(token_id=canonical), json_body={"ttl_seconds": int(ttl_seconds)})
 
     def revoke_token(self, token_id: str) -> None:
         """Revoke a token by id. Your own: any writer. A teammate's: needs a
         browser session AND owner/admin, so it 403s from the CLI (by design)."""
-        self.transport.delete(f"/v1/tokens/{token_id}")
+        self.transport.delete(TOKEN.format(token_id=token_id))
 
     # -- per-run tokens (a remote job's credential, one run only) ------------
     def mint_run_token(self, run_id: str, *, ttl_seconds: int | None = None) -> dict:
@@ -190,19 +214,19 @@ class AuthMixin:
         nothing). Any other 5xx is not. A token minted by a lost reply is seen by nobody.
         Returns ``{token, run_id, expires_at, ttl_seconds, gen}``."""
         body = {} if ttl_seconds is None else {"ttl_seconds": int(ttl_seconds)}
-        return self.transport.post(f"/v1/runs/{run_id}/tokens", json_body=body, idempotent=True)
+        return self.transport.post(RUN_TOKENS.format(run_ref=run_id), json_body=body, idempotent=True)
 
     def extend_run_tokens(self, run_id: str, *, ttl_seconds: int) -> dict:
         """``POST /v1/runs/{id}/tokens/extend`` -- kept for old callers: a current server
         changes nothing (a run's tokens live while it is alive) and answers their state."""
         return self.transport.post(
-            f"/v1/runs/{run_id}/tokens/extend", json_body={"ttl_seconds": int(ttl_seconds)}
+            RUN_TOKENS_EXTEND.format(run_ref=run_id), json_body={"ttl_seconds": int(ttl_seconds)}
         )
 
     def revoke_run_tokens(self, run_id: str) -> dict:
         """``POST /v1/runs/{id}/tokens/revoke`` -- every token minted for this run
         so far stops at its next request."""
-        return self.transport.post(f"/v1/runs/{run_id}/tokens/revoke", json_body={})
+        return self.transport.post(RUN_TOKENS_REVOKE.format(run_ref=run_id), json_body={})
 
     def end_run_token(self, run_id: str, *, session_id: str, write_epoch: int) -> dict:
         """``POST /v1/runs/{id}/tokens/end`` (audit 12-13 T3b): the run token this client sends stops, when this
@@ -211,13 +235,13 @@ class AuthMixin:
 
         with disable_retries():
             return self.transport.post(
-                f"/v1/runs/{run_id}/tokens/end",
+                RUN_TOKENS_END.format(run_ref=run_id),
                 json_body={"session_id": str(session_id), "write_epoch": int(write_epoch)},
             ) or {}
 
     def run_token_state(self, run_id: str) -> dict:
         """``GET /v1/runs/{id}/tokens`` -- when this run's tokens expire. Never a token."""
-        return self.transport.get(f"/v1/runs/{run_id}/tokens")
+        return self.transport.get(RUN_TOKENS.format(run_ref=run_id))
 
     # -- client installations ----------------------------------------------
     def register_client_capabilities(
@@ -255,7 +279,7 @@ class AuthMixin:
                 transcript_off_by=transcript_off_by,
                 transcript_off_at=transcript_off_at,
             )
-        return self.transport.put("/v1/client-installations/current/capabilities", body)
+        return self.transport.put(CLIENT_INSTALLATIONS_CURRENT_CAPABILITIES, body)
 
     def name_client_installation(self, *, hostname: str) -> dict:
         """Name this token's installation after the machine it runs on.
@@ -271,20 +295,20 @@ class AuthMixin:
         treats as "nothing to do".
         """
         return self.transport.put(
-            "/v1/client-installations/current/name",
+            CLIENT_INSTALLATIONS_CURRENT_NAME,
             {"hostname": hostname},
         )
 
     def create_credential_attachment_grant(self, installation_id: str) -> dict:
         """Mint a short-lived installation join grant with the linked API PAT."""
         return self.transport.post(
-            f"/v1/client-installations/{installation_id}/credential-attachment-grants"
+            CLIENT_INSTALLATION_CREDENTIAL_ATTACHMENT_GRANTS.format(installation_id=installation_id)
         )
 
     def attach_current_credential(self, installation_id: str, *, grant: str) -> dict:
         """Consume an API-minted join grant using this read-only MCP PAT."""
         return self.transport.put(
-            f"/v1/client-installations/{installation_id}/credentials/current",
+            CLIENT_INSTALLATION_CREDENTIALS_CURRENT.format(installation_id=installation_id),
             {"grant": grant},
         )
 
@@ -292,14 +316,14 @@ class AuthMixin:
         """The Probe daemon's key for THIS installation, minted with its own
         `api` credential (no browser). Answers one approval-exchange grant
         entry: `{"grant": "companion", "token", "token_id"}`."""
-        return self.transport.post("/v1/client-installations/current/companion-credential")
+        return self.transport.post(CLIENT_INSTALLATIONS_CURRENT_COMPANION_CREDENTIAL)
 
     def mint_capture_credential(self, source: str) -> dict:
         """One coding agent's capture key for THIS installation, minted with its
         own `api` credential (no browser). Answers one approval-exchange grant
         entry: `{"grant": "capture", "token", "device_id", "capture_source"}`."""
         return self.transport.post(
-            "/v1/client-installations/current/capture-credential", {"source": source}
+            CLIENT_INSTALLATIONS_CURRENT_CAPTURE_CREDENTIAL, {"source": source}
         )
 
     def set_capture_setting(self, source: str, state: str, *, changed_by: str) -> dict:
@@ -307,14 +331,14 @@ class AuthMixin:
         credential and `X-Probe-Device`; no key is cancelled. 400 without a machine id, 403
         `other_machine` from a copy of the key, 404 from an older server or a key with no machine."""
         return self.transport.put(
-            f"/v1/client-installations/current/capture/{source}",
+            CLIENT_INSTALLATIONS_CURRENT_CAPTURE_BY_SOURCE.format(source=source),
             {"state": state, "changed_by": changed_by},
         )
 
     def get_capture_setting(self, source: str) -> dict:
         """One coding agent's transcripts setting on THIS machine: `{state, legacy_key_owner,
         last_machine_key_upload_at, ...}` (`X-Probe-Device` names the machine). 404 from an older server."""
-        return self.transport.get(f"/v1/client-installations/current/capture/{source}")
+        return self.transport.get(CLIENT_INSTALLATIONS_CURRENT_CAPTURE_BY_SOURCE.format(source=source))
 
     def upgrade_machine_key(self, release: list[str] | None = None) -> dict:
         """Make this machine's sign-in key its one machine key (one-machine-key D22): `{status:
@@ -323,19 +347,19 @@ class AuthMixin:
         machine key. 400 without a machine id, 403 `other_machine` from a copy, 409 `machine_key_pending`
         for 10 minutes after a mint answer that was never confirmed."""
         return self.transport.post(
-            "/v1/client-installations/current/machine-key", {"release": list(release or [])}
+            CLIENT_INSTALLATIONS_CURRENT_MACHINE_KEY, {"release": list(release or [])}
         )
 
     def list_client_installations(self) -> dict:
         """Unified view of installs, API/MCP credentials, and capture devices."""
-        return self.transport.get("/v1/client-installations")
+        return self.transport.get(CLIENT_INSTALLATIONS)
 
     def retire_client_installations(self, ids: list[str]) -> dict:
         """Retire these machines (`POST /v1/client-installations/retire`): their
         rows leave the dashboard, their capture keys and the credentials bound
         to them only are revoked. Explicit ids only; needs a token with the
         `delete` scope. 404 when none of them is live (already retired)."""
-        return self.transport.post("/v1/client-installations/retire", {"ids": list(ids)})
+        return self.transport.post(CLIENT_INSTALLATIONS_RETIRE, {"ids": list(ids)})
 
 
 class AuthResource(Resource):

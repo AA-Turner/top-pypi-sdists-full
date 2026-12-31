@@ -9,6 +9,27 @@ from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
+from probe.generated.api_paths import (
+    RUN_CHECKPOINTS_BEST,
+    RUN_SAMPLES,
+    RUN_SAMPLES_CAPTURE,
+    RUN_SAMPLES_EXPORT,
+    RUN_SAMPLES_FAILURES,
+    RUN_SAMPLES_STATS,
+    RUN_SAMPLES_WEIGHTS,
+    RUN_TASK,
+    RUN_TASKS,
+    RUN_TASK_CURVE,
+    RUN_TASK_SAMPLES,
+    SAMPLE,
+    SAMPLES_COMPARE,
+    SAMPLE_HARDWARE,
+    SAMPLE_LOGS,
+    SAMPLE_TOKENS,
+    SAMPLE_TURNS,
+    SAMPLE_VERDICT,
+)
+
 from ...resource import Resource
 
 #: What a scored rollout with no pass/fail says to do (H3): a mark for new runs, an edit for this one.
@@ -132,7 +153,7 @@ class SampleReadsMixin:
             reward=reward, task_id=task_id, where=where, include=include, stale_after=stale_after, grep=grep,
             cursor=cursor, limit=limit,
         )
-        return self.transport.get(f"/v1/runs/{_quote(run_id)}/samples", params=query)
+        return self.transport.get(RUN_SAMPLES.format(run_ref=_quote(run_id)), params=query)
 
     def export_samples(
         self,
@@ -148,41 +169,41 @@ class SampleReadsMixin:
         the route answers 404 (`NotFoundError`)."""
         query = _build_sample_query(cursor=cursor, **filters)
         query["format"] = export_format
-        return self.transport.get(f"/v1/runs/{_quote(run_id)}/samples/export", params=query)
+        return self.transport.get(RUN_SAMPLES_EXPORT.format(run_ref=_quote(run_id)), params=query)
 
     def get_sample_hardware(self, sample_id: str) -> dict:
-        return self.transport.get(f"/v1/samples/{_quote(sample_id)}/hardware")
+        return self.transport.get(SAMPLE_HARDWARE.format(sample_id=_quote(sample_id)))
 
     def get_sample(self, sample_id: str) -> dict:
         """`GET /v1/samples/{id}`: one merged sample, its text whole (`SampleOut`)."""
-        return self.transport.get(f"/v1/samples/{_quote(sample_id)}")
+        return self.transport.get(SAMPLE.format(sample_id=_quote(sample_id)))
 
     def get_sample_log(self, sample_id: str) -> dict:
         """`GET /v1/samples/{id}/logs`: one sample's full log (`SampleLog`)."""
-        return self.transport.get(f"/v1/samples/{_quote(sample_id)}/logs")
+        return self.transport.get(SAMPLE_LOGS.format(sample_id=_quote(sample_id)))
 
     def get_sample_tokens(self, sample_id: str, *, start: int | None = None, end: int | None = None) -> dict:
         """`GET /v1/samples/{id}/tokens`: a slice of its per-token arrays (`SampleTokens`)."""
         query = _build_query(start=start, end=end)
-        return self.transport.get(f"/v1/samples/{_quote(sample_id)}/tokens", params=query)
+        return self.transport.get(SAMPLE_TOKENS.format(sample_id=_quote(sample_id)), params=query)
 
     def get_sample_turns(self, sample_id: str, *, start: int | None = None, end: int | None = None) -> dict:
         """`GET /v1/samples/{id}/turns`: a window of one sample's turns whole, ``start`` to ``end`` (exclusive, at
         most 50), with `next_start` (`BranchTurns`); a start past the last turn is 422 (`ValidationError`)."""
         query = _build_query(start=start, end=end)
-        return self.transport.get(f"/v1/samples/{_quote(sample_id)}/turns", params=query)
+        return self.transport.get(SAMPLE_TURNS.format(sample_id=_quote(sample_id)), params=query)
 
     def get_step_failures(self, run_id: str, *, step: int, split: str | None = None) -> dict:
         """`GET /v1/runs/{id}/samples/failures`: why one step's rollouts failed (`StepFailures`): reasons with counts,
         the run's top reasons, each task's trend and each failed rollout's reason. ``split``: train (default) or eval."""
         query = _build_query(step=step, split=split)
-        return self.transport.get(f"/v1/runs/{_quote(run_id)}/samples/failures", params=query)
+        return self.transport.get(RUN_SAMPLES_FAILURES.format(run_ref=_quote(run_id)), params=query)
 
     def get_sample_verdict(self, sample_id: str) -> dict:
         """`GET /v1/samples/{id}/verdict`: why the rollout this sample belongs to passed or failed (`RolloutVerdict`);
         any sample of a multi-sample rollout answers its grade sample's verdict, named by `sample_id`. With no pass/fail
         on a scored rollout, `next` names the fix (`add_pass_fail_fix`)."""
-        return add_pass_fail_fix(dict(self.transport.get(f"/v1/samples/{_quote(sample_id)}/verdict")))
+        return add_pass_fail_fix(dict(self.transport.get(SAMPLE_VERDICT.format(sample_id=_quote(sample_id)))))
 
     def compare_samples(
         self,
@@ -195,7 +216,7 @@ class SampleReadsMixin:
         """`GET /v1/samples/compare`: one task instance at each ``at`` (`RUN@step:0`,
         `RUN@version:41`, `RUN@checkpoint:best(eval/val)`), as `SampleCompare`."""
         query = _build_query(task=task_id, at=tuple(at), match=tuple(match or ()), split=split)
-        return self.transport.get("/v1/samples/compare", params=query)
+        return self.transport.get(SAMPLES_COMPARE, params=query)
 
     def get_sample_stats(
         self,
@@ -228,16 +249,16 @@ class SampleReadsMixin:
             pin_snapshot=should_pin_snapshot or None,
             runs=runs if len(runs) > 1 else None,
         )
-        return self.transport.get(f"/v1/runs/{_quote(runs[0])}/samples/stats", params=query)
+        return self.transport.get(RUN_SAMPLES_STATS.format(run_ref=_quote(runs[0])), params=query)
 
     def get_sample_capture(self, run_id: str) -> dict:
         """`GET /v1/runs/{id}/samples/capture`: is the capture complete? Yes or no, with the first
         reasons (`Capture`)."""
-        return self.transport.get(f"/v1/runs/{_quote(run_id)}/samples/capture")
+        return self.transport.get(RUN_SAMPLES_CAPTURE.format(run_ref=_quote(run_id)))
 
     def list_weight_versions(self, run_id: str) -> dict:
         """`GET /v1/runs/{id}/samples/weights`: every weight push and its checkpoint (`WeightList`)."""
-        return self.transport.get(f"/v1/runs/{_quote(run_id)}/samples/weights")
+        return self.transport.get(RUN_SAMPLES_WEIGHTS.format(run_ref=_quote(run_id)))
 
     def list_sample_tasks(
         self,
@@ -257,11 +278,11 @@ class SampleReadsMixin:
             sort=sort, split=split, where=_build_where(where), runs=list(runs or ()), cursor=cursor, limit=limit,
             task=task,
         )
-        return self.transport.get(f"/v1/runs/{_quote(run_id)}/tasks", params=query)
+        return self.transport.get(RUN_TASKS.format(run_ref=_quote(run_id)), params=query)
 
     def get_sample_task(self, run_id: str, task_id: str) -> dict:
         """`GET /v1/runs/{id}/tasks/{task_id}`: what the task is, with its totals (`TaskDetail`)."""
-        return self.transport.get(f"/v1/runs/{_quote(run_id)}/tasks/{_quote(task_id)}")
+        return self.transport.get(RUN_TASK.format(run_ref=_quote(run_id), task_id=_quote(task_id)))
 
     def list_task_samples(
         self, run_id: str, task_id: str, *, split: str | None = None, cursor: str | None = None
@@ -269,7 +290,7 @@ class SampleReadsMixin:
         """`GET /v1/runs/{id}/tasks/{task_id}/samples`: every sample of one task (`SampleList`); `split` train, eval
         or sft (default train, or eval on a run with no train samples)."""
         query = _build_query(split=split, cursor=cursor)
-        return self.transport.get(f"/v1/runs/{_quote(run_id)}/tasks/{_quote(task_id)}/samples", params=query)
+        return self.transport.get(RUN_TASK_SAMPLES.format(run_ref=_quote(run_id), task_id=_quote(task_id)), params=query)
 
     def get_task_curve(
         self,
@@ -283,14 +304,14 @@ class SampleReadsMixin:
         """`GET /v1/runs/{id}/tasks/{task_id}/curve`: one point per step, per run (`TaskCurve`); `split` train (the
         default), eval or sft."""
         query = _build_query(measure=list(measure), runs=list(runs or ()), split=split)
-        return self.transport.get(f"/v1/runs/{_quote(run_id)}/tasks/{_quote(task_id)}/curve", params=query)
+        return self.transport.get(RUN_TASK_CURVE.format(run_ref=_quote(run_id), task_id=_quote(task_id)), params=query)
 
     def get_best_checkpoint(self, run_id: str, metric: str, *, mode: str = "max", is_from_evals: bool = False) -> dict:
         """`GET /v1/runs/{id}/checkpoints/best`: the checkpoint whose step's value of ``metric`` is
         best, with its lineage (`BestCheckpoint`). Never a guess: a named metric. ``is_from_evals``:
         read it from the eval runs that used each checkpoint, not from this run's own points."""
         query = _build_query(metric=metric, mode=mode, from_evals=is_from_evals or None)
-        return self.transport.get(f"/v1/runs/{_quote(run_id)}/checkpoints/best", params=query)
+        return self.transport.get(RUN_CHECKPOINTS_BEST.format(run_ref=_quote(run_id)), params=query)
 
 
 class SamplesResource(Resource):

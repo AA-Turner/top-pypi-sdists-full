@@ -973,6 +973,72 @@ PyObject* py_attn_prefill_bf16(PyObject*, PyObject* const* args, Py_ssize_t narg
     a.rel_e = (int32_t)PyLong_AsLong(args[43]);
     a.key_first = PyLong_AsLongLong(args[44]);
     a.key_count = PyLong_AsLongLong(args[45]);
+    uint32_t k_tab_buf[8] = {};
+    uint32_t v_tab_buf[8] = {};
+    if (nargs == 48 && args[47] != Py_None) {
+        if (!PyDict_Check(args[47])) {
+            PyErr_SetString(PyExc_TypeError, "attn_prefill_bf16 codec arg must be a dict or None");
+            return nullptr;
+        }
+        PyObject* cd = args[47];
+        auto get_ptr = [&](const char* k, void** out) -> bool {
+            PyObject* v = PyDict_GetItemString(cd, k);
+            if (!v || v == Py_None) {
+                *out = nullptr;
+                return true;
+            }
+            return to_ptr(v, out);
+        };
+        auto get_i64 = [&](const char* k, int64_t def = 0) -> int64_t {
+            PyObject* v = PyDict_GetItemString(cd, k);
+            return (!v || v == Py_None) ? def : PyLong_AsLongLong(v);
+        };
+        auto get_p = [&](const char* k, auto& dst) -> bool {
+            void* p = nullptr;
+            if (!get_ptr(k, &p)) return false;
+            dst = static_cast<std::remove_reference_t<decltype(dst)>>(p);
+            return true;
+        };
+        auto get_tab = [&](const char* k, uint32_t dst[8], const uint32_t*& out_ptr) -> bool {
+            PyObject* v = PyDict_GetItemString(cd, k);
+            if (!v || v == Py_None) {
+                out_ptr = nullptr;
+                return true;
+            }
+            PyObject* seq = PySequence_Fast(v, "expected sequence of uint32 words for codec tab");
+            if (!seq) return false;
+            Py_ssize_t n = PySequence_Fast_GET_SIZE(seq);
+            if (n > 8) n = 8;
+            PyObject** items = PySequence_Fast_ITEMS(seq);
+            for (Py_ssize_t i = 0; i < n; ++i) {
+                dst[i] = static_cast<uint32_t>(PyLong_AsUnsignedLong(items[i]));
+                if (PyErr_Occurred()) {
+                    Py_DECREF(seq);
+                    return false;
+                }
+            }
+            Py_DECREF(seq);
+            out_ptr = dst;
+            return true;
+        };
+        if (!get_p("k_norm", a.k_norm) || !get_p("v_norm", a.v_norm)
+            || !get_p("k_lut", a.k_lut) || !get_p("v_lut", a.v_lut)
+            || !get_tab("k_tab_host", k_tab_buf, a.k_tab_host)
+            || !get_tab("v_tab_host", v_tab_buf, a.v_tab_host)
+            || !get_p("fresh_k", a.fresh_k) || !get_p("fresh_v", a.fresh_v)
+            || !get_p("cached_len", a.cached_len) || !get_p("fresh_off", a.fresh_off)
+            || !get_p("keys_out", a.keys_out) || !get_p("values_out", a.values_out))
+            return nullptr;
+        a.k_norm_page_bytes = get_i64("k_norm_page_bytes");
+        a.k_norm_tok_bytes = get_i64("k_norm_tok_bytes");
+        a.k_norm_head_bytes = get_i64("k_norm_head_bytes");
+        a.v_norm_page_bytes = get_i64("v_norm_page_bytes");
+        a.v_norm_tok_bytes = get_i64("v_norm_tok_bytes");
+        a.v_norm_head_bytes = get_i64("v_norm_head_bytes");
+        a.fresh_tok_bytes = get_i64("fresh_tok_bytes");
+        a.fresh_head_bytes = get_i64("fresh_head_bytes");
+        a.decode_rows = get_i64("decode_rows");
+    }
     if (PyErr_Occurred()) return nullptr;
     tkv_status_t rc;
     Py_BEGIN_ALLOW_THREADS

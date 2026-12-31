@@ -14,7 +14,7 @@ from ....shared.reads.search_contract import (
     EntityType,
     EnvelopeState,
     MissingMarker)
-from ....shared.reads.status_labels import add_status_labels
+from ....shared.reads.status_labels import add_quiet_heading, add_status_labels
 from ...generated.views import View
 from ....generated.records import RunStatus
 from ...delivery.delivery import ContinuationError
@@ -88,7 +88,8 @@ class GetEntityMixin:
 
     def _add_failure(self, run: dict, data: dict, missing: list) -> None:
         """A failed or crashed run's card carries why (`GET /v1/runs/failures`): the cause, its
-        `evidence`, the exception and the last lines the run left. Never fails the card."""
+        `evidence`, the exception and the last lines the run left, with a `heading` when it went quiet
+        instead of failing. Never fails the card."""
         if run.get("status") not in _FAILED_STATUSES or not run.get("id"):
             return
         try:
@@ -97,7 +98,8 @@ class GetEntityMixin:
             missing.append(MissingMarker.FAILURE_UNAVAILABLE)
             return
         if failures:
-            data["failure"] = {key: value for key, value in failures[0].items() if key != "run_id"}
+            failure = {key: value for key, value in failures[0].items() if key != "run_id"}
+            data["failure"] = add_quiet_heading(run, failure)
 
     def get_entity(
         self,
@@ -400,9 +402,9 @@ class GetEntityMixin:
         while rows sit unread. `capped` is the only signal left at that boundary.
 
         TODO(backend): these routes take `limit` and no offset, so each page refetches
-        from row 0 and a full walk is quadratic (a 6000-span walk pulls ~90k rows).
+        from row 0 and a full walk is quadratic (a 6000-event walk pulls ~90k rows).
         One backend call per page, but a linearly growing one. An `offset`/cursor on
-        GET /v1/runs/{id}/spans would make this linear."""
+        GET /v1/runs/{id}/timeline/events would make this linear."""
         want = min(offset + _PAGE_FETCH, backend_max)
         fetched = fetch(min(want + 1, backend_max))
         return fetched[:want], len(fetched) > want, len(fetched) >= backend_max

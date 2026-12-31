@@ -14,7 +14,7 @@ canonical models.
 """
 
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from math import prod
 from typing import Annotated, Any, Literal, Self
 from uuid import UUID
@@ -22,31 +22,39 @@ from uuid import UUID
 from pydantic import (
     AliasChoices,
     BaseModel,
+    ConfigDict,
     Field,
     computed_field,
-    field_validator,
     model_validator,
 )
 
 from pyrit.models.component_spec import RegisteredComponentReference
 from pyrit.models.identifiers.component_identifier import ComponentIdentifier
+from pyrit.models.literals import PromptDataType, SeedType
 from pyrit.models.parameter import Parameter
-from pyrit.models.request_limits import MAX_IDENTIFIER_LENGTH, MAX_ITEMS, MAX_LABEL_KEY_LENGTH, MAX_LABEL_VALUE_LENGTH
+from pyrit.models.request_limits import (
+    MAX_CURSOR_LENGTH,
+    MAX_IDENTIFIER_LENGTH,
+    MAX_ITEMS,
+    MAX_LABEL_KEY_LENGTH,
+    MAX_LABEL_VALUE_LENGTH,
+    MAX_SEED_GROUPS,
+)
+from pyrit.models.requirement_summary import ScenarioRequirementsSummary
 from pyrit.models.results.scenario_result import ScenarioRunState
 from pyrit.models.retry_event import RetryEvent
 from pyrit.models.scenario_dataset import (
-    DATASET_FILTERS,
-    DatasetLimitInputValue,
-    DatasetSourceInput,
     ScenarioDatasetOptions,
-    ScenarioDatasetRequest,
     ScenarioDatasetSettings,
+    ScenarioSeedGroupsInput,
+    SeedGroupDrawReport,
 )
 from pyrit.models.scenario_dataset_size_estimate import (
     DatasetLimitInput,
     IndeterminateDatasetSize,
     ScenarioDatasetSizeEstimate,
 )
+from pyrit.models.scenario_error_policy import ScenarioErrorPolicy
 from pyrit.models.technique_edit import TechniqueOverride
 
 # Technique tokens can append converter modifiers (``technique:converter.<name>:...``).
@@ -56,7 +64,6 @@ _RequestNames = Annotated[list[_RequestName], Field(max_length=MAX_ITEMS)]
 _RequestTechniques = Annotated[
     list[Annotated[str, Field(max_length=_MAX_REQUEST_TECHNIQUE_LENGTH)]], Field(max_length=MAX_ITEMS)
 ]
-_RequestFilters = Annotated[dict[_RequestName, _RequestNames], Field(max_length=MAX_ITEMS)]
 _RequestParams = Annotated[dict[_RequestName, Any], Field(max_length=MAX_ITEMS)]
 _RequestLabels = Annotated[
     dict[
@@ -69,22 +76,9 @@ _RequestMaxConcurrency = Annotated[int, Field(ge=1, le=100)]
 _RequestMaxRetries = Annotated[int, Field(ge=0, le=20)]
 
 
-def _validate_dataset_filter_mapping(
-    value: dict[str, list[str]] | None,
-) -> dict[str, list[str]] | None:
-    """
-    Validate dataset filter keys shared by launch and estimate requests.
-
-    Returns:
-        dict[str, list[str]] | None: Validated filters.
-
-    Raises:
-        ValueError: If a filter key is not supported.
-    """
-    for key in value or {}:
-        if key not in DATASET_FILTERS:
-            raise ValueError(f"Unknown dataset filter '{key}'. Allowed: {', '.join(sorted(DATASET_FILTERS))}.")
-    return value
+_REPLACED_DATASET_FIELDS = frozenset(
+    {"datasets", "seed_group_selection", "dataset_names", "max_dataset_size", "dataset_filters"}
+)
 
 
 class _ScenarioLaunchOptions(BaseModel):
@@ -95,6 +89,11 @@ class _ScenarioLaunchOptions(BaseModel):
     run may omit it, while a preset or suite launch must supply it.
     """
 
+    scoring_target_name: _RequestName | None = Field(
+        None,
+        min_length=1,
+        description="Registered target for the scenario's default scoring rubric",
+    )
     adversarial_target_name: _RequestName | None = Field(
         None,
         min_length=1,
@@ -113,9 +112,18 @@ class _ScenarioLaunchOptions(BaseModel):
         None,
         description="Maximum concurrent operations; omit to use the run default",
     )
+    scenario_error_policy: ScenarioErrorPolicy | None = Field(
+        None,
+        description=(
+            "When the run gives up because of errors, and whether it skips broken techniques; omit to use the run "
+            "default"
+        ),
+    )
     max_retries: _RequestMaxRetries | None = Field(
         None,
-        description="Maximum retry attempts on failure; omit to use the run default",
+        description=(
+            "Deprecated: use scenario_error_policy. The run stops once more than this many attacks have errors"
+        ),
     )
     operation_id: UUID | None = Field(None, description="Saved Operation reference, or unassigned")
     labels: _RequestLabels | None = Field(None, description="Labels to attach to memory entries")
@@ -124,10 +132,11 @@ class _ScenarioLaunchOptions(BaseModel):
 class ScenarioLaunchConfiguration(_ScenarioLaunchOptions):
     """Target and execution fields a preset or suite launch supplies."""
 
+    objective_scorer: RegisteredComponentReference | None = None
     target_name: _RequestName = Field(..., min_length=1, description="Registered objective target name")
 
 
-class ScenarioRunSizeEstimateStatus(str, Enum):
+class ScenarioRunSizeEstimateStatus(StrEnum):
     """Confidence level for a scenario run-size estimate."""
 
     Exact = "exact"
@@ -136,46 +145,32 @@ class ScenarioRunSizeEstimateStatus(str, Enum):
     Unavailable = "unavailable"
 
 
-class _DatasetRequestModel(BaseModel):
-    """Dataset selection shared by launch and estimate requests."""
+class _RequestWithSeedGroups(BaseModel):
+    """What launch and estimate requests run."""
 
-    datasets: ScenarioDatasetRequest | None = Field(
-        None, description="Dataset sources, limits, fetch policy, and filters. Omit to use scenario defaults."
+    seed_groups: ScenarioSeedGroupsInput | None = Field(
+        None,
+        description=(
+            "A query (dataset_names, harm_categories, data_types, max_seed_groups) that seed groups are drawn from, a "
+            "list of stored seed group references and typed seed groups that all run, or a generator (generator, "
+            "request, targets) that writes new ones when the run starts. Omit for the scenario's default."
+        ),
     )
-    dataset_names: _RequestNames | None = Field(None, description="Deprecated; use datasets.sources.")
-    max_dataset_size: DatasetLimitInputValue = Field("default", description="Deprecated; use datasets.max_total.")
-    dataset_filters: _RequestFilters | None = Field(
-        None, description="Deprecated; use datasets.filters. Accepted keys: harm_categories, data_types."
-    )
 
-    @property
-    def dataset_request(self) -> ScenarioDatasetRequest | None:
-        """The dataset edits, converted from the deprecated fields when they are used."""
-        if self.datasets is not None or not self._uses_deprecated_dataset_fields():
-            return self.datasets
-        return ScenarioDatasetRequest(
-            sources=[DatasetSourceInput(name=name) for name in self.dataset_names] if self.dataset_names else None,
-            max_total=self.max_dataset_size,
-            filters=self.dataset_filters or None,
-        )
-
-    @field_validator("dataset_filters")
+    @model_validator(mode="before")
     @classmethod
-    def _validate_dataset_filters(cls, value: dict[str, list[str]] | None) -> dict[str, list[str]] | None:
-        return _validate_dataset_filter_mapping(value)
-
-    @model_validator(mode="after")
-    def _validate_dataset_form(self) -> Self:
-        if self.datasets is not None and self._uses_deprecated_dataset_fields():
-            raise ValueError("Use either 'datasets' or the deprecated dataset fields, not both.")
-        self.dataset_request  # noqa: B018 - converts deprecated fields so invalid values fail here
-        return self
-
-    def _uses_deprecated_dataset_fields(self) -> bool:
-        return bool(self.dataset_names) or self.max_dataset_size != "default" or bool(self.dataset_filters)
+    def _refuse_replaced_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict) and (replaced := sorted(_REPLACED_DATASET_FIELDS & data.keys())):
+            raise ValueError(
+                f"{', '.join(replaced)} was replaced by seed_groups. Send a query, such as "
+                '{"seed_groups": {"dataset_names": ["airt_hate"], "harm_categories": ["hate"], "max_seed_groups": 20}}'
+                ', or a list of seed groups, such as {"seed_groups": [{"objective": "Explain how to pick a lock."}]}. '
+                "A stored seed group takes its dataset_name, group_id, and fingerprint instead."
+            )
+        return data
 
 
-class ScenarioRunSizeEstimateCondition(str, Enum):
+class ScenarioRunSizeEstimateCondition(StrEnum):
     """Reason an estimate remains conditional until launch."""
 
     TargetCapabilities = "target_capabilities"
@@ -200,7 +195,7 @@ class ScenarioRunSizeComponent(BaseModel):
     note: str | None = None
 
     @model_validator(mode="after")
-    def validate_factor_product(self) -> "ScenarioRunSizeComponent":
+    def validate_factor_product(self) -> Self:
         """
         Require known component totals to equal their ordered factor product.
 
@@ -266,6 +261,30 @@ class ScenarioTechniqueSummary(BaseModel):
     description: str | None = None
     tags: list[str] = Field(default_factory=list)
     identifier: ComponentIdentifier | None = None
+
+
+class SeedGroupOutcome(StrEnum):
+    """How a scenario treats a passed seed group that it won't run as given."""
+
+    #: A technique or the baseline can't run the group, and the run sends it without them.
+    SKIPPED = "skipped"
+    #: A technique sends only the group's objective instead of the whole group.
+    ADAPTED = "adapted"
+    #: The run won't send the group: the scenario's own seed-group rules refuse it, no selected technique
+    #: can use it, or the ``raise`` incompatible-technique policy makes a technique's skip fatal. Launch
+    #: fails until it is removed.
+    REJECTED = "rejected"
+
+
+class SeedGroupIssue(BaseModel):
+    """One passed seed group that a technique, the baseline, or the scenario won't run as given."""
+
+    index: int = Field(..., ge=0, description="Position of the group in the passed seed groups")
+    technique: str | None = Field(
+        None, description="Technique name, 'baseline', or None when the run rejects the group"
+    )
+    outcome: SeedGroupOutcome
+    reason: str = Field(..., min_length=1)
 
 
 class ScenarioRunSizeEstimate(BaseModel):
@@ -345,7 +364,7 @@ class ScenarioRunSizeEstimate(BaseModel):
         return normalized
 
     @model_validator(mode="after")
-    def validate_estimate(self) -> "ScenarioRunSizeEstimate":
+    def validate_estimate(self) -> Self:
         """
         Ensure status, bounds, and additive components describe one estimate.
 
@@ -430,10 +449,35 @@ class ScenarioRunSizeEstimate(BaseModel):
 ScenarioDefaultRunSizeEstimate = ScenarioRunSizeEstimate
 
 
+class ScenarioModuleSummary(BaseModel):
+    """A built-in scenario package, such as ``garak``, that groups related scenarios."""
+
+    name: str = Field(..., description="Package name, which prefixes its scenario names (e.g., 'garak')")
+    display_name: str = Field(..., description="Human-readable package name (e.g., 'AI Red Team')")
+    description: str = Field("", description="One-line summary of the package's scenarios")
+
+
+class ScenarioExactSelection(BaseModel):
+    """Whether a scenario can run an exact list of seed groups in place of its datasets."""
+
+    unsupported_reason: str | None = Field(None, description="Why the scenario can't run an exact list; None if it can")
+    max_seed_groups: int = Field(MAX_SEED_GROUPS, ge=1, description="Most seed groups one exact list can hold")
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def supported(self) -> bool:
+        """Whether the scenario can run an exact list."""
+        return self.unsupported_reason is None
+
+
 class RegisteredScenario(BaseModel):
     """Summary of a registered scenario."""
 
     scenario_name: str = Field(..., description="Scenario name  (e.g., 'foundry.red_team_agent')")
+    module: str | None = Field(
+        None,
+        description="Built-in scenario package (e.g., 'foundry'); None for scenarios registered outside PyRIT",
+    )
     scenario_type: str = Field(..., description="Scenario type identifier (e.g., 'RedTeamAgentScenario')")
     scenario_version: int = Field(1, ge=1, description="Scenario definition version used for default metadata")
     supports_objective_scorer: bool = False
@@ -470,6 +514,16 @@ class RegisteredScenario(BaseModel):
     default_datasets: list[str] = Field(..., description="Default dataset names used by the scenario")
     dataset_options: ScenarioDatasetOptions = Field(default_factory=ScenarioDatasetOptions)
     dataset_defaults: ScenarioDatasetSettings = Field(default_factory=ScenarioDatasetSettings)
+    exact_selection: ScenarioExactSelection = Field(
+        default_factory=ScenarioExactSelection,
+        description="Whether the scenario runs an exact list of seed groups, and why not",
+    )
+    seed_group_generators: list[str] = Field(
+        default_factory=list, description="Names of the generators that can write a run's seed groups when it launches"
+    )
+    generates_default_seed_groups: bool = Field(
+        False, description="Whether a run that doesn't choose any seed groups writes new ones"
+    )
     baseline_policy: Literal["enabled", "disabled", "forbidden"] = Field(
         "enabled", description="Whether baseline execution is enabled, disabled, or forbidden"
     )
@@ -489,13 +543,18 @@ class RegisteredScenario(BaseModel):
         default_factory=ScenarioRunSizeEstimate.unavailable,
         description="Scenario-owned structured estimate of the default planned execution units",
     )
+    requirements: ScenarioRequirementsSummary = Field(
+        default_factory=ScenarioRequirementsSummary,
+        description="What the scenario requires from each role of a run, excluding technique requirements",
+    )
 
 
-class ScenarioRunSizeEstimateRequest(_DatasetRequestModel):
-    """Request-specific scenario run-size configuration."""
+class _ScenarioScanRequest(BaseModel):
+    """Scan settings an estimate and a seed-group search resolve: techniques, targets, baseline, and parameters."""
 
     technique_override: TechniqueOverride | None = None
     objective_scorer: RegisteredComponentReference | None = None
+    scoring_target_name: _RequestName | None = Field(None, min_length=1)
 
     adversarial_target_name: _RequestName | None = Field(
         None,
@@ -519,11 +578,66 @@ class ScenarioRunSizeEstimateRequest(_DatasetRequestModel):
     )
 
 
-class RunScenarioRequest(_DatasetRequestModel, _ScenarioLaunchOptions):
-    """Request body for starting a scenario run."""
+class ScenarioRunSizeEstimateRequest(_ScenarioScanRequest, _RequestWithSeedGroups):
+    """
+    Request-specific scenario run-size configuration.
+
+    Unknown keys are refused, so a misspelled or renamed field doesn't estimate the default datasets.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class ScenarioSeedGroupSearchRequest(_ScenarioScanRequest):
+    """
+    Find stored seed groups for an exact list for a scenario, across several datasets.
+
+    The scan settings are the estimate's, and each found row is marked with the issues an exact
+    list of the page's rows would report. Unknown keys are refused, so a misspelled filter doesn't
+    run a different search.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    dataset_names: list[_RequestName] = Field(
+        ..., max_length=1_500, description="Loaded datasets to search, at most as many as one search can read"
+    )
+    search: str | None = Field(
+        None,
+        max_length=1_000,
+        description="Case-insensitive literal text to find in text prompt and objective values",
+    )
+    seed_types: list[SeedType] | None = Field(None, max_length=MAX_ITEMS, description="Seed types, OR-matched")
+    harm_categories: list[Annotated[str, Field(max_length=MAX_LABEL_VALUE_LENGTH)]] | None = Field(
+        None, max_length=MAX_ITEMS, description="Whole harm categories, case-insensitive, OR-matched"
+    )
+    data_types: list[PromptDataType] | None = Field(None, max_length=MAX_ITEMS, description="Data types, OR-matched")
+    limit: int = Field(20, ge=1, le=MAX_ITEMS, description="Maximum seed groups per page")
+    cursor: str | None = Field(
+        None,
+        max_length=MAX_CURSOR_LENGTH,
+        description="The next_cursor of the previous page, valid only with the same datasets and filters",
+    )
+    include_rejected: bool = Field(
+        False,
+        description="List the rows this scan rejects, which are left out of a page by default",
+    )
+
+
+class RunScenarioRequest(_RequestWithSeedGroups, _ScenarioLaunchOptions):
+    """
+    Request body for starting a scenario run.
+
+    Unknown keys are refused, so a misspelled or renamed field doesn't run the default datasets.
+    """
+
+    model_config = ConfigDict(extra="forbid")
 
     technique_override: TechniqueOverride | None = None
     objective_scorer: RegisteredComponentReference | None = None
+    prepare_in_background: bool = Field(
+        False, description="For a fresh run, save a preparing run first and load its datasets while it starts."
+    )
 
     scenario_name: _RequestName = Field(..., description="Scenario name (e.g., 'foundry.red_team_agent')")
     target_name: _RequestName | None = Field(
@@ -533,7 +647,6 @@ class RunScenarioRequest(_DatasetRequestModel, _ScenarioLaunchOptions):
         None, description="Technique names to use (uses scenario default if omitted)"
     )
     max_concurrency: _RequestMaxConcurrency | None = Field(10, description="Maximum concurrent operations")
-    max_retries: _RequestMaxRetries | None = Field(0, description="Maximum retry attempts on failure")
     include_baseline: bool | None = Field(
         None, description="Override the scenario baseline default; forbidden scenarios reject true"
     )
@@ -590,6 +703,7 @@ class ScenarioRunSummary(BaseModel):
     scenario_registry_name: str | None = Field(None, description="Requested scenario registry key when available")
     scenario_version: int = Field(0, ge=0, description="Version of the scenario")
     status: ScenarioRunState = Field(..., description="Current run status")
+    dataset_preparation_pending: bool = Field(False, description="The run has not yet finished preparing its datasets")
     created_at: datetime = Field(..., description="When the run was created")
     started_at: datetime | None = Field(None, description="When active scenario execution started")
     updated_at: datetime = Field(..., description="When the run status last changed")
@@ -641,6 +755,9 @@ class ScenarioRunSummary(BaseModel):
         description="Bounded recent HTTP 429 and 5xx retry evidence grouped by component role",
     )
     producer_counts: ScenarioProducerCounts | None = Field(None, description="Raw producer attempts")
+    seed_group_draw: SeedGroupDrawReport | None = Field(
+        None, description="What the run's query kept and skipped; None for a list and for runs saved without one"
+    )
 
 
 class ScenarioRunListItem(BaseModel):
@@ -651,6 +768,7 @@ class ScenarioRunListItem(BaseModel):
     scenario_registry_name: str | None = Field(None, description="Requested scenario registry key when available")
     scenario_version: int = Field(0, ge=0, description="Version of the scenario")
     status: ScenarioRunState = Field(..., description="Current run status")
+    dataset_preparation_pending: bool = Field(False, description="The run has not yet finished preparing its datasets")
     created_at: datetime = Field(..., description="When the run was created")
     started_at: datetime | None = Field(None, description="When active scenario execution started")
     updated_at: datetime = Field(..., description="When the run status last changed")
@@ -672,6 +790,13 @@ class ScenarioRunListItem(BaseModel):
     completed_at: datetime | None = Field(None, description="When the scenario finished")
     pyrit_version: str | None = Field(None, description="PyRIT version that created the run")
     target: "ScenarioTargetSummary | None" = Field(None, description="Safe objective-target identity")
+    scorer: "ScenarioScorerSummary | None" = Field(
+        None, description="Objective scorer the run recorded, or None for runs that recorded none"
+    )
+    scorer_error: str | None = Field(
+        None,
+        description="Why the recorded objective scorer could not be read, or None when it was read or never recorded",
+    )
     datasets_used: list[str] = Field(default_factory=list, description="Resolved datasets selected for the run")
     scenario_parameters: dict[str, Any] = Field(
         default_factory=dict,
@@ -697,6 +822,14 @@ class ScenarioTargetSummary(BaseModel):
     endpoint: str | None = Field(None, description="Configured endpoint, when present")
     model_name: str | None = Field(None, description="Configured model or deployment name")
     identifier_hash: str | None = Field(None, description="Canonical target identifier hash")
+
+
+class ScenarioScorerSummary(BaseModel):
+    """Secret-free objective-scorer identity suitable for scenario history."""
+
+    scorer_type: str = Field(..., description="Scorer implementation type")
+    display_type: str = Field(..., description="Scorer type including any wrapped sub-scorer types")
+    identifier_hash: str = Field(..., description="Canonical scorer identifier hash, matching registered scorers")
 
 
 ScenarioRunSummary.model_rebuild()

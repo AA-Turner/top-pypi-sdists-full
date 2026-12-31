@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: experiential
-Version: 0.8.2
+Version: 0.8.3
 Summary: Serve models, capture traffic, and prepare traces for agent workflows.
 License:                                  Apache License
                                    Version 2.0, January 2004

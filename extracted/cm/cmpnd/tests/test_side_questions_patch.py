@@ -30,6 +30,7 @@ class Recorder:
         self.run_completes: list[dict[str, Any]] = []
         self.trace_starts: list[dict[str, Any]] = []
         self.traces: list[dict[str, Any]] = []
+        self.program_names: list[str | None] = []
 
     def start(self) -> None:
         pass
@@ -44,6 +45,8 @@ class Recorder:
         self.trace_starts.append(trace_start_body(trace))
 
     def export_trace(self, trace: Any) -> None:
+        name = trace.export_context.program_name
+        self.program_names.append(name.name if name is not None else None)
         self.traces.append(completed_trace_body(trace))
 
     def export_trace_finalize(self, trace: Any) -> None:
@@ -607,3 +610,89 @@ class TestLocalSideQuestionsTracking:
         assert sq.SideQuestions.compile is not original
         cmpnd.de_instrument()
         assert sq.SideQuestions.compile is original
+
+
+def test_a_runs_describer_labels_module_and_bare_model_traces(recorder: Recorder) -> None:
+    from cmpnd.optimizers import tracker
+
+    cmpnd.auto_instrument()
+    trk = tracker.OptimizationTracker(optimizer_type="made_up", program_name="P")
+    trk.start()
+    seen: list[str] = []
+
+    def describe(trace_id: str) -> context.TraceDescription:
+        seen.append(trace_id)
+        return context.TraceDescription(phase="metric", labels={"role": "reader"})
+
+    lm = dspy.utils.dummies.DummyLM([{"answer": "yes"}] * 3)
+    restore = tracker.start_trace_attribution(trk, describe_trace=describe)
+    try:
+        with dspy.context(lm=lm):
+            dspy.Predict("question -> answer")(question="q")
+            lm("a bare call")
+    finally:
+        restore()
+    with dspy.context(lm=lm):
+        dspy.Predict("question -> answer")(question="after the run")
+
+    def labels(trace: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for fact in trace["metadata_facts"] for k, v in fact["labels"].get("set", {}).items()}
+
+    module, bare, after = recorder.traces
+    assert seen == [module["trace_id"], bare["trace_id"]]
+    for trace in (module, bare):
+        assert trace["started_fact"]["optimization_run_id"] == RUN_ID
+        assert labels(trace)["role"] == "reader"
+        assert labels(trace)["cmpnd.optimization.phase"] == "metric"
+    assert "role" not in labels(after)
+
+
+def test_a_bare_model_call_described_as_a_rollout_is_the_programs_own_call(recorder: Recorder) -> None:
+    from cmpnd.optimizers import tracker
+
+    cmpnd.auto_instrument()
+    trk = tracker.OptimizationTracker(optimizer_type="made_up", program_name="P")
+    trk.start()
+    restore = tracker.start_trace_attribution(
+        trk, describe_trace=lambda trace_id: context.TraceDescription(phase="rollout")
+    )
+    lm = dspy.utils.dummies.DummyLM([{"answer": "yes"}])
+    try:
+        with dspy.context(lm=lm):
+            lm("a bare call")
+    finally:
+        restore()
+
+    [trace] = recorder.traces
+    [span] = trace["spans"]
+    labels = {k: v for fact in trace["metadata_facts"] for k, v in fact["labels"].get("set", {}).items()}
+    assert trace["started_fact"]["optimization_run_id"] == RUN_ID
+    assert labels["dspy.module_class"] == "DummyLM"
+    assert labels["cmpnd.optimization.phase"] == "rollout"
+    assert '"optimization.role": "rollout"' in json.dumps(span)
+    assert "gepa.phase" not in json.dumps(span)
+
+
+def test_a_runs_describer_names_the_program_of_module_and_bare_model_traces(recorder: Recorder) -> None:
+    from cmpnd.optimizers import tracker
+
+    cmpnd.auto_instrument()
+    trk = tracker.OptimizationTracker(optimizer_type="made_up", program_name="P")
+    trk.start()
+    names = iter(["made-up-reader", "made-up-reader", None, None])
+    restore = tracker.start_trace_attribution(
+        trk, describe_trace=lambda trace_id: context.TraceDescription(program_name=next(names))
+    )
+    try:
+        lm = dspy.utils.dummies.DummyLM([{"answer": "yes"}] * 4)
+        with dspy.context(lm=lm):
+            for _ in range(2):
+                dspy.Predict("question -> answer")(question="q")
+                lm("a bare call")
+    finally:
+        restore()
+
+    assert recorder.program_names[:2] == ["made-up-reader"] * 2
+    assert "made-up-reader" not in recorder.program_names[2:]
+    for trace in recorder.traces:
+        assert trace["started_fact"]["optimization_run_id"] == RUN_ID

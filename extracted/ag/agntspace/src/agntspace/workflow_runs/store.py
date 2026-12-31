@@ -372,6 +372,22 @@ class WorkflowRunStore:
                 runs.append(run)
         return runs
 
+    async def attention_runs(self, *, failed_since: str, limit: int) -> dict[str, Any]:
+        """Runs the agent should know about without asking (WFL1-03): every
+        run still going, and every run that failed at or after ``failed_since``.
+        Newest first, at most ``limit`` with their steps, and the true total."""
+        where = "status IN ('queued', 'running') OR (status = 'failed' AND COALESCE(ended_at, updated_at) >= ?)"
+        async with self._lock:
+            async with self._db.execute(f"SELECT COUNT(*) FROM workflow_runs WHERE {where}", (failed_since,)) as cur:
+                total = int((await cur.fetchone())[0])
+            async with self._db.execute(
+                f"SELECT id FROM workflow_runs WHERE {where} ORDER BY created_at DESC, id DESC LIMIT ?",
+                (failed_since, int(limit)),
+            ) as cur:
+                ids = [r[0] for r in await cur.fetchall()]
+        items = [run for run in [await self.get_run(rid) for rid in ids] if run is not None]
+        return {"items": items, "total": total}
+
     async def attempts(self, run_id: str, *, step_id: str = "") -> list[dict[str, Any]]:
         sql = "SELECT * FROM workflow_run_attempts WHERE run_id = ?"
         params: list[Any] = [run_id]

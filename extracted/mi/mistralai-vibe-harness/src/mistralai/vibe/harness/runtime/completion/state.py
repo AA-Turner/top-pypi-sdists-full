@@ -24,6 +24,10 @@ def _unset(value: object) -> bool:
     return value is None
 
 
+def _false(value: bool) -> bool:
+    return not value
+
+
 class ModelInputCache(RuntimeModel):
     """Last complete model input and the Core revisions used to update it."""
 
@@ -153,6 +157,14 @@ class CompletionCatalogueSnapshot(RuntimeModel):
     refused_max_images: int | None = Field(
         default=None, gt=0, le=MAXIMUM_IMAGE_LIMIT, exclude_if=_unset
     )
+    # True when created solely to persist a refused image limit without a catalogue
+    # lookup, distinguishing it from an empty lookup saved when `/v1/models` failed.
+    refusal_only: bool = Field(default=False, exclude_if=_false)
+
+    @classmethod
+    def refusal(cls, endpoint: str, model: str, limit: int) -> "CompletionCatalogueSnapshot":
+        """Snapshot holding only a refused image limit, without a catalogue lookup."""
+        return cls(endpoint=endpoint, model=model, refused_max_images=limit, refusal_only=True)
 
     @classmethod
     def of(

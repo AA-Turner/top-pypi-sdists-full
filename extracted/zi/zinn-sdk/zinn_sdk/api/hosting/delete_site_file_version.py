@@ -9,19 +9,22 @@ from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.error import Error
 from ...models.site_file_result import SiteFileResult
-from ...types import UNSET, Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     site_id: UUID,
     *,
     path: str,
+    subdomain: str | Unset = "",
     version: str,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
 
     params["path"] = path
+
+    params["subdomain"] = subdomain
 
     params["version"] = version
 
@@ -91,6 +94,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     path: str,
+    subdomain: str | Unset = "",
     version: str,
 ) -> Response[Error | SiteFileResult]:
     """Delete one saved previous version of a file.
@@ -103,6 +107,7 @@ def sync_detailed(
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         path (str):
+        subdomain (str | Unset):  Default: ''.
         version (str):
 
     Raises:
@@ -116,6 +121,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         site_id=site_id,
         path=path,
+        subdomain=subdomain,
         version=version,
     )
 
@@ -131,6 +137,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     path: str,
+    subdomain: str | Unset = "",
     version: str,
 ) -> Error | SiteFileResult | None:
     """Delete one saved previous version of a file.
@@ -143,6 +150,7 @@ def sync(
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         path (str):
+        subdomain (str | Unset):  Default: ''.
         version (str):
 
     Raises:
@@ -157,6 +165,7 @@ def sync(
         site_id=site_id,
         client=client,
         path=path,
+        subdomain=subdomain,
         version=version,
     ).parsed
 
@@ -166,6 +175,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     path: str,
+    subdomain: str | Unset = "",
     version: str,
 ) -> Response[Error | SiteFileResult]:
     """Delete one saved previous version of a file.
@@ -178,6 +188,7 @@ async def asyncio_detailed(
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         path (str):
+        subdomain (str | Unset):  Default: ''.
         version (str):
 
     Raises:
@@ -191,6 +202,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         site_id=site_id,
         path=path,
+        subdomain=subdomain,
         version=version,
     )
 
@@ -204,6 +216,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     path: str,
+    subdomain: str | Unset = "",
     version: str,
 ) -> Error | SiteFileResult | None:
     """Delete one saved previous version of a file.
@@ -216,6 +229,7 @@ async def asyncio(
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         path (str):
+        subdomain (str | Unset):  Default: ''.
         version (str):
 
     Raises:
@@ -231,6 +245,7 @@ async def asyncio(
             site_id=site_id,
             client=client,
             path=path,
+            subdomain=subdomain,
             version=version,
         )
     ).parsed

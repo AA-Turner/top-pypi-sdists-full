@@ -10,6 +10,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.mail_deliverability_required_records_item import MailDeliverabilityRequiredRecordsItem
+    from ..models.mail_deliverability_wrong_records_item import MailDeliverabilityWrongRecordsItem
 
 
 T = TypeVar("T", bound="MailDeliverability")
@@ -50,6 +51,10 @@ class MailDeliverability:
             dkim_missing (list[str] | Unset): For a domain whose DNS the customer runs: the DKIM records (`TXT <name>`) its
                 own authoritative nameservers do NOT answer with. Without them mail we send for the domain is unsigned for it
                 and fails DKIM alignment. Empty when all are published or when the nameservers could not be asked.
+            wrong_records (list[MailDeliverabilityWrongRecordsItem] | Unset): Records in public DNS that stop the domain's
+                mail although every name in them is right: a brand's MX name on an address that is not one of our mail servers
+                (`change`: `found` is published, `value` is right), or our own MTA-STS policy announced beside an MX it does not
+                cover (`remove`). Empty when none was seen.
     """
 
     domain: str
@@ -72,6 +77,7 @@ class MailDeliverability:
     action_needed: bool
     required_records: list[MailDeliverabilityRequiredRecordsItem]
     dkim_missing: list[str] | Unset = UNSET
+    wrong_records: list[MailDeliverabilityWrongRecordsItem] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -120,6 +126,13 @@ class MailDeliverability:
         if not isinstance(self.dkim_missing, Unset):
             dkim_missing = self.dkim_missing
 
+        wrong_records: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.wrong_records, Unset):
+            wrong_records = []
+            for wrong_records_item_data in self.wrong_records:
+                wrong_records_item = wrong_records_item_data.to_dict()
+                wrong_records.append(wrong_records_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -147,12 +160,15 @@ class MailDeliverability:
         )
         if dkim_missing is not UNSET:
             field_dict["dkim_missing"] = dkim_missing
+        if wrong_records is not UNSET:
+            field_dict["wrong_records"] = wrong_records
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.mail_deliverability_required_records_item import MailDeliverabilityRequiredRecordsItem  # noqa: PLC0415
+        from ..models.mail_deliverability_wrong_records_item import MailDeliverabilityWrongRecordsItem  # noqa: PLC0415
 
         d = dict(src_dict)
         domain = d.pop("domain")
@@ -200,6 +216,15 @@ class MailDeliverability:
 
         dkim_missing = cast(list[str], d.pop("dkim_missing", UNSET))
 
+        _wrong_records = d.pop("wrong_records", UNSET)
+        wrong_records: list[MailDeliverabilityWrongRecordsItem] | Unset = UNSET
+        if _wrong_records is not UNSET:
+            wrong_records = []
+            for wrong_records_item_data in _wrong_records:
+                wrong_records_item = MailDeliverabilityWrongRecordsItem.from_dict(wrong_records_item_data)
+
+                wrong_records.append(wrong_records_item)
+
         mail_deliverability = cls(
             domain=domain,
             healthy=healthy,
@@ -221,6 +246,7 @@ class MailDeliverability:
             action_needed=action_needed,
             required_records=required_records,
             dkim_missing=dkim_missing,
+            wrong_records=wrong_records,
         )
 
         mail_deliverability.additional_properties = d

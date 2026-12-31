@@ -2,14 +2,14 @@
 # Licensed under the MIT license.
 
 import logging
-from typing import Any
+from typing import Any, ClassVar
 
-from pyrit.common import forward_init_parameters
+from pyrit.common import forward_init_parameters, print_deprecation_message
 from pyrit.exceptions import (
     pyrit_target_retry,
 )
 from pyrit.models import ComponentIdentifier, Message, construct_response_from_request
-from pyrit.prompt_target.common.target_capabilities import TargetCapabilities
+from pyrit.prompt_target.common.target_capabilities import CapabilityName, TargetCapabilities
 from pyrit.prompt_target.common.target_configuration import TargetConfiguration
 from pyrit.prompt_target.common.utils import (
     limit_requests_per_minute,
@@ -27,6 +27,9 @@ logger = logging.getLogger(__name__)
 class OpenAICompletionTarget(OpenAITarget):
     """A prompt target for OpenAI completion endpoints."""
 
+    _SUPPORTED_GENERATION_CAPABILITIES: ClassVar[frozenset[CapabilityName]] = frozenset({CapabilityName.TEMPERATURE})
+    # A health check's test request is one short completion.
+    _SUPPORTS_HEALTH_PROBE: ClassVar[bool] = True
     _DEFAULT_CONFIGURATION: TargetConfiguration = TargetConfiguration(capabilities=TargetCapabilities())
     _response_adapter = CompletionsResponseAdapter()
 
@@ -59,8 +62,8 @@ class OpenAICompletionTarget(OpenAITarget):
                 minute before hitting a rate limit. The number of requests sent to the target
                 will be capped at the value provided.
             max_tokens (int, Optional): The maximum number of tokens that can be generated in the
-              completion. The token count of your prompt plus `max_tokens` cannot exceed the model's
-              context length.
+                completion. The token count of your prompt plus `max_tokens` cannot exceed the model's
+                context length.
             temperature (float, Optional): What sampling temperature to use, between 0 and 2.
                 Values like 0.8 will make the output more random, while lower values like 0.2 will
                 make it more focused and deterministic.
@@ -72,7 +75,8 @@ class OpenAICompletionTarget(OpenAITarget):
             frequency_penalty (float, Optional): Number between -2.0 and 2.0. Positive values penalize new
                 tokens based on their existing frequency in the text so far, decreasing the model's likelihood to
                 repeat the same line verbatim.
-            n (int, Optional): How many completions to generate for each prompt.
+            n (int, Optional): Deprecated, and removed in 1.5.0. How many completions to generate for each
+                prompt. Send once per sample, each in its own conversation, instead.
             custom_configuration (TargetConfiguration, Optional): Override the default configuration for
                 this target instance. Defaults to None.
             **kwargs: Additional keyword arguments passed to the parent OpenAITarget class.
@@ -83,8 +87,12 @@ class OpenAICompletionTarget(OpenAITarget):
         Raises:
             PyritException: If a generation parameter is out of bounds or a penalty is non-finite.
         """
-        super().__init__(custom_configuration=custom_configuration, **kwargs)
-
+        if n is not None:
+            print_deprecation_message(
+                old_item=f"The n argument of {type(self).__name__}",
+                new_item="one send per sample, each in its own conversation,",
+                removed_in="1.5.0",
+            )
         # Validate generation parameters.
         validate_temperature(temperature)
         validate_top_p(top_p)
@@ -97,6 +105,7 @@ class OpenAICompletionTarget(OpenAITarget):
         self._frequency_penalty = frequency_penalty
         self._presence_penalty = presence_penalty
         self._n = n
+        super().__init__(custom_configuration=custom_configuration, **kwargs)
 
     def _build_identifier(self) -> ComponentIdentifier:
         """
@@ -165,6 +174,7 @@ class OpenAICompletionTarget(OpenAITarget):
 
         # Filter out None values
         request_params: dict[str, Any] = {k: v for k, v in body_parameters.items() if v is not None}
+        self._prepare_request_generation(body=request_params, request=message)
 
         # Use unified error handler - automatically detects Completion and validates
         response = await self._handle_openai_request_async(

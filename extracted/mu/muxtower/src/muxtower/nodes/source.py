@@ -26,7 +26,7 @@ from muxtower.nodes.link import NodeLink
 from muxtower.nodes.protocol import MAX_FRAME_BYTES, supports
 from muxtower.runtimes.box import BoxState
 from muxtower.runtimes.models import AgentState, Queue, RuntimeInfo
-from muxtower.sessions.images import ImageFile
+from muxtower.sessions.images import ImageFile, typed
 from muxtower.sessions.launch_prefs import remember_pick
 from muxtower.sessions.models import (
     Capabilities,
@@ -130,7 +130,7 @@ class NodeSource(PaneInputSource):
         update: dict[str, object] = {"id": hub_id(node.record.name, session), "node": node.record.name}
         if not node.online:
             update.update(offline=True, capabilities=OFFLINE, needs_attention=False)
-            update.update(can_auto_approve=False, queue=Queue.NONE)
+            update.update(can_auto_approve=False, queue=Queue.NONE, background_tasks=[])
         elif node.link is not None and not supports(node.link.protocol_version, "interrupt"):
             # Compat for a node below protocol 6 (and before its hello): a screen session is interrupted with
             # Escape as a key, as before (`interrupt`). Goes when nodes/protocol.py OLDEST reaches 6.
@@ -140,6 +140,11 @@ class NodeSource(PaneInputSource):
             # A node below protocol 8 cannot be asked to start one fresh, whatever its list says.
             update["capabilities"] = session.capabilities.model_copy(update={"fresh_start": False})
         view = session.model_copy(update=update)
+        if view.capabilities.linked_files and (
+            node.link is None or not supports(node.link.protocol_version, "linked_file")
+        ):
+            caps = view.capabilities.model_copy(update={"linked_files": False})
+            view = view.model_copy(update={"capabilities": caps})
         if view.capabilities.side_chat and (node.link is None or not supports(node.link.protocol_version, "side_chat")):
             return view.model_copy(update={"capabilities": view.capabilities.model_copy(update=NO_SIDE_CHAT)})
         return view
@@ -255,8 +260,7 @@ class NodeSource(PaneInputSource):
         return Thinking.model_validate(self._call(session_id, "thinking", {"seq": seq, "thought": thought}))
 
     def image(self, session_id: str, path: str) -> ImageFile:
-        result = self._call(session_id, "image", {"path": path})
-        return ImageFile(str(result["media_type"]), base64.b64decode(result["data"]))
+        return typed(base64.b64decode(self._call(session_id, "image", {"path": path})["data"]))
 
     def screen(self, session_id: str, history: int) -> Screen:
         result = self._call(session_id, "screen", {"history": history})
@@ -408,6 +412,10 @@ class NodeSource(PaneInputSource):
         """An image or a video its session's conversation shows there (`sessions/media_reading.py`)."""
         return self._call(session_id, "media", params)
 
+    def linked_file_step(self, session_id: str, params: dict[str, Any]) -> Any:
+        """A file its session's agent linked in a reply (`sessions/linked_reading.py`)."""
+        return self._call(session_id, "linked_file", params)
+
     def shared_step(self, session_id: str, params: dict[str, Any]) -> Any:
         """A file its session shared there (`shared/`): `stat`, or `read` one piece."""
         return self._call(session_id, "shared", params)
@@ -418,13 +426,17 @@ class NodeSource(PaneInputSource):
     def send_now(self, session_id: str) -> None:
         self._call(session_id, "send_now")
 
-    def send_held_input(self, session_id: str, input_id: str, box_unseen_ok: bool = False) -> None:
+    def send_held_input(
+        self, session_id: str, input_id: str, box_unseen_ok: bool = False, skip_question: str | None = None
+    ) -> None:
         """Sent by its node, which holds it (protocol 10). An older node is asked nothing: what it knows would type
         the message into a dialog, or cancel it."""
         node, _ = self._require(session_id)
         if not supports(self.nodes.link_of(node.record.name).protocol_version, "send_held_input"):
             raise Conflict(f"{node.record.name} cannot do this yet: update muxtower there")
-        params = {"input_id": input_id, **({"box_unseen_ok": True} if box_unseen_ok else {})}
+        params: dict[str, Any] = {"input_id": input_id, **({"box_unseen_ok": True} if box_unseen_ok else {})}
+        if skip_question is not None:
+            params["skip_question"] = skip_question
         self._call(session_id, "send_held_input", params)
 
     def resolve_unsent(self, session_id: str, unsent_id: str, *, send: bool) -> None:

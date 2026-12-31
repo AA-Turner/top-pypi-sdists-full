@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: wmill
-Version: 1.923.0
+Version: 1.924.1
 Summary: A client library for accessing Windmill server wrapping the Windmill client API
 License: Apache-2.0
 Author: Ruben Fiszel

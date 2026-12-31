@@ -62,7 +62,8 @@ class ToolCorpus(StrEnum):
       papers -> papers
       docs -> Probe's own docs, not the team's record
 
-    `projects` is the projects, experiments and runs themselves. `files` is
+    `projects` is the records of projects, experiments and runs, not the chats
+    that say what they were made for (`transcripts`). `files` is
     workspace files (scripts, datasets, configs, protocols -- the index does
     not separate those); `github` is indexed GitHub docs. `notes` spans two
     backend corpora on purpose: the team's shared note and the notes hanging
@@ -441,6 +442,10 @@ class MatchMode(StrEnum):
     KEYWORD = "keyword"
 
 
+#: `card.matched` on a chat where nothing said matched, only a command or a machine note.
+MATCHED_COMMAND = "command"
+
+
 class BackendRetrieval(StrEnum):
     """How `search` finds passages (POST /v1/search `retrieval`)."""
 
@@ -574,8 +579,9 @@ class MissingMarker(StrEnum):
     # word, or narrow with `search_in` / `project_id`.
     KEYWORD_MATCHES_BEYOND_BACKEND_LIMIT = "keyword_matches_beyond_backend_limit"
     # Results found that this response could not carry: the budget (or `top_k`) holds fewer WHOLE cards than
-    # were fetched (a card is never shrunk or cut). `fits_all_at_token_budget` names the budget that fits;
-    # on a team search `next_cursor` shows the rest by id, so a re-ranked index cannot skip or repeat one.
+    # were fetched (a card is never shrunk or cut); `more_results` names the next ones, while there is room.
+    # `fits_all_at_token_budget` names the budget that fits; on a team search `next_cursor` shows the rest by
+    # id, so a re-ranked index cannot skip or repeat one.
     # Docs a mixed search left out are not on the cursor: its `docs_note` says how to read them.
     RESULTS_BEYOND_BUDGET = "results_beyond_budget"
     # A search cursor's page: hits the page before left for it that this re-read no longer returns (deleted,
@@ -592,7 +598,7 @@ class MissingMarker(StrEnum):
     # A backend `limit` ceiling was reached, so rows past it are unreachable. At the ceiling the lookahead
     # row cannot be fetched (limit == want), so `more_beyond` is False by construction and THIS is the only
     # signal the agent has not seen everything. Every _bounded consumer must emit its marker.
-    SPANS_BEYOND_BACKEND_LIMIT = "spans_beyond_backend_limit"
+    EVENTS_BEYOND_BACKEND_LIMIT = "events_beyond_backend_limit"
     METRIC_POINTS_BEYOND_BACKEND_LIMIT = "metric_points_beyond_backend_limit"
     # entity(run, view="commands"): the run had more commands than the view walks (`_COMMAND_BACKEND_MAX`); the
     # rest are `probe run commands RUN --after <seq>`.

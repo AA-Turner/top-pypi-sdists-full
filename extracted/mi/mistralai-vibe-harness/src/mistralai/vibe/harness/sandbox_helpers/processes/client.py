@@ -1,5 +1,6 @@
 """Client and concurrency-safe startup for the Session process server."""
 
+import contextlib
 import errno
 import math
 import os
@@ -7,9 +8,11 @@ import secrets
 import socket
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Protocol, cast
 
@@ -31,6 +34,7 @@ from .protocol import (
     PROCESS_CLIENT_RESPONSE_TIMEOUT_SECONDS,
     PROCESS_CLIENT_STARTUP_TIMEOUT_SECONDS,
     PROCESS_SERVER_MARKER,
+    PROCESS_SERVER_STARTUP_PROGRESS_ENV,
     PROCESS_SERVER_TOKEN_ENV,
     PROTOCOL_VERSION,
     BackgroundProcessOperation,
@@ -54,6 +58,74 @@ from .store import ProcessStore, read_json, resolve_state_directory
 # The directory that holds this helper's `mistralai` package: in a sandbox, where the host
 # installed the helper.
 _PACKAGE_ROOT = Path(__file__).absolute().parents[__name__.count(".")]
+_STARTUP_PROGRESS_PREFIX = ".startup-progress-"
+_startup_cancel_event: ContextVar[threading.Event | None] = ContextVar(
+    "_startup_cancel_event", default=None
+)
+
+
+@contextmanager
+def cancel_startup_on(event: threading.Event) -> Iterator[None]:
+    """Abort startup waits on this thread once ``event`` is set."""
+    token = _startup_cancel_event.set(event)
+    try:
+        yield
+    finally:
+        _startup_cancel_event.reset(token)
+
+
+def _read_progress(path: Path | str) -> int | None:
+    try:
+        return int(Path(path).read_text(encoding="ascii").strip())
+    except (OSError, ValueError):
+        return None
+
+
+class _StartupProgressTracker:
+    def __init__(self, state_directory: Path) -> None:
+        self.path = state_directory / f"{_STARTUP_PROGRESS_PREFIX}{secrets.token_hex(8)}"
+        self._last = 0
+
+    def advanced(self) -> bool:
+        completed = _read_progress(self.path)
+        if completed is not None and completed > self._last:
+            self._last = completed
+            return True
+        return False
+
+    def cleanup(self) -> None:
+        for path in (self.path, self.path.with_name(f"{self.path.name}.tmp")):
+            with contextlib.suppress(OSError):
+                path.unlink(missing_ok=True)
+
+
+class _DirectoryProgressTracker:
+    def __init__(self, state_directory: Path) -> None:
+        self._state_directory = state_directory
+        self._seen: dict[str, int] | None = None
+        self._next_scan = 0.0
+
+    def advanced(self, now: float, *, force: bool = False) -> bool:
+        if not force and now < self._next_scan:
+            return False
+        self._next_scan = now + 0.25
+        try:
+            with os.scandir(self._state_directory) as entries:
+                seen = {
+                    entry.name: completed
+                    for entry in entries
+                    if entry.name.startswith(_STARTUP_PROGRESS_PREFIX)
+                    and not entry.name.endswith(".tmp")
+                    and (completed := _read_progress(entry.path)) is not None
+                }
+        except OSError:
+            return False
+        if self._seen is None:
+            self._seen = seen
+            return False
+        advanced = {k: v for k, v in seen.items() if v > self._seen.get(k, 0)}
+        self._seen.update(advanced)
+        return bool(advanced)
 
 
 class _ServerProcess(Protocol):
@@ -116,6 +188,7 @@ class ProcessClient:
         self.exit_with_parent = exit_with_parent
         self.state_directory = resolve_state_directory(session_id, state_root)
         self.endpoint_path = self.state_directory.path / "endpoint.json"
+        self._startup_progress_path: Path | None = None
 
     def handshake(self) -> Handshake:
         result = self._send_after_ready(
@@ -225,77 +298,122 @@ class ProcessClient:
                 time.sleep(0.01)
             return response
 
-    def _connect_or_start(self) -> Endpoint:
+    def _check_startup_cancelled(self) -> None:
+        cancel_event = _startup_cancel_event.get()
+        if cancel_event is not None and cancel_event.is_set():
+            raise ProcessServerError(
+                "process_server_start_cancelled",
+                "process server startup was cancelled",
+            )
+
+    def _wait_during_startup(self, seconds: float, *, cancellable: bool = True) -> None:
+        if seconds <= 0:
+            return
+        cancel_event = _startup_cancel_event.get() if cancellable else None
+        if cancel_event is not None:
+            cancel_event.wait(seconds)
+            return
+        time.sleep(seconds)
+
+    def _probe_existing_endpoint(
+        self, *, unlink_invalid: bool = False
+    ) -> tuple[Endpoint | None, bool]:
         try:
             endpoint = self._read_endpoint()
         except ProcessProtocolError:
-            endpoint = None
-        if endpoint is not None:
-            try:
-                self._handshake_endpoint(endpoint)
-                return endpoint
-            except (OSError, ProcessProtocolError) as error:
-                if _is_incompatible_server(error):
-                    raise
-                if not self._remove_endpoint_if_server_absent(endpoint, error):
-                    raise
-
-        with self._startup_lock():
-            try:
-                endpoint = self._read_endpoint()
-            except ProcessProtocolError:
+            if unlink_invalid:
                 self.endpoint_path.unlink(missing_ok=True)
-                endpoint = None
-            if endpoint is not None:
-                try:
-                    self._handshake_endpoint(endpoint)
-                    return endpoint
-                except (OSError, ProcessProtocolError) as error:
-                    if _is_incompatible_server(error):
-                        raise
-                    if not self._remove_endpoint_if_server_absent(endpoint, error):
-                        raise
-            if not self._wait_for_server_exit(endpoint):
+            return None, False
+        if endpoint is None:
+            return None, False
+        try:
+            self._handshake_endpoint(endpoint)
+        except (OSError, ProcessProtocolError) as error:
+            if _is_incompatible_server(error):
+                raise
+            if not self._remove_endpoint_if_server_absent(endpoint, error):
+                raise
+            return endpoint, False
+        self._check_startup_cancelled()
+        return endpoint, True
+
+    def _connect_or_start(self) -> Endpoint:
+        self._check_startup_cancelled()
+        endpoint, ready = self._probe_existing_endpoint()
+        if ready and endpoint is not None:
+            return endpoint
+
+        with self._startup_lock(cancellable=True):
+            self._check_startup_cancelled()
+            endpoint, ready = self._probe_existing_endpoint(unlink_invalid=True)
+            if ready and endpoint is not None:
+                return endpoint
+            if not self._wait_for_server_exit(endpoint, cancellable=True):
                 raise ProcessServerError(
                     "process_server_shutting_down",
                     "previous process server did not finish shutting down",
                 )
-            process = self._spawn_server()
+            self._check_startup_cancelled()
+            progress = _StartupProgressTracker(self.state_directory.path)
+            self._startup_progress_path = progress.path
             try:
-                deadline = time.monotonic() + self.startup_timeout_seconds
-                last_error: OSError | ProcessProtocolError | None = None
-                while time.monotonic() < deadline:
-                    try:
-                        endpoint = self._read_endpoint()
-                    except ProcessProtocolError as error:
-                        last_error = error
-                        endpoint = None
-                    if endpoint is not None:
+                process = self._spawn_server()
+                ready_endpoint: Endpoint | None = None
+                try:
+                    deadline = time.monotonic() + self.startup_timeout_seconds
+                    last_error: OSError | ProcessProtocolError | None = None
+                    while True:
+                        self._check_startup_cancelled()
+                        if progress.advanced():
+                            deadline = time.monotonic() + self.startup_timeout_seconds
                         try:
-                            self._handshake_endpoint(endpoint)
-                            return endpoint
-                        except (OSError, ProcessProtocolError) as error:
-                            if _is_incompatible_server(error):
-                                raise
+                            endpoint = self._read_endpoint()
+                        except ProcessProtocolError as error:
                             last_error = error
-                    if process.poll() is not None:
-                        break
-                    time.sleep(0.02)
-                details: JsonObject = {"serverLog": self._server_log_tail()}
-                if last_error is not None:
-                    details["lastError"] = str(last_error)
-                raise ProcessServerError(
-                    "process_server_start_failed",
-                    "process server did not become ready",
-                    details=details,
-                )
-            except BaseException:
-                self._terminate_startup_candidate(process)
-                self._remove_candidate_endpoint(process.pid)
-                raise
+                            endpoint = None
+                        if endpoint is not None:
+                            try:
+                                self._handshake_endpoint(endpoint)
+                            except (OSError, ProcessProtocolError) as error:
+                                if _is_incompatible_server(error):
+                                    raise
+                                last_error = error
+                            else:
+                                ready_endpoint = endpoint
+                                break
+                        if process.poll() is not None:
+                            break
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            if progress.advanced():
+                                deadline = time.monotonic() + self.startup_timeout_seconds
+                                remaining = deadline - time.monotonic()
+                            else:
+                                break
+                        self._wait_during_startup(min(0.02, remaining))
+                    if ready_endpoint is None:
+                        details: JsonObject = {"serverLog": self._server_log_tail()}
+                        if last_error is not None:
+                            details["lastError"] = str(last_error)
+                        raise ProcessServerError(
+                            "process_server_start_failed",
+                            "process server did not become ready",
+                            details=details,
+                        )
+                except BaseException:
+                    self._terminate_startup_candidate(process)
+                    self._remove_candidate_endpoint(process.pid)
+                    raise
+                self._check_startup_cancelled()
+                return ready_endpoint
+            finally:
+                self._startup_progress_path = None
+                progress.cleanup()
 
     @contextmanager
-    def _startup_lock(self) -> Iterator[None]:
+    def _startup_lock(self, *, cancellable: bool = False) -> Iterator[None]:
+        if cancellable:
+            self._check_startup_cancelled()
         try:
             endpoint_hint = self._read_endpoint()
         except ProcessProtocolError:
@@ -313,20 +431,30 @@ class ProcessClient:
             self.startup_timeout_seconds,
         )
         deadline = time.monotonic() + timeout_seconds
+        progress: _DirectoryProgressTracker | None = None
         try:
             while True:
+                if cancellable:
+                    self._check_startup_cancelled()
                 try:
                     _PROCESS_BACKEND.lock_file(descriptor, blocking=False)
                     break
                 except BlockingIOError as error:
-                    remaining = deadline - time.monotonic()
+                    now = time.monotonic()
+                    remaining = deadline - now
+                    if cancellable:
+                        if progress is None:
+                            progress = _DirectoryProgressTracker(self.state_directory.path)
+                        if progress.advanced(now, force=remaining <= 0):
+                            deadline = max(deadline, now + self.startup_timeout_seconds)
+                            remaining = deadline - now
                     if remaining <= 0:
                         raise ProcessServerError(
                             "process_server_startup_lock_timeout",
                             "timed out waiting for the process-server startup lock",
                             details={"timeoutSeconds": timeout_seconds},
                         ) from error
-                    time.sleep(min(0.01, remaining))
+                    self._wait_during_startup(min(0.01, remaining), cancellable=cancellable)
             yield
         finally:
             os.close(descriptor)
@@ -385,14 +513,22 @@ class ProcessClient:
             )
         return self._shutdown_without_live_server(start_nonce)
 
-    def _wait_for_server_exit(self, endpoint: Endpoint | None) -> bool:
+    def _wait_for_server_exit(
+        self,
+        endpoint: Endpoint | None,
+        *,
+        cancellable: bool = False,
+    ) -> bool:
         deadline = time.monotonic() + self.startup_timeout_seconds
-        while not self._remove_endpoint_if_server_unowned(endpoint):
+        while True:
+            if cancellable:
+                self._check_startup_cancelled()
+            if self._remove_endpoint_if_server_unowned(endpoint):
+                return True
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return False
-            time.sleep(min(0.01, remaining))
-        return True
+            self._wait_during_startup(min(0.01, remaining), cancellable=cancellable)
 
     def _remove_endpoint_if_server_unowned(self, endpoint: Endpoint | None) -> bool:
         lifetime_lock = self.state_directory.path / "server.lock"
@@ -430,12 +566,8 @@ class ProcessClient:
             server_arguments.extend(("--idle-timeout-seconds", str(self.idle_timeout_seconds)))
         if self.exit_with_parent:
             server_arguments.extend(("--parent-pid", str(os.getpid())))
-        # The server imports the same helper copy as this client: an isolated interpreter
-        # (`-I`) does not see the directory a sandbox installed the helper in, nor a user site.
-        # Where the root is already on the path, as site-packages is for an installed wheel, it
-        # keeps its place after the standard library. Otherwise it goes after the standard
-        # library and before the first site-packages, where a user site goes, so its modules
-        # never shadow the standard library's.
+        # Insert `_PACKAGE_ROOT` after stdlib and before site-packages so `-I` finds this
+        # helper copy without shadowing stdlib.
         bootstrap = (
             "import site, sys\n"
             f"root = {str(_PACKAGE_ROOT)!r}\n"
@@ -453,6 +585,10 @@ class ProcessClient:
         )
         environment = os.environ.copy()
         environment[PROCESS_SERVER_TOKEN_ENV] = token
+        if self._startup_progress_path is not None:
+            environment[PROCESS_SERVER_STARTUP_PROGRESS_ENV] = str(self._startup_progress_path)
+        else:
+            environment.pop(PROCESS_SERVER_STARTUP_PROGRESS_ENV, None)
         # The worker named here is this command's: the server's processes must not inherit it.
         parent = environment.pop(PROCESS_SERVER_PARENT_ENV, None)
         log_path = self.state_directory.path / "server.log"

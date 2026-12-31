@@ -77,10 +77,13 @@ def rows_matmul(
     w: torch.Tensor,
     out: torch.Tensor | None = None,
     gate: torch.Tensor | None = None,
+    *,
+    one_order: bool = False,
 ) -> torch.Tensor:
     """Multiply rows of `x` by a shared or per-head matrix `w`, into `out` when given (contiguous, the result's shape).
 
-    With a `gate` of the result's shape, the product times its sigmoid, rounded once (bf16 and fp16 on the card)."""
+    With a `gate` of the result's shape, the product times its sigmoid, rounded once (bf16 and fp16 on the card).
+    With `one_order` a row has the same bits whatever rows stand beside it."""
     if x.dtype != w.dtype:
         raise TypeError(f"rows_matmul: x is {x.dtype} but w is {w.dtype}")
     from tkv.kernels.cuda_rows_matmul import rows_matmul_cuda, takes
@@ -95,6 +98,7 @@ def rows_matmul(
             w.contiguous(),
             flat(out),
             None if gate is None else flat(gate.view(shape)),
+            one_order,
         )
         return out
     if gate is not None:

@@ -49,6 +49,11 @@ class UploadReplaced(Exception):
         self.newer_op_id = newer_op_id
 
 
+class StaffReportRefused(Exception):
+    """A queued debug log an agent sent, on a computer whose person turned "Share product feedback" off since: kept in
+    ``discarded/``, never sent, no dead letter (agent-feedback-setting D7)."""
+
+
 def mark_replaced(op: dict, newer_op_id: str) -> None:
     """Stamp a replaced op for `discarded/` (E7): why it is there, and the newer version's op id."""
     op["discard_reason"] = "replaced"

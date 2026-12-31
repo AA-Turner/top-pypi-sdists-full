@@ -31,6 +31,7 @@ class SettingKey(_StrEnum):
     WORKSPACE = "workspace"
     PROFILE = "profile"
     SESSION_CONTROL = "session_control"
+    AGENT_FEEDBACK = "agent_feedback"
 
 
 class SetBy(_StrEnum):

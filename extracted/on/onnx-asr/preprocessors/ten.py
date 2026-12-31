@@ -19,7 +19,8 @@ win_length = 768
 hop_length = 256
 n_mels = 40
 preemph = 0.97
-log_zero_guard_value = 1e-20
+# ONNX Script's add_0 rule treats a scalar 1e-20 as zero and removes the guard.
+log_zero_guard_value = np.array([1e-20], dtype=np.float32)
 
 melscale_fbanks = ten_melscale_fbanks(n_fft, n_mels, sample_rate)
 window = np.hanning(win_length + 1)[:-1].astype(np.float32)
@@ -52,7 +53,7 @@ def create_preprocessor(*, conv: bool = False) -> OnnxFunction[..., Any]:
         else:
             waveforms = op.Pad(waveforms, pads=op.Constant(value=[0, 0, 0, n_fft - win_length]))
             padded_window = op.Pad(window, pads=op.Constant(value=[0, n_fft - win_length]))
-            image = op.STFT(waveforms, hop_length, padded_window)
+            image = op.STFT(op.Unsqueeze(waveforms, axes=[-1]), hop_length, padded_window)
             spectrogram = op.ReduceSumSquare(image, axes=[-1], keepdims=0)
         mel_spectrogram = op.MatMul(spectrogram, melscale_fbanks)
         log_mel_spectrogram = op.Log(mel_spectrogram + log_zero_guard_value)

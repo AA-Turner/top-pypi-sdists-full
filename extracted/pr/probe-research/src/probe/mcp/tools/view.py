@@ -34,8 +34,8 @@ class _ViewData:
 
     `rows` is the unbounded part (what token_budget bounds and cursor walks); `payload` the fixed
     part. rows=None is ATOMIC: never truncated (see ResearchReadService.research_get).
-    `more_beyond`: the backend has rows past the fetched window. Forgetting it LIES: a 200-span
-    fetch of a 500-span run would be reported complete.
+    `more_beyond`: the backend has rows past the fetched window. Forgetting it LIES: a 200-event
+    fetch of a 500-event run would be reported complete.
     `no_match`: the view answered fully and nothing satisfies the constraint. NOT `missing`
     (nothing is absent, so "partial" would read as a degraded backend); see EnvelopeState.NO_MATCH.
     """
@@ -193,7 +193,7 @@ _VIEWS: dict[tuple[str, str], str] = {
     # entity type): a session is "the one that produced run X", not its megabytes of dialogue. The
     # transcript is served in bounded line sections behind its own view, with `filters.grep` for
     # search WITHIN one document (search ranks chunks across every session and an exact id can miss its window).
-    (EntityType.SESSION, View.CARD): "_view_card",
+    (EntityType.SESSION, View.CARD): "_build_session_card",
     (EntityType.SESSION, View.TRANSCRIPT): "_view_session_transcript",
     # Data catalog (C4), on `/v1/catalog` and `/v1/provenance`. A dataset's `versions` is its version
     # list, a checkpoint's the run's other saves; a source has none (a revision is part of its key).
@@ -222,8 +222,8 @@ _VIEWS.update(
 # Keyed by (kind, view): GET /v1/projects/{id}/artifacts takes no filters, so `kind` is honest on a
 # RUN's artifacts and a lie on an experiment's.
 _VIEW_OPTIONS: dict[tuple[str, str], set[str]] = {
-    # `rollout`: one rollout's whole tree (`?rollout=`); `parent_span_id` stops at its direct children.
-    (EntityType.RUN, View.TRAJECTORY): {"span_type", "parent_span_id", "step_from", "step_to", "rollout"},
+    # `rollout`: one rollout's whole tree (`?rollout=`); `parent_event_id` stops at its direct children.
+    (EntityType.RUN, View.TRAJECTORY): {"event_type", "parent_event_id", "step_from", "step_to", "rollout"},
     # `search`: keys containing it, any case, server-side (`GET /v1/runs/{id}/series?q=`).
     (EntityType.RUN, View.METRICS): {"key", "kind", "search"},
     (EntityType.RUN, View.ARTIFACTS): {"kind", "step_from", "step_to", "name", "scope"},
@@ -239,7 +239,9 @@ _VIEW_OPTIONS: dict[tuple[str, str], set[str]] = {
     # like the artifact `requirement` filter). `grep` is literal and case-insensitive (a regex would
     # answer wrongly on the first bracket in a code-heavy transcript). The recording agent is NOT a
     # filter: `session:<agent>/<id>` names it, and a `source` filter could only contradict the ref.
-    (EntityType.SESSION, View.TRANSCRIPT): {"grep", "context_lines", "start_line", "last_lines"},
+    (EntityType.SESSION, View.TRANSCRIPT): {
+        "grep", "context_lines", "start_line", "last_lines", "include_commands",
+    },
     (EntityType.ARTIFACT, View.CONTENT): {"grep", "context_lines", "start_line"},
     # The filters `_view_project_code` always read and documented. The entry was MISSING, so
     # `_checked_view_options` rejected them all ("accepts no view options") while the docstring

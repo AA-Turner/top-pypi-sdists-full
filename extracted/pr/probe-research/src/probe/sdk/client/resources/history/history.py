@@ -6,7 +6,26 @@ from __future__ import annotations
 
 from typing import Any
 
-from .....generated.models import NoteVersionsOut, OverviewVersionOut, OverviewVersionsOut
+from probe.generated.api_paths import (
+    PROJECT_EXPERIMENT_NOTES_VERSION,
+    PROJECT_EXPERIMENT_NOTES_VERSIONS,
+    PROJECT_EXPERIMENT_NOTES_VERSION_RESTORE,
+    PROJECT_EXPERIMENT_OVERVIEW_VERSION,
+    PROJECT_EXPERIMENT_OVERVIEW_VERSIONS,
+    PROJECT_NOTES_VERSION,
+    PROJECT_NOTES_VERSIONS,
+    PROJECT_NOTES_VERSION_RESTORE,
+    PROJECT_OVERVIEW_VERSION,
+    PROJECT_OVERVIEW_VERSIONS,
+    RUN_NOTES_VERSION,
+    RUN_NOTES_VERSIONS,
+    RUN_NOTES_VERSION_RESTORE,
+    SUB_NOTE_VERSION,
+    SUB_NOTE_VERSIONS,
+    SUB_NOTE_VERSION_RESTORE,
+)
+
+from .....generated.sdk_models import NoteVersionsOut, OverviewVersionOut, OverviewVersionsOut
 from ...resource import Resource
 
 
@@ -39,18 +58,18 @@ class VersionsMixin:
     # -- notes history -------------------------------------------------------
     def list_project_note_versions(self, project_id: str, *, before: int | None = None, limit: int | None = None) -> dict:
         """``GET /v1/projects/{id}/notes/versions``: a project's notes versions, newest first."""
-        return self.transport.get(f"/v1/projects/{project_id}/notes/versions", params=_build_page_query(before, limit))
+        return self.transport.get(PROJECT_NOTES_VERSIONS.format(entity_id=project_id), params=_build_page_query(before, limit))
 
     def get_project_note_version(self, project_id: str, version: int) -> dict:
         """``GET /v1/projects/{id}/notes/versions/{n}``: one saved version of a project's notes."""
-        return self.transport.get(f"/v1/projects/{project_id}/notes/versions/{version}")
+        return self.transport.get(PROJECT_NOTES_VERSION.format(entity_id=project_id, version=version))
 
     def list_experiment_note_versions(
         self, experiment_id: str, *, project_id: str | None = None, before: int | None = None, limit: int | None = None
     ) -> dict:
         """``GET /v1/projects/{P}/experiments/{E}/notes/versions``: an experiment's notes versions, newest first."""
         return self._on_experiment(
-            lambda p, e: self.transport.get(f"/v1/projects/{p}/experiments/{e}/notes/versions",
+            lambda p, e: self.transport.get(PROJECT_EXPERIMENT_NOTES_VERSIONS.format(project_ref=p, experiment_ref=e),
                                             params=_build_page_query(before, limit)),
             experiment_id,
             project_id,
@@ -59,32 +78,32 @@ class VersionsMixin:
     def get_experiment_note_version(self, experiment_id: str, version: int, *, project_id: str | None = None) -> dict:
         """``GET /v1/projects/{P}/experiments/{E}/notes/versions/{n}``: one saved version of an experiment's notes."""
         return self._on_experiment(
-            lambda p, e: self.transport.get(f"/v1/projects/{p}/experiments/{e}/notes/versions/{version}"),
+            lambda p, e: self.transport.get(PROJECT_EXPERIMENT_NOTES_VERSION.format(project_ref=p, experiment_ref=e, version=version)),
             experiment_id,
             project_id,
         )
 
     def list_run_note_versions(self, run_id: str, *, before: int | None = None, limit: int | None = None) -> dict:
         """``GET /v1/runs/{id}/notes/versions``: a run's notes versions, newest first."""
-        return self.transport.get(f"/v1/runs/{run_id}/notes/versions", params=_build_page_query(before, limit))
+        return self.transport.get(RUN_NOTES_VERSIONS.format(entity_id=run_id), params=_build_page_query(before, limit))
 
     def get_run_note_version(self, run_id: str, version: int) -> dict:
         """``GET /v1/runs/{id}/notes/versions/{n}``: one saved version of a run's notes."""
-        return self.transport.get(f"/v1/runs/{run_id}/notes/versions/{version}")
+        return self.transport.get(RUN_NOTES_VERSION.format(entity_id=run_id, version=version))
 
     def list_sub_note_versions(self, sub_note_id: str, *, before: int | None = None, limit: int | None = None) -> dict:
         """``GET /v1/sub-notes/{id}/versions``: a sub-note's versions, newest first."""
-        return self.transport.get(f"/v1/sub-notes/{sub_note_id}/versions", params=_build_page_query(before, limit))
+        return self.transport.get(SUB_NOTE_VERSIONS.format(sub_note_id=sub_note_id), params=_build_page_query(before, limit))
 
     def get_sub_note_version(self, sub_note_id: str, version: int) -> dict:
         """``GET /v1/sub-notes/{id}/versions/{n}``: one saved version of a sub-note."""
-        return self.transport.get(f"/v1/sub-notes/{sub_note_id}/versions/{version}")
+        return self.transport.get(SUB_NOTE_VERSION.format(sub_note_id=sub_note_id, version=version))
 
     # A restore writes the old text as the note's NEXT version, so it erases nothing and is undone the same way. Strict:
     # a restore that waited in the outbox would land on whatever the note says by then. `base_version`: `make_restore_body`.
     def restore_project_note_version(self, project_id: str, version: int, *, base_version: int | None = None) -> dict:
         """``POST /v1/projects/{id}/notes/versions/{n}/restore``: put a project's notes back to a saved version."""
-        return self.send("POST", f"/v1/projects/{project_id}/notes/versions/{version}/restore",
+        return self.send("POST", PROJECT_NOTES_VERSION_RESTORE.format(entity_id=project_id, version=version),
                          make_restore_body(self, base_version), strict=True)
 
     def restore_experiment_note_version(
@@ -94,7 +113,7 @@ class VersionsMixin:
         saved version."""
         body = make_restore_body(self, base_version)
         return self._on_experiment(
-            lambda p, e: self.send("POST", f"/v1/projects/{p}/experiments/{e}/notes/versions/{version}/restore", body,
+            lambda p, e: self.send("POST", PROJECT_EXPERIMENT_NOTES_VERSION_RESTORE.format(project_ref=p, experiment_ref=e, version=version), body,
                                    strict=True),
             experiment_id,
             project_id,
@@ -102,12 +121,12 @@ class VersionsMixin:
 
     def restore_run_note_version(self, run_id: str, version: int, *, base_version: int | None = None) -> dict:
         """``POST /v1/runs/{id}/notes/versions/{n}/restore``: put a run's notes back to a saved version."""
-        return self.send("POST", f"/v1/runs/{run_id}/notes/versions/{version}/restore",
+        return self.send("POST", RUN_NOTES_VERSION_RESTORE.format(entity_id=run_id, version=version),
                          make_restore_body(self, base_version), strict=True)
 
     def restore_sub_note_version(self, sub_note_id: str, version: int, *, base_version: int | None = None) -> dict:
         """``POST /v1/sub-notes/{id}/versions/{n}/restore``: put a sub-note back to a saved version."""
-        return self.send("POST", f"/v1/sub-notes/{sub_note_id}/versions/{version}/restore",
+        return self.send("POST", SUB_NOTE_VERSION_RESTORE.format(sub_note_id=sub_note_id, version=version),
                          make_restore_body(self, base_version), strict=True)
 
     # -- Overview page history -----------------------------------------------
@@ -115,18 +134,18 @@ class VersionsMixin:
         self, project_id: str, *, before: int | None = None, limit: int | None = None
     ) -> dict:
         """``GET /v1/projects/{id}/overview/versions``: a project's Overview page versions, newest first."""
-        return self.transport.get(f"/v1/projects/{project_id}/overview/versions", params=_build_page_query(before, limit))
+        return self.transport.get(PROJECT_OVERVIEW_VERSIONS.format(project_id=project_id), params=_build_page_query(before, limit))
 
     def get_project_overview_version(self, project_id: str, version: int) -> dict:
         """``GET /v1/projects/{id}/overview/versions/{n}``: one saved version of a project's Overview page."""
-        return self.transport.get(f"/v1/projects/{project_id}/overview/versions/{version}")
+        return self.transport.get(PROJECT_OVERVIEW_VERSION.format(project_id=project_id, version=version))
 
     def list_experiment_overview_versions(
         self, experiment_id: str, *, project_id: str | None = None, before: int | None = None, limit: int | None = None
     ) -> dict:
         """``GET /v1/projects/{P}/experiments/{E}/overview/versions``: an experiment's Overview page versions."""
         return self._on_experiment(
-            lambda p, e: self.transport.get(f"/v1/projects/{p}/experiments/{e}/overview/versions",
+            lambda p, e: self.transport.get(PROJECT_EXPERIMENT_OVERVIEW_VERSIONS.format(project_ref=p, experiment_ref=e),
                                             params=_build_page_query(before, limit)),
             experiment_id,
             project_id,
@@ -137,7 +156,7 @@ class VersionsMixin:
     ) -> dict:
         """``GET /v1/projects/{P}/experiments/{E}/overview/versions/{n}``: one saved experiment Overview page."""
         return self._on_experiment(
-            lambda p, e: self.transport.get(f"/v1/projects/{p}/experiments/{e}/overview/versions/{version}"),
+            lambda p, e: self.transport.get(PROJECT_EXPERIMENT_OVERVIEW_VERSION.format(project_ref=p, experiment_ref=e, version=version)),
             experiment_id,
             project_id,
         )

@@ -1,4 +1,4 @@
-"""Message: something a person, an agent or Probe told a coding agent's session."""
+"""Message: something a person, an agent or Probe said, in a thread or to a coding agent's session."""
 
 from __future__ import annotations
 
@@ -8,23 +8,25 @@ from uuid import UUID
 
 from pydantic import Field
 
-from ..field_facts import FieldFacts, ValueType, Worked
+from ..field_facts import Column, FieldFacts, ValueType, Worked
 from ..records import Record
 from .vocabulary import MessageState, SenderKind
 
 
 class Message(Record):
-    """A message to a session."""
+    """A message, in a thread or to a session: one shape for sending, storing and reading both."""
 
     table: ClassVar[str] = "session_messages"
 
     id: Annotated[UUID, FieldFacts("ID", ValueType.TEXT)]
     customer_id: Annotated[str, FieldFacts("Team", ValueType.LINK)]
-    session_id: Annotated[str, FieldFacts("To", ValueType.LINK)]
+    thread_id: Annotated[UUID | None, FieldFacts("Thread", ValueType.LINK, home=Column("thread_id", table="research_thread_events"))] = None
+    session_id: Annotated[str | None, FieldFacts("To", ValueType.LINK)] = None
     sender_user_id: Annotated[UUID, FieldFacts("From", ValueType.PERSON)]
     sender: Annotated[SenderKind, FieldFacts("Sent by", ValueType.CHOICE, home=Worked("app.capture.sessions.messages:sender_kind"))]
     sender_session_id: Annotated[str | None, FieldFacts("From session", ValueType.LINK)] = None
-    body: Annotated[str, FieldFacts("Text", ValueType.TEXT)]
+    body: Annotated[str, FieldFacts("Text", ValueType.TEXT, home=Worked("app.capture.sessions.thread_messages:get_message_body"))]
+    links: Annotated[list[UUID], FieldFacts("Evidence", ValueType.LINK, is_list=True, home=Column("link_ids", table="research_thread_events"))] = Field(default_factory=list)
     about: Annotated[str | None, FieldFacts("About", ValueType.LINK)] = None
     state: Annotated[MessageState | None, FieldFacts("State", ValueType.STATUS, home=Worked("app.capture.sessions.messages:message_state"))] = None
     created_at: Annotated[datetime, FieldFacts("Sent", ValueType.TIME)]

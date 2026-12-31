@@ -14,11 +14,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from probe.generated.metric_names import LOSS_TRAIN
+
 from probe.generated.samples import SampleSplit
 from probe.generated.samples.points import Grouping, Reducer
 
 #: ART's own logged series of a row's policy loss (`unsloth/train.py:490`, averaged at `local/backend.py:809-814`).
-ART_LOSS_KEY = "loss/train"
+ART_LOSS_KEY = LOSS_TRAIN
 #: The per-sample key each trajectory's row loss is sent under.
 LOSS_KEY = "loss"
 #: The module whose packing LocalBackend looks up at call time (`local/backend.py:543`).

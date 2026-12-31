@@ -4,7 +4,7 @@ search, browse, papers, docs, ingest, SQL, events
 
 from __future__ import annotations
 from ....generated.enums import SearchRetrieval
-from ....generated.models import (
+from ....generated.sdk_models import (
     BrowseResponse,
     DocsOut,
     PaperSearchResponse,
@@ -12,6 +12,19 @@ from ....generated.models import (
 )
 from ..resource import Resource
 from typing import Any
+
+from probe.generated.api_paths import (
+    BROWSE,
+    INGEST_V1_RUNS,
+    PROJECT_ARTIFACTS,
+    PUBLIC_V1_DOCS,
+    SEARCH,
+    SERIES_GALLERY,
+    SERIES_LATEST,
+    SERIES_QUERY,
+    SQL,
+    WEB_PAPERS,
+)
 from ....models import (
     IngestRunRequest,
     LatestScalarsRequest)
@@ -47,7 +60,7 @@ class ReadsMixin:
         Written as its own literal call site rather than routed through
         :meth:`list_anchored`, for the same reason every anchored route above is:
         the contract-parity guard resolves paths from the AST."""
-        return self.transport.get(f"/v1/projects/{project_id}/artifacts")
+        return self.transport.get(PROJECT_ARTIFACTS.format(project_id=project_id))
 
     def query_sql(
         self,
@@ -76,16 +89,16 @@ class ReadsMixin:
             body["max_rows"] = max_rows
         if source is not None:
             body["source"] = source
-        return self.transport.post("/v1/sql", body)
+        return self.transport.post(SQL, body)
 
     def query_series(self, run_ids: list[str], **kw) -> dict:
         kw.setdefault("source_read_contract", SOURCE_READ_CONTRACT)
-        return self.transport.post("/v1/series/query", {"run_ids": run_ids, **kw}, idempotent=True)
+        return self.transport.post(SERIES_QUERY, {"run_ids": run_ids, **kw}, idempotent=True)
 
     def read_gallery_series(self, runs: list[dict]) -> dict:
         """Read candidate metrics and their plotted history for up to twelve runs."""
         return self.transport.post(
-            "/v1/series/gallery", {"runs": runs, "source_read_contract": SOURCE_READ_CONTRACT}, idempotent=True,
+            SERIES_GALLERY, {"runs": runs, "source_read_contract": SOURCE_READ_CONTRACT}, idempotent=True,
         )
 
     def latest_scalars(
@@ -105,7 +118,7 @@ class ReadsMixin:
             run_ids=run_ids, keys=keys, kind=kind, source_read_contract=SOURCE_READ_CONTRACT
         )
         return self.transport.post(
-            "/v1/series/latest",
+            SERIES_LATEST,
             model.model_dump(mode="json", exclude_none=True),
             idempotent=True,
         )
@@ -152,6 +165,7 @@ class ReadsMixin:
         since: str | None = None,
         until: str | None = None,
         sort: str | None = None,
+        chats_beside: int | None = None,
     ) -> dict:
         """``POST /v1/search`` (workspaces+kb fold-in): one-index exact+semantic search.
 
@@ -169,6 +183,9 @@ class ReadsMixin:
         ``retrieval="keyword"`` runs the semantic leg as BM25 only, with no
         model call; a server that ran it echoes ``semantic.retrieval:
         "keyword"`` (absent = it ignored the field and ran the full search).
+
+        ``chats_beside=5``: when ``corpus`` or ``workspace_id`` leaves chats out, ``chats_beside`` in the answer
+        lists up to that many that match (absent = they were searched anyway, or an older server).
 
         ``owner`` (a user id, an email, a name or ``me``), ``since`` / ``until`` (ISO 8601 or ``24h``,
         ``7d``, ``2w``) and ``sort="recent"`` are passed as given: the server matches the person and reads
@@ -194,14 +211,15 @@ class ReadsMixin:
             # Omitted unless asked, for the same byte-identical reason.
             "retrieval": retrieval,
             "include_semantic": include_semantic,
+            "chats_beside": chats_beside,
             **people_filters,
         }
         body.update({key: value for key, value in optional.items() if value is not None})
         if _is_ai_search(include_semantic, retrieval):
             return self.transport.post(
-                "/v1/search", body, idempotent=True, timeout=AI_SEARCH_TIMEOUT_S, is_costly=True
+                SEARCH, body, idempotent=True, timeout=AI_SEARCH_TIMEOUT_S, is_costly=True
             )
-        return self.transport.post("/v1/search", body, idempotent=True)
+        return self.transport.post(SEARCH, body, idempotent=True)
 
     def browse(
         self,
@@ -286,7 +304,7 @@ class ReadsMixin:
             "query": query or None,
         }
         params.update({k: v for k, v in optional.items() if v is not None})
-        return self.transport.get("/v1/browse", params=params or None)
+        return self.transport.get(BROWSE, params=params or None)
 
     # -- the research literature (app/knowledge/websearch) --------------------
     #
@@ -359,7 +377,7 @@ class ReadsMixin:
             "expand": expand,
         }
         body.update({k: v for k, v in optional.items() if v is not None})
-        return self.transport.post("/v1/web/papers", body)
+        return self.transport.post(WEB_PAPERS, body)
 
     def docs(self, query: str, *, limit: int | None = None) -> dict:
         """``GET /public/v1/docs`` — Probe's own documentation (docs.prbe.ai).
@@ -377,7 +395,7 @@ class ReadsMixin:
         params: dict[str, Any] = {"query": query}
         if limit is not None:
             params["limit"] = limit
-        return self.transport.get("/public/v1/docs", params=params)
+        return self.transport.get(PUBLIC_V1_DOCS, params=params)
 
     # -- passive / batch push ----------------------------------------------
     def ingest(
@@ -388,7 +406,7 @@ class ReadsMixin:
         run: dict,
         batch_id: str | None = None,
         execution_record: dict | None = None,
-        spans: list[dict] | None = None,
+        timeline_events: list[dict] | None = None,
         metrics: list[dict] | None = None,
         artifacts: list[dict] | None = None,
         strict: bool | None = None,
@@ -397,7 +415,7 @@ class ReadsMixin:
         ``(customer_id, run.source, run.external_id)`` with ``batch_id`` dedup.
 
         Built through the generated ``IngestRunRequest`` (the backend now declares
-        this body in its OpenAPI schema), so a malformed run/span/metric/artifact
+        this body in its OpenAPI schema), so a malformed run/event/metric/artifact
         fails client-side instead of as a server 422.
 
         The ingest path is where the fold-in fields actually pin server-side:
@@ -409,12 +427,12 @@ class ReadsMixin:
             project_slug=project_slug,
             batch_id=batch_id,
             execution_record=execution_record,
-            spans=spans or [],
+            timeline_events=timeline_events or [],
             metrics=metrics or [],
             artifacts=artifacts or [],
         )
         body = model.model_dump(mode="json", exclude_none=True)
-        return self.write("POST", "/ingest/v1/runs", body, strict=strict)
+        return self.write("POST", INGEST_V1_RUNS, body, strict=strict)
 
     # -- composed SDK surfaces --------------------------------------------
     @property
@@ -439,7 +457,7 @@ class ReadsResource(Resource):
         exclude_agent_session: str | None = None, curated_only: bool | None = None,
         exclude_origin_session: str | None = None, retrieval: str | None = None,
         include_semantic: bool | None = None, owner: str | None = None, since: str | None = None,
-        until: str | None = None, sort: str | None = None,
+        until: str | None = None, sort: str | None = None, chats_beside: int | None = None,
     ) -> SearchResponse:
         """`Client.search` as a `SearchResponse`."""
         return self._to_model(
@@ -450,6 +468,7 @@ class ReadsResource(Resource):
                 exclude_agent_session=exclude_agent_session, curated_only=curated_only,
                 exclude_origin_session=exclude_origin_session, retrieval=retrieval,
                 include_semantic=include_semantic, owner=owner, since=since, until=until, sort=sort,
+                chats_beside=chats_beside,
             ),
         )
 

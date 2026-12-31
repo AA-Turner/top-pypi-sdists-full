@@ -61,7 +61,7 @@ class User(UserUploadMethods, UserLinkMethods):
                 SDK-wide naming pass). Still accepted:
                 passing it emits a ``DeprecationWarning`` and its value is
                 used as ``stage``. If both are given, ``stage`` wins. The
-                accepted values are unchanged. Removed in 1.0.0.
+                accepted values are unchanged. Removed in 8.0.0.
             account: The account to work in, your Personal or one of your
                 organisations, named by its account key (12 characters). Its
                 number, the account id ``tracebloc account list`` shows, still

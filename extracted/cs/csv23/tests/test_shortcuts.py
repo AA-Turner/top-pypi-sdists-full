@@ -10,9 +10,9 @@ import pytest
 
 from csv23.shortcuts import read_csv, write_csv
 
-ROWS = [[u'sp\xe4m', 'eggs']]
+ROWS = [['sp\xe4m', 'eggs']]
 
-STRING = u'sp\xe4m,eggs\r\n'
+STRING = 'sp\xe4m,eggs\r\n'
 
 ENCODING = 'utf-8'
 
@@ -20,7 +20,7 @@ BYTES = b'sp\xc3\xa4m,eggs\r\n'
 
 HEADER = ['key', 'value']
 
-H_STRING = u'key,value\r\n'
+H_STRING = 'key,value\r\n'
 
 H_BYTES = b'key,value\r\n'
 
@@ -39,17 +39,19 @@ def test_read_csv_iobase(tmp_path, src, encoding, expected):
     kwargs = {'encoding': encoding, 'as_list': True}
 
     if isinstance(expected, tuple):
-        with pytest.raises(expected[0], match=expected[1]):
+        (exception, match) = expected
+        with pytest.raises(exception, match=match):
             read_csv(buf, **kwargs)
+        assert not buf.closed, 'leave passed buffer open for the caller'
         return
 
     assert read_csv(buf, **kwargs) == expected
+    assert not buf.closed, 'leave passed buffer open for the caller'
 
     source = tmp_path / 'spam.csv'
     if isinstance(buf, io.TextIOBase):
         assert encoding is None
-        with source.open('wt', encoding='utf-8', newline='') as f:
-            f.write(src)
+        source.write_text(src, encoding='utf-8', newline='')
         open_kwargs = {'mode': 'rt', 'encoding': 'utf-8', 'newline': ''}
         kwargs['encoding'] = None
     else:
@@ -59,6 +61,16 @@ def test_read_csv_iobase(tmp_path, src, encoding, expected):
 
     with source.open(**open_kwargs) as f:
         assert read_csv(f, **kwargs) == expected
+
+
+@pytest.mark.parametrize('src, encoding, expected',
+                         [(BYTES, ENCODING, ROWS),
+                          (STRING, None, ROWS)])
+def test_read_csv_iobase_reuse(src, encoding, expected):
+    with (io.BytesIO if isinstance(src, bytes) else io.StringIO)(src) as buf:
+        for _ in range(2):
+            assert read_csv(buf, encoding=encoding, as_list=True) == expected
+            buf.seek(0)
 
 
 @pytest.mark.parametrize(
@@ -73,7 +85,8 @@ def test_read_csv_filename(tmp_path, raw, encoding, expected):
     kwargs = {'encoding': encoding, 'as_list': True}
 
     if isinstance(expected, tuple):
-        with pytest.raises(expected[0], match=expected[1]):
+        (exception, match) = expected
+        with pytest.raises(exception, match=match):
             read_csv(target, **kwargs)
         return
 
@@ -88,7 +101,8 @@ def test_read_csv_filename(tmp_path, raw, encoding, expected):
 def test_read_csv_zipfile(tmp_path, raw, encoding, expected):
     archive = tmp_path / 'spam.zip'
     filename = 'spam.csv'
-    with zipfile.ZipFile(archive, 'w') as z, z.open(filename, 'w') as f:
+    with (zipfile.ZipFile(archive, mode='w') as z,
+          z.open(filename, mode='w') as f):
         f.write(raw)
 
     assert archive.exists()
@@ -101,11 +115,14 @@ def test_read_csv_zipfile(tmp_path, raw, encoding, expected):
         z.read(filename) == raw
         if isinstance(expected, tuple):
             assert encoding is None
-            with pytest.raises(expected[0], match=expected[1]):
+            (exception, match) = expected
+            with pytest.raises(exception, match=match):
                 read_csv(f, **kwargs)
+            assert not f.closed
             return
 
         assert read_csv(f, **kwargs) == expected
+        assert not f.closed
 
 
 @pytest.mark.parametrize(
@@ -144,9 +161,11 @@ def test_write_csv_zipfile(tmp_path, rows, header, encoding, expected):
 
     archive = tmp_path / 'spam.zip'
     filename = 'spam.csv'
-    with zipfile.ZipFile(archive, 'w') as z, z.open(filename, 'w') as f:
+    with (zipfile.ZipFile(archive, mode='w') as z,
+          z.open(filename, mode='w') as f):
         if encoding is None:
-            with pytest.raises(expected[0], match=expected[1]):
+            (exception, match) = expected
+            with pytest.raises(exception, match=match):
                 write_csv(f, rows, **kwargs)
             return
 
@@ -171,7 +190,8 @@ def test_write_csv_filename(tmp_path, filename, rows, header, encoding, expected
 
     if isinstance(expected, tuple):
         assert encoding is None
-        with pytest.raises(expected[0], match=expected[1]):
+        (exception, match) = expected
+        with pytest.raises(exception, match=match):
             write_csv(filename, rows, **kwargs)
         return
 
@@ -209,7 +229,8 @@ def test_write_csv_hash(rows, header, encoding, hash_name, expected):
 
     if isinstance(expected, tuple):
         assert encoding is None
-        with pytest.raises(expected[0], match=expected[1]):
+        (exception, match) = expected
+        with pytest.raises(exception, match=match):
             write_csv(hashsum, rows, **kwargs)
         return
 
@@ -297,7 +318,7 @@ def test_roundtrip_csv_autocompress(tmp_path, filename, open_module,
 
     open_module = importlib.import_module(open_module)
 
-    with open_module.open(filename, 'wb') as f:
+    with open_module.open(filename, mode='wb') as f:
         f.write(raw)
 
     kwargs = {'encoding': encoding, 'autocompress': True}

@@ -12,6 +12,8 @@ from ...compat import StrEnum
 from ..field_facts import PUBLIC_OPEN_FIELD, Column, FieldFacts, Key, Unit, ValueType, Worked
 from ..file import FileStorage
 from ..records import Record
+from .silence import SilenceReason
+from .silence_facts import SilenceFacts
 from .status import RunStatus
 
 
@@ -39,7 +41,7 @@ class ParentRelation(StrEnum):
 class RunCounts(BaseModel):
     """Child-row tallies nested under RunOut.counts (dashboard contract)."""
 
-    spans: int
+    timeline_events: int
     metrics: int
     artifacts: int
 
@@ -64,7 +66,7 @@ class Run(Record):
     external_id: Annotated[str | None, FieldFacts("ID at the sender", ValueType.TEXT)] = None
     parent_run_id: Annotated[UUID | None, FieldFacts("Parent", ValueType.LINK, is_public=True)] = None
     parent_relation: Annotated[ParentRelation | None, FieldFacts("How it follows its parent", ValueType.CHOICE, is_public=True)] = None
-    group_id: Annotated[UUID | None, FieldFacts("Group", ValueType.LINK, is_public=True)] = None
+    group_id: Annotated[UUID | None, FieldFacts("Run group", ValueType.LINK, is_public=True)] = None
     config: Annotated[dict, FieldFacts("Config", ValueType.MAP, is_public=True, public_cut="app.accounts.sharing.public.machines.answers:cut_config")] = Field(default_factory=dict)
     tags: Annotated[list[str], FieldFacts("Tags", ValueType.TEXT, is_public=True, is_list=True)] = Field(default_factory=list)
     #: Headline scalars, one value each, no step axis (`{"final_exact_match": 0.336}`). Renamed from
@@ -77,6 +79,8 @@ class Run(Record):
     created_at: Annotated[datetime, FieldFacts("Created", ValueType.TIME, is_public=True)]
     started_at: Annotated[datetime | None, FieldFacts("Started", ValueType.TIME, is_public=True)] = None
     ended_at: Annotated[datetime | None, FieldFacts("Ended", ValueType.TIME, is_public=True)] = None
+    # To now while the run is open.
+    duration_seconds: Annotated[float | None, FieldFacts("Duration", ValueType.NUMBER, unit=Unit.SECOND, home=Worked("app.runs.listing.filters:make_duration_sql"))] = None
     labeled_point_budget: Annotated[int | None, FieldFacts("Labelled point limit", ValueType.COUNT, is_public=True)] = None
     # Labeled-point consumption (0060 counter): folded from actually-inserted rows.
     labeled_point_count: Annotated[int, FieldFacts("Labelled points", ValueType.COUNT, is_public=True)] = 0
@@ -108,6 +112,10 @@ class Run(Record):
     last_heartbeat_at: Annotated[datetime | None, FieldFacts("Last heartbeat", ValueType.TIME, home=Worked("app.runs.lifecycle.liveness_store:get_owner_heartbeat_at_sql"))] = None
     observer_heartbeat_at: Annotated[datetime | None, FieldFacts("Last seen by its watcher", ValueType.TIME, home=Worked("app.runs.lifecycle.liveness_store:get_observer_heartbeat_at_sql"))] = None
     waiting_again_since: Annotated[datetime | None, FieldFacts("Waiting since", ValueType.TIME)] = None
+    #: Set while the run is `crashed` and said nothing of why itself.
+    silence_reason: Annotated[SilenceReason | None, FieldFacts("Why it went quiet", ValueType.CHOICE, is_public=True)] = None
+    #: When and where, as far as it is known: for the team only, beside the reason.
+    silence_facts: Annotated[SilenceFacts | None, FieldFacts("When and where it went quiet", ValueType.BLOCK)] = None
     attached_at: Annotated[datetime | None, FieldFacts("Script connected", ValueType.TIME)] = None
     liveness_mode: Annotated[str | None, FieldFacts("Watched by", ValueType.CHOICE)] = None
     write_epoch: Annotated[int, FieldFacts("Attempt", ValueType.NUMBER)] = 0

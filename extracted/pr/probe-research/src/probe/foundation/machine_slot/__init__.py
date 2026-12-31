@@ -25,6 +25,8 @@ from probe.foundation.machine_slot.machine_slot import (
     is_our_address,
     is_self_hosted_key,
     is_shared_home,
+    has_any_key,
+    load_waiting_server,
     pick_machine_credentials,
 )
 from probe.foundation.machine_slot.writes import (
@@ -63,6 +65,8 @@ __all__ = [
     "is_our_address",
     "is_self_hosted_key",
     "is_shared_home",
+    "has_any_key",
+    "load_waiting_server",
     "pick_machine_credentials",
     "remove_owned_key",
     "remove_sign_in",

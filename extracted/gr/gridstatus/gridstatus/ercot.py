@@ -2,7 +2,9 @@ import datetime
 import io
 import time
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import Enum
 from typing import BinaryIO, Literal
@@ -10,14 +12,16 @@ from zipfile import ZipFile
 
 import numpy as np
 import pandas as pd
-import pytz
 import requests
 import tqdm
 from bs4 import BeautifulSoup
 from pytz.exceptions import NonExistentTimeError
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from gridstatus import utils
 from gridstatus.base import (
+    LATEST_NOT_SUPPORTED,
     GridStatus,
     InterconnectionQueueStatus,
     ISOBase,
@@ -167,14 +171,10 @@ SYSTEM_WIDE_ACTUALS_RTID = 12340
 SHORT_TERM_SYSTEM_ADEQUACY_REPORT_RTID = 12315
 
 
-# Real-Time ORDC and Reliability Deployment Price Adders and Reserves by SCED Interval
-# (ORDC = Operating Reserve Demand Curve)
-# Adders and reserves stopped being published on December 5
-# https://www.ercot.com/mp/data-products/data-product-details?id=NP6-323-CD
-REAL_TIME_ADDERS_AND_RESERVES_RTID = 13221
-
 # Real-Time ORDC and Reliability Deployment Price Adders
-# Adders only started being published on December 5
+# (ORDC = Operating Reserve Demand Curve)
+# https://www.ercot.com/mp/data-products/data-product-details?id=NP6-323-CD
+# The report also had reserves until December 5, 2025
 REAL_TIME_ADDERS_RTID = 13221
 
 # https://www.ercot.com/mp/data-products/data-product-details?id=NP4-722-CD
@@ -233,6 +233,13 @@ DAILY_RUC_AS_DEMAND_CURVES_RTID = 26383
 # https://www.ercot.com/mp/data-products/data-product-details?id=np4-215-cd
 WEEKLY_RUC_AS_DEMAND_CURVES_RTID = 26384
 
+# Hourly and daily RUC reports post within an hour of the run.
+RUC_MINIMUM_PUBLICATION_DELAY = pd.Timedelta(0)
+
+# WRUC reports post 1h43m to 1h49m after the run (October 2026), so a run is
+# expected between 1h15m and 2h15m before its report.
+WEEKLY_RUC_MINIMUM_PUBLICATION_DELAY = pd.Timedelta(minutes=75)
+
 # DAM Total Ancillary Services Sold
 # https://www.ercot.com/mp/data-products/data-product-details?id=np4-532-cd
 DAM_TOTAL_AS_SOLD_RTID = 24888
@@ -280,8 +287,10 @@ class ERCOTSevenDayLoadForecastReport(Enum):
     # https://www.ercot.com/mp/data-products/data-product-details?id=NP3-566-CD
     BY_MODEL_AND_STUDY_AREA = 15953
 
-    # intrahour https://www.ercot.com/mp/data-products/data-product-details?id=NP3-562-CD
-    # there are a few days of historical data for the forecast
+
+# Intra-Hour Load Forecast by Weather Zone
+# https://www.ercot.com/mp/data-products/data-product-details?id=NP3-562-CD
+INTRA_HOUR_LOAD_FORECAST_BY_WEATHER_ZONE_RTID = 16553
 
 
 # Actual System Load by Weather Zone
@@ -295,6 +304,20 @@ ACTUAL_SYSTEM_LOAD_BY_FORECAST_ZONE = 14836
 # 60-Day DAM Disclosure Reports
 # https://www.ercot.com/mp/data-products/data-product-details?id=NP3-966-ER
 SIXTY_DAY_DAM_DISCLOSURE_REPORTS_RTID = 13051
+SIXTY_DAY_DAM_DISCLOSURE_FILE_PREFIXES = {
+    DAM_GEN_RESOURCE_KEY: "60d_DAM_Gen_Resource_Data-",
+    DAM_GEN_RESOURCE_AS_OFFERS_KEY: "60d_DAM_Generation_Resource_ASOffers-",
+    DAM_LOAD_RESOURCE_KEY: "60d_DAM_Load_Resource_Data-",
+    DAM_LOAD_RESOURCE_AS_OFFERS_KEY: "60d_DAM_Load_Resource_ASOffers-",
+    DAM_ENERGY_ONLY_OFFER_AWARDS_KEY: "60d_DAM_EnergyOnlyOfferAwards-",
+    DAM_ENERGY_ONLY_OFFERS_KEY: "60d_DAM_EnergyOnlyOffers-",
+    DAM_PTP_OBLIGATION_BID_AWARDS_KEY: "60d_DAM_PTPObligationBidAwards-",
+    DAM_PTP_OBLIGATION_BIDS_KEY: "60d_DAM_PTPObligationBids-",
+    DAM_ENERGY_BID_AWARDS_KEY: "60d_DAM_EnergyBidAwards-",
+    DAM_ENERGY_BIDS_KEY: "60d_DAM_EnergyBids-",
+    DAM_PTP_OBLIGATION_OPTION_KEY: "60d_DAM_PTP_Obligation_Option-",
+    DAM_PTP_OBLIGATION_OPTION_AWARDS_KEY: "60d_DAM_PTP_Obligation_OptionAwards-",
+}
 
 # 60-Day SCED Disclosure Reports
 # https://www.ercot.com/mp/data-products/data-product-details?id=NP3-965-ER
@@ -508,11 +531,45 @@ def parse_timestamp_from_friendly_name(friendly_name: str) -> pd.Timestamp:
     try:
         timestamp = pd.to_datetime(datetime_str, format="%Y%m%d %H:%M:%S").tz_localize(
             Ercot.default_timezone,
-            ambiguous=False,
+            # On DST end days ERCOT adds xhr to the names of files from the repeated
+            # hour. Files from the first 1am hour have no marker and are daylight time.
+            ambiguous="xhr" not in parts,
         )
     except:  # noqa
         raise
     return timestamp
+
+
+# Only for dropped connections. Error statuses are raised without another request.
+DROPPED_CONNECTION_RETRIES = Retry(
+    total=3,
+    status=0,
+    backoff_factor=0.5,
+    respect_retry_after_header=False,
+)
+
+# The session read_doc downloads with while share_document_session is open. A context
+# variable instead of an argument, so subclasses that override read_doc still see
+# whether the caller chose a session.
+_shared_document_session: ContextVar[requests.Session | None] = ContextVar(
+    "shared_document_session",
+    default=None,
+)
+
+
+@contextmanager
+def share_document_session() -> Iterator[None]:
+    """Download every document read inside the block over one connection, which is
+    several times faster than opening one per document. ERCOT sometimes closes the
+    connection between two documents, so a dropped request is sent again."""
+    with requests.Session() as session:
+        session.mount("https://", HTTPAdapter(max_retries=DROPPED_CONNECTION_RETRIES))
+        session.mount("http://", HTTPAdapter(max_retries=DROPPED_CONNECTION_RETRIES))
+        token = _shared_document_session.set(session)
+        try:
+            yield
+        finally:
+            _shared_document_session.reset(token)
 
 
 class Ercot(ISOBase):
@@ -575,36 +632,98 @@ class Ercot(ISOBase):
             notes=notes,
         )
 
+    @support_date_range(frequency=None, default_error="raise")
+    def get_dc_tie_flow_real_time_5_min(
+        self,
+        date: str | pd.Timestamp | tuple[pd.Timestamp, pd.Timestamp],
+        end: str | pd.Timestamp | None = None,
+        verbose: bool = False,
+    ) -> pd.DataFrame:
+        """Return five-minute flows available on ERCOT's DC Tie Flows dashboard.
+
+        Negative MW indicate imports into ERCOT. Positive MW indicate exports.
+        Time is the observation timestamp in US/Central. Only readings still on
+        the dashboard are available, even when a longer range is requested.
+        """
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
+        data = self._get_json(self.BASE + "/dc-tie-flows.json", verbose=verbose)
+        df = pd.DataFrame(data["data"])
+        if df.empty:
+            raise NoDataFoundException("No DC tie flows on the ERCOT dashboard.")
+
+        df["Time"] = pd.to_datetime(
+            df["updateTs"],
+            unit="s",
+            utc=True,
+        ).dt.tz_convert(self.default_timezone)
+        if end is None:
+            end = date.normalize() + pd.DateOffset(days=1)
+        df = df.loc[df["Time"].between(date, end, inclusive="left")]
+        if df.empty:
+            raise NoDataFoundException("No DC tie flows available for this range.")
+
+        ties = {"dcE": "East", "dcL": "Laredo", "dcN": "North", "dcR": "Railroad"}
+        df = df.rename(columns=ties).melt(
+            id_vars=["Time"],
+            value_vars=list(ties.values()),
+            var_name="Tie",
+            value_name="MW",
+        )
+        df["MW"] = df["MW"].astype(float)
+        return df.sort_values(["Time", "Tie"], ignore_index=True)
+
     def get_energy_storage_resources(
         self,
         date: str | pd.Timestamp | tuple[pd.Timestamp, pd.Timestamp] | None = None,
         verbose: bool = False,
     ) -> pd.DataFrame:
         """Get energy storage resources.
-        Always returns data from previous and current day"""
+        Returns previous and current day data. An ambiguous fall-back boundary
+        reading is withheld until the source provides enough data to place it.
+        """
         url = self.BASE + "/energy-storage-resources.json"
         data = self._get_json(url, verbose=verbose)
 
         df = pd.DataFrame(data["previousDay"]["data"] + data["currentDay"]["data"])
 
-        # TODO(kanter): fix this for future DST dates
-        for timestamp in ["2024-11-03 02:00:00-0600", "2025-11-02 02:00:00-0600"]:
-            if timestamp in df["timestamp"].values:
-                # ERCOT publishes two intervals with 2am timestamp
-                # during CDT to CST transition
-                # but skips the repeated 1am timestamp
-                # let's manually fix this before further timestamp parsing
-                df.loc[
-                    (df["timestamp"] == timestamp) & (df["dstFlag"] == "N"),
-                    "timestamp",
-                ] = timestamp.replace("02:00:00", "01:00:00")
-
-        df = df[["timestamp", "totalCharging", "totalDischarging", "netOutput"]]
-
-        # Parse in UTC to avoid issues with DST transition
-        df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True).dt.tz_convert(
+        timestamps = pd.to_datetime(df["timestamp"], utc=True).dt.tz_convert(
             self.default_timezone,
         )
+        # ERCOT has labeled the second 1am as 2am, duplicating the real 2am.
+        # Before the real 2am arrives, do not emit the lone candidate at 2am:
+        # incremental consumers may persist it and ignore later corrections.
+        # Leave correctly labeled data and duplicates on other days unchanged.
+        keep = pd.Series(True, index=df.index)
+        boundary = (
+            timestamps.dt.hour.eq(2)
+            & timestamps.dt.minute.eq(0)
+            & timestamps.dt.second.eq(0)
+        )
+        for timestamp in timestamps[boundary].unique():
+            repeated_hour = timestamp - pd.Timedelta(hours=1)
+            before_fallback = timestamp - pd.Timedelta(hours=2)
+            if (
+                before_fallback.dst() > timestamp.dst()
+                and not timestamps.eq(repeated_hour).any()
+            ):
+                at_boundary = timestamps.eq(timestamp)
+                repair = at_boundary & df["dstFlag"].eq("N")
+                if repair.sum() == 1:
+                    if at_boundary.sum() > 1:
+                        timestamps = timestamps.mask(repair, repeated_hour)
+                    else:
+                        # A missing 1am could also be a source gap. Wait for
+                        # another boundary reading or the missing 1am rather
+                        # than guessing which hour this measurement belongs to.
+                        keep &= ~repair
+
+        df = df.loc[
+            keep,
+            ["timestamp", "totalCharging", "totalDischarging", "netOutput"],
+        ].copy()
+        df["timestamp"] = timestamps.loc[keep]
 
         df = df.rename(
             columns={
@@ -712,7 +831,12 @@ class Ercot(ISOBase):
 
         parsed_date = utils._handle_date(date, self.default_timezone)
 
-        return data[data["Time"].dt.date == parsed_date.date()].reset_index(drop=True)
+        data = data[data["Time"].dt.date == parsed_date.date()].reset_index(drop=True)
+        if data.empty:
+            raise NoDataFoundException(
+                f"No fuel mix on the ERCOT dashboard for {parsed_date.date()}",
+            )
+        return data
 
     def get_fuel_mix_detailed(
         self,
@@ -799,6 +923,9 @@ class Ercot(ISOBase):
 
 
         """
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         if utils.is_today(date, tz=self.default_timezone):
             df = self._get_todays_outlook_non_forecast(date, verbose=verbose)
             df = df.rename(columns={"demand": "Load"})
@@ -988,21 +1115,33 @@ class Ercot(ISOBase):
         Downloads zip files from https://www.ercot.com/gridinfo/load/load_hist
         and parses the historical load data by weather zones.
 
+        ERCOT publishes one file per year. A range spanning several years is
+        split by year, and each year's file is filtered to the requested window.
+
         Arguments:
-            date (str, datetime): Year to download data for
-            end (str, datetime): End date for range, or None for single date
+            date (str, datetime): Start date. Intervals starting at or after
+                this time are included.
+            end (str, datetime, optional): End date, exclusive. Intervals
+                starting before this time are included. If None, returns
+                every hour of the year ``date`` falls in.
             verbose (bool, optional): print verbose output. Defaults to False.
 
         Returns:
             pandas.DataFrame
         """
         date = utils._handle_date(date, self.default_timezone)
+
+        logger.info(f"Fetching historical load data for year {date.year}")
+        df = self._download_post_settlements_load_file(date.year)
+
+        if end is None:
+            return df
+
         end = utils._handle_date(end, self.default_timezone)
 
-        logger.info(
-            f"Fetching historical load data for year {date.year}",
-        )
-        return self._download_post_settlements_load_file(date.year)
+        df = df[(df["Interval Start"] >= date) & (df["Interval Start"] < end)]
+
+        return df.reset_index(drop=True)
 
     def _download_post_settlements_load_file(
         self,
@@ -1202,7 +1341,7 @@ class Ercot(ISOBase):
 
         Updates every 5 minutes
         """
-        assert date == "latest" or utils.is_today(
+        assert utils.is_today(
             date,
             self.default_timezone,
         ), "Only today's data is supported"
@@ -1358,6 +1497,8 @@ class Ercot(ISOBase):
         Source:
             https://www.ercot.com/mp/data-products/data-product-details?id=NP3-565-CD
         """
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         def handle_doc(doc: Document, verbose: bool = False) -> pd.DataFrame:
             df = self.read_doc(doc, verbose=verbose)
@@ -1400,6 +1541,86 @@ class Ercot(ISOBase):
         # Convert In Use Flag to boolean
         df["In Use Flag"] = df["In Use Flag"] == "Y"
 
+        return df
+
+    @support_date_range(frequency=None)
+    def get_load_forecast_by_weather_zone_5_min(
+        self,
+        date: str | pd.Timestamp | tuple[pd.Timestamp, pd.Timestamp],
+        end: str | pd.Timestamp | tuple[pd.Timestamp, pd.Timestamp] | None = None,
+        verbose: bool = False,
+    ) -> pd.DataFrame:
+        """Get the Intra-Hour Load Forecast by Weather Zone.
+
+        Five-minute load forecast by weather zone for the next two hours from two
+        models, E and A6. ERCOT publishes a forecast every five minutes, and
+        In Use Flag marks the model ERCOT is using.
+
+        Returns every forecast published after `date` and at or before `end`, or
+        through the end of the day when `end` is not given. ERCOT's MIS keeps the
+        last 7 days. Use `ErcotAPI.get_load_forecast_by_weather_zone_5_min` for
+        earlier forecasts.
+
+        Arguments:
+            date (str, datetime): start of the publish time range.
+            end (str, datetime, optional): end of the publish time range.
+                Defaults to None.
+            verbose (bool, optional): print verbose output. Defaults to False.
+
+        Returns:
+            pandas.DataFrame: A DataFrame with five-minute load forecasts by
+                weather zone and model.
+
+        Source:
+            https://www.ercot.com/mp/data-products/data-product-details?id=NP3-562-CD
+        """
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
+        def handle_doc(doc: Document, verbose: bool = False) -> pd.DataFrame:
+            df = self.read_doc(doc, parse=False, verbose=verbose)
+            df["Publish Time"] = doc.publish_date
+            return self._handle_load_forecast_by_weather_zone_5_min(df)
+
+        return self._get_hourly_report(
+            start=date,
+            end=end,
+            report_type_id=INTRA_HOUR_LOAD_FORECAST_BY_WEATHER_ZONE_RTID,
+            extension="csv",
+            handle_doc=handle_doc,
+            verbose=verbose,
+        ).sort_values(["Interval Start", "Publish Time", "Model"], ignore_index=True)
+
+    def _handle_load_forecast_by_weather_zone_5_min(
+        self,
+        df: pd.DataFrame,
+    ) -> pd.DataFrame:
+        """Parse an Intra-Hour Load Forecast file that has a Publish Time column.
+
+        IntervalEnding is a Central wall-clock time, and DSTFlag is Y for
+        intervals in the repeated hour after clocks fall back.
+        """
+        df["Interval Start"] = self._localize_indicative_interval_start(
+            df["IntervalEnding"],
+            ambiguous=df["DSTFlag"] == "N",
+        )
+        df["Interval End"] = df["Interval Start"] + pd.Timedelta(minutes=5)
+        df = self._handle_load_forecast_by_model(df)[LOAD_FORECAST_BY_MODEL_COLUMNS]
+
+        # ERCOT's archive holds some posts twice as identical files. A few files
+        # also split an interval's row in two, with the zones divided between the
+        # rows and conflicting In Use Flags, so those intervals are dropped.
+        df = df.drop_duplicates()
+        repeated = df.duplicated(
+            ["Publish Time", "Interval Start", "Model"],
+            keep=False,
+        )
+        if repeated.any():
+            logger.warning(
+                "Dropping intervals listed more than once in a forecast: "
+                f"{df.loc[repeated, ['Publish Time', 'Interval Start']].drop_duplicates().to_dict('records')}",
+            )
+            df = df[~repeated]
         return df
 
     def get_capacity_committed(
@@ -2111,6 +2332,9 @@ class Ercot(ISOBase):
         """Deprecated. Use the per-dataset methods instead:
         :meth:`get_lmp_by_settlement_point`, :meth:`get_lmp_by_bus`.
         """
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         warnings.warn(
             "ERCOT.get_lmp is deprecated; use the per-dataset methods "
             "get_lmp_by_settlement_point or get_lmp_by_bus instead.",
@@ -2131,6 +2355,9 @@ class Ercot(ISOBase):
         verbose: bool = False,
     ) -> pd.DataFrame:
         """Get real-time SCED LMPs by settlement point (every five minutes)."""
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         return self._get_lmp(
             date,
             end=end,
@@ -2145,6 +2372,9 @@ class Ercot(ISOBase):
         verbose: bool = False,
     ) -> pd.DataFrame:
         """Get real-time SCED LMPs by electrical bus (every five minutes)."""
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         return self._get_lmp(
             date,
             end=end,
@@ -2831,6 +3061,9 @@ class Ercot(ISOBase):
         Returns:
             pandas.DataFrame: A DataFrame with prices for ECRS, NSPIN, REGDN, REGUP, RRS
         """
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         doc_info = self._get_document(
             report_type_id=DAM_ANCILLARY_SERVICE_PLAN_RTID,
             date=date,
@@ -3530,20 +3763,7 @@ class Ercot(ISOBase):
             output_format: Curve output format passed to process functions.
         """
         if not files_prefix:
-            files_prefix = {
-                DAM_GEN_RESOURCE_KEY: "60d_DAM_Gen_Resource_Data-",
-                DAM_GEN_RESOURCE_AS_OFFERS_KEY: "60d_DAM_Generation_Resource_ASOffers-",
-                DAM_LOAD_RESOURCE_KEY: "60d_DAM_Load_Resource_Data-",
-                DAM_LOAD_RESOURCE_AS_OFFERS_KEY: "60d_DAM_Load_Resource_ASOffers-",
-                DAM_ENERGY_ONLY_OFFER_AWARDS_KEY: "60d_DAM_EnergyOnlyOfferAwards-",
-                DAM_ENERGY_ONLY_OFFERS_KEY: "60d_DAM_EnergyOnlyOffers-",
-                DAM_PTP_OBLIGATION_BID_AWARDS_KEY: "60d_DAM_PTPObligationBidAwards-",
-                DAM_PTP_OBLIGATION_BIDS_KEY: "60d_DAM_PTPObligationBids-",
-                DAM_ENERGY_BID_AWARDS_KEY: "60d_DAM_EnergyBidAwards-",
-                DAM_ENERGY_BIDS_KEY: "60d_DAM_EnergyBids-",
-                DAM_PTP_OBLIGATION_OPTION_KEY: "60d_DAM_PTP_Obligation_Option-",
-                DAM_PTP_OBLIGATION_OPTION_AWARDS_KEY: "60d_DAM_PTP_Obligation_OptionAwards-",
-            }
+            files_prefix = SIXTY_DAY_DAM_DISCLOSURE_FILE_PREFIXES
 
         # Optional files added to the disclosure bundle starting operating day
         # 2025-12-06 (posted 2026-02-04).
@@ -3574,9 +3794,8 @@ class Ercot(ISOBase):
 
         for key, file in files.items():
             doc = pd.read_csv(z.open(file))
-            # weird that these files dont have this column like all other ERCOT files
-            # add so we can parse
-            doc["DSTFlag"] = "N"
+            # These files have no repeated hour flag. They number the fall-back
+            # day's hours 1 to 25, which parse_doc handles.
             data[key] = self.parse_doc(doc, verbose=verbose)
 
         if process:
@@ -3724,25 +3943,12 @@ class Ercot(ISOBase):
         date: str = "latest",
         verbose: bool = False,
     ) -> pd.DataFrame:
-        """Get Ancillary Service Capacity Monitor.
-
-        Parses table from
-        https://www.ercot.com/content/cdr/html/as_capacity_monitor.html
-
-        Arguments:
-            date (str): only supports "latest"
-            verbose (bool, optional): print verbose output. Defaults to False.
-
-        Returns:
-            pandas.DataFrame: A DataFrame with ancillary service capacity monitor data
-        """
-
-        url = "https://www.ercot.com/content/cdr/html/as_capacity_monitor.html"
-        logger.info(f"Getting Ancillary Service Capacity Monitor from {url}")
-        html_content = requests.get(url).content
-        df = self._parse_html_table(html_content)
-
-        return df
+        """ERCOT has removed the page this read. Use
+        ``get_system_as_capacity_monitor``."""
+        raise NotSupported(
+            "ERCOT removed the Ancillary Service Capacity Monitor page. "
+            "Use get_system_as_capacity_monitor.",
+        )
 
     def get_system_as_capacity_monitor(
         self,
@@ -4159,6 +4365,9 @@ class Ercot(ISOBase):
         Returns:
             pandas.DataFrame: A DataFrame with hourly wind report data
         """
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         df = self._get_hourly_report(
             start=date,
             end=end,
@@ -4188,6 +4397,9 @@ class Ercot(ISOBase):
         Returns:
             pandas.DataFrame: A DataFrame with hourly wind report data
         """
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         df = self._get_hourly_report(
             start=date,
             end=end,
@@ -4218,6 +4430,9 @@ class Ercot(ISOBase):
         Returns:
             pandas.DataFrame: A DataFrame with hourly solar report data
         """
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         df = self._get_hourly_report(
             start=date,
             end=end,
@@ -4254,6 +4469,9 @@ class Ercot(ISOBase):
         Returns:
             pandas.DataFrame: A DataFrame with hourly solar report data
         """
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         df = self._get_hourly_report(
             start=date,
             end=end,
@@ -4403,6 +4621,8 @@ class Ercot(ISOBase):
         Returns:
             pandas.DataFrame: A DataFrame with hourly resource outage capacity data
         """
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         df = self._get_hourly_report(
             start=date,
@@ -4511,6 +4731,9 @@ class Ercot(ISOBase):
         Returns:
             pandas.DataFrame: A DataFrame with hourly planned outage capacity data
         """
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         return (
             self._get_hourly_report(
                 start=date,
@@ -4531,6 +4754,12 @@ class Ercot(ISOBase):
     ) -> pd.DataFrame:
         df = self.read_doc(doc, parse=False, verbose=verbose)
         df = df.rename(columns={"OperatingDate": "DeliveryDate"})
+        # On the 2026 DST end day ERCOT lists hour ending 1 four times (two distinct
+        # value sets, all RepeatedHourFlag N), so keep the first row for each hour
+        df = df.drop_duplicates(
+            subset=["DeliveryDate", "HourEnding", "RepeatedHourFlag"],
+            keep="first",
+        )
         df = self.parse_doc(df, verbose=verbose)
 
         df.insert(
@@ -4563,6 +4792,9 @@ class Ercot(ISOBase):
         Returns:
             pandas.DataFrame: A DataFrame with daily planned outage capacity data
         """
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         return (
             self._get_hourly_report(
                 start=date,
@@ -4765,7 +4997,7 @@ class Ercot(ISOBase):
             tz=self.default_timezone,
         ):
             raise ValueError(
-                "This method is not supported starting with the file published on 2025-12-08 (with data for 2025-12-06) because the data significantly changed with the launch of ERCOT RTC+B. Please use get_reports_as_dam on or after this date.",
+                "This method is not supported starting with the file published on 2025-12-08 (with data for 2025-12-06) because the data significantly changed with the launch of ERCOT RTC+B. Please use get_as_reports_dam on or after this date.",
             )
 
         report_date = date.normalize() + pd.DateOffset(days=2)
@@ -4776,16 +5008,16 @@ class Ercot(ISOBase):
             verbose=verbose,
         )
 
-        return self._handle_as_reports_file(doc.url, verbose=verbose)
+        return self._handle_as_reports_file(
+            utils.get_zip_folder(doc.url, verbose=verbose),
+            verbose=verbose,
+        )
 
     def _handle_as_reports_file(
         self,
-        file_path: str,
+        z: ZipFile,
         verbose: bool = False,
-        **kwargs,
     ) -> pd.DataFrame:
-        z = utils.get_zip_folder(file_path, verbose=verbose, **kwargs)
-
         # extract the date from the file name
         date_str = z.namelist()[0][-13:-4]
 
@@ -4952,19 +5184,19 @@ class Ercot(ISOBase):
             verbose=verbose,
         )
 
-        return self._handle_as_reports_dam_file(doc.url, verbose=verbose)
+        return self._handle_as_reports_dam_file(
+            utils.get_zip_folder(doc.url, verbose=verbose),
+            verbose=verbose,
+        )
 
     def _handle_as_reports_dam_file(
         self,
-        file_path: str,
+        z: ZipFile,
         verbose: bool = False,
-        **kwargs,
     ) -> pd.DataFrame:
         """Parse DAM AS reports into long format with columns:
         interval_start, interval_end, as_type, cleared, self_arranged, offer_curve
         """
-        z = utils.get_zip_folder(file_path, verbose=verbose, **kwargs)
-
         # extract the date from the file name
         date_str = z.namelist()[0][-13:-4]
 
@@ -5108,13 +5340,15 @@ class Ercot(ISOBase):
             verbose=verbose,
         )
 
-        return self._handle_as_reports_sced_file(doc.url, verbose=verbose)
+        return self._handle_as_reports_sced_file(
+            utils.get_zip_folder(doc.url, verbose=verbose),
+            verbose=verbose,
+        )
 
     def _handle_as_reports_sced_file(
         self,
-        file_path: str,
+        z: ZipFile,
         verbose: bool = False,
-        **kwargs,
     ) -> pd.DataFrame:
         """Parse SCED AS reports with columns:
         sced_timestamp, as_type, offer_curve (list of [MW, Price] pairs)
@@ -5122,8 +5356,6 @@ class Ercot(ISOBase):
         Based on primary key: sced_timestamp, as_type, mw_offered
         But output format uses offer_curve column containing list of pairs
         """
-        z = utils.get_zip_folder(file_path, verbose=verbose, **kwargs)
-
         all_dfs = []
 
         for file_name in z.namelist():
@@ -5172,8 +5404,13 @@ class Ercot(ISOBase):
                     )
                 ]
 
+            if "Repeated Hour Flag" not in df.columns:
+                df["Repeated Hour Flag"] = "N"
+
+            # On DST end days, runs from the two 1 AM hours can share a wall-clock
+            # timestamp. Group by the flag too so their curves stay separate.
             df_grouped = (
-                df.groupby(["SCED Timestamp", "AS Type"])
+                df.groupby(["SCED Timestamp", "Repeated Hour Flag", "AS Type"])
                 .apply(_make_offer_curve, include_groups=False)
                 .reset_index(name="Offer Curve")
             )
@@ -5190,8 +5427,10 @@ class Ercot(ISOBase):
 
         # Convert to local timezone
         if df["SCED Timestamp"].dt.tz is None:
+            # "Y" marks the repeated (standard time) 1 AM hour on DST end days
             df["SCED Timestamp"] = df["SCED Timestamp"].dt.tz_localize(
                 self.default_timezone,
+                ambiguous=df["Repeated Hour Flag"] != "Y",
             )
         else:
             df["SCED Timestamp"] = df["SCED Timestamp"].dt.tz_convert(
@@ -5531,13 +5770,16 @@ class Ercot(ISOBase):
             },
         )
 
+        # Report files flag the repeated hour with "Y" and the public API with True
+        repeated_hour_flags = ["Y", True]
+
         # Some files have errors with the timestamp
         df["SCED Timestamp"] = pd.to_datetime(
             df["SCED Timestamp"],
             errors="coerce",
         ).dt.tz_localize(
             self.default_timezone,
-            ambiguous=df["RepeatedHourFlag"] == "N",
+            ambiguous=~df["RepeatedHourFlag"].isin(repeated_hour_flags),
         )
 
         df = df.dropna(subset=["SCED Timestamp"])
@@ -5547,7 +5789,7 @@ class Ercot(ISOBase):
         # Round to nearest 5 minutes
         df["Interval Start"] = df["SCED Timestamp"].dt.floor(
             "5min",
-            ambiguous=df["RepeatedHourFlag"] == "N",
+            ambiguous=~df["RepeatedHourFlag"].isin(repeated_hour_flags),
         )
 
         df["Interval End"] = df["Interval Start"] + pd.Timedelta(minutes=5)
@@ -5561,27 +5803,19 @@ class Ercot(ISOBase):
         docs: list[Document],
         verbose: bool = False,
     ) -> pd.DataFrame:
-        all_dfs = []
-        for doc in tqdm.tqdm(
+        df = self.read_docs(
             docs,
-            desc="Reading SCED System Lambda files",
-            disable=not verbose,
-        ):
-            logger.info(f"Reading {doc.url}")
-            df = pd.read_csv(doc.url, compression="zip")
-            all_dfs.append(df)
-
-        if len(all_dfs) == 0:
-            df = pd.DataFrame(
+            parse=False,
+            empty_df=pd.DataFrame(
                 columns=[
                     "SCEDTimeStamp",
                     "RepeatedHourFlag",
                     "SystemLambda",
                     "UncappedSystemLambda",
                 ],
-            )
-        else:
-            df = pd.concat(all_dfs)
+            ),
+            verbose=verbose,
+        )
 
         return self._handle_sced_system_lambda_df(df, verbose=verbose)
 
@@ -5764,6 +5998,11 @@ class Ercot(ISOBase):
 
         Published with 3 day delay
 
+        The source has no UTC offset or repeated-hour flag, so on fall-back days
+        the 1 AM SCED runs are placed with the flags in the 2-day SCED AS reports,
+        which cover the same runs. A timestamp shared by a run in each 1 AM hour
+        cannot be split and is omitted with a warning.
+
         Arguments:
             date (str, datetime): date to get data for
             end (str, datetime, optional): end date for date range
@@ -5791,6 +6030,10 @@ class Ercot(ISOBase):
         df = self._handle_highest_price_as_offer_selected_file(
             doc,
             market="sced",
+            get_repeated_hour_flags=lambda: self._get_sced_repeated_hour_flags(
+                date,
+                verbose=verbose,
+            ),
             verbose=verbose,
         )
 
@@ -5948,10 +6191,71 @@ class Ercot(ISOBase):
             .reset_index(drop=True)
         )
 
+    def _get_sced_repeated_hour_flags(
+        self,
+        date: pd.Timestamp,
+        verbose: bool = False,
+    ) -> pd.DataFrame:
+        """SCED timestamps of an operating day with ERCOT's repeated-hour flag.
+
+        Read from the 2-day SCED AS reports, which flag the SCED runs in the
+        repeated (standard time) 1 AM hour of a DST end day. Empty when that
+        report is not available.
+        """
+        columns = ["SCED Timestamp", "Repeated Hour Flag"]
+        try:
+            doc = self._get_as_report_document(
+                date=date,
+                report_type_id=TWO_DAY_SCED_ANCILLARY_SERVICES_REPORTS_RTID,
+                verbose=verbose,
+            )
+        except NoDataFoundException:
+            return pd.DataFrame(columns=columns)
+
+        z = utils.get_zip_folder(doc.url, verbose=verbose)
+        frames = []
+        for file_name in z.namelist():
+            if not file_name.endswith(".csv"):
+                continue
+            frame = pd.read_csv(z.open(file_name), usecols=lambda name: name in columns)
+            if set(columns) <= set(frame.columns):
+                frames.append(frame)
+        if not frames:
+            return pd.DataFrame(columns=columns)
+
+        flags = pd.concat(frames).drop_duplicates()
+        flags["SCED Timestamp"] = pd.to_datetime(flags["SCED Timestamp"])
+        return flags
+
+    def _localize_with_repeated_hour_flags(
+        self,
+        timestamps: pd.Series,
+        flags: pd.DataFrame,
+    ) -> pd.Series:
+        """Localize ambiguous 1 AM timestamps that occur in only one 1 AM hour.
+
+        Timestamps that occur in both hours, or that have no flag, come back NaT.
+        """
+        flags_per_timestamp = flags.groupby("SCED Timestamp")["Repeated Hour Flag"].agg(
+            lambda values: "".join(sorted(set(values))),
+        )
+        flag = timestamps.map(flags_per_timestamp)
+        in_one_hour = flag.isin(["N", "Y"])
+        return (
+            timestamps[in_one_hour]
+            .dt.tz_localize(
+                self.default_timezone,
+                # "Y" marks the repeated (standard time) 1 AM hour
+                ambiguous=(flag[in_one_hour] != "Y").to_numpy(),
+            )
+            .reindex(timestamps.index)
+        )
+
     def _handle_highest_price_as_offer_selected_file(
         self,
         doc: Document,
         market: str,
+        get_repeated_hour_flags: Callable[[], pd.DataFrame] | None = None,
         verbose: bool = False,
     ) -> pd.DataFrame:
         """Handle the new 3-day highest price AS offer selected files
@@ -5988,13 +6292,42 @@ class Ercot(ISOBase):
             )
 
         if is_sced_format:
-            # SCED format: Parse SCED Timestamp directly
-            # SCED Timestamp format is like "12/07/2025 00:00:17"
-            # TODO: this dataset doesn't have a DSTFlag so we may have issues with
-            # DST transitions
-            df["SCED Timestamp"] = pd.to_datetime(df["SCED Timestamp"]).dt.tz_localize(
+            # The source sorts both 1 AM hours together with no fold flag; even
+            # identical SCED timestamps can belong to different runs. Do not infer
+            # a fold from row order or combine offers from those runs. Place only
+            # the timestamps that the SCED AS reports flag in a single 1 AM hour.
+            timestamps = pd.to_datetime(df["SCED Timestamp"])
+            df["SCED Timestamp"] = timestamps.dt.tz_localize(
                 self.default_timezone,
+                ambiguous="NaT",
             )
+            ambiguous = timestamps.notna() & df["SCED Timestamp"].isna()
+            if ambiguous.any() and get_repeated_hour_flags is not None:
+                df.loc[ambiguous, "SCED Timestamp"] = (
+                    self._localize_with_repeated_hour_flags(
+                        timestamps[ambiguous],
+                        get_repeated_hour_flags(),
+                    )
+                )
+                ambiguous = timestamps.notna() & df["SCED Timestamp"].isna()
+            if ambiguous.any():
+                dates = ", ".join(
+                    timestamps[ambiguous].dt.strftime("%Y-%m-%d").unique(),
+                )
+                warnings.warn(
+                    f"Omitting {ambiguous.sum()} SCED highest-price AS offer rows "
+                    f"with ambiguous fall-back timestamps on {dates}. ERCOT provides "
+                    "no UTC offset or repeated-hour flag, and these timestamps are "
+                    "not flagged in a single 1 AM hour by the SCED AS reports.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+                df = df.loc[~ambiguous].copy()
+
+            if df.empty:
+                df["Total Offered Quantity"] = pd.Series(dtype="float64")
+                df["Offered Quantities"] = pd.Series(dtype="object")
+                return df.drop(columns="Offered Quantity")
 
             # Group by SCED Timestamp and resource identifiers only
             df = (
@@ -6455,9 +6788,12 @@ class Ercot(ISOBase):
         columns to the legacy names before concatenating. See
         PRICE_CORRECTION_CAPPED_TO_LEGACY_COLUMNS."""
         frames = []
-        for doc in tqdm.tqdm(docs, desc="Reading files", disable=not verbose):
-            df = self.read_doc(doc, parse=False, verbose=verbose)
-            frames.append(df.rename(columns=PRICE_CORRECTION_CAPPED_TO_LEGACY_COLUMNS))
+        with share_document_session():
+            for doc in tqdm.tqdm(docs, desc="Reading files", disable=not verbose):
+                df = self.read_doc(doc, parse=False, verbose=verbose)
+                frames.append(
+                    df.rename(columns=PRICE_CORRECTION_CAPPED_TO_LEGACY_COLUMNS),
+                )
 
         return pd.concat(frames).reset_index(drop=True)
 
@@ -6766,9 +7102,11 @@ class Ercot(ISOBase):
                 verbose=verbose,
             )
 
-        all_df = [
-            self._handle_system_wide_actual_load(doc, verbose=verbose) for doc in docs
-        ]
+        with share_document_session():
+            all_df = [
+                self._handle_system_wide_actual_load(doc, verbose=verbose)
+                for doc in docs
+            ]
 
         return pd.concat(all_df).sort_values("Interval Start")
 
@@ -6791,6 +7129,9 @@ class Ercot(ISOBase):
         Returns:
             pandas.DataFrame: A DataFrame with system adequacy data
         """
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         return self._get_hourly_report(
             start=date,
             end=end,
@@ -6846,57 +7187,18 @@ class Ercot(ISOBase):
 
         return df
 
-    @support_date_range(frequency=None)
     def get_real_time_adders_and_reserves(
         self,
         date: str | pd.Timestamp | tuple[pd.Timestamp, pd.Timestamp],
         end: str | pd.Timestamp | tuple[pd.Timestamp, pd.Timestamp] | None = None,
         verbose: bool = False,
     ) -> pd.DataFrame:
-        """Get Real-Time ORDC and Reliability Deployment Price Adders and
-            Reserves by SCED Interval
-
-        At: https://www.ercot.com/mp/data-products/data-product-details?id=NP6-323-CD
-
-        Arguments:
-            date (str, datetime): date to get data for
-            end (str, datetime): end date to get data for
-            verbose (bool, optional): print verbose output. Defaults to False.
-        Returns:
-            pandas.DataFrame: A DataFrame with ORDC data
-
-        NOTE: data only goes back 5 days
-        """
-        # Set date to get a full day of published data
-        if not end:
-            end = date + pd.DateOffset(days=1)
-
-        docs = self._get_documents(
-            report_type_id=REAL_TIME_ADDERS_AND_RESERVES_RTID,
-            published_after=date,
-            published_before=end,
-            extension="csv",
-            verbose=verbose,
+        """ERCOT stopped publishing the reserves on December 5, 2025, and lists only
+        the last few days of reports. Use ``get_real_time_adders``."""
+        raise NotSupported(
+            "ERCOT stopped publishing real-time reserves with the adders on "
+            "December 5, 2025. Use get_real_time_adders.",
         )
-
-        return self._handle_real_time_adders_and_reserves_docs(docs, verbose=verbose)
-
-    def _handle_real_time_adders_and_reserves_docs(
-        self,
-        docs: list[Document],
-        verbose: bool = False,
-    ) -> pd.DataFrame:
-        df = self.read_docs(docs, parse=False, verbose=verbose)
-        df = self._handle_sced_timestamp(df)
-
-        df = utils.move_cols_to_front(
-            df,
-            ["SCED Timestamp", "Interval Start", "Interval End", "BatchID"],
-        )
-
-        df = df.rename(columns={"SystemLambda": "System Lambda"})
-
-        return df.sort_values("SCED Timestamp")
 
     @support_date_range(frequency=None)
     def get_temperature_forecast_by_weather_zone(
@@ -6944,7 +7246,7 @@ class Ercot(ISOBase):
             ],
         )
 
-        # For the 2025 DST end transition, the raw data looks like
+        # On every DST end day the raw data looks like (2025 shown, 2026 is the same)
         # DeliveryDate,HourEnding,Coast,East,FarWest,North,NorthCentral,SouthCentral,Southern,West,DSTFlag
         # 11/02/2025,01:00,63.3, 58, 60, 57, 60, 63.5, 71.4, 59,N
         # 11/02/2025,02:00,124.3, 113, 114, 111, 116.25, 120.5, 140.6, 112.8,N
@@ -6952,14 +7254,9 @@ class Ercot(ISOBase):
         # 11/02/2025,03:00,60.9, 55, 54, 54, 56.25, 58, 68.8, 54.2,N
         # The 3:00 ending hour is duplicated when it should be the 2:00 ending hour
         # (We will not correct the obviously wrong temperature values)
-        dst_transition_date_2025 = "11/02/2025"
-        if dst_transition_date_2025 in df["DeliveryDate"].unique():
-            mask = (
-                (df["DeliveryDate"] == "11/02/2025")
-                & (df["HourEnding"] == "03:00")
-                & (df["DSTFlag"] == "Y")
-            )
-            df.loc[mask, "HourEnding"] = "2:00"
+        if "DSTFlag" in df.columns:
+            repeated_hour_mask = (df["HourEnding"] == "03:00") & (df["DSTFlag"] == "Y")
+            df.loc[repeated_hour_mask, "HourEnding"] = "2:00"
 
         df = self.parse_doc(df)
 
@@ -7194,12 +7491,8 @@ class Ercot(ISOBase):
                 verbose=verbose,
             )
 
-        all_df = []
-        for doc in docs:
-            df = handle_doc(doc, verbose=verbose)
-            all_df.append(df)
-
-        df = pd.concat(all_df)
+        with share_document_session():
+            df = pd.concat([handle_doc(doc, verbose=verbose) for doc in docs])
 
         df = df.sort_values("Publish Time")
 
@@ -7318,6 +7611,9 @@ class Ercot(ISOBase):
         end: str | pd.Timestamp | None = None,
         verbose: bool = False,
     ) -> pd.DataFrame:
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         return self._get_settlement_points_csv(
             filename_contains="Settlement_Points",
             column_mapping={
@@ -7344,6 +7640,9 @@ class Ercot(ISOBase):
         end: str | pd.Timestamp | None = None,
         verbose: bool = False,
     ) -> pd.DataFrame:
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         return self._get_settlement_points_csv(
             filename_contains="CCP_Resource_Names",
             column_mapping={
@@ -7362,6 +7661,9 @@ class Ercot(ISOBase):
         end: str | pd.Timestamp | None = None,
         verbose: bool = False,
     ) -> pd.DataFrame:
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         return self._get_settlement_points_csv(
             filename_contains="NOIE_Mapping",
             column_mapping={
@@ -7383,6 +7685,9 @@ class Ercot(ISOBase):
         end: str | pd.Timestamp | None = None,
         verbose: bool = False,
     ) -> pd.DataFrame:
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         return self._get_settlement_points_csv(
             filename_contains="Resource_Node_to_Unit",
             column_mapping={
@@ -7402,6 +7707,9 @@ class Ercot(ISOBase):
         end: str | pd.Timestamp | None = None,
         verbose: bool = False,
     ) -> pd.DataFrame:
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         return self._get_settlement_points_csv(
             filename_contains="Hub_Name_AND_DC_Ties",
             column_mapping={
@@ -7423,11 +7731,13 @@ class Ercot(ISOBase):
     ) -> pd.DataFrame:
         logger.debug(f"Reading {doc.url}")
 
+        session = session or _shared_document_session.get()
         if request_kwargs or session:
             requester = session or requests
-            response = requester.get(doc.url, **(request_kwargs or {})).content
+            response = requester.get(doc.url, **(request_kwargs or {}))
+            response.raise_for_status()
             df = pd.read_csv(
-                io.BytesIO(response),
+                io.BytesIO(response.content),
                 compression="zip",
                 **(read_csv_kwargs or {}),
             )
@@ -7451,16 +7761,17 @@ class Ercot(ISOBase):
             return empty_df
 
         dfs = []
-        for doc in tqdm.tqdm(docs, desc="Reading files", disable=not verbose):
-            dfs.append(
-                self.read_doc(
-                    doc,
-                    parse=parse,
-                    verbose=verbose,
-                    request_kwargs=request_kwargs,
-                    session=session,
-                ),
-            )
+        with share_document_session():
+            for doc in tqdm.tqdm(docs, desc="Reading files", disable=not verbose):
+                dfs.append(
+                    self.read_doc(
+                        doc,
+                        parse=parse,
+                        verbose=verbose,
+                        request_kwargs=request_kwargs,
+                        session=session,
+                    ),
+                )
         return pd.concat(dfs).reset_index(drop=True)
 
     def ambiguous_based_on_dstflag(self, df: pd.DataFrame) -> pd.Series:
@@ -7546,16 +7857,23 @@ class Ercot(ISOBase):
 
         else:
             interval_length = pd.Timedelta(hours=1)
-            doc["HourBeginning"] = (
-                doc[ending_time_col_name]
-                .astype(str)
-                .str.split(
-                    ":",
-                )
-                .str[0]
-                .astype(int)
-                - 1
+            hour_ending = (
+                doc[ending_time_col_name].astype(str).str.split(":").str[0].astype(int)
             )
+            doc["HourBeginning"] = hour_ending - 1
+            if "DSTFlag" not in doc.columns:
+                # Without a repeated hour flag, ERCOT numbers the fall-back day's
+                # hours 1 to 25: hour ending 2 is the first 1 AM hour and hour
+                # ending 3 the second, so hours ending 3 to 25 start an hour
+                # earlier on the clock than their number says.
+                fall_back_dates = doc.loc[hour_ending == 25, "DeliveryDate"].unique()
+                after_first_one_am = (hour_ending >= 3) & doc["DeliveryDate"].isin(
+                    fall_back_dates,
+                )
+                if after_first_one_am.any():
+                    doc["HourBeginning"] -= after_first_one_am.astype(int)
+                    # Pandas wants True for the 1 AM hour in daylight time.
+                    ambiguous = ~after_first_one_am.to_numpy()
             doc["Interval Start"] = pd.to_datetime(doc["DeliveryDate"]) + doc[
                 "HourBeginning"
             ].astype(int) * pd.Timedelta(hours=1)
@@ -7576,35 +7894,6 @@ class Ercot(ISOBase):
                     self.default_timezone,
                     ambiguous=ambiguous,
                 ) - pd.Timedelta(hours=1)
-            except pytz.AmbiguousTimeError as e:
-                # Handle datasets where HourEnding is like 01:00
-                if doc["HourEnding"].min() == "01:00":
-                    doc["HourEnding"] = (
-                        doc["HourEnding"]
-                        .astype(str)
-                        .str.split(
-                            ":",
-                        )
-                        .str[0]
-                        .astype(int)
-                    )
-                # Sometimes ERCOT handles DST end by putting 25 hours in HourEnding
-                # which makes IntervalStart where HourEnding >= 3 an hour later than
-                # they should be. We correct this by subtracting an hour.
-                assert doc["HourEnding"].max() == 25, (
-                    f"Time parsing error. Did not find HourEnding = 25. {e}"
-                )
-                doc.loc[doc["HourEnding"] >= 3, "Interval Start"] = doc.loc[
-                    doc["HourEnding"] >= 3,
-                    "Interval Start",
-                ] - pd.Timedelta(hours=1)
-
-                # Now there will be a repeated hour and Pandas can infer
-                # the ambiguous value
-                doc["Interval Start"] = doc["Interval Start"].dt.tz_localize(
-                    self.default_timezone,
-                    ambiguous="infer",
-                )
 
             doc["Interval End"] = doc["Interval Start"] + interval_length
 
@@ -7678,6 +7967,36 @@ class Ercot(ISOBase):
         df = self.read_docs(docs, parse=False, verbose=verbose)
         return self._handle_indicative_lmp_by_settlement_point(df)
 
+    def _localize_indicative_interval_start(
+        self,
+        interval_end: pd.Series,
+        ambiguous: pd.Series,
+    ) -> pd.Series:
+        interval_end = pd.to_datetime(interval_end)
+        interval_start = interval_end.dt.tz_localize(
+            self.default_timezone,
+            ambiguous=ambiguous,
+            nonexistent="shift_forward",
+        ) - pd.Timedelta(minutes=5)
+
+        # ERCOT labels both fall-back hour endings as 02:00. For intervals
+        # starting in the repeated hour, localize the start so pandas applies
+        # the interval's flag even when the ending is unambiguous.
+        wall_start = interval_end - pd.Timedelta(minutes=5)
+        repeated_start = wall_start.dt.tz_localize(
+            self.default_timezone,
+            ambiguous="NaT",
+            nonexistent="shift_forward",
+        ).isna()
+        if repeated_start.any():
+            interval_start.loc[repeated_start] = wall_start.loc[
+                repeated_start
+            ].dt.tz_localize(
+                self.default_timezone,
+                ambiguous=ambiguous.loc[repeated_start],
+            )
+        return interval_start
+
     def _handle_indicative_lmp_by_settlement_point(
         self,
         df: pd.DataFrame,
@@ -7698,13 +8017,11 @@ class Ercot(ISOBase):
             ambiguous=df["RepeatedHourFlag"] == "N",
             nonexistent="shift_forward",
         )
-        df["Interval End"] = pd.to_datetime(df["Interval End"]).dt.tz_localize(
-            self.default_timezone,
+        df["Interval Start"] = self._localize_indicative_interval_start(
+            df["Interval End"],
             ambiguous=df["IntervalRepeatedHourFlag"] == "N",
-            nonexistent="shift_forward",
         )
-
-        df["Interval Start"] = df["Interval End"] - pd.Timedelta(minutes=5)
+        df["Interval End"] = df["Interval Start"] + pd.Timedelta(minutes=5)
         df = df.sort_values("Interval Start").reset_index(drop=True)
         return df[
             [
@@ -8180,7 +8497,11 @@ class Ercot(ISOBase):
             verbose=verbose,
         )
 
-        return self._handle_as_deployment_factors_ruc(docs, verbose=verbose)
+        return self._handle_as_deployment_factors_ruc(
+            docs,
+            minimum_publication_delay=WEEKLY_RUC_MINIMUM_PUBLICATION_DELAY,
+            verbose=verbose,
+        )
 
     # Published per DRUC run (once per day) for the next day
     @support_date_range(frequency=None)
@@ -8227,12 +8548,52 @@ class Ercot(ISOBase):
 
         return self._handle_as_deployment_factors_ruc(docs, verbose=verbose)
 
+    def _read_ruc_docs(
+        self,
+        docs: list[Document],
+        timestamp_column: str,
+        minimum_publication_delay: pd.Timedelta = RUC_MINIMUM_PUBLICATION_DELAY,
+        verbose: bool = False,
+    ) -> pd.DataFrame:
+        frames = []
+        for doc in docs:
+            frame = self.read_doc(doc, parse=False, verbose=verbose)
+            times = pd.to_datetime(frame[timestamp_column])
+            daylight = times.dt.tz_localize(self.default_timezone, ambiguous=True)
+            standard = times.dt.tz_localize(self.default_timezone, ambiguous=False)
+            # RepeatedHourFlag describes delivery hours, not the RUC run.
+            # A run is published between minimum_publication_delay and an hour
+            # more after it starts. The two readings of a repeated-hour run are an
+            # hour apart, so at most one falls in that window; keep document
+            # context until the run time has been localized.
+            latest_run = doc.publish_date - minimum_publication_delay
+            earliest_run = latest_run - pd.Timedelta(hours=1)
+            daylight_fits = (daylight > earliest_run) & (daylight <= latest_run)
+            standard_fits = (standard > earliest_run) & (standard <= latest_run)
+            ambiguous = daylight != standard
+            if (ambiguous & ~daylight_fits & ~standard_fits).any():
+                raise ValueError(
+                    "Cannot resolve RUC timestamp from the report's publication time",
+                )
+            frame[timestamp_column] = daylight.where(
+                ~ambiguous | daylight_fits,
+                standard,
+            )
+            frames.append(frame)
+        return pd.concat(frames, ignore_index=True)
+
     def _handle_as_deployment_factors_ruc(
         self,
         docs: list[Document],
+        minimum_publication_delay: pd.Timedelta = RUC_MINIMUM_PUBLICATION_DELAY,
         verbose: bool = False,
     ) -> pd.DataFrame:
-        df = self.read_docs(docs, parse=False, verbose=verbose)
+        df = self._read_ruc_docs(
+            docs,
+            "RUCTimestamp",
+            minimum_publication_delay=minimum_publication_delay,
+            verbose=verbose,
+        )
         df = df.rename(
             columns={
                 "RUCTimestamp": "RUC Timestamp",
@@ -8243,11 +8604,6 @@ class Ercot(ISOBase):
         )
 
         df = self.parse_doc(df)
-
-        # Parse RUC Timestamp
-        df["RUC Timestamp"] = pd.to_datetime(
-            df["RUC Timestamp"],
-        ).dt.tz_localize(self.default_timezone)
 
         df["AS Deployment Factors"] = pd.to_numeric(
             df["AS Deployment Factors"],
@@ -8288,7 +8644,7 @@ class Ercot(ISOBase):
             verbose=verbose,
         )
 
-        df = self.read_docs(docs, parse=False, verbose=verbose)
+        df = self._read_ruc_docs(docs, "RUCTimeStamp", verbose=verbose)
         return self._handle_ruc_as_demand_curves(df)
 
     # Published per DRUC run (once per day) for the next day
@@ -8311,7 +8667,7 @@ class Ercot(ISOBase):
             verbose=verbose,
         )
 
-        df = self.read_docs(docs, parse=False, verbose=verbose)
+        df = self._read_ruc_docs(docs, "RUCTimeStamp", verbose=verbose)
         return self._handle_ruc_as_demand_curves(df)
 
     # Published per WRUC run (once per day) for the next five days
@@ -8334,7 +8690,12 @@ class Ercot(ISOBase):
             verbose=verbose,
         )
 
-        df = self.read_docs(docs, parse=False, verbose=verbose)
+        df = self._read_ruc_docs(
+            docs,
+            "RUCTimeStamp",
+            minimum_publication_delay=WEEKLY_RUC_MINIMUM_PUBLICATION_DELAY,
+            verbose=verbose,
+        )
         return self._handle_ruc_as_demand_curves(df)
 
     def _handle_ruc_as_demand_curves(
@@ -8351,11 +8712,6 @@ class Ercot(ISOBase):
         )
 
         df = self.parse_doc(df)
-
-        # Parse RUC Timestamp
-        df["RUC Timestamp"] = pd.to_datetime(
-            df["RUC Timestamp"],
-        ).dt.tz_localize(self.default_timezone)
 
         for col in ["Quantity", "Price", "Demand Curve Point"]:
             df[col] = pd.to_numeric(df[col], errors="coerce")
@@ -8452,18 +8808,13 @@ class Ercot(ISOBase):
         return self._handle_indicative_mcpc_rtd(df)
 
     def _handle_indicative_mcpc_rtd(self, df: pd.DataFrame) -> pd.DataFrame:
-        # Parse timestamps with DST handling. nonexistent= only applies to
-        # spring-forward (gap when 02:00 does not exist); fall-back repeated
-        # hour is handled by ambiguous= from RepeatedHourFlag.
-        df["Interval End"] = pd.to_datetime(df["IntervalEnding"]).dt.tz_localize(
-            self.default_timezone,
+        df["Interval Start"] = self._localize_indicative_interval_start(
+            df["IntervalEnding"],
             ambiguous=self.ambiguous_based_on_dstflag(
                 df.rename(columns={"IntervalEndingRepeatedHourFlag": "DSTFlag"}),
             ),
-            nonexistent="shift_forward",
         )
-
-        df["Interval Start"] = df["Interval End"] - pd.Timedelta(minutes=5)
+        df["Interval End"] = df["Interval Start"] + pd.Timedelta(minutes=5)
 
         df["RTD Timestamp"] = pd.to_datetime(df["RTDTimestamp"]).dt.tz_localize(
             self.default_timezone,
@@ -8478,8 +8829,10 @@ class Ercot(ISOBase):
         for col in price_cols:
             df[col] = df[col].astype("float64")
 
+        # Repeated-hour reports can include unchanged rows from earlier files.
         return (
             df[["Interval Start", "Interval End", "RTD Timestamp"] + price_cols]
+            .drop_duplicates()
             .sort_values(["Interval Start", "RTD Timestamp"])
             .reset_index(drop=True)
         )
@@ -8508,14 +8861,15 @@ class Ercot(ISOBase):
         )
 
         # Add the publish time to deal with duplicates downstream
-        df = pd.concat(
-            [
-                self.read_doc(doc, parse=False, verbose=verbose).assign(
-                    **{"Publish Time": doc.publish_date},
-                )
-                for doc in docs
-            ],
-        )
+        with share_document_session():
+            df = pd.concat(
+                [
+                    self.read_doc(doc, parse=False, verbose=verbose).assign(
+                        **{"Publish Time": doc.publish_date},
+                    )
+                    for doc in docs
+                ],
+            )
 
         return self._handle_as_total_capability(df)
 

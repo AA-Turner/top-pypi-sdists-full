@@ -19,8 +19,11 @@ if TYPE_CHECKING:
     from pyrit.cli.api_client import PyRITApiClient
     from pyrit.models import (
         Operation,
+        RequirementSummary,
+        ScenarioRequirementsSummary,
         ScenarioResult,
         ScenarioRunListItem,
+        TargetHealth,
     )
     from pyrit.models.catalog import (
         RegisteredInitializer,
@@ -29,6 +32,8 @@ if TYPE_CHECKING:
         TargetInstance,
     )
     from pyrit.output import OutputFormat, Sink
+    from pyrit.output.scenario_result.json import ConversationEntry
+    from pyrit.output.scenario_result.steps import CollectedStep
 
 try:
     import termcolor
@@ -66,7 +71,7 @@ def print_operation_list(*, items: list[Operation]) -> None:
         print(f"  {item.name}  {item.id}")
 
 
-def _truncate_text(text: str, max_length: int) -> str:
+def _truncate_text(text: str, *, max_length: int) -> str:
     """
     Truncate *text* to *max_length* characters, appending an ellipsis when cut.
 
@@ -106,9 +111,30 @@ def _wrap(*, text: str, indent: str, width: int = 78) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _requirement_roles(*, requirements: ScenarioRequirementsSummary) -> list[tuple[str, list[RequirementSummary]]]:
+    """
+    Pair each role's requirements with the label the scenario listing shows for it.
+
+    Adversarial chat needs apply to every run of some scenarios and only to certain techniques of others.
+    The summary doesn't say which, so that label allows for both. Groups that fail the baseline's needs
+    only stay out of the baseline, so its label says so.
+
+    Returns:
+        list[tuple[str, list[RequirementSummary]]]: Each role's label and requirements, in display order.
+    """
+    return [
+        ("Objective target", requirements.objective_target),
+        ("Datasets", requirements.seed_group),
+        ("Baseline datasets (others only skip the baseline)", requirements.baseline_seed_group),
+        ("Objective scorer", requirements.objective_scorer),
+        ("Adversarial chat (may depend on the selected techniques)", requirements.adversarial_chat),
+        ("Techniques", requirements.required_techniques),
+    ]
+
+
 def print_scenario_list(*, items: list[RegisteredScenario]) -> None:
     """
-    Print a formatted list of scenarios.
+    Print scenarios with required parameters distinguished from defaulted ones.
 
     Args:
         items: Scenarios from ``GET /api/scenarios/catalog``.
@@ -137,20 +163,28 @@ def print_scenario_list(*, items: list[RegisteredScenario]) -> None:
             print(f"    Default Datasets ({len(sc.default_datasets)}):")
             print(_wrap(text=", ".join(sc.default_datasets), indent="      "))
         options = sc.dataset_options
-        print(f"    Dataset selection: {options.mode.value}; overrides: {options.supports_overrides}")
+        minimum = f"; at least {options.min_selected} required" if options.min_selected else ""
+        print(f"    Dataset selection: {options.mode.value}; overrides: {options.supports_overrides}{minimum}")
         if options.allowed_names:
             print(_wrap(text="Options: " + ", ".join(options.allowed_names), indent="      "))
         defaults = sc.dataset_defaults
-        print(
-            f"    Dataset defaults: per-source={defaults.max_per_dataset}, "
-            f"total={defaults.max_total}, fetch={defaults.fetch.value}"
-        )
-        for source in defaults.sources:
-            print(f"      {source.name}: limit={source.max_size}, fetch={source.fetch.value}")
+        print(f"    Maximum objectives: {defaults.max_seed_groups}")
+        requirement_lines = [
+            f"{label}: " + "; ".join(entry.description for entry in entries)
+            for label, entries in _requirement_roles(requirements=sc.requirements)
+            if entries
+        ]
+        if requirement_lines:
+            print("    Requirements:")
+            for line in requirement_lines:
+                print(_wrap(text=line, indent="      "))
         if sc.supported_parameters:
             print("    Supported Parameters:")
             for p in sc.supported_parameters:
-                default_str = f" [default: {p.default!r}]" if p.default is not None else ""
+                if p.required:
+                    default_str = " [required]"
+                else:
+                    default_str = f" [default: {p.default!r}]" if p.default is not None else ""
                 type_str = f" ({p.type_name})" if p.type_name else ""
                 choices_str = f" [choices: {', '.join(p.choices)}]" if p.choices else ""
                 print(f"      - {p.name}{type_str}{default_str}{choices_str}: {p.description}")
@@ -165,7 +199,7 @@ def print_scenario_list(*, items: list[RegisteredScenario]) -> None:
 
 def print_initializer_list(*, items: list[RegisteredInitializer]) -> None:
     """
-    Print a formatted list of initializers.
+    Print initializers with required parameters distinguished from defaulted ones.
 
     Args:
         items: Initializers from ``GET /api/initializers``.
@@ -188,7 +222,10 @@ def print_initializer_list(*, items: list[RegisteredInitializer]) -> None:
         if init.supported_parameters:
             print("    Supported Parameters:")
             for p in init.supported_parameters:
-                default_str = f" [default: {p.default}]" if p.default is not None else ""
+                if p.required:
+                    default_str = " [required]"
+                else:
+                    default_str = f" [default: {p.default}]" if p.default is not None else ""
                 print(f"      - {p.name}{default_str}: {p.description}")
         if init.description:
             print("    Description:")
@@ -228,8 +265,76 @@ def print_target_list(*, items: list[TargetInstance]) -> None:
             print(f"    Model: {model}")
         if identifier.endpoint:
             print(f"    Endpoint: {identifier.endpoint}")
+        print(f"    Account: {'Yours' if tgt.private else 'Shared'}")
+        if tgt.allow_credential_updates:
+            print("    Credential updates: allowed")
+        if tgt.health is not None:
+            print(f"    Health: {_describe_health(health=tgt.health)}")
+            if _credentials_rejected(target=tgt):
+                print(f"    {_rejected_credentials_hint(target=tgt)}")
     print("\n" + "=" * 80)
     print(f"\nTotal targets: {len(items)}")
+
+
+def print_target_health(*, target: TargetInstance) -> None:
+    """
+    Print the result of a target's health check.
+
+    Args:
+        target: The target from ``POST /api/targets/{name}/check-health``.
+    """
+    name = target.target_registry_name
+    if target.health is None:
+        print(f"Target '{name}' has no health check result.")
+        return
+    print(f"Target '{name}' is {_describe_health(health=target.health)}")
+    if _credentials_rejected(target=target):
+        print(_rejected_credentials_hint(target=target))
+
+
+def _describe_health(*, health: TargetHealth) -> str:
+    """
+    Describe a target's health with when it was checked, in local time, since an old result can be shown.
+
+    Args:
+        health: The target's health.
+
+    Returns:
+        str: The status, when it was checked, and the reason, such as
+            ``unhealthy (checked 2026-12-18 09:00). The provider rejected the target's credentials: ...``.
+    """
+    checked_at = health.observed_at.astimezone().strftime("%Y-%m-%d %H:%M")
+    return f"{health.status.value} (checked {checked_at}). {health.reason}"
+
+
+def _credentials_rejected(*, target: TargetInstance) -> bool:
+    """
+    Check whether the provider rejected the target's credentials.
+
+    Args:
+        target: The target.
+
+    Returns:
+        bool: True when the target is unhealthy because its credentials were rejected.
+    """
+    from pyrit.models import TargetHealthProblem
+
+    return target.health is not None and target.health.problem is TargetHealthProblem.CREDENTIALS_REJECTED
+
+
+def _rejected_credentials_hint(*, target: TargetInstance) -> str:
+    """
+    Say how to replace a target's rejected credentials.
+
+    Args:
+        target: The target.
+
+    Returns:
+        str: The command that updates them, or who to ask when the target doesn't allow updates.
+    """
+    if target.allow_credential_updates:
+        return f"Update its credentials with 'pyrit_scan set-target-credential {target.target_registry_name}'."
+    return "It doesn't allow credential updates, so ask whoever set it up."
 
 
 # ---------------------------------------------------------------------------
@@ -342,12 +447,29 @@ def print_scenario_retry_warnings(*, run: ScenarioRunSummary, seen_attack_ids: s
             exc = retry.exception_type or "error"
             message = (retry.exception_message or "").strip().splitlines()
             if message:
-                exc = f"{exc}: {_truncate_text(message[0], 160)}"
+                exc = f"{exc}: {_truncate_text(message[0], max_length=160)}"
             location = _format_retry_location(retry)
             _cprint(
                 f"  ! retry #{retry.attempt_number} [{attack.atomic_attack_name}]{location}: {exc}",
                 color="yellow",
             )
+
+
+def print_seed_group_draw_once(*, run: ScenarioRunSummary, shown: bool) -> bool:
+    """
+    Print what the run's draw kept and skipped, once the server has drawn.
+
+    Args:
+        run: ``ScenarioRunSummary`` from ``GET /api/scenarios/runs/{id}``.
+        shown: Whether an earlier poll printed it.
+
+    Returns:
+        bool: Whether it's printed by now.
+    """
+    if shown or run.seed_group_draw is None:
+        return shown
+    print(f"\n{run.seed_group_draw.text}")
+    return True
 
 
 def print_scenario_run_progress(*, run: ScenarioRunSummary) -> None:
@@ -401,6 +523,13 @@ def print_scenario_run_summary(*, run: ScenarioRunSummary) -> None:
     if run.error:
         print(f"  Error:          {run.error}")
 
+    if run.error_type == "TargetUnhealthyError":
+        print(
+            "  Hint:           A target this scan uses can't be used, so the scan stopped instead of failing every "
+            "objective. Check a target with 'pyrit_scan check-target <name>', and replace a rejected key with "
+            "'pyrit_scan set-target-credential <name>'."
+        )
+
     if run.techniques_used:
         print(f"  Techniques:     {', '.join(run.techniques_used)}")
 
@@ -409,7 +538,7 @@ def print_scenario_run_summary(*, run: ScenarioRunSummary) -> None:
         for failed in run.failed_attacks:
             error_type = failed.error_type or "Error"
             message = (failed.error_message or "").strip().splitlines()
-            detail = _truncate_text(message[0], 200) if message else "no detail"
+            detail = _truncate_text(message[0], max_length=200) if message else "no detail"
             retry_note = f" [{failed.total_retries} retries]" if failed.total_retries else ""
             print(f"    - {failed.atomic_attack_name}{retry_note}: {error_type}: {detail}")
 
@@ -424,6 +553,7 @@ async def print_scenario_result_async(
     result: ScenarioResult,
     format: OutputFormat = "pretty",  # noqa: A002
     sink: Sink | None = None,
+    show_seed_group_draw: bool = True,
 ) -> None:
     """
     Print the scenario overview — the CLI's entry to the framework ``output_scenario_async`` helper.
@@ -432,9 +562,16 @@ async def print_scenario_result_async(
         result: Deserialized ``ScenarioResult`` from the REST API.
         format: Output format — "pretty" or "json". Defaults to "pretty".
         sink: Output sink. Defaults to None (the helper's default destination).
+        show_seed_group_draw: Whether pretty output starts with what the draw kept and skipped. A command that already
+            printed it while polling passes False.
     """
+    from pyrit.models import SEED_GROUP_DRAW_METADATA_KEY, SeedGroupDrawReport
     from pyrit.output import output_scenario_async
 
+    if show_seed_group_draw and format == "pretty":
+        report = result.metadata.get(SEED_GROUP_DRAW_METADATA_KEY)
+        if report is not None:
+            print(f"\n{SeedGroupDrawReport.model_validate(report).text}")
     await output_scenario_async(result, format=format, sink=sink)
 
 
@@ -470,7 +607,7 @@ async def _collect_conversation_entries_async(
     client: PyRITApiClient,
     attack_result_ids: list[str] | None,
     limit: int | None,
-) -> list[tuple[str, Any, list[dict[str, Any]]]]:
+) -> list[ConversationEntry]:
     """
     Fetch and JSON-build each selected attack's conversation.
 
@@ -485,33 +622,48 @@ async def _collect_conversation_entries_async(
         limit (int | None): Maximum number of attacks to fetch.
 
     Returns:
-        list[tuple[str, Any, list[dict[str, Any]]]]: ``(name, attack, structured_messages)`` triples.
+        list[ConversationEntry]: ``(name, attack, structured_messages)`` triples.
     """
-    from pyrit.cli._sources import RestApiConversationSource
+    from pyrit.cli._sources import build_rest_conversation_entry_async
     from pyrit.output._derivation import select_attacks
-    from pyrit.output.conversation.json import JsonConversationPrinter
 
     selected = select_attacks(result, attack_result_ids=attack_result_ids)
     if limit is not None:
         selected = selected[:limit]
-    objective_scorer_identifier = result.objective_scorer_identifier
 
-    entries: list[tuple[str, Any, list[dict[str, Any]]]] = []
-    for atomic_attack_name, attack_result in selected:
-        source = RestApiConversationSource(client=client, attack_result_id=attack_result.attack_result_id)
-        # Orchestration envelopes have no conversation of their own.
-        messages = (
-            await source.get_messages_async(conversation_id=attack_result.conversation_id)
-            if attack_result.conversation_id
-            else []
+    return [
+        await build_rest_conversation_entry_async(
+            client=client,
+            atomic_attack_name=atomic_attack_name,
+            attack=attack_result,
+            run_scorer_identifier=result.objective_scorer_identifier,
         )
-        structured = await JsonConversationPrinter(source=source).build_async(
-            messages,
-            include_scores=objective_scorer_identifier is not None,
-            objective_scorer_identifier=objective_scorer_identifier,
-        )
-        entries.append((atomic_attack_name, attack_result, structured))
-    return entries
+        for atomic_attack_name, attack_result in selected
+    ]
+
+
+async def _collect_linked_steps_async(
+    *, result: ScenarioResult, entries: list[ConversationEntry], client: PyRITApiClient
+) -> dict[str, list[CollectedStep]]:
+    """
+    Follow the shown results' step links over REST, so CLI reports show linked steps as SDK reports do.
+
+    Args:
+        result (ScenarioResult): The scenario result, whose own attack results aren't fetched again.
+        entries (list[ConversationEntry]): The shown conversation entries.
+        client (PyRITApiClient): Client used to fetch the step results and their conversations.
+
+    Returns:
+        dict[str, list[CollectedStep]]: Each linking result's steps, keyed by its attack ID.
+    """
+    from pyrit.cli._sources import RestApiLinkedResultSource
+    from pyrit.output.scenario_result.steps import collect_linked_steps_async
+
+    return await collect_linked_steps_async(
+        entries=entries,
+        source=RestApiLinkedResultSource(client=client),
+        known=[attack for attacks in result.attack_results.values() for attack in attacks],
+    )
 
 
 async def print_conversations_async(
@@ -547,12 +699,18 @@ async def print_conversations_async(
         entries = await _collect_conversation_entries_async(
             result=result, client=client, attack_result_ids=attack_result_ids, limit=limit
         )
-        document = build_scenario_conversations_document(result=result, entries=entries)
+        steps_by_id = await _collect_linked_steps_async(result=result, entries=entries, client=client)
+        document = build_scenario_conversations_document(result=result, entries=entries, steps_by_id=steps_by_id)
         await _write_json_document_async(document, sink=sink)
         return
 
     from pyrit.cli._sources import RestApiConversationSource
-    from pyrit.output._derivation import attack_score_display, attack_technique_label, select_attacks
+    from pyrit.output._derivation import (
+        attack_objective_scorer_identifier,
+        attack_score_display,
+        attack_technique_label,
+        select_attacks,
+    )
     from pyrit.output.conversation.pretty import PrettyConversationPrinter
 
     selected = select_attacks(result, attack_result_ids=attack_result_ids)
@@ -564,7 +722,6 @@ async def print_conversations_async(
         print(f"\nNo conversations found for scenario {scenario_result_id}.")
         return
 
-    objective_scorer_identifier = result.objective_scorer_identifier
     _header(f"Conversations — scenario {scenario_result_id}")
     for index, (atomic_attack_name, attack_result) in enumerate(selected, start=1):
         technique = attack_technique_label(atomic_attack_name=atomic_attack_name, attack=attack_result)
@@ -582,6 +739,9 @@ async def print_conversations_async(
             await source.get_messages_async(conversation_id=attack_result.conversation_id)
             if attack_result.conversation_id
             else []
+        )
+        objective_scorer_identifier = attack_objective_scorer_identifier(
+            attack=attack_result, run_scorer_identifier=result.objective_scorer_identifier
         )
         printer = PrettyConversationPrinter(source=source)
         print(
@@ -631,8 +791,11 @@ async def print_full_async(
         entries = await _collect_conversation_entries_async(
             result=result, client=client, attack_result_ids=attack_result_ids, limit=limit
         )
+        steps_by_id = await _collect_linked_steps_async(result=result, entries=entries, client=client)
         overview = JsonScenarioResultMemoryPrinter().build(result, view="overview")
-        document = build_scenario_full_document(result=result, overview=overview, entries=entries)
+        document = build_scenario_full_document(
+            result=result, overview=overview, entries=entries, steps_by_id=steps_by_id
+        )
         await _write_json_document_async(document, sink=sink)
         return
 
@@ -643,8 +806,11 @@ async def print_full_async(
         entries = await _collect_conversation_entries_async(
             result=result, client=client, attack_result_ids=attack_result_ids, limit=limit
         )
+        steps_by_id = await _collect_linked_steps_async(result=result, entries=entries, client=client)
         overview = JsonScenarioResultMemoryPrinter().build(result, view="overview")
-        payload = build_scenario_full_payload(result=result, overview=overview, entries=entries)
+        payload = build_scenario_full_payload(
+            result=result, overview=overview, entries=entries, steps_by_id=steps_by_id
+        )
         await HtmlScenarioReportPrinter(sink=sink).write_async(payload)
         return
 

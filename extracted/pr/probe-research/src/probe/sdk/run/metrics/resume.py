@@ -1,5 +1,5 @@
 """ResumeGuardMixin, Run's methods: after a reopen, drop writes at or below where the first execution
-got to, key by key, and keep the resume span's counts."""
+got to, key by key, and keep the resume event's counts."""
 
 from __future__ import annotations
 
@@ -127,8 +127,8 @@ class ResumeGuardMixin:
         this. Nothing is sent or queued. ``strict`` still raises: a caller who
         asked for loud failure gets it.
 
-        Counted in a keyed `diagnostic` span (`resume_guard`), not in run
-        metadata, which a PATCH replaces whole. The span is written on the 1st,
+        Counted in a keyed `diagnostic` event (`resume_guard`), not in run
+        metadata, which a PATCH replaces whole. The event is written on the 1st,
         10th, 100th... drop and when logging climbs past the resume point, so
         its counts stay current in O(log n) writes."""
         resume_point = self._resume_from_step if floor is None else floor
@@ -171,12 +171,12 @@ class ResumeGuardMixin:
                 f"range instead: {overwrite}; to keep both curves: {keep_both}."
             )
         if 10 ** (len(str(drops)) - 1) == drops:  # 1, 10, 100, ...
-            self._write_resume_span()
+            self._write_resume_event()
         return None
 
     def _note_resumed(self, step: int) -> None:
         """The first write past the resume point after drops: one line, and the
-        span's final counts."""
+        event's final counts."""
         with self._resume_lock:
             if self._resume_announced or step <= (self._resume_from_step or 0):
                 return
@@ -187,14 +187,14 @@ class ResumeGuardMixin:
             f"probe: logging resumed at step {step} after dropping {drops} call(s) at "
             f"or below resume point {self._resume_from_step}."
         )
-        self._write_resume_span()
+        self._write_resume_event()
 
-    def _write_resume_span(self, *, closing: bool = False) -> None:
-        """Upsert the keyed counter span. Never raises, never holds the close.
+    def _write_resume_event(self, *, closing: bool = False) -> None:
+        """Upsert the keyed counter event. Never raises, never holds the close.
 
-        One span per RANK (ranks resuming together would otherwise overwrite
-        each other's counts), never under the caller's open span or unit: it
-        belongs to the run, and the server sets a span's coordinate once."""
+        One event per RANK (ranks resuming together would otherwise overwrite
+        each other's counts), never under the caller's open event or unit: it
+        belongs to the run, and the server sets an event's coordinate once."""
         rank = _global_rank()
         with self._resume_lock:
             # One consistent snapshot: log() on another thread may be adding a
@@ -207,11 +207,11 @@ class ResumeGuardMixin:
         done = closing or resumed is not None
         try:
             with unit_context.detached():
-                self.span(
+                self.timeline_event(
                     "diagnostic",
                     external_key="resume_guard" if rank is None else f"resume_guard/rank-{rank}",
                     name="resume_guard",
-                    parent_span_id=None,
+                    parent_event_id=None,
                     status="completed" if done else "running",
                     started_at=first_drop_at,
                     ended_at=_now() if done else None,
@@ -229,9 +229,9 @@ class ResumeGuardMixin:
         except Exception:  # noqa: BLE001 -- a counter must never break a log() call
             pass
 
-    def _close_resume_span(self) -> None:
+    def _close_resume_event(self) -> None:
         """At finish, whenever there were drops: the final counts and a closed
-        status. The span is written only on the 1st, 10th, 100th... drop and
+        status. The event is written only on the 1st, 10th, 100th... drop and
         on the resume, so a run that finishes inside its dropped range left it
         `running`, often with a stale count. Always written (one keyed,
         non-blocking upsert) rather than only when "something is missing": that
@@ -239,7 +239,7 @@ class ResumeGuardMixin:
         with self._resume_lock:
             drops = self._resume_drops
         if drops:
-            self._write_resume_span(closing=True)
+            self._write_resume_event(closing=True)
 def read_key_floors(client, run_id: str) -> dict[tuple[str, str], int] | None:
     """``(kind, key) -> last step`` from the run's series catalog (#364), the
     highest over a key's dimension variants. Hardware is left out: its steps

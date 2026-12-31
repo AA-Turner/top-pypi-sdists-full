@@ -18,6 +18,7 @@
 #include "onedimensional/trivial_bound.hpp"
 #include "algorithms/dichotomic_search.hpp"
 #include "algorithms/sequential_value_correction.hpp"
+#include "algorithms/equivalent_objective.hpp"
 #include "algorithms/column_generation.hpp"
 #include "algorithms/thread_pool.hpp"
 
@@ -1284,6 +1285,8 @@ packingsolver::rectangleguillotine::Output packingsolver::rectangleguillotine::o
     if (parameters.reduction_parameters.reduce) {
         ReductionParameters reduction_parameters = parameters.reduction_parameters;
         reduction_parameters.timer = parameters.timer;
+        reduction_parameters.linear_programming_solver_name = parameters.linear_programming_solver_name;
+        reduction_parameters.optimization_mode = parameters.optimization_mode;
         Reduction reduction(instance, reduction_parameters);
 
         if (reduction.proven_infeasible()) {
@@ -1398,6 +1401,20 @@ packingsolver::rectangleguillotine::Output packingsolver::rectangleguillotine::o
         return output;
     }
 
+    // Instances solved as instances of an equivalent objective (see
+    // 'equivalent_objective').
+    if (optimize_equivalent_objective<Instance, InstanceBuilder, Solution, OptimizeParameters, Output>(
+                instance,
+                parameters,
+                algorithm_formatter,
+                [](const Instance& equivalent_instance, const OptimizeParameters& equivalent_parameters)
+                {
+                    return packingsolver::rectangleguillotine::optimize(equivalent_instance, equivalent_parameters);
+                })) {
+        algorithm_formatter.end();
+        return output;
+    }
+
     double mean_number_of_items_in_bins
         = packingsolver::mean_number_of_items_in_bins(instance);
 
@@ -1412,6 +1429,8 @@ packingsolver::rectangleguillotine::Output packingsolver::rectangleguillotine::o
     bool use_dichotomic_search = parameters.use_dichotomic_search;
     bool use_column_generation = parameters.use_column_generation;
     bool use_benders_decomposition = parameters.use_benders_decomposition;
+    if (!benders_decomposition_supported(instance))
+        use_benders_decomposition = false;
     bool use_single_bin_feasibility = parameters.use_single_bin_feasibility;
     bool use_milp_three_spaces = parameters.use_milp_three_spaces;
     if (!milp_three_spaces_supported(instance))

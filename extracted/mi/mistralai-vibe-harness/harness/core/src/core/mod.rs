@@ -17,6 +17,7 @@ mod hooks;
 mod model_context;
 mod model_input_budget;
 mod model_input_projection;
+mod older_images;
 mod pending_input;
 mod prompt;
 mod router;
@@ -235,9 +236,7 @@ pub(crate) fn initial_state_with_history(
         exact_request_tokens: None,
         rebuilt_since_reply: false,
         committed_token_usage: None,
-        committed_token_usage_unknown: Default::default(),
         turn_token_usage: None,
-        turn_token_usage_unknown: Default::default(),
         turn: TurnState::idle(),
         last_finished_turn_id: None,
         pending_input: PendingInput::default(),

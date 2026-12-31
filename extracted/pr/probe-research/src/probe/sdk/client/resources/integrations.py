@@ -2,7 +2,38 @@
 GitHub sources and commits, W&B, run and experiment code (twin: app/integrations)."""
 
 from __future__ import annotations
-from ....generated.models import (
+
+from probe.generated.api_paths import (
+    INTEGRATIONS_MIRROR_CONNECTIONS,
+    INTEGRATIONS_MIRROR_CONNECTION_SCOPE_OPTIONS,
+    INTEGRATIONS_WANDB_ACCOUNT,
+    INTEGRATIONS_WANDB_ACCOUNTS,
+    INTEGRATIONS_WANDB_ACCOUNT_RECONNECT,
+    INTEGRATIONS_WANDB_RUNS_CLAIM,
+    INTEGRATIONS_WANDB_RUN_COPIED,
+    PROJECT_CODE_SOURCE,
+    PROJECT_CODE_SOURCES,
+    PROJECT_CODE_SOURCE_CONFIRM,
+    PROJECT_CODE_SOURCE_SYNC,
+    PROJECT_COMMIT,
+    PROJECT_COMMITS,
+    PROJECT_COMMIT_MARK,
+    PROJECT_EXPERIMENT_CODE,
+    PROJECT_EXPERIMENT_WANDB_SOURCE,
+    PROJECT_EXPERIMENT_WANDB_SOURCES,
+    PROJECT_PULLS,
+    PROJECT_RELEASES,
+    PROJECT_WANDB_SOURCE,
+    PROJECT_WANDB_SOURCES,
+    PROJECT_WANDB_SOURCE_BACKFILL,
+    PROJECT_WANDB_SOURCE_BACKFILLS,
+    PROJECT_WANDB_SOURCE_BACKFILL_CANCEL,
+    PROJECT_WANDB_SOURCE_BACKFILL_RETRY,
+    RUN_CODE,
+    RUN_CODE_COMPARE,
+)
+
+from ....generated.sdk_models import (
     CodeSourceOut,
     CommitCard,
     CommitsPage,
@@ -22,7 +53,7 @@ class IntegrationsMixin:
 
     def list_project_code_sources(self, project_id: str) -> list[dict]:
         """The project's attached repositories (repo/branch/directory rows)."""
-        return self.transport.get(f"/v1/projects/{project_id}/code-sources")
+        return self.transport.get(PROJECT_CODE_SOURCES.format(project_ref=project_id))
 
     def attach_project_code_source(
         self,
@@ -59,15 +90,15 @@ class IntegrationsMixin:
             if value not in (None, "", False)
         }
         body["repo"] = repo
-        return self.transport.post(f"/v1/projects/{project_id}/code-sources", body)
+        return self.transport.post(PROJECT_CODE_SOURCES.format(project_ref=project_id), body)
 
     def detach_project_code_source(self, project_id: str, source_id: str) -> None:
-        self.transport.delete(f"/v1/projects/{project_id}/code-sources/{source_id}")
+        self.transport.delete(PROJECT_CODE_SOURCE.format(project_ref=project_id, source_id=source_id))
 
     def confirm_project_code_source(self, project_id: str, source_id: str) -> dict:
         """suggested -> active (the one-click yes to a snapshot's suggestion)."""
         return self.transport.post(
-            f"/v1/projects/{project_id}/code-sources/{source_id}/confirm", {}
+            PROJECT_CODE_SOURCE_CONFIRM.format(project_ref=project_id, source_id=source_id), {}
         )
 
     def patch_project_code_source(
@@ -91,11 +122,11 @@ class IntegrationsMixin:
             }.items()
             if value is not None
         }
-        return self.transport.patch(f"/v1/projects/{project_id}/code-sources/{source_id}", body)
+        return self.transport.patch(PROJECT_CODE_SOURCE.format(project_ref=project_id, source_id=source_id), body)
 
     def sync_project_code_source(self, project_id: str, source_id: str) -> dict:
         """Re-check the branch tip now (heals a `missing` source when it is back)."""
-        return self.transport.post(f"/v1/projects/{project_id}/code-sources/{source_id}/sync", {})
+        return self.transport.post(PROJECT_CODE_SOURCE_SYNC.format(project_ref=project_id, source_id=source_id), {})
 
     def mark_project_commit(
         self, project_id: str, sha: str, *, excluded: bool, source_id: str | None = None
@@ -105,7 +136,7 @@ class IntegrationsMixin:
         body: dict[str, object] = {"excluded": excluded}
         if source_id:
             body["source_id"] = source_id
-        self.transport.post(f"/v1/projects/{project_id}/commits/{sha}/mark", body)
+        self.transport.post(PROJECT_COMMIT_MARK.format(project_ref=project_id, sha=sha), body)
 
     # --- W&B account selection and project-owned history --------------------
 
@@ -118,13 +149,13 @@ class IntegrationsMixin:
         # Account credentials are intentional authentication input, not captured
         # research data: bypass its redactor as well as its fail-open journal.
         return self.transport.post(
-            "/v1/integrations/wandb/accounts", {"credentials": {"api_key": api_key}}
+            INTEGRATIONS_WANDB_ACCOUNTS, {"credentials": {"api_key": api_key}}
         )
 
     def reconnect_wandb_account(self, connection_id: str, *, api_key: str) -> dict:
         """Replace credentials on the same account, retaining its source identity."""
         return self.transport.post(
-            f"/v1/integrations/wandb/accounts/{connection_id}/reconnect",
+            INTEGRATIONS_WANDB_ACCOUNT_RECONNECT.format(connection_id=connection_id),
             {"credentials": {"api_key": api_key}},
         )
 
@@ -135,7 +166,7 @@ class IntegrationsMixin:
         doing the most work, its key being gone.
         """
         return self.transport.patch(
-            f"/v1/integrations/wandb/accounts/{connection_id}", {"name": name}
+            INTEGRATIONS_WANDB_ACCOUNT.format(connection_id=connection_id), {"name": name}
         )
 
     def disconnect_wandb_account(self, connection_id: str) -> None:
@@ -146,19 +177,19 @@ class IntegrationsMixin:
         the account row (revoked, reconnectable) stay; W&B itself is untouched.
         To stop importing but keep the runs, pause the sources instead
         (`patch_project_wandb_source(..., sync_enabled=False)`)."""
-        self.transport.delete(f"/v1/integrations/wandb/accounts/{connection_id}")
+        self.transport.delete(INTEGRATIONS_WANDB_ACCOUNT.format(connection_id=connection_id))
 
     def list_mirror_connections(self) -> list[dict]:
         """Connected accounts; credentials are managed in Integrations."""
-        return self.transport.get("/v1/integrations/mirror/connections")
+        return self.transport.get(INTEGRATIONS_MIRROR_CONNECTIONS)
 
     def list_mirror_scope_options(self, connection_id: str) -> list[dict]:
         return self.transport.get(
-            f"/v1/integrations/mirror/connections/{connection_id}/scope-options"
+            INTEGRATIONS_MIRROR_CONNECTION_SCOPE_OPTIONS.format(connection_id=connection_id)
         )
 
     def list_project_wandb_sources(self, project_id: str) -> list[dict]:
-        return self.transport.get(f"/v1/projects/{project_id}/wandb-sources")
+        return self.transport.get(PROJECT_WANDB_SOURCES.format(project_id=project_id))
 
     def attach_project_wandb_source(
         self, project_id: str, *, connection_id: str, external_id: str
@@ -170,7 +201,7 @@ class IntegrationsMixin:
         """
         return self.send(
             "POST",
-            f"/v1/projects/{project_id}/wandb-sources",
+            PROJECT_WANDB_SOURCES.format(project_id=project_id),
             {"connection_id": connection_id, "external_id": external_id},
             strict=True,
         )
@@ -205,19 +236,19 @@ class IntegrationsMixin:
                 body[field] = value
         if isinstance(name, agent_session.ComposedName):  # W&B's made-up name: an agent may rename it
             body["authored_by"] = agent_session.AUTHORSHIP_COMPOSED
-        return self.send("POST", "/v1/integrations/wandb/runs/claim", body, strict=True)
+        return self.send("POST", INTEGRATIONS_WANDB_RUNS_CLAIM, body, strict=True)
 
     def mark_wandb_copied(self, run_id: str) -> dict:
         """A copy's parity check passed: its reads move from W&B to Probe (`copying` -> `copied`).
         Idempotent; `{representation, reads_from_wandb}`."""
-        return self.send("POST", f"/v1/integrations/wandb/runs/{run_id}/copied", {}, strict=True)
+        return self.send("POST", INTEGRATIONS_WANDB_RUN_COPIED.format(run_id=run_id), {}, strict=True)
 
     def patch_project_wandb_source(
         self, project_id: str, attachment_id: str, *, sync_enabled: bool, expected_revision: int
     ) -> dict:
         return self.send(
             "PATCH",
-            f"/v1/projects/{project_id}/wandb-sources/{attachment_id}",
+            PROJECT_WANDB_SOURCE.format(project_id=project_id, attachment_id=attachment_id),
             {"sync_enabled": sync_enabled, "expected_revision": expected_revision},
             strict=True,
         )
@@ -228,7 +259,7 @@ class IntegrationsMixin:
         the destination stay. Pausing (`patch_project_wandb_source(...,
         sync_enabled=False)`) keeps them."""
         self.send(
-            "DELETE", f"/v1/projects/{project_id}/wandb-sources/{attachment_id}", strict=True
+            "DELETE", PROJECT_WANDB_SOURCE.format(project_id=project_id, attachment_id=attachment_id), strict=True
         )
 
     # An experiment's W&B sources live on the experiment API (server X21b):
@@ -244,7 +275,7 @@ class IntegrationsMixin:
     ) -> list[dict]:
         return self._on_experiment(
             lambda p, e: self.transport.get(
-                f"/v1/projects/{p}/experiments/{e}/wandb-sources"
+                PROJECT_EXPERIMENT_WANDB_SOURCES.format(project_ref=p, experiment_ref=e)
             ),
             experiment_id,
             project_id,
@@ -266,7 +297,7 @@ class IntegrationsMixin:
         return self._on_experiment(
             lambda p, e: self.send(
                 "POST",
-                f"/v1/projects/{p}/experiments/{e}/wandb-sources",
+                PROJECT_EXPERIMENT_WANDB_SOURCES.format(project_ref=p, experiment_ref=e),
                 {"connection_id": connection_id, "external_id": external_id},
                 strict=True,
             ),
@@ -286,7 +317,7 @@ class IntegrationsMixin:
         return self._on_experiment(
             lambda p, e: self.send(
                 "PATCH",
-                f"/v1/projects/{p}/experiments/{e}/wandb-sources/{attachment_id}",
+                PROJECT_EXPERIMENT_WANDB_SOURCE.format(project_ref=p, experiment_ref=e, attachment_id=attachment_id),
                 {"sync_enabled": sync_enabled, "expected_revision": expected_revision},
                 strict=True,
             ),
@@ -302,7 +333,7 @@ class IntegrationsMixin:
         self._on_experiment(
             lambda p, e: self.send(
                 "DELETE",
-                f"/v1/projects/{p}/experiments/{e}/wandb-sources/{attachment_id}",
+                PROJECT_EXPERIMENT_WANDB_SOURCE.format(project_ref=p, experiment_ref=e, attachment_id=attachment_id),
                 strict=True,
             ),
             experiment_id,
@@ -314,7 +345,7 @@ class IntegrationsMixin:
     ) -> dict:
         return self.send(
             "POST",
-            f"/v1/projects/{project_id}/wandb-sources/{attachment_id}/backfills",
+            PROJECT_WANDB_SOURCE_BACKFILLS.format(project_id=project_id, attachment_id=attachment_id),
             {"idempotency_key": idempotency_key},
             strict=True,
         )
@@ -323,13 +354,13 @@ class IntegrationsMixin:
         self, project_id: str, attachment_id: str, *, cursor: str | None = None, limit: int = 25
     ) -> dict:
         return self.transport.get(
-            f"/v1/projects/{project_id}/wandb-sources/{attachment_id}/backfills",
+            PROJECT_WANDB_SOURCE_BACKFILLS.format(project_id=project_id, attachment_id=attachment_id),
             params={"limit": limit, **({"cursor": cursor} if cursor else {})},
         )
 
     def get_project_wandb_backfill(self, project_id: str, attachment_id: str, job_id: str) -> dict:
         return self.transport.get(
-            f"/v1/projects/{project_id}/wandb-sources/{attachment_id}/backfills/{job_id}"
+            PROJECT_WANDB_SOURCE_BACKFILL.format(project_id=project_id, attachment_id=attachment_id, job_id=job_id)
         )
 
     def cancel_project_wandb_backfill(
@@ -337,7 +368,7 @@ class IntegrationsMixin:
     ) -> dict:
         return self.send(
             "POST",
-            f"/v1/projects/{project_id}/wandb-sources/{attachment_id}/backfills/{job_id}/cancel",
+            PROJECT_WANDB_SOURCE_BACKFILL_CANCEL.format(project_id=project_id, attachment_id=attachment_id, job_id=job_id),
             {},
             strict=True,
         )
@@ -347,7 +378,7 @@ class IntegrationsMixin:
     ) -> dict:
         return self.send(
             "POST",
-            f"/v1/projects/{project_id}/wandb-sources/{attachment_id}/backfills/{job_id}/retry",
+            PROJECT_WANDB_SOURCE_BACKFILL_RETRY.format(project_id=project_id, attachment_id=attachment_id, job_id=job_id),
             {"idempotency_key": idempotency_key},
             strict=True,
         )
@@ -355,12 +386,12 @@ class IntegrationsMixin:
     def list_project_pulls(self, project_id: str, **filters: object) -> dict:
         """One page of pull requests targeting the attached branch (proxied)."""
         params = {key: value for key, value in filters.items() if value is not None}
-        return self.transport.get(f"/v1/projects/{project_id}/pulls", params=params)
+        return self.transport.get(PROJECT_PULLS.format(project_ref=project_id), params=params)
 
     def list_project_releases(self, project_id: str, **filters: object) -> dict:
         """The repository's releases (proxied; headers only)."""
         params = {key: value for key, value in filters.items() if value is not None}
-        return self.transport.get(f"/v1/projects/{project_id}/releases", params=params)
+        return self.transport.get(PROJECT_RELEASES.format(project_ref=project_id), params=params)
 
     def list_project_commits(self, project_id: str, **filters: object) -> dict:
         """One page of the proxied commit timeline: ``{state, source, items,
@@ -368,17 +399,17 @@ class IntegrationsMixin:
         freshness, 'unavailable' means GitHub could not answer, never an empty
         history."""
         params = {key: value for key, value in filters.items() if value is not None}
-        return self.transport.get(f"/v1/projects/{project_id}/commits", params=params)
+        return self.transport.get(PROJECT_COMMITS.format(project_ref=project_id), params=params)
 
     def get_project_commit(self, project_id: str, sha: str, source_id: str | None = None) -> dict:
         """One commit in full (message body, files, stats, linked runs)."""
         params = {"source_id": source_id} if source_id else None
-        return self.transport.get(f"/v1/projects/{project_id}/commits/{sha}", params=params)
+        return self.transport.get(PROJECT_COMMIT.format(project_ref=project_id, sha=sha), params=params)
 
     def get_run_code(self, run_id: str) -> dict:
         """The run panel's answer: the commit the run's snapshot was BASED ON
         (nearest pushed ancestor — provenance, never the exact tree)."""
-        return self.transport.get(f"/v1/runs/{run_id}/code")
+        return self.transport.get(RUN_CODE.format(run_ref=run_id))
 
     def compare_run_code(self, run_id: str, to: str) -> dict:
         """What changed in code between two runs (integrations-v2 phase 6).
@@ -387,7 +418,7 @@ class IntegrationsMixin:
         them (``swapped`` says when they were reordered); ``commits`` reads
         oldest-first from STORED link rows only — mismatched repos come back
         as a named ``state``, never an error."""
-        return self.transport.get(f"/v1/runs/{run_id}/code/compare", params={"to": to})
+        return self.transport.get(RUN_CODE_COMPARE.format(run_ref=run_id), params={"to": to})
 
     def get_experiment_code(self, experiment_id: str, *, project_id: str | None = None) -> dict:
         """What changed in the repo between an experiment's runs: the
@@ -395,7 +426,7 @@ class IntegrationsMixin:
         each run's stored ``owner/repo@sha``, and the per-repo commit window.
         Stored rows only; the backend never asks GitHub on this read."""
         return self._on_experiment(
-            lambda p, e: self.transport.get(f"/v1/projects/{p}/experiments/{e}/code"),
+            lambda p, e: self.transport.get(PROJECT_EXPERIMENT_CODE.format(project_ref=p, experiment_ref=e)),
             experiment_id,
             project_id,
         )

@@ -1,6 +1,43 @@
 use super::*;
 
 impl SimulatedExecutionClient {
+    /// 该事件是否因执行时交易状态复核而不撮合(仅 bar 事件).
+    ///
+    /// 先查静态表(回测预解析结果), 未命中且注册了实盘回调时按 `(symbol, timestamp)`
+    /// 现查 Python 侧规则解析。回调异常只记告警并按可交易处理, 不影响撮合主流程。
+    fn trade_state_blocked(
+        blocks: &HashMap<String, HashSet<i64>>,
+        callback: Option<&Py<PyAny>>,
+        event: &Event,
+    ) -> bool {
+        let Event::Bar(bar) = event else {
+            return false;
+        };
+        if blocks
+            .get(&bar.symbol)
+            .is_some_and(|stamps| stamps.contains(&bar.timestamp))
+        {
+            return true;
+        }
+        let Some(callback) = callback else {
+            return false;
+        };
+        Python::attach(|py| {
+            match callback
+                .bind(py)
+                .call1((bar.symbol.as_str(), bar.timestamp))
+                .and_then(|result| result.is_truthy())
+            {
+                Ok(blocked) => blocked,
+                Err(err) => {
+                    log::warn!(target: "akquant.execution.simulated",
+                        "执行时交易状态复核回调执行失败, 按可交易处理: {err}");
+                    false
+                }
+            }
+        })
+    }
+
     pub(super) fn match_with_events<F>(
         &mut self,
         events: &[Event],
@@ -52,6 +89,13 @@ impl SimulatedExecutionClient {
                     _ => self.sorted_queue(),
                 },
             };
+            // 执行时交易状态复核: 静态表(回测预解析)命中, 或实盘回调现查为不可交易。
+            // 每根事件只查一次, 不随在途订单数重复调用 Python 回调。
+            let trade_state_blocked = Self::trade_state_blocked(
+                &self.execution_trade_state_blocks,
+                self.execution_trade_state_check_callback.as_ref(),
+                event,
+            );
             for order_id in &queue {
                 let mut synced_report: Option<Event> = None;
                 // 先按引用做只读筛选, 过了筛选再克隆快照: 多数订单在这里就被跳过
@@ -150,7 +194,11 @@ impl SimulatedExecutionClient {
                         instrument,
                         execution_policy_core: Self::effective_policy(order, ctx),
                         slippage: self.slippage_model.as_ref(),
-                        volume_limit_pct: self.volume_limit_pct,
+                        volume_limit_pct: self
+                            .volume_limit_overrides
+                            .get(&order.symbol)
+                            .copied()
+                            .unwrap_or(self.volume_limit_pct),
                         volume_used: match event {
                             Event::Bar(bar) => self
                                 .bar_volume_used
@@ -183,6 +231,12 @@ impl SimulatedExecutionClient {
                                 instrument.asset_type(),
                                 AssetType::Stock | AssetType::Fund | AssetType::Futures
                             ),
+                        round_fill_price: self
+                            .round_fill_price_overrides
+                            .get(&order.symbol)
+                            .copied()
+                            .unwrap_or(self.round_fill_price),
+                        trade_state_blocked,
                     };
                     let report_opt = matcher.match_order(order, &match_ctx);
                     if let Some(mut report) = report_opt {

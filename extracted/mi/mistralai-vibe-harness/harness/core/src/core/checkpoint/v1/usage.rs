@@ -2,11 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::features::usage::CommittedTokenUsage;
+use crate::core::features::usage::{CommittedTokenUsage, TokenTotal};
 use crate::core::wire::message::UnknownFields;
 
-/// A token total with the fields a newer build wrote on its object. The total
-/// itself stays a plain value in the runtime state; its fields sit beside it.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub(super) struct CheckpointTokenUsage {
     input_tokens: u64,
@@ -17,24 +15,24 @@ pub(super) struct CheckpointTokenUsage {
 }
 
 impl CheckpointTokenUsage {
-    pub(super) fn capture(usage: CommittedTokenUsage, unknown: &UnknownFields) -> Self {
+    pub(super) fn capture(total: &TokenTotal) -> Self {
         Self {
-            input_tokens: usage.input_tokens,
-            output_tokens: usage.output_tokens,
-            cached_input_tokens: usage.cached_input_tokens,
-            unknown: unknown.clone(),
+            input_tokens: total.counts.input_tokens,
+            output_tokens: total.counts.output_tokens,
+            cached_input_tokens: total.counts.cached_input_tokens,
+            unknown: total.unknown.clone(),
         }
     }
 
-    pub(super) fn restore(self) -> (CommittedTokenUsage, UnknownFields) {
-        (
-            CommittedTokenUsage {
+    pub(super) fn restore(self) -> TokenTotal {
+        TokenTotal {
+            counts: CommittedTokenUsage {
                 input_tokens: self.input_tokens,
                 output_tokens: self.output_tokens,
                 cached_input_tokens: self.cached_input_tokens,
             },
-            self.unknown,
-        )
+            unknown: self.unknown,
+        }
     }
 }
 
@@ -54,10 +52,10 @@ mod tests {
         });
         let usage: CheckpointTokenUsage = serde_json::from_value(saved.clone()).unwrap();
 
-        let (total, unknown) = usage.restore();
+        let total = usage.restore();
 
         assert_eq!(
-            total,
+            total.counts,
             CommittedTokenUsage {
                 input_tokens: 120,
                 output_tokens: 30,
@@ -65,7 +63,7 @@ mod tests {
             }
         );
         assert_eq!(
-            serde_json::to_value(CheckpointTokenUsage::capture(total, &unknown)).unwrap(),
+            serde_json::to_value(CheckpointTokenUsage::capture(&total)).unwrap(),
             saved
         );
     }

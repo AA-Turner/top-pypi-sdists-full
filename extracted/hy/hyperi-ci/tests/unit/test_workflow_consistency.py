@@ -2284,6 +2284,17 @@ def test_the_release_waits_for_the_commit_check(workflow_name: str) -> None:
         assert f"!contains(needs.*.result, '{result}')" in condition
 
 
+@pytest.mark.parametrize("workflow_name", LANGUAGE_WORKFLOWS)
+def test_the_release_waits_for_quality_and_test(workflow_name: str) -> None:
+    """Either one failing skips the build, and a skip isn't a failure."""
+    jobs = _load_workflow(workflow_name)["jobs"]
+    tail = jobs["release-tail"]
+    if "needs.build.result == 'success'" in str(tail["if"]):
+        assert {"quality", "test"} <= set(jobs["build"]["needs"])
+    else:
+        assert {"quality", "test"} <= set(tail["needs"])
+
+
 def test_the_fixture_token_reaches_the_fixture_repos_only() -> None:
     root = Path(__file__).resolve().parents[2]
     fleet = yaml.safe_load((root / "config/fixtures.yaml").read_text(encoding="utf-8"))
@@ -3771,6 +3782,42 @@ def _gh_render(template: str, context: Mapping[str, object]) -> object:
     if len(blocks) == 1 and blocks[0].group(0) == template.strip():
         return _gh_eval(blocks[0].group(1), context)
     return block.sub(lambda m: _gh_str(_gh_eval(m.group(1), context)), template)
+
+
+class TestKaniEvents:
+    """Which events get the Kani job, and which of those only compile."""
+
+    @pytest.mark.parametrize(
+        ("event", "ref", "will_release", "runs", "compiles"),
+        [
+            ("pull_request", "refs/pull/1/merge", "false", True, True),
+            ("merge_group", "refs/heads/gh-readonly-queue/main/x", "false", True, True),
+            ("push", "refs/heads/main", "false", True, False),
+            ("push", "refs/heads/main", "true", True, False),
+            ("workflow_dispatch", "refs/heads/main", "true", True, False),
+            ("workflow_dispatch", "refs/heads/main", "false", False, False),
+            ("push", "refs/heads/fix/x", "false", False, False),
+        ],
+    )
+    def test_only_a_run_before_the_merge_compiles_without_proving(
+        self, event: str, ref: str, will_release: str, runs: bool, compiles: bool
+    ) -> None:
+        jobs = _load_workflow("rust-ci.yml")["jobs"]
+        run_kani = jobs["plan"]["outputs"]["run-kani"]
+        plan = "steps.predict.outputs."
+        context = {
+            "github.event_name": event,
+            "github.ref": ref,
+            f"{plan}will-release": will_release,
+            f"{plan}has-kani": "true",
+            f"{plan}run-checks": "true",
+        }
+        assert _gh_render(run_kani, context) is runs
+        for needed in ("has-kani", "run-checks"):
+            assert not _gh_render(run_kani, {**context, f"{plan}{needed}": "false"})
+        [step] = [s for s in jobs["kani"]["steps"] if s.get("name") == "Run Kani"]
+        compile_only = step["env"]["HYPERCI_KANI_COMPILE_ONLY"]
+        assert _gh_render(compile_only, context) is compiles
 
 
 class TestAReleaseRunIsNeverCancelled:

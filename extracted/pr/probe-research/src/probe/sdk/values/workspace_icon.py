@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from .. import errors
 
 if TYPE_CHECKING:
-    from ...generated.models import WorkspaceIconEdit
+    from ...generated.sdk_models import WorkspaceIconEdit
 
 _EMOJI_BASE = "[©®‼⁉™\u2139〰〽㊗㊙\\u2190-\\u21ff\\u2300-\\u27ff\\u2900-\\u2bff\\U0001f000-\\U0001faff]"
 _EMOJI_PART = _EMOJI_BASE + r"\ufe0f?[\U0001f3fb-\U0001f3ff]?"

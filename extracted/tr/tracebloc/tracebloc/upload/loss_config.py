@@ -1,5 +1,5 @@
-"""The upload's loss selection (RFC-0348 D.4), moved unchanged from
-``upload/model_upload.py``; ``Model`` inherits it.
+"""The upload's loss selection (RFC-0348 D.4).
+``Model`` inherits it.
 
 ``configure_loss`` loads the user's ``loss.py`` when the model ships one
 (and always for YOLO), else returns the category's default criterion.

@@ -117,6 +117,24 @@ DEFAULT_CONFIGS = OrderedDict(
             'lower_better': True,
             'score_range': '0, 1',
         },
+        'nova': {
+            'metric_opts': {
+                'type': 'NOVA',
+                'variant': 'nvs',
+            },
+            'metric_mode': 'FR',
+            'lower_better': True,
+            'score_range': '0, ~1',
+        },
+        'nova-baseline': {
+            'metric_opts': {
+                'type': 'NOVA',
+                'variant': 'baseline',
+            },
+            'metric_mode': 'FR',
+            'lower_better': True,
+            'score_range': '0, ~1',
+        },
         'ssim': {
             'metric_opts': {
                 'type': 'SSIM',
@@ -176,6 +194,69 @@ DEFAULT_CONFIGS = OrderedDict(
             'metric_mode': 'FR',
             'score_range': '0, ~1',
         },
+        'iw_ssim': {
+            'metric_opts': {'type': 'IW_SSIM'},
+            'metric_mode': 'FR',
+            'score_range': '0, 1',
+        },
+        'iw_psnr': {
+            'metric_opts': {'type': 'IW_SSIM', 'psnr': True},
+            'metric_mode': 'FR',
+            'score_range': '~0, ~60',
+        },
+        'haarpsi': {
+            'metric_opts': {'type': 'HaarPSI'},
+            'metric_mode': 'FR',
+            'score_range': '0, 1',
+        },
+        'mdsi': {
+            'metric_opts': {'type': 'MDSI'},
+            'metric_mode': 'FR',
+            'lower_better': True,
+            'score_range': '0, 1',
+        },
+        'srsim': {
+            'metric_opts': {'type': 'SRSIM'},
+            'metric_mode': 'FR',
+            'score_range': '0, 1',
+        },
+        'vifp': {
+            'metric_opts': {'type': 'VIFp'},
+            'metric_mode': 'FR',
+            'score_range': '0, ~1',
+        },
+        'uqi': {
+            'metric_opts': {'type': 'UQI'},
+            'metric_mode': 'FR',
+            'score_range': '-1, 1',
+        },
+        'psnr_hvsm': {
+            'metric_opts': {'type': 'PSNR_HVS', 'masking': True},
+            'metric_mode': 'FR',
+            'score_range': '~0, ~60',
+        },
+        'psnr_hvs': {
+            'metric_opts': {'type': 'PSNR_HVS'},
+            'metric_mode': 'FR',
+            'score_range': '~0, ~60',
+        },
+        'dss': {
+            'metric_opts': {'type': 'DSS'},
+            'metric_mode': 'FR',
+            'score_range': '-1, 1',
+        },
+        'ms_gmsd': {
+            'metric_opts': {'type': 'MS_GMSD'},
+            'metric_mode': 'FR',
+            'lower_better': True,
+            'score_range': '0, 1',
+        },
+        'ms_gmsdc': {
+            'metric_opts': {'type': 'MS_GMSD', 'chromatic': True},
+            'metric_mode': 'FR',
+            'lower_better': True,
+            'score_range': '0, ~1',
+        },
         'gmsd': {
             'metric_opts': {
                 'type': 'GMSD',
@@ -222,6 +303,24 @@ DEFAULT_CONFIGS = OrderedDict(
             'score_range': '0, ~',
         },
         # =============================================================
+        'sseq': {
+            'metric_opts': {'type': 'SSEQ'},
+            'metric_mode': 'NR',
+            'lower_better': True,
+            'score_range': '~0, ~100',
+        },
+        'bliinds2': {
+            'metric_opts': {'type': 'BLIINDS2'},
+            'metric_mode': 'NR',
+            'lower_better': True,
+            'score_range': '~0, ~100',
+        },
+        'diivine': {
+            'metric_opts': {'type': 'DIIVINE'},
+            'metric_mode': 'NR',
+            'lower_better': True,
+            'score_range': '~0, ~100',
+        },
         'piqe': {
             'metric_opts': {
                 'type': 'PIQE',
@@ -302,7 +401,7 @@ DEFAULT_CONFIGS = OrderedDict(
             'score_range': '~0, ~100',
         },
         'musiq-ava': {
-            'metric_opts': {'type': 'MUSIQ', 'pretrained': 'ava'},
+            'metric_opts': {'type': 'MUSIQ', 'pretrained': 'ava', 'num_class': 10},
             'metric_mode': 'NR',
             'score_range': '1, 10',
         },
@@ -796,6 +895,22 @@ DEFAULT_CONFIGS = OrderedDict(
             },
             'metric_mode': 'FR',
             'score_range': '0, ~',
+        },
+        'lar_iqa': {
+            'metric_opts': {
+                'type': 'LARIQA',
+                'head': 'kan',
+            },
+            'metric_mode': 'NR',
+            'score_range': '~0, ~1',
+        },
+        'lar_iqa-mlp': {
+            'metric_opts': {
+                'type': 'LARIQA',
+                'head': 'mlp',
+            },
+            'metric_mode': 'NR',
+            'score_range': '~0, ~1',
         },
         'maclip': {
             'metric_opts': {

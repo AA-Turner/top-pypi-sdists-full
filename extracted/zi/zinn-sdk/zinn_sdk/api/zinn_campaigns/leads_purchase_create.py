@@ -132,7 +132,9 @@ def sync_detailed(
     `error_kind` and nothing charged. With `own_key_vendor` (a vendor connected under `/v1/leads/find-
     keys`) the search runs on the customer's own key: the total is `0`, nothing is charged to the wallet
     and their vendor credits pay; an unconnected vendor answers `422`
-    `refusal.leads.ownKeyNotConnected`.
+    `refusal.leads.ownKeyNotConnected`. When none of our own suppliers is known to have search credits
+    left, Live Find answers `503` `refusal.leads.suppliersEmpty` before anything is written or charged;
+    a search on the customer's own key still runs.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -186,7 +188,9 @@ def sync(
     `error_kind` and nothing charged. With `own_key_vendor` (a vendor connected under `/v1/leads/find-
     keys`) the search runs on the customer's own key: the total is `0`, nothing is charged to the wallet
     and their vendor credits pay; an unconnected vendor answers `422`
-    `refusal.leads.ownKeyNotConnected`.
+    `refusal.leads.ownKeyNotConnected`. When none of our own suppliers is known to have search credits
+    left, Live Find answers `503` `refusal.leads.suppliersEmpty` before anything is written or charged;
+    a search on the customer's own key still runs.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -235,7 +239,9 @@ async def asyncio_detailed(
     `error_kind` and nothing charged. With `own_key_vendor` (a vendor connected under `/v1/leads/find-
     keys`) the search runs on the customer's own key: the total is `0`, nothing is charged to the wallet
     and their vendor credits pay; an unconnected vendor answers `422`
-    `refusal.leads.ownKeyNotConnected`.
+    `refusal.leads.ownKeyNotConnected`. When none of our own suppliers is known to have search credits
+    left, Live Find answers `503` `refusal.leads.suppliersEmpty` before anything is written or charged;
+    a search on the customer's own key still runs.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -287,7 +293,9 @@ async def asyncio(
     `error_kind` and nothing charged. With `own_key_vendor` (a vendor connected under `/v1/leads/find-
     keys`) the search runs on the customer's own key: the total is `0`, nothing is charged to the wallet
     and their vendor credits pay; an unconnected vendor answers `422`
-    `refusal.leads.ownKeyNotConnected`.
+    `refusal.leads.ownKeyNotConnected`. When none of our own suppliers is known to have search credits
+    left, Live Find answers `503` `refusal.leads.suppliersEmpty` before anything is written or charged;
+    a search on the customer's own key still runs.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:

@@ -484,6 +484,7 @@ impl TrackedImmFrontier {
     fn resolve_target(&self, target: FlushTarget) -> Option<u64> {
         match target {
             FlushTarget::All => self.tracked.back().map(|t| t.last_seq),
+            FlushTarget::ThroughSeq(seq) => Some(seq),
         }
     }
 
@@ -569,7 +570,7 @@ enum TrackedImmState {
 mod tests {
     use crate::batch_write::BatchWriterMessage;
     use crate::block_cache_policy::BlockCachePolicy;
-    use crate::config::{CheckpointOptions, Settings};
+    use crate::config::{CheckpointOptions, EpochClaim, Settings};
     use crate::db::DbInner;
     use crate::db_state::{
         FilterFormat, SsTableHandle, SsTableId, SsTableInfo, SsTableView, SstType,
@@ -692,7 +693,7 @@ mod tests {
             stored_manifest,
             Duration::from_secs(300),
             system_clock,
-            None,
+            EpochClaim::Increment,
         )
         .await
         .unwrap();
@@ -768,6 +769,7 @@ mod tests {
                 stats_offset: 0,
                 stats_len: 0,
                 filter_format: FilterFormat::default(),
+                epoch: None,
             },
         )
     }
@@ -1118,7 +1120,7 @@ mod tests {
                 stored_manifest,
                 Duration::from_secs(300),
                 Arc::new(DefaultSystemClock::new()),
-                None,
+                EpochClaim::Increment,
             )
             .await
             .unwrap()

@@ -39,6 +39,7 @@ import asyncio
 import functools
 import os
 import sys
+import threading
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -55,6 +56,7 @@ from .version_info import VersionInfo
 if TYPE_CHECKING:
     from scalo.config.managed import ManagedSource
     from scalo.metrics import MetricsManager
+    from scalo.plugins import Plugins
 
 DEFAULT_METRICS_ADDR = "0.0.0.0:9090"
 
@@ -173,6 +175,7 @@ class CommonArgs:
         service_name: str | None = None,
         otel_tracing: bool = True,
         service_version: str | None = None,
+        plugins: Plugins | None = None,
     ) -> None:
         """Initialise the scalo logger with settings resolved from the cascade.
 
@@ -198,6 +201,8 @@ class CommonArgs:
             otel_tracing: Compose span export in. False for the one-shot
                 subcommands, which have no business dialling a collector to
                 print a config summary or a manifest.
+            plugins: The app's own parts, whose scrubber ``logger.scrub.type``
+                may name.
 
         Raises:
             LoggerError: If logger initialisation fails.
@@ -225,6 +230,7 @@ class CommonArgs:
                 service_name=service_name,
                 otel_tracing=otel_tracing,
                 service_version=service_version,
+                plugins=plugins,
             )
         except Exception as exc:
             raise LoggerError(str(exc)) from exc
@@ -441,6 +447,24 @@ class ServiceApp(ABC):
                 load_settings()   # raises on a placeholder secret
         """
 
+    def plugins(self) -> Plugins:
+        """Return the parts this app adds to scalo. Overriding it adds the ``plugins check`` command.
+
+        ``run`` uses a metrics backend and a log scrubber registered here. Pass a secrets provider on yourself::
+
+            def plugins(self):
+                plugins = Plugins()
+                plugins.register_metrics("acme_push", AcmePush)
+                plugins.register_secrets("acme_vault", AcmeVault.from_config)
+                return plugins
+
+            def run_service(self, config):
+                secrets = SecretsManager.from_config(config.get("secrets"), plugins=self.plugins())
+        """
+        from scalo.plugins import Plugins
+
+        return Plugins()
+
     def register_commands(self, app: Any) -> None:  # noqa: B027
         """Register additional app-specific subcommands.
 
@@ -516,7 +540,7 @@ def run_app(app: ServiceApp, args: list[str] | None = None) -> None:
 
 
 def _config_flag(service_app: ServiceApp, args: Sequence[str]) -> str | None:
-    """Return the ``--config`` value ``args`` give ``run`` or ``config-check``, or None.
+    """Return the ``--config`` value ``args`` give a command that loads config, or None.
 
     The subcommand's own options parse ``args``, so every spelling Typer accepts
     counts. Resilient parsing reports no errors, which Typer reports when it parses
@@ -525,18 +549,22 @@ def _config_flag(service_app: ServiceApp, args: Sequence[str]) -> str | None:
     """
     import typer
 
-    if not args or args[0] not in ("run", "config-check"):
+    words = 2 if args[:1] == ["plugins"] else 1
+    if list(args[:words]) not in (["run"], ["config-check"], ["plugins", "check"]):
         return None
-    group = typer.main.get_command(_build_typer_app(service_app, app_commands=False))
-    command = getattr(group, "commands", {})[args[0]]
-    ctx = command.make_context(args[0], list(args[1:]), resilient_parsing=True)
+    command: Any = typer.main.get_command(_build_typer_app(service_app, app_commands=False))
+    for word in args[:words]:
+        command = getattr(command, "commands", {}).get(word)
+    if command is None:
+        return None
+    ctx = command.make_context(args[words - 1], list(args[words:]), resilient_parsing=True)
     value = ctx.params.get("config")
     return value if isinstance(value, str) and value.strip() else None
 
 
 def _build_typer_app(service_app: ServiceApp, app_commands: bool = True) -> Any:
     """Construct the Typer app with standard subcommands and callback, and the app's own when ``app_commands``."""
-    from typer import Exit, Option, Typer
+    from typer import Argument, Exit, Option, Typer
 
     app = Typer(
         name=service_app.name,
@@ -646,6 +674,32 @@ def _build_typer_app(service_app: ServiceApp, app_commands: bool = True) -> Any:
         """Emit the config schema and capability catalogue from the contract and exit."""
         _handle_config_schema(service_app, directory)
 
+    if type(service_app).plugins is not ServiceApp.plugins:
+        plugins = Typer(help="Work on the parts this app adds to scalo.", no_args_is_help=True)
+        app.add_typer(plugins, name="plugins")
+
+        # Without a callback, Typer folds a group of one command into the command itself.
+        @plugins.callback()
+        def _group() -> None:
+            pass
+
+        @plugins.command()
+        def check(
+            name: str | None = Argument(None, help="The plug-in to check [default: each one the config uses]"),
+            config: str | None = Option(
+                None, "--config", "-c", help="Path to configuration file [env: <PREFIX>_CONFIG, else CLI_CONFIG]"
+            ),
+            log_level: str | None = Option(
+                None,
+                "--log-level",
+                "-l",
+                help="Log level (debug, info, warning, error) [default: config, else info]",
+                envvar="LOG_LEVEL",
+            ),
+        ) -> None:
+            """Check a plug-in against the rules scalo's own parts keep, and exit 1 when it breaks one."""
+            _handle_plugins_check(service_app, CommonArgs(config=config, log_level=log_level), name)
+
     # Let app register custom subcommands
     if app_commands:
         service_app.register_commands(app)
@@ -653,10 +707,31 @@ def _build_typer_app(service_app: ServiceApp, app_commands: bool = True) -> Any:
     return app
 
 
+def _own_plugins(service_app: ServiceApp) -> Plugins | None:
+    """Return what the app registers, or None when it has no ``plugins`` hook, so that nothing more is loaded.
+
+    Raises:
+        ConfigError: The app has a ``plugins`` that isn't the hook.
+    """
+    if type(service_app).plugins is ServiceApp.plugins:
+        return None
+    from scalo.plugins import Plugins
+
+    hook: Any = service_app.plugins
+    given = hook() if callable(hook) else hook
+    if not isinstance(given, Plugins):
+        raise ConfigError(
+            f"{type(service_app).__name__}.plugins() must return a scalo.plugins.Plugins, not a {type(given).__name__}"
+        )
+    return given
+
+
 def _handle_run(service_app: ServiceApp, args: CommonArgs) -> None:
     """Handle the 'run' subcommand lifecycle."""
     from typer import Exit
 
+    logging_up = False
+    stop_metrics: Callable[[], None] | None = None
     try:
         # Config first, then the logger, then the first log line. The logger's
         # level, format and span exporter all come from the cascade, so building
@@ -670,10 +745,17 @@ def _handle_run(service_app: ServiceApp, args: CommonArgs) -> None:
 
             info = service_app.version_info()
             service_version = os.environ.get("SERVICE_VERSION") or info.version
-            args.init_logger(config=config, service_name=service_app.name, service_version=service_version)
+            plugins = _own_plugins(service_app)
+            args.init_logger(
+                config=config, service_name=service_app.name, service_version=service_version, plugins=plugins
+            )
 
         from scalo.logger import logger
 
+        logging_up = True
+        # An app that set its own hook keeps it. Ours stays after the run, as the logger does, for a thread that outlives it.
+        if threading.excepthook is threading.__excepthook__:
+            threading.excepthook = _log_thread_error
         logger.info("starting service", service=service_app.name, version=info.version)
         logger.debug("configuration loaded", config=args.config or "(defaults)")
 
@@ -683,23 +765,31 @@ def _handle_run(service_app: ServiceApp, args: CommonArgs) -> None:
 
         from scalo.metrics import NullMetricsManager, create_metrics
         from scalo.metrics.groups import AppMetrics, ResourceMetrics
+        from scalo.metrics.manager import chosen_backend, running_backend
 
         served_metrics: MetricsManager | None = None
+        own_backends = plugins.metrics if plugins else {}
         try:
             metrics_section = _metrics_section(config)
-            otel_section = {str(k).lower(): v for k, v in (metrics_section.get("otel") or {}).items()}
-            legacy = metrics_section.get("opentelemetry") or {}
-            if not otel_section.get("service_version") and not legacy.get("service_version"):
-                otel_section["service_version"] = service_version
-            metrics_section["otel"] = otel_section
             # Backend knob, then the cascade, then opentelemetry. The OTel
             # backend is DUAL -- it pushes over OTLP and keeps serving /metrics
             # -- so defaulting to it costs a Prometheus-estate deployer nothing
             # and stops a service silently exporting nothing when the platform
             # has handed it a collector endpoint.
-            chosen = _metrics_backend(metrics_section)
-            _warn_on_unreachable_otlp_endpoint(chosen or "opentelemetry")
-            metrics_manager = create_metrics(service_app.name, backend=chosen, backend_config=metrics_section)
+            chosen = chosen_backend(metrics_section)
+            # A backend of the app's own reads its section as written, and may well push to that endpoint.
+            if running_backend(chosen, own_backends) not in own_backends:
+                otel_section = {str(k).lower(): v for k, v in (metrics_section.get("otel") or {}).items()}
+                legacy = metrics_section.get("opentelemetry") or {}
+                if not otel_section.get("service_version") and not legacy.get("service_version"):
+                    otel_section["service_version"] = service_version
+                metrics_section["otel"] = otel_section
+                _warn_on_unreachable_otlp_endpoint(chosen or "opentelemetry")
+            metrics_manager = create_metrics(
+                service_app.name, backend=chosen, backend_config=metrics_section, plugins=plugins
+            )
+            if metrics_manager.backend_name in own_backends:
+                stop_metrics = metrics_manager.stop_auto_update
             # A second setup() gives the scrub layers their log_scrub_* metrics, because
             # create_metrics() logs and its lines must already go through the scrubber.
             # setup() swaps the sinks, so a failure part-way leaves none: it is reported on
@@ -710,10 +800,13 @@ def _handle_run(service_app: ServiceApp, args: CommonArgs) -> None:
                     metrics=metrics_manager,
                     service_name=service_app.name,
                     service_version=service_version,
+                    plugins=plugins,
                 )
             except Exception as exc:
                 print_error(_scrubbed(f"scrub-metrics logger re-init failed: {exc}"))
-                args.init_logger(config=config, service_name=service_app.name, service_version=service_version)
+                args.init_logger(
+                    config=config, service_name=service_app.name, service_version=service_version, plugins=plugins
+                )
             app_metrics = AppMetrics(metrics_manager, info.version, info.commit or "unknown")
             ResourceMetrics(mgr=metrics_manager)
             service_app._metrics = served_metrics = metrics_manager
@@ -777,8 +870,13 @@ def _handle_run(service_app: ServiceApp, args: CommonArgs) -> None:
     except KeyboardInterrupt:
         print_info("shutting down")
         raise Exit(0) from None
-    except Exception as exc:
-        print_error(_scrubbed(f"fatal: {exc}"))
+    except (Exception, asyncio.CancelledError, BaseExceptionGroup) as exc:
+        if logging_up:
+            from scalo.logger import flush, logger
+
+            logger.opt(exception=exc).critical("the service stopped on an uncaught error")
+            flush()
+        print_error(_scrubbed(f"fatal: {str(exc) or type(exc).__name__}"))
         raise Exit(1) from exc
     finally:
         # Release the port on every exit path, or a restart in the same
@@ -786,6 +884,25 @@ def _handle_run(service_app: ServiceApp, args: CommonArgs) -> None:
         if service_app._observability is not None:
             service_app._observability.stop()
             service_app._observability = None
+        # Python waits for a backend's own threads before it runs any exit hook, so they are stopped here.
+        if stop_metrics is not None:
+            try:
+                stop_metrics()
+            except Exception as exc:
+                print_error(_scrubbed(f"the metrics backend failed to stop: {exc}"))
+
+
+def _log_thread_error(args: threading.ExceptHookArgs) -> None:
+    """Log an error that ends a thread, because Python's own hook prints it past the scrubber."""
+    if args.exc_value is None or isinstance(args.exc_value, SystemExit):
+        return
+    from scalo.logger import flush, logger
+
+    name = args.thread.name if args.thread else "unknown"
+    logger.opt(exception=args.exc_value).error("a thread ended on an uncaught error", thread_name=name)
+    flush()
+    # The log level or a console turned off can hide that line.
+    print_error(_scrubbed(f"thread {name} ended: {str(args.exc_value) or args.exc_type.__name__}"))
 
 
 def _run_check_config(service_app: ServiceApp, config: Any) -> None:
@@ -807,7 +924,7 @@ def _run_check_config(service_app: ServiceApp, config: Any) -> None:
         raise ConfigError(str(exc)) from exc
 
 
-def _check_scalo_settings(service_app: ServiceApp, args: CommonArgs, config: Any) -> None:
+def _check_scalo_settings(service_app: ServiceApp, args: CommonArgs, config: Any, plugins: Plugins | None) -> None:
     """Read the settings scalo reads under ``run``, connecting to nothing.
 
     Raises:
@@ -816,6 +933,7 @@ def _check_scalo_settings(service_app: ServiceApp, args: CommonArgs, config: Any
         ValueError: A setting holds a value ``run`` rejects.
     """
     from scalo.health import parse_addr
+    from scalo.metrics.manager import BUILT_IN_BACKENDS, backend_section, chosen_backend, running_backend
     from scalo.otel_tls import check_section
     from scalo.otel_tracing import config_from_cascade, resolve
     from scalo.version_check import VersionCheckConfig
@@ -828,17 +946,20 @@ def _check_scalo_settings(service_app: ServiceApp, args: CommonArgs, config: Any
         parse_addr(args.effective_metrics_addr(config))
 
     metrics_section = _metrics_section(config)
-    backend = _metrics_backend(metrics_section)
-    if backend not in (None, "prometheus", "opentelemetry"):
-        warn_ignored("metrics.backend", backend, "prometheus or opentelemetry", "prometheus")
-    if backend in (None, "opentelemetry"):
-        from scalo.metrics.opentelemetry_backend import OTEL_AVAILABLE, otel_section, resolve_otel_config
+    backend = chosen_backend(metrics_section)
+    registered = plugins.metrics if plugins else {}
+    known = [*BUILT_IN_BACKENDS, *sorted(registered.keys() - BUILT_IN_BACKENDS)]
+    if backend not in (None, *known):
+        warn_ignored("metrics.backend", backend, " or ".join(known), "prometheus")
+    runs_on = running_backend(backend, registered)
+    if runs_on in registered:
+        backend_section(runs_on, metrics_section)
+    elif runs_on == "opentelemetry":
+        from scalo.metrics.opentelemetry_backend import otel_section, resolve_otel_config
 
-        # Without the metrics extra, run reads none of these.
-        if OTEL_AVAILABLE:
-            push = resolve_otel_config(otel_section(metrics_section))
-            if push.push_active:
-                check_section(push.endpoint, push.protocol, push.tls, "METRICS", "metrics.otel")
+        push = resolve_otel_config(otel_section(metrics_section))
+        if push.push_active:
+            check_section(push.endpoint, push.protocol, push.tls, "METRICS", "metrics.otel")
 
     ignored = ignored_settings()
     if ignored:
@@ -855,9 +976,10 @@ def _handle_config_check(service_app: ServiceApp, args: CommonArgs) -> None:
         # hard-coded default rather than what the cascade yields.
         with hold_log():
             config = args.load_config(service_app.env_prefix, service_app.managed_source)
-            args.init_logger(config=config, otel_tracing=False)
+            plugins = _own_plugins(service_app)
+            args.init_logger(config=config, otel_tracing=False, plugins=plugins)
         _run_check_config(service_app, config)
-        _check_scalo_settings(service_app, args, config)
+        _check_scalo_settings(service_app, args, config, plugins)
 
         print_success("configuration is valid")
 
@@ -882,6 +1004,39 @@ def _handle_config_check(service_app: ServiceApp, args: CommonArgs) -> None:
     finally:
         # Not before the check, which would lose what was noted while scalo was imported.
         forget_ignored()
+
+
+def _handle_plugins_check(service_app: ServiceApp, args: CommonArgs, name: str | None) -> None:
+    """Handle the 'plugins check' subcommand: one line a check, then the verdict."""
+    from typer import Exit
+
+    from scalo.logger.scrub_resolver import Withheld
+    from scalo.plugins import Plugins, check
+
+    try:
+        with hold_log():
+            config = args.load_config(service_app.env_prefix, service_app.managed_source)
+            plugins = _own_plugins(service_app) or Plugins()
+            try:
+                args.init_logger(config=config, otel_tracing=False, plugins=plugins)
+            except LoggerError:
+                # A scrubber that can't be built is a failed check, and the others still run.
+                stand_ins = Plugins()
+                for scrubber in plugins.scrubber:
+                    stand_ins.register_scrubber(scrubber, Withheld)
+                args.init_logger(config=config, otel_tracing=False, plugins=stand_ins)
+        results = check.run(plugins, config, name, app_name=service_app.name)
+    except Exception as exc:
+        print_error(_scrubbed(f"nothing checked: {exc}"))
+        raise Exit(1) from exc
+    for result in results:
+        print(result)
+    failed = sum(result.failed for result in results)
+    if failed:
+        print_error(f"{failed} of {len(results)} checks failed")
+        raise Exit(1)
+    skipped = sum(result.outcome is check.Outcome.SKIPPED for result in results)
+    print_success(f"{len(results) - skipped} checks passed, {skipped} skipped")
 
 
 def _with_memory_profile(contract: Any, profile_path: str | None) -> Any:
@@ -910,12 +1065,12 @@ def _with_memory_profile(contract: Any, profile_path: str | None) -> Any:
     try:
         text = Path(profile_path).read_text(encoding="utf-8")
     except OSError as exc:
-        print_error(f"--memory-profile {profile_path}: {exc}")
+        print_error(_scrubbed(f"--memory-profile {profile_path}: {exc}"))
         raise Exit(1) from exc
     try:
         profile = MemoryProfile.model_validate_json(text)
     except ValidationError as exc:
-        print_error(f"--memory-profile {profile_path}: not a bench-memory profile: {exc}")
+        print_error(_scrubbed(f"--memory-profile {profile_path}: not a bench-memory profile: {exc}"))
         raise Exit(1) from exc
     return contract.model_copy(update={"memory": profile})
 
@@ -990,7 +1145,7 @@ def _emit_config_artifacts(contract: Any, directory: str | Path) -> list[Path]:
     try:
         return emit_config_artifacts(contract, directory)
     except DeploymentError as exc:
-        print_error(f"config artefacts failed: {exc}")
+        print_error(_scrubbed(f"config artefacts failed: {exc}"))
         raise Exit(1) from exc
 
 
@@ -1082,9 +1237,11 @@ def _stderr_scrubber() -> Callable[[str], str]:
 
 
 def _scrubbed(message: str) -> str:
-    """``message`` through the default scrubber, or a placeholder when the scrubber itself fails."""
+    """``message`` through the default scrubber then the app's own, or a placeholder when either fails."""
     try:
-        return _stderr_scrubber()(message)
+        from scalo.logger.logger import scrub_as_logged
+
+        return scrub_as_logged(_stderr_scrubber()(message))
     except Exception as exc:
         return f"(message withheld: the scrubber failed with {type(exc).__name__})"
 
@@ -1126,13 +1283,6 @@ def _metrics_section(config: Any | None) -> dict[str, Any]:
     A plain dict loses Dynaconf's case-insensitive lookup, and an env-set key arrives upper-cased.
     """
     return {str(key).lower(): value for key, value in _config_section(config, "metrics").items()}
-
-
-def _metrics_backend(metrics_section: dict[str, Any]) -> str | None:
-    """Return the backend ``METRICS_BACKEND`` names, else ``metrics.backend``, or None when neither is set."""
-    from scalo._env_compat import control_var
-
-    return control_var("METRICS_BACKEND") or metrics_section.get("backend") or None
 
 
 def _print_kv(key: str, value: str) -> None:

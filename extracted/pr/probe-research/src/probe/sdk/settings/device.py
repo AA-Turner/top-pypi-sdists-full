@@ -28,11 +28,13 @@ from pathlib import Path
 
 import httpx
 
+from probe.generated.api_paths import AUTH_DEVICE_CODE, AUTH_DEVICE_TOKEN
+
 from ...foundation.machine_slot import can_send_key
 from ...foundation.tls.tls import ssl_context
 
-_START_PATH = "/auth/device/code"
-_TOKEN_PATH = "/auth/device/token"
+_START_PATH = AUTH_DEVICE_CODE
+_TOKEN_PATH = AUTH_DEVICE_TOKEN
 _SLOW_DOWN_BACKOFF = 5
 #: The machine's one key (one-machine-key D1) and the grants a sign-in asked before it: the main key, and the
 #: read-only key that Claude Code's MCP headers send when the config holds no machine key.

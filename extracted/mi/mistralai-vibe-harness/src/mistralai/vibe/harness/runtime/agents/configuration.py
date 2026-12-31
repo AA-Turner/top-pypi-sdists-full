@@ -5,11 +5,11 @@ from collections.abc import Iterator
 from pydantic import JsonValue
 
 from ...app_server.session.models.configuration import (
-    AgentConfig,
+    AgentHarnessState,
     ConnectorAllowlistSelection,
     MaterializedSkillDefinition,
     MistralConnectorConfiguration,
-    SubagentConfig,
+    SubagentHarnessState,
     calculate_skill_catalog_fingerprint,
 )
 from ..capabilities.manager import check_direct_tool_names
@@ -27,13 +27,13 @@ from ..session.definition import (
 from .control_plane import SessionControlPlaneError
 
 
-def validate_subagent_catalog(parent: AgentConfig) -> None:
+def validate_subagent_catalog(parent: AgentHarnessState) -> None:
     """Validate authored layers without traversing inherited catalogs or binding resources."""
     for _entry, _resolved in _validated_subagent_layers(parent):
         pass
 
 
-def validate_agent_tree(root: AgentConfig) -> None:
+def validate_agent_tree(root: AgentHarnessState) -> None:
     """Refuse an agent configuration that a Session would refuse at its start or at a spawn,
     before any Session.
 
@@ -69,7 +69,7 @@ def validate_agent_tree(root: AgentConfig) -> None:
             pending.append((resolved, entry, depth + 1))
 
 
-def _check_direct_tool_names_of(entry: str, resolved: AgentConfig) -> None:
+def _check_direct_tool_names_of(entry: str, resolved: AgentHarnessState) -> None:
     try:
         check_direct_tool_names(
             build_capability_configuration_from_agent_config(resolved).provided_tools
@@ -78,7 +78,9 @@ def _check_direct_tool_names_of(entry: str, resolved: AgentConfig) -> None:
         raise ValueError(f"Subagent {entry!r} cannot be resolved: {error}") from error
 
 
-def _validated_subagent_layers(parent: AgentConfig) -> Iterator[tuple[str, AgentConfig]]:
+def _validated_subagent_layers(
+    parent: AgentHarnessState,
+) -> Iterator[tuple[str, AgentHarnessState]]:
     """Each authored layer, by its path, resolved against the agent that declares it."""
     pending = [(parent, layer, name) for name, layer in parent.subagents.items()]
     while pending:
@@ -89,7 +91,9 @@ def _validated_subagent_layers(parent: AgentConfig) -> Iterator[tuple[str, Agent
         pending.extend((resolved, child, f"{entry}/{name}") for name, child in nested.items())
 
 
-def _validated_layer(parent: AgentConfig, layer: SubagentConfig, entry: str) -> AgentConfig:
+def _validated_layer(
+    parent: AgentHarnessState, layer: SubagentHarnessState, entry: str
+) -> AgentHarnessState:
     """``layer`` resolved against ``parent``, with the checks a Session start runs on it."""
     try:
         resolved = resolve_subagent_config(parent, layer)
@@ -112,7 +116,9 @@ def without_response_format(completion: dict[str, JsonValue]) -> dict[str, JsonV
     return {key: value for key, value in completion.items() if key != "response_format"}
 
 
-def resolve_subagent_config(parent: AgentConfig, child: SubagentConfig) -> AgentConfig:
+def resolve_subagent_config(
+    parent: AgentHarnessState, child: SubagentHarnessState
+) -> AgentHarnessState:
     """Replace present settings without expanding an inherited child catalog.
 
     Built-ins merge per field: each switch the child omits keeps the parent's resolved value.
@@ -121,7 +127,7 @@ def resolve_subagent_config(parent: AgentConfig, child: SubagentConfig) -> Agent
     A child never inherits the parent's `compaction_completion`: it compacts on its own
     `completion`, the one it runs.
     """
-    values = {name: getattr(parent, name) for name in AgentConfig.model_fields}
+    values = {name: getattr(parent, name) for name in AgentHarnessState.model_fields}
     values.update(
         {name: getattr(child, name) for name in child.model_fields_set if name != "description"}
     )
@@ -149,7 +155,7 @@ def resolve_subagent_config(parent: AgentConfig, child: SubagentConfig) -> Agent
             values["subagent_policy"] = None
             if "subagents" not in child.model_fields_set:
                 values["subagents"] = {}
-    return AgentConfig.model_validate(values).model_copy(deep=True)
+    return AgentHarnessState.model_validate(values).model_copy(deep=True)
 
 
 def _narrowed_plugin_names(parent: list[str] | None, child: list[str] | None) -> list[str] | None:
@@ -222,7 +228,7 @@ def resolve_child_definition(
 
 
 def caller_callback_capabilities(
-    agent_config: AgentConfig,
+    agent_config: AgentHarnessState,
 ) -> tuple[SessionCapabilityDefinition, ...]:
     """A callback row for each tool, Hook and guardrail binding the agent tree declares, once each.
 
@@ -230,10 +236,10 @@ def caller_callback_capabilities(
     caller. Each child's own layer is read, so a binding a child declares gets a row too.
     """
     bindings: dict[str, None] = {}
-    pending: list[AgentConfig | SubagentConfig] = [agent_config]
+    pending: list[AgentHarnessState | SubagentHarnessState] = [agent_config]
     while pending:
         layer = pending.pop(0)
-        guardrails = layer.guardrails if isinstance(layer, AgentConfig) else []
+        guardrails = layer.guardrails if isinstance(layer, AgentHarnessState) else []
         for declared in (*(layer.tools or ()), *(layer.hooks or ()), *guardrails):
             bindings.setdefault(declared.binding_reference.id, None)
         pending.extend((layer.subagents or {}).values())

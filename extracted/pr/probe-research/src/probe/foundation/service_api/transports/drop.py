@@ -37,6 +37,8 @@ import time
 import uuid
 from collections.abc import Sequence
 
+from probe.generated.units import BYTES_PER_MIB
+
 from .. import paths, procid
 from ..service_api import AnswerTimeout, ServiceError
 from ..wire import MAX_LINE_BYTES, Method, build_hello, request
@@ -65,7 +67,7 @@ DROP_BODIES_DIRNAME = "bodies"
 BODY_SUFFIX = ".body"
 BODY_NAME = re.compile(rf"^[0-9a-f]{{32}}{re.escape(BODY_SUFFIX)}\Z")
 #: A body file is copied in and read back this much at a time.
-BODY_CHUNK_BYTES = 1 << 20
+BODY_CHUNK_BYTES = BYTES_PER_MIB
 #: SHARED_DROP_FOLDER (Q6 = A): every request, answer and body file is this user's alone, and removed once read.
 DROP_FILE_MODE = 0o600
 #: How a drop file is made: new (never over one), never through a link, DROP_FILE_MODE.

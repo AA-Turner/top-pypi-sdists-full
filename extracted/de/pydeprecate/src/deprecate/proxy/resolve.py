@@ -6,14 +6,15 @@ expansion, and positional-only constructor diagnostics run during proxy construc
 
 """
 
+import dataclasses
 import inspect
 import warnings
-from typing import Any, Optional
+from collections.abc import Collection
+from typing import Any, Callable, Optional
 
 from deprecate._frames import _caller_stacklevel
 from deprecate._types import TargetMode, get_deprecation_config
 from deprecate.messaging import _callable_display_name
-from deprecate.utils import _is_dataclass_target
 
 __all__: list[str] = []
 
@@ -29,6 +30,55 @@ def _is_replacement_target(target: Any) -> bool:  # noqa: ANN401
 
     """
     return target is not None and not issubclass(type(target), TargetMode)
+
+
+def _served_source_names(
+    replaces: Optional[bool],
+    skip_if: Optional[bool],
+    fallback_keys: Optional[Collection[str]],
+    lacks_key: Optional[Callable[[str], bool]],
+) -> tuple[Optional[set[str]], Optional[str]]:
+    """Return which source members a class proxy may serve (``None`` for all) and why that is not settled.
+
+    One rule shared by the import scan and the static reader, so neither guesses what the other reads. An always-true
+    ``skip_if``, or a settled target that names no replacement, serves every source member. A settled replacement
+    serves only the warn-only keys it lacks (they fall back to the source), so with none such it serves no member.
+    Each input is a tri-state: ``None`` means the caller cannot settle it, which leaves a reason beside the result.
+
+    Args:
+        replaces: Whether the target is a replacement object; ``None`` when the target cannot be settled.
+        skip_if: Whether the proxy always skips its replacement; ``None`` for a condition evaluated at call time.
+        fallback_keys: Warn-only attribute keys of the proxy; ``None`` when they cannot be settled.
+        lacks_key: Tell whether the replacement lacks a key; ``None`` when the replacement cannot be checked.
+
+    Examples:
+        >>> lacks = {"old", "gone"}.__contains__
+        >>> _served_source_names(replaces=True, skip_if=False, fallback_keys={"old", "copy"}, lacks_key=lacks)
+        ({'old'}, None)
+        >>> _served_source_names(replaces=True, skip_if=True, fallback_keys=set(), lacks_key=lacks)
+        (None, None)
+        >>> _served_source_names(replaces=False, skip_if=False, fallback_keys=set(), lacks_key=None)
+        (None, None)
+        >>> _served_source_names(replaces=True, skip_if=None, fallback_keys={"old"}, lacks_key=lacks)[1]
+        'a dynamic skip_if may expose additional source members'
+
+    """
+    # an always-true skip_if, or a settled target that names no replacement, leaves every source member reachable
+    if skip_if is True or replaces is False:
+        return None, None
+    only: set[str] = set()
+    reason = None
+    if replaces is None:
+        reason = "an unresolved target may expose source members"
+    # fallback keys unknown, or listed with nothing to check them against
+    elif fallback_keys is None or (fallback_keys and lacks_key is None):
+        reason = "cannot determine which warn-only attributes fall back to the source"
+    elif lacks_key is not None:
+        # keep the warn-only keys the replacement lacks: only those fall back to the source
+        only = {key for key in fallback_keys if lacks_key(key)}
+    if skip_if is None:
+        reason = "a dynamic skip_if may expose additional source members"
+    return only, reason
 
 
 def _get_static_attr_owner(proxy_type: Any, obj: Any) -> Any:  # noqa: ANN401
@@ -247,8 +297,9 @@ def _expand_dc_attrs_to_args(
     """Auto-expand ``attrs_mapping`` entries into ``args_mapping`` for dataclass dual-surface deprecation.
 
     When the target (or wrapped object) is a ``@dataclass``, copies ``attrs_mapping`` entries whose redirect value names
-    a dataclass ``__init__`` parameter into ``args_mapping`` so that both ``instance.old_field`` (attribute access) and
-    ``DC(old_field=5)`` (constructor kwarg) emit a ``FutureWarning`` from a single ``deprecated_class()`` call.
+    a dataclass ``__init__`` parameter into ``args_mapping`` so that class-level access through the proxy
+    (``DC.old_field``) and constructor calls (``DC(old_field=5)``) can each emit a ``FutureWarning``. The proxy
+    returns ordinary instances and does not intercept their attribute reads or writes.
 
     Returns ``(updated_args_mapping, auto_expanded_keys)``.  Returns the original ``args_mapping`` unchanged (possibly
     ``None``) when ``attrs_mapping`` is empty/``None`` or ``dc_check`` is not a dataclass.  Keys already present in
@@ -265,8 +316,8 @@ def _expand_dc_attrs_to_args(
         (None, [])
 
     """
-    # nothing to expand: no attribute aliases, or the active object is not a dataclass with ``__init__`` fields
-    if not (attrs_mapping and _is_dataclass_target(dc_check)):
+    # nothing to expand: no attribute aliases, or the active object is not a dataclass (its instances do not count)
+    if not (attrs_mapping and isinstance(dc_check, type) and dataclasses.is_dataclass(dc_check)):
         return args_mapping, []
     auto_expanded: list[str] = []
     _init_param_names: set[str] = set(inspect.signature(dc_check).parameters)

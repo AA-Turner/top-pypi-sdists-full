@@ -310,6 +310,7 @@ __all__ = (
     "SearchRoutingProfilesPaginatorName",
     "SearchRulesPaginatorName",
     "SearchSecurityProfilesPaginatorName",
+    "SearchTaskTemplatesPaginatorName",
     "SearchTestCasesPaginatorName",
     "SearchUserHierarchyGroupsPaginatorName",
     "SearchUsersPaginatorName",
@@ -1390,6 +1391,7 @@ SearchResourceTagsPaginatorName = Literal["search_resource_tags"]
 SearchRoutingProfilesPaginatorName = Literal["search_routing_profiles"]
 SearchRulesPaginatorName = Literal["search_rules"]
 SearchSecurityProfilesPaginatorName = Literal["search_security_profiles"]
+SearchTaskTemplatesPaginatorName = Literal["search_task_templates"]
 SearchTestCasesPaginatorName = Literal["search_test_cases"]
 SearchUserHierarchyGroupsPaginatorName = Literal["search_user_hierarchy_groups"]
 SearchUsersPaginatorName = Literal["search_users"]
@@ -1417,7 +1419,7 @@ SourceTypeType = Literal["CASES", "SALESFORCE", "ZENDESK"]
 StatisticType = Literal["AVG", "MAX", "SUM"]
 StatusType = Literal["COMPLETE", "DELETED", "IN_PROGRESS"]
 StorageTypeType = Literal["KINESIS_FIREHOSE", "KINESIS_STREAM", "KINESIS_VIDEO_STREAM", "S3"]
-StringComparisonTypeType = Literal["CONTAINS", "EXACT", "STARTS_WITH"]
+StringComparisonTypeType = Literal["CONTAINS", "EXACT", "RELEVANCE", "STARTS_WITH"]
 SummaryModeType = Literal["AutomatedInteraction", "ContactChain", "PostContact"]
 TargetListTypeType = Literal["PROFICIENCIES"]
 TaskTemplateFieldTypeType = Literal[
@@ -2051,6 +2053,7 @@ PaginatorName = Literal[
     "search_routing_profiles",
     "search_rules",
     "search_security_profiles",
+    "search_task_templates",
     "search_test_cases",
     "search_user_hierarchy_groups",
     "search_users",

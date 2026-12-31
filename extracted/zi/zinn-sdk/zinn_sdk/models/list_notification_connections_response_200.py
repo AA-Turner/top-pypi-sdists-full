@@ -23,12 +23,15 @@ class ListNotificationConnectionsResponse200:
     """
     Attributes:
         connections (list[NotificationConnection] | Unset):
+        can_change_shared (bool | Unset): Whether you may add, change or test destinations of the whole organisation.
+            That needs `org.update`; your own destinations never do.
         topics (list[ListNotificationConnectionsResponse200TopicsItem] | Unset): The routing units. TOPICS, not
             notification types - the matrix used to address a type enum that no notification template declares, so no cell
             of it could ever have addressed a message whatever it was set to.
     """
 
     connections: list[NotificationConnection] | Unset = UNSET
+    can_change_shared: bool | Unset = UNSET
     topics: list[ListNotificationConnectionsResponse200TopicsItem] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -39,6 +42,8 @@ class ListNotificationConnectionsResponse200:
             for connections_item_data in self.connections:
                 connections_item = connections_item_data.to_dict()
                 connections.append(connections_item)
+
+        can_change_shared = self.can_change_shared
 
         topics: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.topics, Unset):
@@ -52,6 +57,8 @@ class ListNotificationConnectionsResponse200:
         field_dict.update({})
         if connections is not UNSET:
             field_dict["connections"] = connections
+        if can_change_shared is not UNSET:
+            field_dict["can_change_shared"] = can_change_shared
         if topics is not UNSET:
             field_dict["topics"] = topics
 
@@ -74,6 +81,8 @@ class ListNotificationConnectionsResponse200:
 
                 connections.append(connections_item)
 
+        can_change_shared = d.pop("can_change_shared", UNSET)
+
         _topics = d.pop("topics", UNSET)
         topics: list[ListNotificationConnectionsResponse200TopicsItem] | Unset = UNSET
         if _topics is not UNSET:
@@ -85,6 +94,7 @@ class ListNotificationConnectionsResponse200:
 
         list_notification_connections_response_200 = cls(
             connections=connections,
+            can_change_shared=can_change_shared,
             topics=topics,
         )
 

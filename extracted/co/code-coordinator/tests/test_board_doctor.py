@@ -24,6 +24,8 @@ from coord import board_doctor_followthrough as ft
 from coord.board_doctor import (
     ACTION_ALREADY_DONE_VERIFIED_CLOSED,
     ACTION_BRANCH_MERGED_GUARD_FALSE_POSITIVE_REQUEUED,
+    ACTION_MERGED_PARTIAL_REMAINDER_DONE,
+    ACTION_MERGED_PARTIAL_REMAINDER_NOOP,
     ALERT_SKIPPED,
     CAUSE_BASELINE_RED,
     CAUSE_BRANCH_MERGED_GUARD,
@@ -99,21 +101,27 @@ from coord.board_doctor import (
     merge_queue_rows,
     merged_partial_dependent_holds,
     merged_partial_rows,
+    _merged_partial_remainder_refs,
     next_action_unperformed_rows,
     no_progress_rows,
     open_pr_stall_rows,
     predicted_after_target_drop_reason,
     relatedness_candidate_issues_for_repo,
+    rescope_clear_evidence,
     run_already_done_verify_sweep,
     run_base_sync_fix_ceiling_sweep,
     run_conflict_fix_ceiling_pending_sweep,
     run_duplicate_verify_sweep,
     run_followthrough_sweep,
+    run_merged_partial_remainder_done_sweep,
     run_open_pr_stall_sweep,
     run_pending_refile_close_sweep,
     run_refile_sweep,
     run_relatedness_cluster_sweep,
+    run_rescope_clear_sweep,
     run_sweep,
+    ACTION_RESCOPE_REQUEUED,
+    RescopeClearEvidence,
     smoke_no_verdict_rows,
     stranded_prereq_dep,
     stranded_prereq_guard,
@@ -158,6 +166,7 @@ from coord.smoke import (
     TEST_STATE_BLOCKED,
     mute_smoke_tally,
 )
+from tests.conftest import block_log_records
 
 
 def _row(key: str, cause: str, queue: str = "drive-queue", *, fresh: bool = False) -> StuckRow:
@@ -3054,6 +3063,506 @@ class TestBaselineRedRows:
         repo_name, _, issue_text = row.key.rpartition("#")
         assert repo_name == "acme/widgets"
         assert int(issue_text) == 0
+
+
+class TestBaseWorkflowCancelledOnlyRerun:
+    """#4510 (quadraui#4026): a base-branch workflow run whose only
+    non-success jobs are cancelled is not a red base — rerun it instead.
+
+    Every test ties the live GH read to the SAME commit the streak's own
+    LOCAL evidence is about (#4510 review, blocking finding 1): a
+    *board* carrying a ``baseline_red``-confirmed verdict whose
+    ``test_base_sha`` matches the mocked ``get_branch_sha`` return, unless
+    a test is specifically about that tie-in failing to hold.
+    """
+
+    REPO_GITHUB = "acme/quadraui"
+    BASE_SHA = "a" * 40
+
+    @staticmethod
+    def _run(
+        run_id: str = "100", conclusion: str | None = "failure", name: str = "macOS",
+        created_at: float = 0.0,
+    ) -> "RunSummary":
+        from coord.ci_store import RunSummary
+
+        return RunSummary(
+            run_id=run_id, name=name, status="completed", conclusion=conclusion,
+            event="push", branch="develop", url="", created_at=created_at,
+        )
+
+    @staticmethod
+    def _job(name: str, conclusion: str | None, job_id: str) -> "JobRun":
+        from coord.ci_store import JobRun
+
+        return JobRun(name=name, conclusion=conclusion, runner_name="", steps=[], job_id=job_id)
+
+    def _fake_ci(self, *, runs, jobs_by_run, rerun_calls, rerun_ok=True):
+        class _FakeCi:
+            def list_runs_for_branch(self, repo, branch, *, event=None, limit=20):
+                return runs
+
+            def list_jobs_for_run(self, repo, run_id):
+                return jobs_by_run.get(run_id, [])
+
+            def rerun_job(self, repo, run_id, job_id):
+                rerun_calls.append((repo, run_id, job_id))
+                return rerun_ok
+
+        return _FakeCi()
+
+    def _config(self) -> Config:
+        return Config(repos=[Repo(name="quadraui", github=self.REPO_GITHUB)], machines=[])
+
+    def _board_with_red_streak(self, *, test_base_sha: str | None) -> Board:
+        return Board(
+            active=[],
+            completed=[
+                Assignment(
+                    machine_name="m1", repo_name="quadraui", issue_number=1,
+                    issue_title="t", type="work", test_state="skipped",
+                    test_confirmation="baseline_red", test_base_sha=test_base_sha,
+                ),
+            ],
+        )
+
+    def _mock_branch_sha(self, monkeypatch, sha: str | None) -> None:
+        monkeypatch.setattr("coord.github_ops.get_branch_sha", lambda *a, **k: sha)
+
+    def test_cancelled_only_jobs_trigger_a_bounded_rerun_and_read_as_not_red(
+        self, monkeypatch,
+    ) -> None:
+        from coord import ci_store as ci_store_mod
+        from coord.board_doctor_policy import base_workflow_cancelled_only_rerun
+
+        rerun_calls: list[tuple[str, str, str]] = []
+        run = self._run()
+        jobs = [
+            self._job("macos (build, test, clippy)", "cancelled", "1"),
+            self._job("gallery capture (macos)", "cancelled", "2"),
+        ]
+        monkeypatch.setattr(
+            ci_store_mod, "build_ci_store",
+            lambda *a, **k: self._fake_ci(
+                runs=[run], jobs_by_run={"100": jobs}, rerun_calls=rerun_calls,
+            ),
+        )
+        self._mock_branch_sha(monkeypatch, self.BASE_SHA)
+        board = self._board_with_red_streak(test_base_sha=self.BASE_SHA)
+
+        result = base_workflow_cancelled_only_rerun("quadraui", self._config(), board)
+
+        assert result is True
+        assert rerun_calls == [
+            (self.REPO_GITHUB, "100", "1"), (self.REPO_GITHUB, "100", "2"),
+        ]
+
+    def test_a_genuine_failure_job_still_reads_as_red(self, monkeypatch) -> None:
+        from coord import ci_store as ci_store_mod
+        from coord.board_doctor_policy import base_workflow_cancelled_only_rerun
+
+        rerun_calls: list[tuple[str, str, str]] = []
+        run = self._run()
+        jobs = [
+            self._job("macos (build, test, clippy)", "failure", "1"),
+            self._job("gallery capture (macos)", "cancelled", "2"),
+        ]
+        monkeypatch.setattr(
+            ci_store_mod, "build_ci_store",
+            lambda *a, **k: self._fake_ci(
+                runs=[run], jobs_by_run={"100": jobs}, rerun_calls=rerun_calls,
+            ),
+        )
+        self._mock_branch_sha(monkeypatch, self.BASE_SHA)
+        board = self._board_with_red_streak(test_base_sha=self.BASE_SHA)
+
+        result = base_workflow_cancelled_only_rerun("quadraui", self._config(), board)
+
+        assert result is False
+        assert rerun_calls == []
+
+    def test_no_live_runs_found_leaves_the_streak_untouched(self, monkeypatch) -> None:
+        from coord import ci_store as ci_store_mod
+        from coord.board_doctor_policy import base_workflow_cancelled_only_rerun
+
+        rerun_calls: list[tuple[str, str, str]] = []
+        monkeypatch.setattr(
+            ci_store_mod, "build_ci_store",
+            lambda *a, **k: self._fake_ci(
+                runs=[], jobs_by_run={}, rerun_calls=rerun_calls,
+            ),
+        )
+        self._mock_branch_sha(monkeypatch, self.BASE_SHA)
+        board = self._board_with_red_streak(test_base_sha=self.BASE_SHA)
+
+        result = base_workflow_cancelled_only_rerun("quadraui", self._config(), board)
+
+        assert result is False
+        assert rerun_calls == []
+
+    def test_a_currently_green_run_is_not_treated_as_a_rerun_candidate(
+        self, monkeypatch,
+    ) -> None:
+        from coord import ci_store as ci_store_mod
+        from coord.board_doctor_policy import base_workflow_cancelled_only_rerun
+
+        rerun_calls: list[tuple[str, str, str]] = []
+        run = self._run(conclusion="success")
+        monkeypatch.setattr(
+            ci_store_mod, "build_ci_store",
+            lambda *a, **k: self._fake_ci(
+                runs=[run], jobs_by_run={}, rerun_calls=rerun_calls,
+            ),
+        )
+        self._mock_branch_sha(monkeypatch, self.BASE_SHA)
+        board = self._board_with_red_streak(test_base_sha=self.BASE_SHA)
+
+        result = base_workflow_cancelled_only_rerun("quadraui", self._config(), board)
+
+        assert result is False
+        assert rerun_calls == []
+
+    def test_no_evidence_tying_the_streak_to_a_commit_leaves_it_untouched(
+        self, monkeypatch,
+    ) -> None:
+        """#4510 review (blocking finding 1): an empty board (no
+        ``test_base_sha`` recorded anywhere) must never read as "any
+        commit matches" — this never even reaches a live `gh` call."""
+        from coord import ci_store as ci_store_mod
+        from coord.board_doctor_policy import base_workflow_cancelled_only_rerun
+
+        rerun_calls: list[tuple[str, str, str]] = []
+        run = self._run()
+        jobs = [self._job("gallery capture (macos)", "cancelled", "2")]
+        list_calls: list[str] = []
+
+        def _fake_build(*a, **k):
+            list_calls.append("called")
+            return self._fake_ci(runs=[run], jobs_by_run={"100": jobs}, rerun_calls=rerun_calls)
+
+        monkeypatch.setattr(ci_store_mod, "build_ci_store", _fake_build)
+        self._mock_branch_sha(monkeypatch, self.BASE_SHA)
+        board = Board(active=[], completed=[])
+
+        result = base_workflow_cancelled_only_rerun("quadraui", self._config(), board)
+
+        assert result is False
+        assert rerun_calls == []
+        assert list_calls == []
+
+    def test_a_base_that_has_moved_past_the_streaks_evidence_is_not_overridden(
+        self, monkeypatch,
+    ) -> None:
+        """#4510 review (blocking finding 1): the streak's own evidence is
+        about an OLDER commit than the base's current tip — a live read of
+        the CURRENT tip says nothing about that streak."""
+        from coord import ci_store as ci_store_mod
+        from coord.board_doctor_policy import base_workflow_cancelled_only_rerun
+
+        rerun_calls: list[tuple[str, str, str]] = []
+        run = self._run()
+        jobs = [self._job("gallery capture (macos)", "cancelled", "2")]
+        list_calls: list[str] = []
+
+        def _fake_build(*a, **k):
+            list_calls.append("called")
+            return self._fake_ci(runs=[run], jobs_by_run={"100": jobs}, rerun_calls=rerun_calls)
+
+        monkeypatch.setattr(ci_store_mod, "build_ci_store", _fake_build)
+        self._mock_branch_sha(monkeypatch, "c" * 40)  # current tip != streak's SHA
+        board = self._board_with_red_streak(test_base_sha=self.BASE_SHA)
+
+        result = base_workflow_cancelled_only_rerun("quadraui", self._config(), board)
+
+        assert result is False
+        assert rerun_calls == []
+        assert list_calls == []
+
+    def test_a_red_run_on_another_workflow_is_never_masked_by_a_cancelled_one(
+        self, monkeypatch,
+    ) -> None:
+        """#4510 review (blocking finding 1): a repo with several
+        workflows per push — a cancelled-only `macOS` run must never hide
+        a genuinely red `CI` run on the identical push."""
+        from coord import ci_store as ci_store_mod
+        from coord.board_doctor_policy import base_workflow_cancelled_only_rerun
+
+        rerun_calls: list[tuple[str, str, str]] = []
+        macos_run = self._run(run_id="100", name="macOS", conclusion="failure", created_at=2.0)
+        ci_run = self._run(run_id="200", name="CI", conclusion="failure", created_at=1.0)
+        jobs_by_run = {
+            "100": [self._job("gallery capture (macos)", "cancelled", "2")],
+            "200": [self._job("test (3.12)", "failure", "3")],
+        }
+        monkeypatch.setattr(
+            ci_store_mod, "build_ci_store",
+            lambda *a, **k: self._fake_ci(
+                runs=[macos_run, ci_run], jobs_by_run=jobs_by_run, rerun_calls=rerun_calls,
+            ),
+        )
+        self._mock_branch_sha(monkeypatch, self.BASE_SHA)
+        board = self._board_with_red_streak(test_base_sha=self.BASE_SHA)
+
+        result = base_workflow_cancelled_only_rerun("quadraui", self._config(), board)
+
+        assert result is False
+        assert rerun_calls == []
+
+    def test_skipped_jobs_are_not_rerun(self, monkeypatch) -> None:
+        """Non-blocking review note: a `skipped` job is normally an
+        intentional ``if:`` guard, so only `cancelled` jobs get a rerun
+        request — `skipped` still reads as not-red in the classifier."""
+        from coord import ci_store as ci_store_mod
+        from coord.board_doctor_policy import base_workflow_cancelled_only_rerun
+
+        rerun_calls: list[tuple[str, str, str]] = []
+        run = self._run()
+        jobs = [
+            self._job("macos (build, test, clippy)", "cancelled", "1"),
+            self._job("gallery capture (macos)", "skipped", "2"),
+        ]
+        monkeypatch.setattr(
+            ci_store_mod, "build_ci_store",
+            lambda *a, **k: self._fake_ci(
+                runs=[run], jobs_by_run={"100": jobs}, rerun_calls=rerun_calls,
+            ),
+        )
+        self._mock_branch_sha(monkeypatch, self.BASE_SHA)
+        board = self._board_with_red_streak(test_base_sha=self.BASE_SHA)
+
+        result = base_workflow_cancelled_only_rerun("quadraui", self._config(), board)
+
+        assert result is True
+        assert rerun_calls == [(self.REPO_GITHUB, "100", "1")]
+
+    def test_dry_run_fires_no_live_mutation(self, monkeypatch) -> None:
+        """#4510 review (blocking finding 2): `--dry-run` must reach no
+        `CiStore.rerun_job` call and leave the streak's suppression
+        unchanged (the caller still folds this repo into the collapsed
+        alert, same as before this classifier ran)."""
+        from coord import ci_store as ci_store_mod
+        from coord.board_doctor_policy import base_workflow_cancelled_only_rerun
+
+        rerun_calls: list[tuple[str, str, str]] = []
+        run = self._run()
+        jobs = [
+            self._job("macos (build, test, clippy)", "cancelled", "1"),
+            self._job("gallery capture (macos)", "cancelled", "2"),
+        ]
+        monkeypatch.setattr(
+            ci_store_mod, "build_ci_store",
+            lambda *a, **k: self._fake_ci(
+                runs=[run], jobs_by_run={"100": jobs}, rerun_calls=rerun_calls,
+            ),
+        )
+        self._mock_branch_sha(monkeypatch, self.BASE_SHA)
+        board = self._board_with_red_streak(test_base_sha=self.BASE_SHA)
+
+        result = base_workflow_cancelled_only_rerun(
+            "quadraui", self._config(), board, dry_run=True,
+        )
+
+        assert result is False
+        assert rerun_calls == []
+
+    def test_rerun_budget_for_one_base_commit_is_bounded_and_escalates_past_cap(
+        self, monkeypatch,
+    ) -> None:
+        from coord import ci_store as ci_store_mod
+        from coord.board_doctor_policy import base_workflow_cancelled_only_rerun
+        from coord.merge_queue import MAX_CI_STUCK_RERUNS
+
+        rerun_calls: list[tuple[str, str, str]] = []
+        run = self._run()
+        jobs = [self._job("gallery capture (macos)", "cancelled", "2")]
+        monkeypatch.setattr(
+            ci_store_mod, "build_ci_store",
+            lambda *a, **k: self._fake_ci(
+                runs=[run], jobs_by_run={"100": jobs}, rerun_calls=rerun_calls,
+            ),
+        )
+        self._mock_branch_sha(monkeypatch, self.BASE_SHA)
+        config = self._config()
+        board = self._board_with_red_streak(test_base_sha=self.BASE_SHA)
+
+        # Spend the cap once per the base commit's own budget...
+        for _ in range(MAX_CI_STUCK_RERUNS):
+            assert base_workflow_cancelled_only_rerun("quadraui", config, board) is True
+
+        spent_calls = len(rerun_calls)
+        assert spent_calls > 0
+
+        # #4510 review (blocking finding 1): past the cap this reports
+        # `False` — never a silent `True` forever — so the ordinary
+        # baseline-red alert path keeps the repo flagged red instead of
+        # this bypass quietly releasing it, while spending no further
+        # live rerun against the SAME base commit.
+        assert base_workflow_cancelled_only_rerun("quadraui", config, board) is False
+        assert len(rerun_calls) == spent_calls
+
+    def test_suppression_is_withdrawn_for_a_cancelled_only_base_run(
+        self, monkeypatch,
+    ) -> None:
+        """End-to-end (#4510 acceptance): a drive-queue row for a repo whose
+        streak is past the limit is NOT folded into
+        ``action="suppressed-baseline-red"`` when the repo's live base run
+        is cancelled-only — the exact quadraui#4026 shape."""
+        import coord.board_doctor as board_doctor_mod
+        from coord import ci_store as ci_store_mod
+
+        entries = [QueueEntry(repo="quadraui", issue=4026, state=STATE_BLOCKED)]
+        episodes = [{
+            "key": "quadraui#4026",
+            "state": STATE_BLOCKED,
+            "diagnosed_cause": queue_diagnose.CAUSE_NO_PR,
+            "diagnosis_confidence": queue_diagnose.CONFIDENCE_HIGH,
+            "diagnosis_evidence": (),
+            "resolved": False,
+            "diagnoses": 1,
+        }]
+        rerun_calls: list[tuple[str, str, str]] = []
+        run = self._run()
+        jobs = [
+            self._job("macos (build, test, clippy)", "cancelled", "1"),
+            self._job("gallery capture (macos)", "cancelled", "2"),
+        ]
+        board = self._board_with_red_streak(test_base_sha=self.BASE_SHA)
+
+        monkeypatch.setattr(board_doctor_mod, "merge_queue_rows", lambda *a, **k: [])
+        monkeypatch.setattr(board_doctor_mod, "merged_partial_rows", lambda *a, **k: [])
+        monkeypatch.setattr(board_doctor_mod, "no_progress_rows", lambda *a, **k: [])
+        monkeypatch.setattr(board_doctor_mod, "smoke_no_verdict_rows", lambda *a, **k: [])
+        monkeypatch.setattr(board_doctor_mod, "stranded_prereq_rows", lambda *a, **k: [])
+        monkeypatch.setattr(board_doctor_mod, "branch_merged_guard_rows", lambda *a, **k: [])
+        monkeypatch.setattr(board_doctor_mod, "config_drift_rows", lambda *a, **k: [])
+        monkeypatch.setattr(board_doctor_mod.queue_diagnose, "run_pass", lambda *a, **k: [])
+        monkeypatch.setattr("coord.block_log.episodes", lambda *a, **k: episodes)
+        monkeypatch.setattr("coord.block_log.read_events", lambda *a, **k: [])
+        monkeypatch.setattr(
+            "coord.commands.drive_queue._fetch_board_view_with_retry",
+            lambda: (_ for _ in ()).throw(RuntimeError("no board view in this test")),
+        )
+        monkeypatch.setattr("coord.commands.drive_queue._local_host_id", lambda: "host")
+        monkeypatch.setattr("coord.drive.list_drive_sessions", lambda: [])
+        monkeypatch.setattr(
+            "coord.health.aggregate.local_fleet_health_block", lambda *a, **k: {},
+        )
+        monkeypatch.setattr("coord.merge_queue.load_queue", lambda: [])
+        monkeypatch.setattr(
+            "coord.state.baseline_red_merge_blocked", lambda *a, **k: True,
+        )
+        monkeypatch.setattr(
+            "coord.state.baseline_red_streaks", lambda: {"quadraui": 5},
+        )
+        monkeypatch.setattr("coord.state.build_board", lambda: board)
+        monkeypatch.setattr(
+            "coord.state.list_drive_queue", lambda: [e.__dict__ for e in entries],
+        )
+        monkeypatch.setattr("coord.drive_queue.entries_from_rows", lambda rows: entries)
+        monkeypatch.setattr("coord.drive_queue.read_systemd_max_parallel_flags", lambda: {})
+        monkeypatch.setattr(
+            "coord.drive_queue.fix_round_ceiling_blocked_for_issue",
+            lambda repo_name, issue_number: False,
+        )
+        monkeypatch.setattr(
+            ci_store_mod, "build_ci_store",
+            lambda *a, **k: self._fake_ci(
+                runs=[run], jobs_by_run={"100": jobs}, rerun_calls=rerun_calls,
+            ),
+        )
+        self._mock_branch_sha(monkeypatch, self.BASE_SHA)
+
+        config = Config(repos=[Repo(name="quadraui", github=self.REPO_GITHUB)], machines=[])
+        rows = board_doctor_mod.collect_rows(config=config)
+
+        row = next(r for r in rows if r.key == "quadraui#4026")
+        assert row.suppressed is False
+        assert not any(r.queue == "baseline-red" for r in rows)
+        assert rerun_calls
+
+    def test_dry_run_does_not_fire_a_live_mutation_through_collect_rows(
+        self, monkeypatch,
+    ) -> None:
+        """#4510 review (blocking finding 2): `collect_rows`/
+        `_collect_rows_with_board` is documented as a pure, read-only
+        walk — ``dry_run=True`` must reach no `CiStore.rerun_job` call,
+        even though the repo is past `baseline_red_merge_blocked`'s
+        limit."""
+        import coord.board_doctor as board_doctor_mod
+        from coord import ci_store as ci_store_mod
+
+        entries = [QueueEntry(repo="quadraui", issue=4026, state=STATE_BLOCKED)]
+        episodes = [{
+            "key": "quadraui#4026",
+            "state": STATE_BLOCKED,
+            "diagnosed_cause": queue_diagnose.CAUSE_NO_PR,
+            "diagnosis_confidence": queue_diagnose.CONFIDENCE_HIGH,
+            "diagnosis_evidence": (),
+            "resolved": False,
+            "diagnoses": 1,
+        }]
+        rerun_calls: list[tuple[str, str, str]] = []
+        run = self._run()
+        jobs = [
+            self._job("macos (build, test, clippy)", "cancelled", "1"),
+            self._job("gallery capture (macos)", "cancelled", "2"),
+        ]
+        board = self._board_with_red_streak(test_base_sha=self.BASE_SHA)
+
+        monkeypatch.setattr(board_doctor_mod, "merge_queue_rows", lambda *a, **k: [])
+        monkeypatch.setattr(board_doctor_mod, "merged_partial_rows", lambda *a, **k: [])
+        monkeypatch.setattr(board_doctor_mod, "no_progress_rows", lambda *a, **k: [])
+        monkeypatch.setattr(board_doctor_mod, "smoke_no_verdict_rows", lambda *a, **k: [])
+        monkeypatch.setattr(board_doctor_mod, "stranded_prereq_rows", lambda *a, **k: [])
+        monkeypatch.setattr(board_doctor_mod, "branch_merged_guard_rows", lambda *a, **k: [])
+        monkeypatch.setattr(board_doctor_mod, "config_drift_rows", lambda *a, **k: [])
+        monkeypatch.setattr(board_doctor_mod.queue_diagnose, "run_pass", lambda *a, **k: [])
+        monkeypatch.setattr("coord.block_log.episodes", lambda *a, **k: episodes)
+        monkeypatch.setattr("coord.block_log.read_events", lambda *a, **k: [])
+        monkeypatch.setattr(
+            "coord.commands.drive_queue._fetch_board_view_with_retry",
+            lambda: (_ for _ in ()).throw(RuntimeError("no board view in this test")),
+        )
+        monkeypatch.setattr("coord.commands.drive_queue._local_host_id", lambda: "host")
+        monkeypatch.setattr("coord.drive.list_drive_sessions", lambda: [])
+        monkeypatch.setattr(
+            "coord.health.aggregate.local_fleet_health_block", lambda *a, **k: {},
+        )
+        monkeypatch.setattr("coord.merge_queue.load_queue", lambda: [])
+        monkeypatch.setattr(
+            "coord.state.baseline_red_merge_blocked", lambda *a, **k: True,
+        )
+        monkeypatch.setattr(
+            "coord.state.baseline_red_streaks", lambda: {"quadraui": 5},
+        )
+        monkeypatch.setattr("coord.state.build_board", lambda: board)
+        monkeypatch.setattr(
+            "coord.state.list_drive_queue", lambda: [e.__dict__ for e in entries],
+        )
+        monkeypatch.setattr("coord.drive_queue.entries_from_rows", lambda rows: entries)
+        monkeypatch.setattr("coord.drive_queue.read_systemd_max_parallel_flags", lambda: {})
+        monkeypatch.setattr(
+            "coord.drive_queue.fix_round_ceiling_blocked_for_issue",
+            lambda repo_name, issue_number: False,
+        )
+        monkeypatch.setattr(
+            ci_store_mod, "build_ci_store",
+            lambda *a, **k: self._fake_ci(
+                runs=[run], jobs_by_run={"100": jobs}, rerun_calls=rerun_calls,
+            ),
+        )
+        self._mock_branch_sha(monkeypatch, self.BASE_SHA)
+
+        config = Config(repos=[Repo(name="quadraui", github=self.REPO_GITHUB)], machines=[])
+        rows = board_doctor_mod.collect_rows(config=config, dry_run=True)
+
+        assert rerun_calls == []
+        row = next(r for r in rows if r.key == "quadraui#4026")
+        # Unchanged from before #4510 existed: `--dry-run` leaves the
+        # repo's existing suppression in place rather than previewing a
+        # live rerun it never actually fires.
+        assert row.suppressed is True
+        assert any(r.queue == "baseline-red" for r in rows)
 
 
 class TestBaselineRedConvergesLikeAnyOtherAlertRow:
@@ -7229,6 +7738,264 @@ class TestMergedPartialRows:
         assert not any(r.cause == queue_diagnose.CAUSE_PREMISE_REFUSAL for r in rows)
 
 
+# ── #4513: a `merged-partial` row whose own issue (and remainder) is
+# already closed ────────────────────────────────────────────────────────
+
+
+class TestMergedPartialRemainderRefs:
+    """:func:`_merged_partial_remainder_refs` — the two independent
+    sources :func:`run_merged_partial_remainder_done_sweep` reads a
+    remainder off."""
+
+    def test_reads_the_decision_logs_own_filed_follow_ups(self) -> None:
+        decisions = [
+            {
+                "key": "quadraui#3669", "cause": CAUSE_MERGED_PARTIAL,
+                "action": ft.ACTION_FILED, "follow_ups": [3720],
+            },
+        ]
+        assert _merged_partial_remainder_refs(
+            "quadraui#3669", None, decisions=decisions,
+        ) == [("quadraui", 3720)]
+
+    def test_ignores_a_rejected_entrys_follow_ups(self) -> None:
+        """Only `ACTION_FILED`/`ACTION_ALL_LANDED` is trusted — a plan
+        that was ultimately rejected names no real remainder."""
+        decisions = [
+            {
+                "key": "quadraui#3669", "cause": CAUSE_MERGED_PARTIAL,
+                "action": ft.ACTION_REJECTED, "follow_ups": [3720],
+            },
+        ]
+        assert _merged_partial_remainder_refs(
+            "quadraui#3669", None, decisions=decisions,
+        ) == []
+
+    def test_only_the_latest_entry_for_the_key_counts(self) -> None:
+        """An earlier `ACTION_FILED` superseded by a later entry (for
+        whatever reason) must not win just because it is the one that
+        named a follow-up — the SAME "latest entry overall, not latest
+        filtered by action" rule `pending_refiles` already follows."""
+        decisions = [
+            {
+                "key": "quadraui#3669", "cause": CAUSE_MERGED_PARTIAL,
+                "action": ft.ACTION_FILED, "follow_ups": [3720],
+            },
+            {
+                "key": "quadraui#3669", "cause": CAUSE_MERGED_PARTIAL,
+                "action": ft.ACTION_REJECTED, "follow_ups": [],
+            },
+        ]
+        assert _merged_partial_remainder_refs(
+            "quadraui#3669", None, decisions=decisions,
+        ) == []
+
+    def test_reads_a_hand_written_remainder_section(self) -> None:
+        body = (
+            "Some description.\n\n"
+            "## Remainder\n\n"
+            "Refiled as #3720.\n\n"
+            "## Files\n- coord/x.py\n"
+        )
+        assert _merged_partial_remainder_refs(
+            "quadraui#3669", body, decisions=[],
+        ) == [("quadraui", 3720)]
+
+    def test_a_remainder_section_can_name_a_different_repo(self) -> None:
+        body = "## Remainder\nFiled as other-repo#42 instead.\n"
+        assert _merged_partial_remainder_refs(
+            "quadraui#3669", body, decisions=[],
+        ) == [("other-repo", 42)]
+
+    def test_combines_both_sources_without_duplicates(self) -> None:
+        decisions = [
+            {
+                "key": "quadraui#3669", "cause": CAUSE_MERGED_PARTIAL,
+                "action": ft.ACTION_FILED, "follow_ups": [3720],
+            },
+        ]
+        body = "## Remainder\nAlso see #3720 and #3721.\n"
+        assert _merged_partial_remainder_refs(
+            "quadraui#3669", body, decisions=decisions,
+        ) == [("quadraui", 3720), ("quadraui", 3721)]
+
+    def test_no_body_and_no_decision_log_entry_names_nothing(self) -> None:
+        assert _merged_partial_remainder_refs(
+            "quadraui#3669", None, decisions=[],
+        ) == []
+
+    def test_never_names_the_row_itself(self) -> None:
+        body = "## Remainder\nSee #3669 and #3720.\n"
+        assert _merged_partial_remainder_refs(
+            "quadraui#3669", body, decisions=[],
+        ) == [("quadraui", 3720)]
+
+
+class TestRunMergedPartialRemainderDoneSweep:
+    """:func:`run_merged_partial_remainder_done_sweep` — removes a stale
+    `merged-partial` drive-queue row once its own issue AND its
+    remainder(s) are both closed. Nothing is written to GitHub; only the
+    stale row is dequeued."""
+
+    @staticmethod
+    def _config() -> Config:
+        return Config(repos=[Repo(name="quadraui", github="acme/quadraui")], machines=[])
+
+    @staticmethod
+    def _row() -> StuckRow:
+        return _row("quadraui#3669", CAUSE_MERGED_PARTIAL)
+
+    def test_removes_the_row_once_issue_and_remainder_are_both_closed(self) -> None:
+        removed: list[tuple] = []
+        recorded: list[dict] = []
+        decisions = [
+            {
+                "key": "quadraui#3669", "cause": CAUSE_MERGED_PARTIAL,
+                "action": ft.ACTION_FILED, "follow_ups": [3720],
+            },
+        ]
+
+        results = run_merged_partial_remainder_done_sweep(
+            [self._row()], config=self._config(), dry_run=False,
+            issue_closed=lambda repo, issue: True,
+            issue_body_fetcher=lambda repo, issue: None,
+            decisions=decisions,
+            remover=lambda repo, issue: (removed.append((repo, issue)), True)[1],
+            record=lambda entry: recorded.append(entry),
+        )
+
+        assert results == [{
+            "repo": "quadraui", "issue": 3669,
+            "action": ACTION_MERGED_PARTIAL_REMAINDER_DONE,
+            "detail": (
+                "quadraui#3669: issue closed, remainder(s) quadraui#3720 "
+                "also closed — removing the stale merged-partial row"
+            ),
+            "removed": True,
+        }]
+        assert removed == [("quadraui", 3669)]
+        assert len(recorded) == 1
+        assert recorded[0]["action"] == ACTION_MERGED_PARTIAL_REMAINDER_DONE
+        assert recorded[0]["cause"] == CAUSE_MERGED_PARTIAL
+        assert recorded[0]["key"] == "quadraui#3669"
+        assert recorded[0]["removed"] is True
+
+    def test_a_remover_that_confirms_nothing_removed_records_the_noop_action(self) -> None:
+        """#4513 review: `remove()` can run with no exception yet report
+        `removed=False` (the row was already gone, e.g. a concurrent
+        `coord drive-queue remove`) — that must record a DISTINCT action
+        from the confirmed-removed case, never
+        `ACTION_MERGED_PARTIAL_REMAINDER_DONE`, so `run_sweep`'s
+        withdrawal (gated on that exact action) never drops a row that is
+        still there."""
+        recorded: list[dict] = []
+        decisions = [
+            {
+                "key": "quadraui#3669", "cause": CAUSE_MERGED_PARTIAL,
+                "action": ft.ACTION_FILED, "follow_ups": [3720],
+            },
+        ]
+
+        results = run_merged_partial_remainder_done_sweep(
+            [self._row()], config=self._config(), dry_run=False,
+            issue_closed=lambda repo, issue: True,
+            issue_body_fetcher=lambda repo, issue: None,
+            decisions=decisions,
+            remover=lambda repo, issue: False,
+            record=lambda entry: recorded.append(entry),
+        )
+
+        assert results == [{
+            "repo": "quadraui", "issue": 3669,
+            "action": ACTION_MERGED_PARTIAL_REMAINDER_NOOP,
+            "detail": (
+                "quadraui#3669: issue closed, remainder(s) quadraui#3720 "
+                "also closed — removing the stale merged-partial row"
+            ),
+            "removed": False,
+        }]
+        assert len(recorded) == 1
+        assert recorded[0]["action"] == ACTION_MERGED_PARTIAL_REMAINDER_NOOP
+        assert recorded[0]["removed"] is False
+
+    def test_a_still_open_issue_is_never_acted_on(self) -> None:
+        decisions = [
+            {
+                "key": "quadraui#3669", "cause": CAUSE_MERGED_PARTIAL,
+                "action": ft.ACTION_FILED, "follow_ups": [3720],
+            },
+        ]
+
+        results = run_merged_partial_remainder_done_sweep(
+            [self._row()], config=self._config(), dry_run=False,
+            issue_closed=lambda repo, issue: issue != 3669,
+            issue_body_fetcher=lambda repo, issue: None,
+            decisions=decisions,
+        )
+
+        assert results == []
+
+    def test_a_closed_issue_with_no_named_remainder_is_never_acted_on(self) -> None:
+        results = run_merged_partial_remainder_done_sweep(
+            [self._row()], config=self._config(), dry_run=False,
+            issue_closed=lambda repo, issue: True,
+            issue_body_fetcher=lambda repo, issue: None,
+            decisions=[],
+        )
+
+        assert results == []
+
+    def test_a_still_open_remainder_is_never_acted_on(self) -> None:
+        decisions = [
+            {
+                "key": "quadraui#3669", "cause": CAUSE_MERGED_PARTIAL,
+                "action": ft.ACTION_FILED, "follow_ups": [3720],
+            },
+        ]
+
+        results = run_merged_partial_remainder_done_sweep(
+            [self._row()], config=self._config(), dry_run=False,
+            issue_closed=lambda repo, issue: issue != 3720,
+            issue_body_fetcher=lambda repo, issue: None,
+            decisions=decisions,
+        )
+
+        assert results == []
+
+    def test_dry_run_reports_would_remove_and_writes_nothing(self) -> None:
+        removed: list[tuple] = []
+        recorded: list[dict] = []
+        decisions = [
+            {
+                "key": "quadraui#3669", "cause": CAUSE_MERGED_PARTIAL,
+                "action": ft.ACTION_FILED, "follow_ups": [3720],
+            },
+        ]
+
+        results = run_merged_partial_remainder_done_sweep(
+            [self._row()], config=self._config(), dry_run=True,
+            issue_closed=lambda repo, issue: True,
+            issue_body_fetcher=lambda repo, issue: None,
+            decisions=decisions,
+            remover=lambda repo, issue: (removed.append((repo, issue)), True)[1],
+            record=lambda entry: recorded.append(entry),
+        )
+
+        assert [r["action"] for r in results] == ["would-remove"]
+        assert removed == []
+        assert recorded == []
+
+    def test_a_non_merged_partial_row_is_skipped(self) -> None:
+        results = run_merged_partial_remainder_done_sweep(
+            [_row("quadraui#3669", queue_diagnose.CAUSE_PREMISE_REFUSAL)],
+            config=self._config(), dry_run=False,
+            issue_closed=lambda repo, issue: True,
+            decisions=[],
+        )
+
+        assert results == []
+
+
 # ── #4430: a `done` row mis-tagged before the #3863 self-heal caught it ────
 
 
@@ -7601,6 +8368,14 @@ class TestCollectRowsResolvesTestFailureEvidenceForRealCaller:
         monkeypatch.setattr("coord.state.baseline_red_merge_blocked", lambda *a, **k: True)
         monkeypatch.setattr(
             "coord.state.baseline_red_streaks", lambda: {"acme/widgets": 5},
+        )
+        # #4510: this test is about the per-row subtraction, not the live
+        # base-workflow-run bypass — keep it off (and avoid a real `gh`
+        # call) so this test's own streak reading is trusted unconditionally,
+        # exactly like it was before #4510 existed.
+        monkeypatch.setattr(
+            "coord.board_doctor_policy.base_workflow_cancelled_only_rerun",
+            lambda *a, **k: False,
         )
         monkeypatch.setattr("coord.state.build_board", lambda: board)
         monkeypatch.setattr(
@@ -15510,6 +16285,468 @@ class TestRunSweepDuplicateIntegration:
         )
 
         assert seen_excludes == [frozenset({("acme/widgets", 65)})]
+
+
+# ── #4507: clear a premise-refusal park that predates its re-scope ─────────
+
+
+class TestEpisodeStuckRowDropsLiveWaitingOrRunning:
+    """#4507: `_episode_stuck_row` must not rebuild `CAUSE_PREMISE_REFUSAL`
+    (or any other settled episode) from a stale stored diagnosis once the
+    live drive-queue row has moved to `STATE_WAITING`/`STATE_RUNNING` --
+    the two states a `clear-refusal` + `remove`+`add` cycle actually
+    produces. `STATE_DONE`/`STATE_MERGED_PARTIAL` were already covered."""
+
+    @staticmethod
+    def _episode(key: str) -> dict:
+        return {
+            "key": key,
+            "state": STATE_PARKED,
+            "diagnosed_cause": queue_diagnose.CAUSE_PREMISE_REFUSAL,
+            "diagnosis_confidence": queue_diagnose.CONFIDENCE_HIGH,
+            "diagnosis_evidence": ("last_reason: premise-refusal park",),
+            "resolved": False,
+            "diagnoses": 1,
+        }
+
+    def test_a_waiting_live_row_suppresses_the_stale_episode(self) -> None:
+        key = "quadraui#3997"
+        entries_by_key = {key: QueueEntry(repo="quadraui", issue=3997, state=STATE_WAITING)}
+        assert _episode_stuck_row(self._episode(key), entries_by_key=entries_by_key) is None
+
+    def test_a_running_live_row_suppresses_the_stale_episode(self) -> None:
+        key = "quadraui#3997"
+        entries_by_key = {key: QueueEntry(repo="quadraui", issue=3997, state=STATE_RUNNING)}
+        assert _episode_stuck_row(self._episode(key), entries_by_key=entries_by_key) is None
+
+    def test_a_still_parked_live_row_still_rebuilds_the_episode(self) -> None:
+        """A row genuinely still parked (not yet cleared) keeps getting its
+        stored cause rebuilt -- this guard must only suppress the two
+        LIVE states a clear actually produces, never the parked state
+        itself."""
+        key = "quadraui#3997"
+        entries_by_key = {key: QueueEntry(repo="quadraui", issue=3997, state=STATE_PARKED)}
+        row = _episode_stuck_row(self._episode(key), entries_by_key=entries_by_key)
+        assert row is not None
+        assert row.cause == queue_diagnose.CAUSE_PREMISE_REFUSAL
+
+    def test_no_live_entries_map_still_rebuilds_the_episode(self) -> None:
+        """`entries_by_key=None` (the default) skips this check entirely --
+        a caller with no live rows on hand never crashes."""
+        row = _episode_stuck_row(self._episode("quadraui#3997"))
+        assert row is not None
+
+
+class TestRescopeClearEvidence:
+    """#4507: `rescope_clear_evidence` -- the timestamp comparison between
+    a #3164/#3931 refusal's own `finished_at` and the issue's own latest
+    title/body edit (`coord.github_ops.get_issue_edit_timestamps` --
+    GraphQL `lastEditedAt` and `RenamedTitleEvent`, deliberately never
+    REST `updatedAt`: that field also bumps on a comment, which would
+    make the coordinator's own post-refusal comment read as a re-scope)."""
+
+    @staticmethod
+    def _config() -> Config:
+        return Config(repos=[Repo(name="quadraui", github="JDonaghy/quadraui")], machines=[])
+
+    @staticmethod
+    def _board(*, status: str = "refused_premise", finished_at: float = 1000.0) -> Board:
+        return Board(completed=[
+            Assignment(
+                machine_name="m1", repo_name="quadraui", issue_number=3997,
+                issue_title="x", status=status, type="work",
+                assignment_id="a-3997", finished_at=finished_at, dispatched_at=900.0,
+            ),
+        ])
+
+    def test_a_refusal_older_than_the_issue_body_edit_reads_stale(self, monkeypatch) -> None:
+        monkeypatch.setattr(
+            "coord.github_ops.get_issue_edit_timestamps",
+            lambda *a, **k: {"bodyEditedAt": "2026-07-02T18:28:00Z", "titleEditedAt": None},
+        )
+        evidence = rescope_clear_evidence(
+            "quadraui", 3997, config=self._config(),
+            board=self._board(finished_at=1000.0),
+        )
+        assert evidence.stale is True
+        assert evidence.assignment_id == "a-3997"
+        assert "re-scope" in evidence.reason
+
+    def test_a_refusal_older_than_the_issue_title_edit_reads_stale(self, monkeypatch) -> None:
+        monkeypatch.setattr(
+            "coord.github_ops.get_issue_edit_timestamps",
+            lambda *a, **k: {"bodyEditedAt": None, "titleEditedAt": "2026-07-02T18:28:00Z"},
+        )
+        evidence = rescope_clear_evidence(
+            "quadraui", 3997, config=self._config(),
+            board=self._board(finished_at=1000.0),
+        )
+        assert evidence.stale is True
+
+    def test_a_refusal_that_still_postdates_the_edit_is_not_stale(self, monkeypatch) -> None:
+        # The issue's own last edit resolves to an epoch time BEFORE the
+        # refusal's own `finished_at` (1000.0) -- the refusal still
+        # describes the issue as it stands.
+        monkeypatch.setattr(
+            "coord.github_ops.get_issue_edit_timestamps",
+            lambda *a, **k: {
+                "bodyEditedAt": "1970-01-01T00:00:00Z", "titleEditedAt": None,
+            },
+        )
+        evidence = rescope_clear_evidence(
+            "quadraui", 3997, config=self._config(), board=self._board(finished_at=1000.0),
+        )
+        assert evidence.stale is False
+        assert "postdates" in evidence.detail
+
+    def test_a_post_refusal_comment_is_not_an_edit_and_is_not_stale(self, monkeypatch) -> None:
+        # #4507 review: the coordinator's own `post_refused_premise`/
+        # `post_needs_decomposition` comment lands on GitHub strictly
+        # AFTER the refusal (bumping REST `updatedAt`), but is neither a
+        # body edit nor a title rename -- `get_issue_edit_timestamps`
+        # reports no edit at all, so this must read `stale=False`, not
+        # `True`. This is the #4507 review's regression case: a refusal at
+        # T0, a coordinator comment at T1 > T0, no title/body edit.
+        monkeypatch.setattr(
+            "coord.github_ops.get_issue_edit_timestamps",
+            lambda *a, **k: {"bodyEditedAt": None, "titleEditedAt": None},
+        )
+        evidence = rescope_clear_evidence(
+            "quadraui", 3997, config=self._config(), board=self._board(finished_at=1000.0),
+        )
+        assert evidence.stale is False
+
+    def test_no_refusal_assignment_is_not_stale(self, monkeypatch) -> None:
+        evidence = rescope_clear_evidence(
+            "quadraui", 3997, config=self._config(), board=Board(),
+        )
+        assert evidence.stale is False
+
+    def test_a_non_refusal_status_is_not_stale(self, monkeypatch) -> None:
+        evidence = rescope_clear_evidence(
+            "quadraui", 3997, config=self._config(),
+            board=self._board(status="done"),
+        )
+        assert evidence.stale is False
+
+    def test_an_unreadable_issue_edit_time_is_not_stale(self, monkeypatch) -> None:
+        monkeypatch.setattr(
+            "coord.github_ops.get_issue_edit_timestamps",
+            lambda *a, **k: {"bodyEditedAt": None, "titleEditedAt": None},
+        )
+        evidence = rescope_clear_evidence(
+            "quadraui", 3997, config=self._config(), board=self._board(),
+        )
+        assert evidence.stale is False
+
+    def test_a_github_read_failure_is_not_stale(self, monkeypatch) -> None:
+        def _raise(*a, **k):
+            raise RuntimeError("gh unreachable")
+
+        monkeypatch.setattr("coord.github_ops.get_issue_edit_timestamps", _raise)
+        evidence = rescope_clear_evidence(
+            "quadraui", 3997, config=self._config(), board=self._board(),
+        )
+        assert evidence.stale is False
+
+
+class TestRunRescopeClearSweep:
+    """#4507's own acceptance bullet, at the sweep level: a replay of
+    quadraui#3997's state (refusal at T0, issue edited at T1 > T0, row
+    parked) clears the refusal and requeues, with no alert produced."""
+
+    @staticmethod
+    def _config() -> Config:
+        return Config(repos=[Repo(name="quadraui", github="JDonaghy/quadraui")], machines=[])
+
+    @staticmethod
+    def _row() -> StuckRow:
+        return _row("quadraui#3997", queue_diagnose.CAUSE_PREMISE_REFUSAL)
+
+    def test_a_stale_refusal_is_cleared_and_requeued(self) -> None:
+        cleared: list[tuple] = []
+        requeued: list[tuple] = []
+        recorded: list[dict] = []
+
+        results = run_rescope_clear_sweep(
+            [self._row()], config=self._config(), dry_run=False,
+            evidence_fetcher=lambda repo, issue: RescopeClearEvidence(
+                True, "quadraui#3997: stale", assignment_id="a-3997",
+                reason="refusal at T0 predates edit at T1",
+            ),
+            clearer=lambda assignment_id, reason: cleared.append((assignment_id, reason)),
+            requeuer=lambda repo, issue: (
+                requeued.append((repo, issue)) or {"requeued": True}
+            ),
+            record=lambda entry: recorded.append(entry),
+        )
+
+        assert results == [{
+            "repo": "quadraui", "issue": 3997, "action": "requeued",
+            "detail": "quadraui#3997: stale",
+        }]
+        assert cleared == [("a-3997", "refusal at T0 predates edit at T1")]
+        assert requeued == [("quadraui", 3997)]
+        assert len(recorded) == 1
+        assert recorded[0]["action"] == ACTION_RESCOPE_REQUEUED
+        assert recorded[0]["cause"] == queue_diagnose.CAUSE_PREMISE_REFUSAL
+        assert recorded[0]["key"] == "quadraui#3997"
+        assert recorded[0]["tier"] == TIER_AUTO
+
+    def test_a_confirmed_requeue_closes_the_block_log_episode(self, tmp_path) -> None:
+        """#4507 requirement 2: closing the `block_log` episode here is
+        what keeps a LATER read of that log (`coord drive-queue block-log`)
+        from showing this stall as open forever -- exercised through the
+        REAL default `block_log_record` (this module's own autouse
+        `_isolated_block_log` fixture points `COORD_BLOCK_LOG` at this
+        same `tmp_path`), not an injected fake."""
+        results = run_rescope_clear_sweep(
+            [self._row()], config=self._config(), dry_run=False,
+            evidence_fetcher=lambda repo, issue: RescopeClearEvidence(
+                True, "quadraui#3997: stale", assignment_id="a-3997", reason="r",
+            ),
+            clearer=lambda assignment_id, reason: None,
+            requeuer=lambda repo, issue: {"requeued": True},
+            record=lambda entry: None,
+        )
+
+        assert results[0]["action"] == "requeued"
+        [event] = block_log_records(tmp_path / "block-log.jsonl")
+        assert event["event"] == "resolve"
+        assert event["key"] == "quadraui#3997"
+        assert event["resolution"] == "rescope_cleared"
+        assert event["human_acted"] is False
+        assert event["source"] == "sweep"
+        assert "rescope-cleared" in event["true_cause"]
+
+    def test_a_block_log_failure_never_undoes_the_requeue(self) -> None:
+        def _raising_block_log_record(events):
+            raise RuntimeError("disk full")
+
+        results = run_rescope_clear_sweep(
+            [self._row()], config=self._config(), dry_run=False,
+            evidence_fetcher=lambda repo, issue: RescopeClearEvidence(
+                True, "quadraui#3997: stale", assignment_id="a-3997", reason="r",
+            ),
+            clearer=lambda assignment_id, reason: None,
+            requeuer=lambda repo, issue: {"requeued": True},
+            record=lambda entry: None,
+            block_log_record=_raising_block_log_record,
+        )
+
+        assert results == [{
+            "repo": "quadraui", "issue": 3997, "action": "requeued",
+            "detail": "quadraui#3997: stale",
+        }]
+
+    def test_a_non_stale_refusal_is_never_acted_on(self) -> None:
+        requeue_calls: list[tuple] = []
+
+        results = run_rescope_clear_sweep(
+            [self._row()], config=self._config(), dry_run=False,
+            evidence_fetcher=lambda repo, issue: RescopeClearEvidence(False, "not stale"),
+            requeuer=lambda repo, issue: requeue_calls.append((repo, issue)) or {"requeued": True},
+        )
+
+        assert results == []
+        assert requeue_calls == []
+
+    def test_an_excluded_key_is_never_acted_on(self) -> None:
+        evidence_calls: list[tuple] = []
+
+        results = run_rescope_clear_sweep(
+            [self._row()], config=self._config(), dry_run=False,
+            exclude={("quadraui", 3997)},
+            evidence_fetcher=lambda repo, issue: evidence_calls.append((repo, issue)) or (
+                RescopeClearEvidence(True, "stale", assignment_id="a", reason="r")
+            ),
+        )
+
+        assert results == []
+        assert evidence_calls == []
+
+    def test_dry_run_reports_would_requeue_and_mutates_nothing(self) -> None:
+        cleared: list[tuple] = []
+        requeued: list[tuple] = []
+
+        results = run_rescope_clear_sweep(
+            [self._row()], config=self._config(), dry_run=True,
+            evidence_fetcher=lambda repo, issue: RescopeClearEvidence(
+                True, "quadraui#3997: stale", assignment_id="a-3997", reason="r",
+            ),
+            clearer=lambda assignment_id, reason: cleared.append((assignment_id, reason)),
+            requeuer=lambda repo, issue: requeued.append((repo, issue)) or {"requeued": True},
+        )
+
+        assert results == [{
+            "repo": "quadraui", "issue": 3997, "action": "would-requeue",
+            "detail": "quadraui#3997: stale",
+        }]
+        assert cleared == []
+        assert requeued == []
+
+    def test_a_clear_failure_never_attempts_the_requeue(self) -> None:
+        requeue_calls: list[tuple] = []
+
+        def _raising_clearer(assignment_id, reason):
+            raise RuntimeError("daemon unreachable")
+
+        results = run_rescope_clear_sweep(
+            [self._row()], config=self._config(), dry_run=False,
+            evidence_fetcher=lambda repo, issue: RescopeClearEvidence(
+                True, "stale", assignment_id="a-3997", reason="r",
+            ),
+            clearer=_raising_clearer,
+            requeuer=lambda repo, issue: requeue_calls.append((repo, issue)) or {"requeued": True},
+        )
+
+        assert results == [{
+            "repo": "quadraui", "issue": 3997, "action": "clear-failed",
+            "detail": "daemon unreachable",
+        }]
+        assert requeue_calls == []
+
+    def test_a_requeue_failure_is_reported_after_a_successful_clear(self) -> None:
+        cleared: list[tuple] = []
+
+        def _raising_requeuer(repo, issue):
+            raise RuntimeError("row vanished mid-requeue")
+
+        results = run_rescope_clear_sweep(
+            [self._row()], config=self._config(), dry_run=False,
+            evidence_fetcher=lambda repo, issue: RescopeClearEvidence(
+                True, "stale", assignment_id="a-3997", reason="r",
+            ),
+            clearer=lambda assignment_id, reason: cleared.append((assignment_id, reason)),
+            requeuer=_raising_requeuer,
+        )
+
+        assert results == [{
+            "repo": "quadraui", "issue": 3997, "action": "requeue-failed",
+            "detail": "row vanished mid-requeue",
+        }]
+        assert cleared == [("a-3997", "r")]
+
+    def test_a_requeue_noop_is_reported_and_never_recorded(self) -> None:
+        recorded: list[dict] = []
+
+        results = run_rescope_clear_sweep(
+            [self._row()], config=self._config(), dry_run=False,
+            evidence_fetcher=lambda repo, issue: RescopeClearEvidence(
+                True, "stale", assignment_id="a-3997", reason="r",
+            ),
+            clearer=lambda assignment_id, reason: None,
+            requeuer=lambda repo, issue: {
+                "requeued": False, "detail": "not in the drive queue",
+            },
+            record=lambda entry: recorded.append(entry),
+        )
+
+        assert results == [{
+            "repo": "quadraui", "issue": 3997, "action": "requeue-noop",
+            "detail": "not in the drive queue",
+        }]
+        assert recorded == []
+
+
+class TestRunSweepRescopeClearIntegration:
+    """#4507: coord.board_doctor.run_sweep withdraws a row THIS round's
+    rescope-clear sweep actually requeued from the ordinary alert path --
+    the row produces no alert, matching the #4261/#4482 "withdraw only
+    what this round confirmed" rule exactly."""
+
+    @staticmethod
+    def _config() -> Config:
+        return Config(repos=[Repo(name="quadraui", github="JDonaghy/quadraui")], machines=[])
+
+    def test_a_row_requeued_by_the_rescope_sweep_never_reaches_the_alert_dispatcher(
+        self, monkeypatch,
+    ) -> None:
+        import coord.board_doctor as board_doctor_mod
+
+        row = _row("quadraui#3997", queue_diagnose.CAUSE_PREMISE_REFUSAL)
+        monkeypatch.setattr(
+            board_doctor_mod, "_collect_rows_with_board",
+            lambda **_: ([row], Board()),
+        )
+        alerted: list[StuckRow] = []
+
+        report = board_doctor_mod.run_sweep(
+            config=self._config(),
+            alert_dispatcher=lambda r: alerted.append(r) or True,
+            already_done_verify_sweep=lambda rows, **kw: [],
+            duplicate_verify_sweep=lambda rows, **kw: [],
+            rescope_clear_sweep=lambda rows, **kw: [
+                {"repo": "quadraui", "issue": 3997, "action": "requeued", "detail": "cleared"},
+            ],
+            auto_refile=False, followthrough=False,
+            drop_predicted_after_edges=False, hold_merged_partial_dependents=False,
+            conflict_fix_ceiling_requeue=False, config_drift_autofix_apply=False,
+            base_sync_fix_ceiling_dispatch=False,
+        )
+
+        assert alerted == []
+        assert report.rescope_clear == [
+            {"repo": "quadraui", "issue": 3997, "action": "requeued", "detail": "cleared"},
+        ]
+
+    def test_a_row_the_sweep_leaves_alone_still_alerts(self, monkeypatch) -> None:
+        import coord.board_doctor as board_doctor_mod
+
+        row = _row("quadraui#3998", queue_diagnose.CAUSE_PREMISE_REFUSAL)
+        monkeypatch.setattr(
+            board_doctor_mod, "_collect_rows_with_board",
+            lambda **_: ([row], Board()),
+        )
+        alerted: list[StuckRow] = []
+
+        report = board_doctor_mod.run_sweep(
+            config=self._config(),
+            alert_dispatcher=lambda r: alerted.append(r) or True,
+            already_done_verify_sweep=lambda rows, **kw: [],
+            duplicate_verify_sweep=lambda rows, **kw: [],
+            rescope_clear_sweep=lambda rows, **kw: [],
+            auto_refile=False, followthrough=False,
+            drop_predicted_after_edges=False, hold_merged_partial_dependents=False,
+            conflict_fix_ceiling_requeue=False, config_drift_autofix_apply=False,
+            base_sync_fix_ceiling_dispatch=False,
+        )
+
+        assert [r.key for r in alerted] == ["quadraui#3998"]
+        assert report.rescope_clear == []
+
+    def test_the_already_done_and_duplicate_closed_keys_are_passed_as_exclude(
+        self, monkeypatch,
+    ) -> None:
+        """The rescope-clear sweep must never re-act on a key either
+        premise-refusal sweep already closed THIS round."""
+        import coord.board_doctor as board_doctor_mod
+
+        row = _row("quadraui#3997", queue_diagnose.CAUSE_PREMISE_REFUSAL)
+        monkeypatch.setattr(
+            board_doctor_mod, "_collect_rows_with_board",
+            lambda **_: ([row], Board()),
+        )
+        seen_excludes: list[frozenset] = []
+
+        def _fake_rescope_sweep(rows, *, config, board, dry_run, exclude):
+            seen_excludes.append(exclude)
+            return []
+
+        board_doctor_mod.run_sweep(
+            config=self._config(),
+            already_done_verify_sweep=lambda rows, **kw: [
+                {"repo": "quadraui", "issue": 3997, "action": "closed", "detail": "closed"},
+            ],
+            duplicate_verify_sweep=lambda rows, **kw: [],
+            rescope_clear_sweep=_fake_rescope_sweep,
+            auto_refile=False, followthrough=False,
+            drop_predicted_after_edges=False, hold_merged_partial_dependents=False,
+            conflict_fix_ceiling_requeue=False, config_drift_autofix_apply=False,
+            base_sync_fix_ceiling_dispatch=False,
+        )
+
+        assert seen_excludes == [frozenset({("quadraui", 3997)})]
 
 
 class TestIssueCarriesEpicLabel:

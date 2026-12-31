@@ -440,7 +440,9 @@ class LLMWorker(SovereignBaseClient):
                     try:
                         content = json.loads(content)
                     except json.JSONDecodeError as e:
-                        logger.warning(f"Failed to parse JSON response: {e}")
+                        # plain text is what a caller without a response model asked for, so nothing failed
+                        if resolved_model:
+                            logger.warning(f"Failed to parse JSON response: {e}")
                         return content
 
                 if resolved_model and content:

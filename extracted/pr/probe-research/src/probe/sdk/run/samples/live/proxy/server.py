@@ -13,6 +13,8 @@ from typing import Protocol
 
 import httpx
 
+from probe.generated.units import BYTES_PER_MIB
+
 from ......foundation.tls.tls import ssl_context
 from .dialect import Dialect
 from .dialects import DEFAULT_DIALECT, get_dialect
@@ -36,7 +38,7 @@ log = logging.getLogger("probe.samples.proxy")
 UPSTREAM_CONNECT_SECONDS = 30.0
 UPSTREAM_KEEPALIVE = 256
 #: Response bytes kept per call for the observer; the rest streams on unread.
-MAX_TEE_BYTES = 8 * 1024 * 1024
+MAX_TEE_BYTES = 8 * BYTES_PER_MIB
 #: A canceled rollout's calls answer `403` with this code: the OpenAI and Anthropic SDKs never retry a 403.
 CANCELED_CODE = "probe_canceled"
 CANCELED_MESSAGE = "Probe canceled this sample (`probe episodes cancel`): its model calls are refused"

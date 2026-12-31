@@ -54,6 +54,8 @@ class OnnxPreprocessor:
 
         """
         filename = str(Path(name).with_suffix(".onnx"))
+        # Kaldi Hamming needs a complete 25 ms window without edge padding.
+        self._min_samples = 400 if name in ("kaldi_hamming", "kaldi_hamming_conv") else 0
         self._preprocessor = create_onnx_session(
             files(onnx_asr.preprocessors).joinpath("data").joinpath(filename).read_bytes(),
             onnx_options,
@@ -62,7 +64,8 @@ class OnnxPreprocessor:
         )
 
     def _preprocessor_shapes(self, waveform_len_ms: int, **kwargs: int) -> str:
-        return "waveforms:{batch}x{len},waveforms_lens:{batch}".format(len=waveform_len_ms * 16, **kwargs)
+        samples = max(self._min_samples, waveform_len_ms * 16)
+        return "waveforms:{batch}x{len},waveforms_lens:{batch}".format(len=samples, **kwargs)
 
     def __call__(
         self, waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]
@@ -74,6 +77,21 @@ class OnnxPreprocessor:
         assert is_float32_array(features)
         assert is_int64_array(features_lens)
         return features, features_lens
+
+
+class ScaledPreprocessor:
+    """Scale input samples before extracting features."""
+
+    def __init__(self, preprocessor: Preprocessor, scale: float):
+        """Wrap a preprocessor with a fixed waveform multiplier."""
+        self.preprocessor = preprocessor
+        self._scale = scale
+
+    def __call__(
+        self, waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]
+    ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
+        """Convert scaled waveforms to model features."""
+        return self.preprocessor(waveforms * self._scale, waveforms_lens)
 
 
 class ConcurrentPreprocessor:

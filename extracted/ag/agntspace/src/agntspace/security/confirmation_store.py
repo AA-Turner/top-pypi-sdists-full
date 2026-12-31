@@ -37,6 +37,7 @@ PENDING_DDL = (
     "  contract_action TEXT NOT NULL,"
     "  tool_name TEXT NOT NULL DEFAULT '',"
     "  agent_key TEXT NOT NULL DEFAULT '',"
+    "  payload_digest TEXT NOT NULL DEFAULT '',"
     "  summary TEXT NOT NULL DEFAULT '',"
     "  reason TEXT NOT NULL DEFAULT '',"
     "  reason_text TEXT NOT NULL DEFAULT '',"
@@ -84,12 +85,19 @@ class ConfirmationStore:
             await self._db.execute(PENDING_DDL)
             await self._db.execute(DECLINES_DDL)
             await self._db.commit()
-            # B5 (2026-09-06): which agent asked — a pre-B5 row reads ''.
-            try:
-                await self._db.execute("ALTER TABLE pending_confirmations ADD COLUMN agent_key TEXT NOT NULL DEFAULT ''")
-                await self._db.commit()
-            except Exception:
-                pass
+            # Old rows lack a fingerprint. They cannot authorize a bound call.
+            async with self._db.execute("PRAGMA table_info(pending_confirmations)") as cur:
+                columns = {row[1] for row in await cur.fetchall()}
+            for name in ("agent_key", "payload_digest"):
+                if name not in columns:
+                    try:
+                        await self._db.execute(
+                            f"ALTER TABLE pending_confirmations ADD COLUMN {name} TEXT NOT NULL DEFAULT ''"
+                        )
+                        await self._db.commit()
+                    except aiosqlite.OperationalError as exc:
+                        if "duplicate column" not in str(exc).lower():  # Another process migrated first.
+                            raise
             self._ready = True
         except Exception:
             log.debug("confirmation store schema unavailable", exc_info=True)
@@ -102,18 +110,20 @@ class ConfirmationStore:
             await self._db.execute(
                 "INSERT INTO pending_confirmations "
                 "(conversation_id, contract_action, tool_name, agent_key, summary, reason, reason_text, "
-                " created_at, expires_at, armed, consumed_turn, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                " created_at, expires_at, armed, consumed_turn, updated_at, payload_digest) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(conversation_id, contract_action) DO UPDATE SET "
                 " tool_name=excluded.tool_name, agent_key=excluded.agent_key, summary=excluded.summary, reason=excluded.reason, "
                 " reason_text=excluded.reason_text, created_at=excluded.created_at, "
                 " expires_at=excluded.expires_at, armed=excluded.armed, "
-                " consumed_turn=excluded.consumed_turn, updated_at=excluded.updated_at",
+                " consumed_turn=excluded.consumed_turn, updated_at=excluded.updated_at, "
+                " payload_digest=excluded.payload_digest "
+                "WHERE excluded.created_at >= pending_confirmations.created_at",
                 (
                     row["conversation_id"], row["contract_action"], row.get("tool_name", ""),
                     row.get("agent_key", ""), row.get("summary", ""), row.get("reason", ""), row.get("reason_text", ""),
                     row["created_at"], row["expires_at"], 1 if row.get("armed") else 0,
-                    row.get("consumed_turn", ""), _now_iso(),
+                    row.get("consumed_turn", ""), _now_iso(), row.get("payload_digest", ""),
                 ),
             )
             await self._db.commit()
@@ -138,7 +148,7 @@ class ConfirmationStore:
         try:
             async with self._db.execute(
                 "SELECT conversation_id, contract_action, tool_name, summary, reason, reason_text, "
-                "created_at, expires_at, armed, consumed_turn, agent_key FROM pending_confirmations "
+                "created_at, expires_at, armed, consumed_turn, agent_key, payload_digest FROM pending_confirmations "
                 "WHERE conversation_id = ?",
                 (conversation_id,),
             ) as cur:
@@ -156,6 +166,7 @@ class ConfirmationStore:
                 "created_at": r[6], "expires_at": r[7], "armed": bool(r[8]),
                 "consumed_turn": r[9] or "",
                 "agent_key": (r[10] or "") if len(r) > 10 else "",
+                "payload_digest": r[11] or "",
             }
             if d["expires_at"] <= now or d["consumed_turn"]:
                 expired.append(d["contract_action"])

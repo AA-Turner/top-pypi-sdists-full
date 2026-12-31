@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 import os
+
+from probe.generated.units import BYTES_PER_MIB
 #: Seconds ONE file may spend in the content scan, and seconds ONE snapshot may
 #: spend scanning in total. The scanner reads text dense in its keywords at
 #: ~4 MB/s -- an LLM training log printing `tokens/s` on every line is exactly
@@ -44,12 +46,12 @@ def _budget_seconds(env: str, default: float) -> float:
 #: this repo: quick 2.5 s, quick + decoding 4.0 s, un-windowed ``scan()`` 12.7 s,
 #: ``secret_gate.inspect_bytes`` 31.7 s. Almost every file a repo holds is well
 #: under 2 MiB, so almost every file gets the decoding pass.
-FULL_SCAN_MAX_BYTES = 2 * 1024 * 1024
+FULL_SCAN_MAX_BYTES = 2 * BYTES_PER_MIB
 
 #: Chunks for the streamed quick scan of a big file, and how much of the previous
 #: chunk each one re-reads: wider than the longest span a rule can match (a
 #: private-key block, ~33K) plus a keyword's lead, so nothing is missed at a seam.
-_SCAN_CHUNK = 1 << 20
+_SCAN_CHUNK = BYTES_PER_MIB
 _SCAN_OVERLAP = 40_000
 
 
@@ -58,12 +60,12 @@ _SCAN_OVERLAP = 40_000
 #: (`OPENAI_API_KEY = \"...\"`), which hides a quoted literal from every rule
 #: that reads quotes. Outputs (plots as base64) are what make a notebook big,
 #: and parsing holds a few times the file, so there is a ceiling.
-NOTEBOOK_DECODE_MAX_BYTES = 16 * 1024 * 1024
+NOTEBOOK_DECODE_MAX_BYTES = 16 * BYTES_PER_MIB
 
 
 #: Decompressed bytes one archive may yield to the scan; past it the archive is
 #: withheld for the scan budget (a small gzip can expand to gigabytes).
-ARCHIVE_EXPAND_MAX_BYTES = 256 * 1024 * 1024
+ARCHIVE_EXPAND_MAX_BYTES = 256 * BYTES_PER_MIB
 _UNREADABLE_ARCHIVE = "unreadable-archive"
 #: A cookie jar holds live sessions under an innocent name; its header gives it
 #: away (curl, wget, Python's `http.cookiejar`). Capture-only: not a shared rule.

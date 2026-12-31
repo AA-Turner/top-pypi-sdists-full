@@ -344,8 +344,32 @@ class ModelResponseIdentified(RuntimeModel):
     response_model: str | None = None
 
 
+class ModelUsageReported(RuntimeModel):
+    """The usage the provider reported for the model call before saying how its reply ends.
+
+    `usage` holds every count reported so far, so a later one replaces it. The usage of the
+    finished item replaces it too: a call that finishes counts only that. A call cut off
+    before its finished item (cancelled, failed or stalled) consumed this usage; a compaction
+    stopped at its reasoning limit is the one exception and keeps its own estimated usage. Its
+    output count stays unset while the provider reports only a placeholder for it; a count set
+    here is charged like the input.
+
+    It carries no output and is never aggregated or published, so it does not meet the
+    first-output deadline.
+    """
+
+    model_config = ConfigDict(json_schema_extra=EXPERIMENTAL)
+
+    type: Literal["usage_reported"] = "usage_reported"
+    usage: CompletionUsage
+
+
 type CompletionStreamItem = (
-    ModelCompletionDelta | ModelCompletionFinished | ModelCallProgress | ModelResponseIdentified
+    ModelCompletionDelta
+    | ModelCompletionFinished
+    | ModelCallProgress
+    | ModelResponseIdentified
+    | ModelUsageReported
 )
 
 
@@ -353,10 +377,11 @@ def is_model_output(item: CompletionStreamItem) -> bool:
     """Whether a streamed item is model output, the one rule for the first-output wait and timing.
 
     Every item counts except stream control that carries none: held output, a started answer and
-    the finished item (the first one of an empty reply) count; a new model call and naming the
-    response do not (Anthropic names the response before thinking).
+    the finished item (the first one of an empty reply) count; a new model call, naming the
+    response and reporting usage do not (Anthropic names the response and reports its input
+    usage before thinking).
     """
-    if isinstance(item, ModelResponseIdentified):
+    if isinstance(item, ModelResponseIdentified | ModelUsageReported):
         return False
     return not (isinstance(item, ModelCallProgress) and item.event == "call_started")
 
@@ -507,6 +532,7 @@ __all__ = [
     "ModelResponseIdentified",
     "ModelToolCallArgumentsDelta",
     "ModelToolCallStartedDelta",
+    "ModelUsageReported",
     "PROVIDER_STATUS_KINDS",
     "UnsupportedCompletionRequestError",
     "is_model_output",

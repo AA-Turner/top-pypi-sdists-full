@@ -28,6 +28,12 @@ def padded_head_overhead(head_size: int, d_pad: int) -> float:
     return d_pad / head_size - 1.0
 
 
+def _predec_min_query_len(metadata) -> int | None:
+    """A planning hint alone says nothing about whether the recent ring can be omitted."""
+    minimum = getattr(metadata, "_tq_predec_min_query_len", None)
+    return minimum if minimum is not None else getattr(metadata, "_tq_min_query_len", None)
+
+
 class TurboPrefillAttend:
     "Wrapper for the Turbo CuTeDSL prefill attention kernel."
 
@@ -252,6 +258,24 @@ class TurboPrefillAttend:
             out_rows = core.out_pad(
                 num_actual_tokens, core._num_heads, core._d_pad, q_rot.dtype, q_rot.device
             )
+        splits = self._verify_num_splits(
+            attn_metadata,
+            num_actual_tokens,
+            int(seq_lens.shape[0]),
+            q_all.device,
+            learnable_sink=_attn_sink,
+            fresh_key=fresh_key,
+        )
+        replay_keys = None
+        if torch.cuda.is_current_stream_capturing() and (
+            splits > 1
+            or self._is_verify_launch(
+                attn_metadata, num_actual_tokens, int(seq_lens.shape[0]), fresh_key
+            )
+        ):
+            # An engine that states no limit gets the block table's width: right for every
+            # replay, but a walk that long may not fit the pre-decode scratch.
+            replay_keys = getattr(attn_metadata, "_tq_replay_max_keys", None) or 1 << 30
         out_buf = self._fn(
             q_all,
             kv_cache,
@@ -280,7 +304,7 @@ class TurboPrefillAttend:
             cu_seqlens_k_i32=cu_seqlens_k_i32,
             block_table_i32=block_table_i32,
             s_kv_py=getattr(attn_metadata, "max_seq_len", None),
-            min_q_py=getattr(attn_metadata, "_tq_min_query_len", None),
+            min_q_py=_predec_min_query_len(attn_metadata),
             q_lens_py=getattr(attn_metadata, "_tq_query_lens", None),
             kv_lens_py=getattr(attn_metadata, "_tq_seq_lens", None),
             decode_rows=decode_rows,
@@ -291,14 +315,8 @@ class TurboPrefillAttend:
             # TKV_MTP_PREFILL_SPLIT. A prefill launch passed 1 may still be
             # split by the int8 route when its grid under-fills the device
             # (turbo_attn_int8.prefill_num_splits, TKV_PREFILL_INT8_SPLIT).
-            num_splits=self._verify_num_splits(
-                attn_metadata,
-                num_actual_tokens,
-                int(seq_lens.shape[0]),
-                q_all.device,
-                learnable_sink=_attn_sink,
-                fresh_key=fresh_key,
-            ),
+            num_splits=splits,
+            replay_keys=replay_keys,
             # Fresh-diagonal hybrid: all-None on the unified path.
             fresh_key=fresh_key,
             fresh_value=fresh_value,
@@ -432,7 +450,10 @@ class TurboPrefillAttend:
         self, raw_query, raw_key, raw_value, attn_metadata, out_3d, num_actual_tokens
     ) -> bool:
         "Run first-chunk attention on fresh bf16 K/V."
-        from tkv.kernels.cuda.prefill.turbo_attn_bf16_paged import bf16_paged_prefill
+        from tkv.kernels.cuda.prefill.turbo_attn_bf16_paged import (
+            SUPPORTED_HEAD_DIMS,
+            bf16_paged_prefill,
+        )
 
         impl = self._impl
         core = self._core
@@ -459,6 +480,12 @@ class TurboPrefillAttend:
             x[:n].contiguous().view(n, h, D)
             for x, h in ((raw_query, H_q), (raw_key, H_kv), (raw_value, H_kv))
         )
+        # Fresh rows keep their logical head width, even for a padded codec.
+        # Zero extension preserves QK and the logical scale. The extra output
+        # lanes belong to the kernel, never to the caller's buffer.
+        width = next((d for d in SUPPORTED_HEAD_DIMS if d >= D), D)
+        if width != D:
+            q, k, v = (torch.nn.functional.pad(x, (0, width - D)) for x in (q, k, v))
         wsl = wsr = None
         if core._sliding_window:
             wsl = int(core._sliding_window) - 1
@@ -470,7 +497,10 @@ class TurboPrefillAttend:
         dst = out_3d[:n]
         direct = (
             dst
-            if dst.is_contiguous() and tuple(dst.shape) == (n, H_q, D) and dst.dtype == q.dtype
+            if width == D
+            and dst.is_contiguous()
+            and tuple(dst.shape) == (n, H_q, D)
+            and dst.dtype == q.dtype
             else None
         )
         out_bypass = bf16_paged_prefill(
@@ -488,7 +518,7 @@ class TurboPrefillAttend:
             out=direct,
         )
         if direct is None:
-            out_3d[:n].copy_(out_bypass.view(n, H_q, D))
+            out_3d[:n].copy_(out_bypass.view(n, H_q, width)[..., :D])
         return True
 
     # ── Fresh-diagonal hybrid capability probe ────────────────────────

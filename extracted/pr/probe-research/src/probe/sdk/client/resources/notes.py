@@ -3,7 +3,26 @@ notes catalog, the project notes file and the team note
 (twins: app/projects/notes, app/projects/team_notes)."""
 
 from __future__ import annotations
-from ....generated.models import (
+
+from probe.generated.api_paths import (
+    NOTES,
+    PROJECT,
+    PROJECT_EXPERIMENT,
+    PROJECT_EXPERIMENT_SUB_NOTES,
+    PROJECT_SUB_NOTES,
+    RUN_SUB_NOTES,
+    SUB_NOTE,
+    TEAM_NOTE,
+    TEAM_NOTE_APPLY_PARAGRAPH,
+    TEAM_NOTE_APPLY_SPAN,
+    TEAM_NOTE_BRIEF,
+    TEAM_NOTE_SYNC,
+    TEAM_NOTE_VERSION,
+    TEAM_NOTE_VERSIONS,
+    TEAM_NOTE_VERSION_RESTORE,
+)
+
+from ....generated.sdk_models import (
     NoteCatalogOut,
     SubNoteListOut,
     SubNoteOut,
@@ -57,7 +76,7 @@ class NotesMixin:
         # traffic, so paying the round trip costs nothing that matters.
         queued = self.send(
             "PATCH",
-            f"/v1/projects/{project_id}",
+            PROJECT.format(project_ref=project_id),
             # force: this door replaces a whole document with no version in hand
             # (`probe notes write <file>`), and the server now REFUSES an
             # unguarded replace. Saying it explicitly is the honest spelling of
@@ -129,14 +148,14 @@ class NotesMixin:
         # dead-letters, after the caller was told it shipped.
         kw = {"strict": strict, "raise_permanent": True, "sync": sync}
         if entity == "project":
-            return self.write("PATCH", f"/v1/projects/{entity_id}", body, **kw)
+            return self.write("PATCH", PROJECT.format(project_ref=entity_id), body, **kw)
         if entity == "experiment":
             # The experiment API's body is CLOSED and has no `op_key` (the leaf
             # door accepted and ignored it), so it is not sent there.
             experiment_body = {k: v for k, v in body.items() if k != "op_key"}
             return self._on_experiment(
                 lambda p, e: self.write(
-                    "PATCH", f"/v1/projects/{p}/experiments/{e}", experiment_body, **kw
+                    "PATCH", PROJECT_EXPERIMENT.format(project_ref=p, experiment_ref=e), experiment_body, **kw
                 ),
                 entity_id,
                 journaled=self._journals(strict=strict, sync=sync),
@@ -190,14 +209,14 @@ class NotesMixin:
         """Titles + fullness for an entity's sub-notes. NO bodies — the list
         is for choosing; `get_sub_note` is the document read."""
         if entity == "project":
-            return self.transport.get(f"/v1/projects/{entity_id}/sub-notes")
+            return self.transport.get(PROJECT_SUB_NOTES.format(entity_id=entity_id))
         if entity == "experiment":
             return self._on_experiment(
-                lambda p, e: self.transport.get(f"/v1/projects/{p}/experiments/{e}/sub-notes"),
+                lambda p, e: self.transport.get(PROJECT_EXPERIMENT_SUB_NOTES.format(project_ref=p, experiment_ref=e)),
                 entity_id,
             )
         if entity == "run":
-            return self.transport.get(f"/v1/runs/{entity_id}/sub-notes")
+            return self.transport.get(RUN_SUB_NOTES.format(entity_id=entity_id))
         raise errors.RosError(
             f"{entity!r} carries no sub-notes; expected one of {', '.join(self.NOTES_ENTITIES)}"
         )
@@ -206,7 +225,7 @@ class NotesMixin:
         """One sub-note WITH its body and headroom (`tokens`, `limit_tokens`,
         `remaining_tokens`; `remaining_chars` / `limit_chars` are the character
         backstop's) — the write responses deliberately omit the body."""
-        return self.transport.get(f"/v1/sub-notes/{sub_note_id}")
+        return self.transport.get(SUB_NOTE.format(sub_note_id=sub_note_id))
 
     def _create_sub_note(
         self, entity: str, entity_id: str, title: str, body: str = ""
@@ -220,16 +239,16 @@ class NotesMixin:
         payload = {"title": title, "body": body}
         kw = {"strict": True, "raise_permanent": True}
         if entity == "project":
-            return self.write("POST", f"/v1/projects/{entity_id}/sub-notes", payload, **kw)
+            return self.write("POST", PROJECT_SUB_NOTES.format(entity_id=entity_id), payload, **kw)
         if entity == "experiment":
             return self._on_experiment(
                 lambda p, e: self.write(
-                    "POST", f"/v1/projects/{p}/experiments/{e}/sub-notes", payload, **kw
+                    "POST", PROJECT_EXPERIMENT_SUB_NOTES.format(project_ref=p, experiment_ref=e), payload, **kw
                 ),
                 entity_id,
             )
         if entity == "run":
-            return self.write("POST", f"/v1/runs/{entity_id}/sub-notes", payload, **kw)
+            return self.write("POST", RUN_SUB_NOTES.format(entity_id=entity_id), payload, **kw)
         raise errors.RosError(
             f"{entity!r} carries no sub-notes; expected one of {', '.join(self.NOTES_ENTITIES)}"
         )
@@ -241,17 +260,17 @@ class NotesMixin:
         same reasoning, as `_write_notes`."""
         kw = {"strict": strict, "raise_permanent": True}
         if entity == "project":
-            return self.write("PATCH", f"/v1/projects/{entity_id}/sub-notes", body, **kw)
+            return self.write("PATCH", PROJECT_SUB_NOTES.format(entity_id=entity_id), body, **kw)
         if entity == "experiment":
             return self._on_experiment(
                 lambda p, e: self.write(
-                    "PATCH", f"/v1/projects/{p}/experiments/{e}/sub-notes", body, **kw
+                    "PATCH", PROJECT_EXPERIMENT_SUB_NOTES.format(project_ref=p, experiment_ref=e), body, **kw
                 ),
                 entity_id,
                 journaled=self._journals(strict=strict),
             )
         if entity == "run":
-            return self.write("PATCH", f"/v1/runs/{entity_id}/sub-notes", body, **kw)
+            return self.write("PATCH", RUN_SUB_NOTES.format(entity_id=entity_id), body, **kw)
         raise errors.RosError(
             f"{entity!r} carries no sub-notes; expected one of {', '.join(self.NOTES_ENTITIES)}"
         )
@@ -285,16 +304,16 @@ class NotesMixin:
             body["base_version"] = base_version
         kw = {"strict": True, "sync": True, "raise_permanent": True}
         if entity == "project":
-            return self.write("PATCH", f"/v1/projects/{entity_id}/sub-notes", body, **kw)
+            return self.write("PATCH", PROJECT_SUB_NOTES.format(entity_id=entity_id), body, **kw)
         if entity == "experiment":
             return self._on_experiment(
                 lambda p, e: self.write(
-                    "PATCH", f"/v1/projects/{p}/experiments/{e}/sub-notes", body, **kw
+                    "PATCH", PROJECT_EXPERIMENT_SUB_NOTES.format(project_ref=p, experiment_ref=e), body, **kw
                 ),
                 entity_id,
             )
         if entity == "run":
-            return self.write("PATCH", f"/v1/runs/{entity_id}/sub-notes", body, **kw)
+            return self.write("PATCH", RUN_SUB_NOTES.format(entity_id=entity_id), body, **kw)
         raise ValueError(f"unknown notes carrier: {entity}")
 
     def _replace_sub_note(
@@ -314,7 +333,7 @@ class NotesMixin:
             body["base_version"] = base_version
         return self.send(
             "PATCH",
-            f"/v1/sub-notes/{sub_note_id}",
+            SUB_NOTE.format(sub_note_id=sub_note_id),
             body,
             strict=True,
             raise_permanent=True,
@@ -323,7 +342,7 @@ class NotesMixin:
     def _rename_sub_note(self, sub_note_id: str, title: str) -> dict | None:
         return self.send(
             "PATCH",
-            f"/v1/sub-notes/{sub_note_id}",
+            SUB_NOTE.format(sub_note_id=sub_note_id),
             {"title": title},
             strict=True,
             raise_permanent=True,
@@ -333,7 +352,7 @@ class NotesMixin:
         """Hard delete; the sub-note's history cascades with it. Direct, never
         journaled — a delete is confirmed interactively and must not land
         later against a tab someone kept using."""
-        self.transport.delete(f"/v1/sub-notes/{sub_note_id}")
+        self.transport.delete(SUB_NOTE.format(sub_note_id=sub_note_id))
 
     def list_notes(
         self,
@@ -392,7 +411,7 @@ class NotesMixin:
         people = {"owner": owner, "since": since, "until": until, "order": order}
         _require_people_filters(self, people, PEOPLE_FILTERS_FEATURE, "listing notes")
         params.update({name: value for name, value in people.items() if value})
-        return self.transport.get("/v1/notes", params=params)
+        return self.transport.get(NOTES, params=params)
 
     # ---------------------------------------------------------------- team note
 
@@ -408,13 +427,13 @@ class NotesMixin:
         BRIEF_MAX_CHARS. The file seed costs one request in the common case and
         falls back here only for a document large enough to be sliced.
         """
-        return self.transport.get("/v1/team-note")
+        return self.transport.get(TEAM_NOTE)
 
     def get_team_note_brief(self) -> dict:
         """The bounded slice a session is briefed with: `{text, truncated,
         version}`. What the SessionStart hook injects, and cheap enough to ask
         for mid-session when you want the current briefing without the document."""
-        return self.transport.get("/v1/team-note/brief")
+        return self.transport.get(TEAM_NOTE_BRIEF)
 
     def sync_team_note(self, body: str, *, base_version: int) -> dict:
         """THE AGENT WRITE: the whole document, plus the version it was edited from.
@@ -446,7 +465,7 @@ class NotesMixin:
         # base copy pointing at a version that never existed.
         return self.send(
             "POST",
-            "/v1/team-note/sync",
+            TEAM_NOTE_SYNC,
             {"body": body, "base_version": base_version},
             strict=True,
         )
@@ -469,7 +488,7 @@ class NotesMixin:
         # version the caller reports.
         return self.send(
             "POST",
-            "/v1/team-note/apply/paragraph",
+            TEAM_NOTE_APPLY_PARAGRAPH,
             {"text": text},
             strict=True,
             raise_permanent=True,
@@ -484,7 +503,7 @@ class NotesMixin:
         """
         return self.send(
             "POST",
-            "/v1/team-note/apply/span",
+            TEAM_NOTE_APPLY_SPAN,
             {"old_text": old_text, "new_text": new_text},
             strict=True,
             raise_permanent=True,
@@ -502,11 +521,11 @@ class NotesMixin:
         rather than at version 1.
         """
         params = {k: v for k, v in (("limit", limit), ("before", before)) if v is not None}
-        return self.transport.get("/v1/team-note/versions", params=params or None)
+        return self.transport.get(TEAM_NOTE_VERSIONS, params=params or None)
 
     def get_team_note_version(self, version: int) -> dict:
         """One past body, so you can see what you are about to restore."""
-        return self.transport.get(f"/v1/team-note/versions/{version}")
+        return self.transport.get(TEAM_NOTE_VERSION.format(version=version))
 
     def restore_team_note_version(self, version: int, *, base_version: int | None = None) -> dict:
         """Make a past version current again, as a NEW version.
@@ -515,7 +534,7 @@ class NotesMixin:
         number and is itself recorded, so undoing an undo is possible and the
         history never loses the versions being stepped over. `base_version`: `make_restore_body`.
         """
-        return self.send("POST", f"/v1/team-note/versions/{version}/restore",
+        return self.send("POST", TEAM_NOTE_VERSION_RESTORE.format(version=version),
                          make_restore_body(self, base_version), strict=True)
 
 

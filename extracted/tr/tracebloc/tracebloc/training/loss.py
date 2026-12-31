@@ -16,7 +16,7 @@ Part of the LinkModelDataset decomposition. Pure verbatim move of:
 Like :class:`~tracebloc.training.submitter.ExperimentSubmitter`, this is a
 **coordinator**, not a state-owning sub-object (see docs/ARCHITECTURE.md):
 it reads ~15 facade privates at call time through the read-through
-:class:`~tracebloc.training.submitter._FacadePrivates` shim. The loss
+:class:`~tracebloc.training.facade_coordinator._FacadePrivates` shim. The loss
 state itself (``__loss_function``) stays on the facade — the submitter
 payload, ``get_training_plan()`` and ``_repr_html_`` read it there — so
 the single write this subsystem performs goes through
@@ -38,7 +38,7 @@ import shutil
 from typing import Any, cast
 
 from tracebloc.console.logger import say
-from tracebloc.training.submitter import _FacadeCoordinator  # pyright: ignore[reportPrivateUsage]
+from tracebloc.training.facade_coordinator import _FacadeCoordinator  # pyright: ignore[reportPrivateUsage]
 # utils/ is untyped.
 from tracebloc.utils.errors import format_exception
 from tracebloc.utils.model_loading import encode_method
@@ -81,7 +81,7 @@ class LossFunctionConfig(_FacadeCoordinator):
     """Link-time loss-function coordinator for :class:`LinkModelDataset`.
 
     Stateless: holds only the facade reference (via
-    :class:`~tracebloc.training.submitter._FacadeCoordinator`). Every read
+    :class:`~tracebloc.training.facade_coordinator._FacadeCoordinator`). Every read
     goes through the facade at call time, so the facade can construct it
     lazily (see ``LinkModelDataset.__loss_config``).
     """
@@ -244,7 +244,7 @@ class LossFunctionConfig(_FacadeCoordinator):
             )
 
     def _copy_loss_file(self, value: str | os.PathLike[str], loss_py: str) -> str | None:
-        """Copy a supplied loss.py next to the model; None after printing why not."""
+        """Copy a supplied loss.py into the staging folder; None after printing why not."""
         # A supplied loss.py is copied verbatim to the edge, so it must be
         # self-contained there too — apply the same tracebloc guard as the
         # callable path (the edge runs the client, not the SDK).
@@ -469,6 +469,13 @@ class LossFunctionConfig(_FacadeCoordinator):
                         )
                 elif loss_function[TYPE] == CUSTOM:
                     self._smoke_validate_custom_loss(loss_function)
+                else:
+                    self._f.print_error(
+                        "loss_function",
+                        "loss_function:must be {'type': 'standard', 'value': <name>} "
+                        f"with a name from {list(allowed)}, or "
+                        "{'type': 'custom', 'value': <your loss>}\n",
+                    )
         except Exception as e:  # noqa: BLE001 - a custom loss parses and copies the user's own source
             error_msg = f"loss_function:Input not as per given convention for loss_function as got error {format_exception(e)}\n"
             self._f.print_error("loss_function", error_msg)

@@ -19,6 +19,7 @@ from collections.abc import Iterator
 import httpx
 
 from probe.foundation.tls.server_ca import CA_BUNDLE_ENV, CA_HOSTS_ENV, get_ca_env
+from probe.generated.units import BYTES_PER_KIB, BYTES_PER_MIB, MS_PER_SECOND
 
 #: On a request whose body is a file range: `(fd, offset, length)`. The relay passes the open file
 #: (the service reads it with `pread`) instead of reading it here (`blobs.py`).
@@ -32,7 +33,7 @@ DOWNLOAD_EXTENSION = "probe.download"
 SINK_DIR_EXTENSION = "probe.sink_dir"
 SINK_PATH_EXTENSION = "probe.sink_path"
 #: A body up to this size rides in the request; a bigger one in an unlinked temp file's fd.
-INLINE_BYTES = 512 * 1024
+INLINE_BYTES = 512 * BYTES_PER_KIB
 #: How long the answer may stay silent past the request's own timeouts (the service sends
 #: `api.progress` while a body streams, so a long download is never cut by this).
 MARGIN_S = 5.0
@@ -268,7 +269,7 @@ class SocketBody(httpx.SyncByteStream):
     def __iter__(self) -> Iterator[bytes]:
         poller = select.poll()
         poller.register(self.sock.fileno(), select.POLLIN)
-        wait_ms = None if self.read_timeout is None else self.read_timeout * 1000
+        wait_ms = None if self.read_timeout is None else self.read_timeout * MS_PER_SECOND
         while not self._is_closed:
             if not poller.poll(wait_ms):
                 raise httpx.ReadTimeout("the Probe service sent nothing for the read timeout")
@@ -472,7 +473,7 @@ class _SinkBody(httpx.SyncByteStream):
     def __iter__(self) -> Iterator[bytes]:
         left = self.size
         while left > 0:
-            chunk = self.sink.read(min(1 << 20, left))
+            chunk = self.sink.read(min(BYTES_PER_MIB, left))
             if not chunk:
                 break
             left -= len(chunk)

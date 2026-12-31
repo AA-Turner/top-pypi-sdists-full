@@ -10,10 +10,6 @@ import torch
 from numpy.typing import NDArray
 
 from tracebloc.datasets.base import SyntheticDataset
-from tracebloc.utils.constants import (
-    TS_DEFAULT_SEQUENCE_LENGTH,
-    TS_DEFAULT_FORECAST_HORIZON,
-)
 
 
 #: A transform applied to one ``(sequence_length, num_features)`` sequence.
@@ -35,8 +31,9 @@ class FakeTimeSeriesDataset(SyntheticDataset[tuple[torch.Tensor, torch.Tensor]])
     def __init__(
         self,
         num_samples: int = 100,
-        sequence_length: int = TS_DEFAULT_SEQUENCE_LENGTH,
-        forecast_horizon: int = TS_DEFAULT_FORECAST_HORIZON,
+        *,
+        sequence_length: int,
+        forecast_horizon: int,
         num_features: int = 1,
         transform: SequenceTransform | None = None,
     ) -> None:
@@ -136,7 +133,8 @@ class FakeTimeSeriesClassificationDataset(
     def __init__(
         self,
         num_samples: int = 100,
-        sequence_length: int = TS_DEFAULT_SEQUENCE_LENGTH,
+        *,
+        sequence_length: int,
         num_features: int = 1,
         num_classes: int = 2,
         transform: SequenceTransform | None = None,

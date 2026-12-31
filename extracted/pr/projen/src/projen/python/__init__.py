@@ -1936,6 +1936,7 @@ class PyprojectTomlProjectDynamic(enum.Enum):
         "dfc": "dfc",
         "docstring_format_checker": "docstringFormatChecker",
         "fastapi": "fastapi",
+        "flake8": "flake8",
         "flit": "flit",
         "hatch": "hatch",
         "inwards": "inwards",
@@ -1978,6 +1979,7 @@ class PyprojectTomlTool:
         dfc: typing.Any = None,
         docstring_format_checker: typing.Any = None,
         fastapi: typing.Any = None,
+        flake8: typing.Any = None,
         flit: typing.Any = None,
         hatch: typing.Any = None,
         inwards: typing.Any = None,
@@ -2019,6 +2021,7 @@ class PyprojectTomlTool:
         :param dfc: (experimental) A CLI tool to check and validate Python docstring formatting and completeness.
         :param docstring_format_checker: (experimental) A CLI tool to check and validate Python docstring formatting and completeness.
         :param fastapi: (experimental) FastAPI web framework configuration.
+        :param flake8: 
         :param flit: (experimental) Simple packaging tool for pure Python modules and packages.
         :param hatch: (experimental) Modern, extensible Python project management.
         :param inwards: (experimental) Architecture linter for Python: layers, bounded contexts and package shapes. https://sircypkowskyy.github.io/inwards/guides/configuration/
@@ -2061,6 +2064,7 @@ class PyprojectTomlTool:
             check_type(argname="argument dfc", value=dfc, expected_type=type_hints["dfc"])
             check_type(argname="argument docstring_format_checker", value=docstring_format_checker, expected_type=type_hints["docstring_format_checker"])
             check_type(argname="argument fastapi", value=fastapi, expected_type=type_hints["fastapi"])
+            check_type(argname="argument flake8", value=flake8, expected_type=type_hints["flake8"])
             check_type(argname="argument flit", value=flit, expected_type=type_hints["flit"])
             check_type(argname="argument hatch", value=hatch, expected_type=type_hints["hatch"])
             check_type(argname="argument inwards", value=inwards, expected_type=type_hints["inwards"])
@@ -2105,6 +2109,8 @@ class PyprojectTomlTool:
             self._values["docstring_format_checker"] = docstring_format_checker
         if fastapi is not None:
             self._values["fastapi"] = fastapi
+        if flake8 is not None:
+            self._values["flake8"] = flake8
         if flit is not None:
             self._values["flit"] = flit
         if hatch is not None:
@@ -2231,6 +2237,15 @@ class PyprojectTomlTool:
         :schema: PyprojectTomlTool#fastapi
         '''
         result = self._values.get("fastapi")
+        return typing.cast(typing.Any, result)
+
+    @builtins.property
+    def flake8(self) -> typing.Any:
+        '''
+        :stability: experimental
+        :schema: PyprojectTomlTool#flake8
+        '''
+        result = self._values.get("flake8")
         return typing.cast(typing.Any, result)
 
     @builtins.property
@@ -6470,6 +6485,7 @@ def _typecheckingstub__bc2ba765e25294b713eef60bd54f79fe7e8b12bdfb44298beec4d108c
     dfc: typing.Any = None,
     docstring_format_checker: typing.Any = None,
     fastapi: typing.Any = None,
+    flake8: typing.Any = None,
     flit: typing.Any = None,
     hatch: typing.Any = None,
     inwards: typing.Any = None,

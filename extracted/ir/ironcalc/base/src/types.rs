@@ -1,8 +1,10 @@
 use bitcode::{Decode, Encode};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, fmt::Display};
+use std::{collections::HashMap, fmt::Display, str::FromStr};
 
-use crate::{cf_types::ConditionalFormatting, expressions::token::Error};
+use crate::{
+    autofilters::types::AutoFilter, cf_types::ConditionalFormatting, expressions::token::Error,
+};
 
 fn default_as_false() -> bool {
     false
@@ -102,10 +104,83 @@ pub struct Metadata {
     pub last_modified: String, //"2020-11-20T16:24:35"
 }
 
+/// The date system of a workbook: how a date serial number maps to a calendar
+/// day. Times are the fractional part of the serial in every system.
+///
+/// * `IronCalc` is the LibreOffice default. Serial 0 is 1899-12-30, so serial 1
+///   is 1899-12-31 and serial 2 is 1900-01-01. There is no 29 February 1900 and
+///   negative serials are valid, reaching back into the proleptic Gregorian
+///   calendar.
+/// * `Excel1900` is the Excel default (Windows). Serial 1 is 1900-01-01 and, for
+///   compatibility with Lotus 1-2-3, serial 60 is the non-existent 29 February
+///   1900. From serial 61 (1900-03-01) on it agrees with `IronCalc`. Serials
+///   below 1 are not valid dates.
+/// * `Excel1904` is the classic Excel for Mac system. Serial 0 is 1904-01-01,
+///   so every serial is 1462 less than in the other two systems. Serials below
+///   0 are not valid dates.
+#[derive(Encode, Decode, Debug, PartialEq, Eq, Clone, Copy, Default)]
+pub enum DateSystem {
+    /// LibreOffice/IronCalc: epoch 1899-12-30, negative serials allowed.
+    #[default]
+    IronCalc,
+    /// Excel 1900 date system (Windows default), with the Lotus 1-2-3 leap-year bug.
+    Excel1900,
+    /// Excel 1904 date system (classic Mac default).
+    Excel1904,
+}
+
+impl DateSystem {
+    /// The name used in the APIs and the bindings: "IronCalc", "Excel1900" or
+    /// "Excel1904". `parse` is the inverse.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            DateSystem::IronCalc => "IronCalc",
+            DateSystem::Excel1900 => "Excel1900",
+            DateSystem::Excel1904 => "Excel1904",
+        }
+    }
+}
+
+impl Display for DateSystem {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(formatter, "{}", self.as_str())
+    }
+}
+
+impl FromStr for DateSystem {
+    type Err = String;
+
+    fn from_str(name: &str) -> Result<DateSystem, String> {
+        match name {
+            "IronCalc" => Ok(DateSystem::IronCalc),
+            "Excel1900" => Ok(DateSystem::Excel1900),
+            "Excel1904" => Ok(DateSystem::Excel1904),
+            _ => Err(format!(
+                "Invalid date system: '{name}'. Expected 'IronCalc', 'Excel1900' or 'Excel1904'"
+            )),
+        }
+    }
+}
+
 #[derive(Encode, Decode, Debug, PartialEq, Eq, Clone)]
 pub struct WorkbookSettings {
     pub tz: String,
     pub locale: String,
+    /// The cell the workbook focuses on when it is opened. If `None` the
+    /// workbook opens on its first visible sheet with A1 selected.
+    pub focus_on_open: Option<FocusOnOpen>,
+    /// How date serial numbers map to calendar days in this workbook.
+    pub date_system: DateSystem,
+}
+
+/// The cell a workbook focuses on when it is opened.
+#[derive(Encode, Decode, Debug, PartialEq, Eq, Clone, Copy)]
+pub struct FocusOnOpen {
+    /// The `sheet_id` of the sheet (not its index: it is stable across sheet
+    /// insertions, deletions and moves)
+    pub sheet_id: u32,
+    pub row: i32,
+    pub column: i32,
 }
 
 /// An internal representation of an IronCalc Workbook
@@ -113,6 +188,7 @@ pub struct WorkbookSettings {
 pub struct Workbook {
     pub shared_strings: Vec<String>,
     pub defined_names: Vec<DefinedName>,
+    pub named_functions: Vec<NamedFunction>,
     pub worksheets: Vec<Worksheet>,
     pub styles: Styles,
     pub name: String,
@@ -122,12 +198,79 @@ pub struct Workbook {
     pub theme: Theme,
 }
 
-/// A defined name. The `sheet_id` is the sheet index in case the name is local
+/// A defined name. The `sheet_id` is the sheet index in case the name is local.
+/// Hidden names are not shown in the UI (name manager, name box), but still
+/// resolve in formulas; see `hidden` in 18.2.5 definedName (Defined Name) of
+/// the OOXML spec.
 #[derive(Encode, Decode, Debug, PartialEq, Eq, Clone)]
 pub struct DefinedName {
     pub name: String,
     pub formula: String,
     pub sheet_id: Option<u32>,
+    pub hidden: bool,
+    /// Free text describing the name, at most 255 characters. Empty means no comment.
+    pub comment: String,
+}
+
+/// A parameter of a named function
+#[derive(Serialize, Deserialize, Encode, Decode, Default, Debug, PartialEq, Eq, Clone)]
+pub struct NamedFunctionParameter {
+    /// The name, as typed by the user
+    pub name: String,
+    /// Free text describing the parameter, at most 255 characters. Empty means
+    /// no description.
+    #[serde(default)]
+    pub description: String,
+    /// An optional parameter may be omitted when calling the function
+    /// (`LAMBDA([x], ...)`)
+    #[serde(default)]
+    pub optional: bool,
+}
+
+/// The names of the parameters of a named function: the names bound in its body
+pub(crate) fn parameter_names(parameters: &[NamedFunctionParameter]) -> Vec<String> {
+    parameters.iter().map(|p| p.name.clone()).collect()
+}
+
+impl NamedFunctionParameter {
+    /// A required parameter without a description
+    pub fn new(name: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            ..Default::default()
+        }
+    }
+
+    /// Sets the description
+    pub fn description(mut self, description: &str) -> Self {
+        self.description = description.to_string();
+        self
+    }
+
+    /// Sets the optional flag
+    pub fn optional(mut self, optional: bool) -> Self {
+        self.optional = optional;
+        self
+    }
+}
+
+/// A named function: `name(parameters) = formula`. It is what Excel stores as
+/// a defined name whose formula is a `LAMBDA`. The `sheet_id` is the sheet the
+/// function is local to, `None` for a workbook function.
+/// Hidden functions are not shown in the UI (name manager, autocomplete), but
+/// can still be called in formulas, like a hidden [`DefinedName`].
+#[derive(Encode, Decode, Debug, PartialEq, Eq, Clone)]
+pub struct NamedFunction {
+    pub name: String,
+    pub sheet_id: Option<u32>,
+    pub hidden: bool,
+    /// Free text describing the function, at most 255 characters. Empty means
+    /// no description.
+    pub description: String,
+    pub parameters: Vec<NamedFunctionParameter>,
+    /// The body of the function, in internal (English) form, without the
+    /// leading `=`
+    pub formula: String,
 }
 
 /// * state:
@@ -216,6 +359,29 @@ impl MergedCell {
     }
 }
 
+/// A formula as it is stored in a worksheet, see `Worksheet::shared_formulas`
+#[derive(Encode, Decode, Debug, PartialEq, Eq, Hash, Clone)]
+pub enum StoredFormula {
+    /// In R1C1, with the `en` locale and in English
+    Valid(String),
+    /// Boxed so that the valid ones, nearly all of them, take no more than a
+    /// `String`
+    Invalid(Box<InvalidFormula>),
+}
+
+/// A formula that could not be parsed, and what is needed to read it again as
+/// it was typed. It is an error until it is typed again, even if it could be
+/// parsed later.
+#[derive(Encode, Decode, Debug, PartialEq, Eq, Hash, Clone)]
+pub struct InvalidFormula {
+    /// As it was typed, in A1 and without the `=`
+    pub formula: String,
+    /// The locale it was typed in ("de")
+    pub locale: String,
+    /// The code of the language it was typed in ("de")
+    pub language: String,
+}
+
 /// Internal representation of a worksheet Excel object
 #[derive(Encode, Decode, Debug, PartialEq, Clone)]
 pub struct Worksheet {
@@ -224,7 +390,7 @@ pub struct Worksheet {
     pub rows: Vec<Row>,
     pub name: String,
     pub sheet_data: SheetData,
-    pub shared_formulas: Vec<String>,
+    pub shared_formulas: Vec<StoredFormula>,
     pub sheet_id: u32,
     pub state: SheetState,
     pub color: Color,
@@ -237,6 +403,8 @@ pub struct Worksheet {
     pub conditional_formatting: Vec<ConditionalFormatting>,
     /// Hyperlinks in the worksheet, keyed by (row, column) of the cell they are attached to
     pub links: HashMap<(i32, i32), Link>,
+    /// The autofilter of the worksheet, if any
+    pub auto_filter: Option<AutoFilter>,
 }
 
 /// Internal representation of Excel's sheet_data
@@ -791,7 +959,8 @@ pub struct CellXfs {
 pub struct CellStyles {
     pub name: String,
     pub xf_id: i32,
-    pub builtin_id: i32,
+    /// Id of the built-in style (0 is "Normal"). `None` for custom styles.
+    pub builtin_id: Option<i32>,
 }
 
 impl Default for CellStyles {
@@ -799,7 +968,7 @@ impl Default for CellStyles {
         CellStyles {
             name: "normal".to_string(),
             xf_id: 0,
-            builtin_id: 0,
+            builtin_id: Some(0),
         }
     }
 }

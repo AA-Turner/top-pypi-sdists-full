@@ -7,6 +7,7 @@ AGENTICSTAR Platform SDK - Semantic Memory (Mem0)
 
 import logging
 import os
+import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
@@ -24,9 +25,7 @@ def _configure_mem0_telemetry() -> None:
     if _telemetry_configured:
         return
 
-    # Disable Mem0 config file creation and telemetry
     os.environ["MEM0_TELEMETRY"] = "false"
-    os.environ["MEM0_CONFIG_PATH"] = "/dev/null"
 
     # Suppress mem0 verbose logging
     logging.getLogger("mem0").setLevel(logging.WARNING)
@@ -96,23 +95,29 @@ def parse_model_string(model: str) -> tuple[str, str]:
     return normalize_provider(provider), model_name
 
 
-def mem0_classification_model(model: str) -> str:
-    """mem0 の ``_is_reasoning_model`` 判定用の model 名を返す。
+def mem0_is_reasoning_model(model: str, azure: bool = False) -> bool:
+    """mem0 の ``is_reasoning_model`` に渡す判定（gpt-5 以降と o1・o3・o4）。
 
-    mem0 2.x は gpt-5.x 系を非 reasoning 扱いして ``max_tokens`` を送出するが、
-    Azure の gpt-5.x デプロイは ``max_tokens`` を拒否し ``max_completion_tokens``
-    を要求する（→ ``memory.add`` が 400）。実 API の宛先は ``azure_deployment`` が
-    決めるため、mem0 の分類用 ``model`` だけを reasoning と認識されるトークンへ
-    正規化して ``max_tokens`` の送出を抑止する。
-
-    - ``gpt-5*`` → ``"gpt-5"``（mem0 の reasoning 集合に存在）
-    - o系 (``o1*``/``o3*``) は mem0 が prefix 判定するため実名のまま
-    - それ以外（gpt-4o 等）は実名のまま（``max_tokens`` を正しく送る）
+    これらは ``max_tokens`` と 1 以外の ``temperature`` を受けない（``memory.add`` が 400 になる）。
+    Azure のデプロイ名は利用者が決めるので、litellm と同じく名前のどこにあっても見る
+    （gpt-54-prod・prod-gpt-5 など）。外れても引数を省くだけで、見落とすと 400 になる。
     """
-    base = model.lower().rsplit("/", 1)[-1]
-    if base.startswith("gpt-5"):
-        return "gpt-5"
-    return model
+    base = (model or "").lower().rsplit("/", 1)[-1]
+    find = re.search if azure else re.match
+    generation = find(r"gpt-?(\d)", base)
+    if generation:
+        return generation[1] >= "5"
+    return bool(find(r"o[134](?:$|[-._m])", base))
+
+
+def _reasoning_flag(llm_config: "LLMProviderConfig", model: str, azure: bool = False) -> Dict[str, bool]:
+    """mem0 に渡す ``is_reasoning_model``。利用者の指定が先。分からない名前は渡さず、mem0 の判定に任せる。"""
+    if getattr(llm_config, "is_reasoning_model", None) is not None:
+        return {'is_reasoning_model': llm_config.is_reasoning_model}
+    # OpenAI の gpt-5.1〜5.4 は temperature を受ける。上限は mem0 が max_completion_tokens で送る
+    if not azure and re.match(r"gpt-5\.[1-4](?!\d)", model.lower()):
+        return {}
+    return {'is_reasoning_model': True} if mem0_is_reasoning_model(model, azure) else {}
 
 
 @dataclass
@@ -149,6 +154,8 @@ class LLMProviderConfig:
     aws_region_name: Optional[str] = None
     # Embedder の次元 (3.2 R32-072)。None = 1536 とみなし、API には渡さない
     dimensions: Optional[int] = None
+    # Azure / OpenAI の LLM だけ。None = 名前で判定する。名前から分からないデプロイ (my-chat など) で指定する (3.6.0)
+    is_reasoning_model: Optional[bool] = None
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "LLMProviderConfig":
@@ -177,6 +184,7 @@ class LLMProviderConfig:
             aws_secret_access_key=data.get("aws_secret_access_key"),
             aws_region_name=data.get("aws_region_name"),
             dimensions=parse_embedding_dimensions(data.get("dimensions")),
+            is_reasoning_model=data.get("is_reasoning_model"),
         )
 
     @classmethod
@@ -271,6 +279,11 @@ def get_api_key(config: LLMProviderConfig) -> str:
     return api_key
 
 
+def _plain(value: Any) -> Any:
+    """SecretStr なら中の値、ほかはそのまま。"""
+    return value.get_secret_value() if hasattr(value, "get_secret_value") else value
+
+
 def convert_llm_to_mem0(llm_config: LLMProviderConfig) -> Dict[str, Any]:
     """LLMProviderConfigからMem0形式のLLM設定に変換
 
@@ -287,8 +300,9 @@ def convert_llm_to_mem0(llm_config: LLMProviderConfig) -> Dict[str, Any]:
         return {
             'provider': 'azure_openai',
             'config': {
-                # 分類用 model（gpt-5.x の max_tokens 送出抑止）。実宛先は azure_deployment。
-                'model': mem0_classification_model(model_name),
+                # 実宛先は azure_deployment。未設定だと mem0 の既定のモデル名で判定される
+                'model': model_name,
+                **_reasoning_flag(llm_config, model_name, azure=True),
                 'azure_kwargs': {
                     'api_key': api_key,
                     'azure_endpoint': llm_config.base_url,
@@ -300,6 +314,7 @@ def convert_llm_to_mem0(llm_config: LLMProviderConfig) -> Dict[str, Any]:
     elif provider == "openai":
         config = {
             'model': model_name,
+            **_reasoning_flag(llm_config, model_name),
             'api_key': api_key,
         }
         # OpenAI 互換エンドポイント（private gateway 等）は base_url 必須。
@@ -324,8 +339,8 @@ def convert_llm_to_mem0(llm_config: LLMProviderConfig) -> Dict[str, Any]:
             'config': {
                 'model': model_name,
                 'aws_access_key_id': llm_config.aws_access_key_id,
-                'aws_secret_access_key': llm_config.aws_secret_access_key,
-                'aws_region_name': llm_config.aws_region_name,
+                'aws_secret_access_key': _plain(llm_config.aws_secret_access_key),
+                'aws_region': llm_config.aws_region_name,  # mem0 の名前 (aws_region_name は TypeError になる)
             }
         }
     elif provider == "gemini":
@@ -409,8 +424,8 @@ def _convert_embedder_to_mem0(embedder_config: LLMProviderConfig) -> Dict[str, A
             'config': {
                 'model': model_name,
                 'aws_access_key_id': embedder_config.aws_access_key_id,
-                'aws_secret_access_key': embedder_config.aws_secret_access_key,
-                'aws_region_name': embedder_config.aws_region_name,
+                'aws_secret_access_key': _plain(embedder_config.aws_secret_access_key),
+                'aws_region': embedder_config.aws_region_name,  # mem0 の名前 (aws_region_name は TypeError になる)
             }
         }
     elif provider == "gemini":
@@ -535,8 +550,9 @@ class SemanticMemoryConfig:
     embedder_config: LLMProviderConfig
     vector_store: Optional[Dict[str, Any]] = None
     rerank: Optional[Dict[str, Any]] = None
-    custom_fact_extraction_prompt: Optional[str] = None
-    custom_update_memory_prompt: Optional[str] = None
+    custom_fact_extraction_prompt: Optional[str] = None  # mem0 1.x の設定。効かない (警告を出す)
+    custom_update_memory_prompt: Optional[str] = None  # 同上
+    custom_instructions: Optional[str] = None  # 記憶の抜き出し方の指示 (mem0 2.x)
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "SemanticMemoryConfig":
@@ -561,6 +577,7 @@ class SemanticMemoryConfig:
             rerank=data.get("rerank"),
             custom_fact_extraction_prompt=data.get("custom_fact_extraction_prompt"),
             custom_update_memory_prompt=data.get("custom_update_memory_prompt"),
+            custom_instructions=data.get("custom_instructions"),
         )
 
     @classmethod
@@ -799,14 +816,13 @@ class SemanticMemoryClient:
                     config.vector_store
                 )
 
-            if config.rerank:
-                mem0_config['rerank'] = config.rerank
+            if config.custom_instructions:
+                mem0_config['custom_instructions'] = config.custom_instructions
 
-            if config.custom_fact_extraction_prompt:
-                mem0_config['custom_fact_extraction_prompt'] = config.custom_fact_extraction_prompt
-
-            if config.custom_update_memory_prompt:
-                mem0_config['custom_update_memory_prompt'] = config.custom_update_memory_prompt
+            # mem0 1.x の設定。2.x の名前で渡すと、記憶が保存されなくなる・本文が外部に送られるなど、今の利用者の動きが変わる
+            for name in ("custom_fact_extraction_prompt", "custom_update_memory_prompt", "rerank"):
+                if getattr(config, name):
+                    logger.warning(f"{name} has no effect: it is not passed to mem0 2.x")
 
             self._memory = Memory.from_config(mem0_config)
             self._enabled = True
@@ -818,6 +834,9 @@ class SemanticMemoryClient:
             )
 
         except ImportError as e:
+            if (e.name or "").split(".")[0] != "mem0":  # mem0 はあるが、選んだ provider のライブラリが無い
+                logger.error(f"Failed to initialize SemanticMemoryClient: {e}")
+                raise SemanticMemoryConfigError(f"Failed to initialize Mem0: {e}") from e
             logger.error(f"mem0 library not installed: {e}")
             raise SemanticMemoryConfigError(
                 "mem0 library is required: pip install mem0ai"

@@ -6,6 +6,26 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from probe.generated.metric_names import (
+    HW_DISK_AVAILABLE_BYTES,
+    HW_DISK_BUSY_PERCENT,
+    HW_DISK_READ_BYTES_RATE,
+    HW_DISK_USED_PERCENT,
+    HW_DISK_WRITE_BYTES_RATE,
+    HW_GPU_POWER_WATTS,
+    HW_GPU_TEMP,
+    HW_GPU_UTILIZATION,
+    HW_JOB_CPU_CORES,
+    HW_JOB_GPU_MEMORY_BYTES,
+    HW_JOB_GPU_SHARE_PERCENT,
+    HW_JOB_MEMORY_BYTES,
+    HW_NET_DROPS_RATE,
+    HW_NET_ERRORS_RATE,
+    HW_NET_RECV_BYTES_RATE,
+    HW_NET_SENT_BYTES_RATE,
+)
+
+from .readings import get_column
 from .table import (
     NO_READING,
     Table,
@@ -20,12 +40,16 @@ from .table import (
     get_number,
 )
 
-RUNNING_COLUMNS = ["job", "run id", "owner", "GPUs", "VRAM", "RAM (of limit)", "CPU cores", "GPU share", "running for", "pids"]
+RUNNING_COLUMNS = ["job", "run id", "owner", "GPUs", get_column(HW_JOB_GPU_MEMORY_BYTES), f"{get_column(HW_JOB_MEMORY_BYTES)} (of limit)",
+                   get_column(HW_JOB_CPU_CORES), get_column(HW_JOB_GPU_SHARE_PERCENT), "running for", "pids"]
 ENDED_COLUMNS = ["job", "run id", "how it ended", "peak VRAM", "peak RAM (of limit)", "ran for", "ended"]
 EVENT_COLUMNS = ["when", "what happened"]
-GPU_COLUMNS = ["GPU", "utilization", "free VRAM", "temperature", "power", "slowed in the last hour", "memory errors in 24 h"]
-DISK_COLUMNS = ["disk", "used", "free", "reading", "writing", "busy"]
-CARD_COLUMNS = ["network card", "type", "in", "out", "errors in the last hour", "dropped"]
+GPU_COLUMNS = ["GPU", get_column(HW_GPU_UTILIZATION), "free VRAM", get_column(HW_GPU_TEMP), get_column(HW_GPU_POWER_WATTS),
+               "slowed in the last hour", "memory errors in 24 h"]
+DISK_COLUMNS = ["disk", *map(get_column, (HW_DISK_USED_PERCENT, HW_DISK_AVAILABLE_BYTES, HW_DISK_READ_BYTES_RATE,
+                                         HW_DISK_WRITE_BYTES_RATE, HW_DISK_BUSY_PERCENT))]
+CARD_COLUMNS = ["network card", "type", get_column(HW_NET_RECV_BYTES_RATE), get_column(HW_NET_SENT_BYTES_RATE),
+                f"{get_column(HW_NET_ERRORS_RATE)} in the last hour", get_column(HW_NET_DROPS_RATE)]
 #: probe-node sends an Ethernet card's errors, and its traffic only as the machine's total.
 NOT_PER_CARD = "Not per card"
 #: The server stops counting here.
@@ -129,8 +153,8 @@ def _build_gpu_row(gpu: Mapping[str, Any]) -> list[Any]:
         gpu.get("index"),
         format_percent(get_number(gpu, "utilization_percent")),
         format_gib(get_number(gpu, "free_vram_bytes")),
-        format_reading(get_number(gpu, "temperature_c"), "C"),
-        format_reading(get_number(gpu, "power_watts"), "W"),
+        format_reading(get_number(gpu, "temperature_c"), HW_GPU_TEMP),
+        format_reading(get_number(gpu, "power_watts"), HW_GPU_POWER_WATTS),
         gpu.get("slowed"),
         gpu.get("memory_errors"),
     ]

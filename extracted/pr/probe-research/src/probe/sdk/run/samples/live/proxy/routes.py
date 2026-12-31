@@ -9,6 +9,8 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from probe.generated.units import BYTES_PER_MIB
+
 if TYPE_CHECKING:
     from ...samples import RunSamples
     from .dialect import Dialect
@@ -18,9 +20,9 @@ SECRET_BYTES = 16
 #: Routes remembered at once; the oldest ended ones are forgotten first.
 ROUTES_REMEMBERED = 100_000
 #: A request body kept for a watch's first snapshot at most (a bigger one is forwarded, not kept).
-MAX_KEPT_REQUEST_BYTES = 2 * 1024 * 1024
+MAX_KEPT_REQUEST_BYTES = 2 * BYTES_PER_MIB
 #: Request bodies kept across all routes at most; past it the oldest kept one is let go (memory, never training's).
-MAX_KEPT_REQUESTS_BYTES = 256 * 1024 * 1024
+MAX_KEPT_REQUESTS_BYTES = 256 * BYTES_PER_MIB
 
 
 @dataclass(eq=False)

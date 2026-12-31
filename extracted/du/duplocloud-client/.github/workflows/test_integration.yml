@@ -15,6 +15,7 @@ on:
         - k8s
         - aws
         - ecs
+        - helpdesk
       infra:
         required: false
         description: Pre-existing infra name. Empty lets conftest generate a random name.
@@ -30,13 +31,14 @@ on:
       python_version:
         required: false
         description: Python version
-        default: "3.13"
+        default: "3.15"
         type: choice
         options:
-        - "3.10"
         - "3.11"
         - "3.12"
         - "3.13"
+        - "3.14"
+        - "3.15"
   workflow_call:
     inputs:
       environment:
@@ -62,7 +64,7 @@ on:
       python_version:
         required: false
         type: string
-        default: "3.13"
+        default: "3.15"
     secrets:
       DUPLO_TOKEN:
         description: DuploCloud API token
@@ -71,11 +73,14 @@ on:
         description: GitHub App private key for checkout
         required: true
 
+permissions:
+  contents: read
+
 jobs:
 
   lifecycle:
     name: Lifecycle (${{ inputs.suite }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     environment:
       name: ${{ inputs.environment }}
     env:
@@ -87,6 +92,7 @@ jobs:
       tenant: ${{ steps.names.outputs.tenant }}
       matrix: ${{ steps.suite.outputs.matrix }}
       infra_type: ${{ steps.suite.outputs.infra_type }}
+      lifecycle: ${{ steps.suite.outputs.lifecycle }}
       owned: ${{ steps.owned.outputs.owned }}
     steps:
 
@@ -104,11 +110,11 @@ jobs:
 
     - name: Setup
       if: steps.gate.outputs.enabled == 'true'
-      uses: duplocloud/duploctl/.github/actions/setup@main
+      uses: $/.github/actions/setup
       with:
         install: ".[build,test,aws,sdk]"
         python-version: ${{ inputs.python_version }}
-        app-id: ${{ vars.GH_APP_ID }}
+        client-id: ${{ vars.GH_CLIENT_ID }}
         private-key: ${{ secrets.GH_APP_KEY }}
 
     - name: Set owned flag
@@ -121,21 +127,26 @@ jobs:
         if [ -z "$INFRA" ] && [ -z "$TENANT" ]; then OWNED=true; else OWNED=false; fi
         echo "owned=$OWNED" >> $GITHUB_OUTPUT
 
+    # a suite may set lifecycle: false (helpdesk needs no infra/tenant lifecycle)
     - name: Load suite matrix
       if: steps.gate.outputs.enabled == 'true'
       id: suite
       shell: python
+      env:
+        SUITE: ${{ inputs.suite }}
       run: |
         import yaml, json, os
-        data = yaml.safe_load(open('src/tests/suites/${{ inputs.suite }}.yaml'))
+        data = yaml.safe_load(open(f"src/tests/suites/{os.environ['SUITE']}.yaml"))
         matrix = json.dumps(data['jobs'])
         infra_type = data.get('infra_type', 'duplo')
+        lifecycle = str(data.get('lifecycle', True)).lower()
         with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
             f.write(f"matrix={matrix}\n")
             f.write(f"infra_type={infra_type}\n")
+            f.write(f"lifecycle={lifecycle}\n")
 
     - name: Run lifecycle tests
-      if: steps.gate.outputs.enabled == 'true'
+      if: steps.gate.outputs.enabled == 'true' && steps.suite.outputs.lifecycle == 'true'
       env:
         INFRA: ${{ inputs.infra }}
         TENANT: ${{ inputs.tenant }}
@@ -160,8 +171,8 @@ jobs:
         fi
 
     - name: Surface results
-      if: steps.gate.outputs.enabled == 'true' && always()
-      uses: pmeier/pytest-results-action@main
+      if: steps.gate.outputs.enabled == 'true' && steps.suite.outputs.lifecycle == 'true' && always()
+      uses: pmeier/pytest-results-action@v0.9.0
       with:
         path: lifecycle-results.xml
         summary: true
@@ -172,12 +183,14 @@ jobs:
     name: ${{ matrix.name }} (${{ inputs.suite }})
     needs: lifecycle
     if: needs.lifecycle.outputs.enabled == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     environment:
       name: ${{ inputs.environment }}
     env:
       DUPLO_HOST: ${{ vars.DUPLO_HOST }}
       DUPLO_TOKEN: ${{ secrets.DUPLO_TOKEN }}
+      DUPLO_HD_K8S_WORKSPACE: ${{ vars.DUPLO_HD_K8S_WORKSPACE }}
+      DUPLO_HD_K8S_NAMESPACE: ${{ vars.DUPLO_HD_K8S_NAMESPACE }}
     strategy:
       fail-fast: false
       matrix:
@@ -185,11 +198,11 @@ jobs:
     steps:
 
     - name: Setup
-      uses: duplocloud/duploctl/.github/actions/setup@main
+      uses: $/.github/actions/setup
       with:
         install: ".[build,test,aws,sdk]"
         python-version: ${{ inputs.python_version }}
-        app-id: ${{ vars.GH_APP_ID }}
+        client-id: ${{ vars.GH_CLIENT_ID }}
         private-key: ${{ secrets.GH_APP_KEY }}
 
     - name: Run ${{ matrix.name }} tests
@@ -206,7 +219,7 @@ jobs:
 
     - name: Surface results
       if: always()
-      uses: pmeier/pytest-results-action@main
+      uses: pmeier/pytest-results-action@v0.9.0
       with:
         path: ${{ matrix.name }}-results.xml
         summary: true
@@ -217,7 +230,7 @@ jobs:
     name: Teardown (${{ inputs.suite }})
     needs: [lifecycle, resources]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     environment:
       name: ${{ inputs.environment }}
     env:
@@ -229,19 +242,24 @@ jobs:
       id: gate
       env:
         ENABLED: ${{ needs.lifecycle.outputs.enabled }}
+        LIFECYCLE: ${{ needs.lifecycle.outputs.lifecycle }}
       run: |
         if [ "$ENABLED" != "true" ]; then
           echo "Integration tests disabled — skipping teardown"
+          ENABLED=false
+        elif [ "$LIFECYCLE" != "true" ]; then
+          echo "Suite has no infra/tenant lifecycle — skipping teardown"
+          ENABLED=false
         fi
         echo "enabled=$ENABLED" >> $GITHUB_OUTPUT
 
     - name: Setup
       if: steps.gate.outputs.enabled == 'true'
-      uses: duplocloud/duploctl/.github/actions/setup@main
+      uses: $/.github/actions/setup
       with:
         install: ".[build,test,aws,sdk]"
         python-version: ${{ inputs.python_version }}
-        app-id: ${{ vars.GH_APP_ID }}
+        client-id: ${{ vars.GH_CLIENT_ID }}
         private-key: ${{ secrets.GH_APP_KEY }}
 
     - name: Run teardown
@@ -259,7 +277,7 @@ jobs:
 
     - name: Surface results
       if: steps.gate.outputs.enabled == 'true' && always()
-      uses: pmeier/pytest-results-action@main
+      uses: pmeier/pytest-results-action@v0.9.0
       with:
         path: teardown-results.xml
         summary: true

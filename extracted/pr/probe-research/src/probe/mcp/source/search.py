@@ -27,6 +27,7 @@ class SearchReadsMixin:
         since: str | None = None,
         until: str | None = None,
         sort: str | None = None,
+        chats_beside: int | None = None,
     ) -> dict:
         """POST /v1/search.
 
@@ -70,6 +71,7 @@ class SearchReadsMixin:
                     since=since,
                     until=until,
                     sort=sort,
+                    chats_beside=chats_beside,
                 )
             except errors.NotFoundError:
                 if is_retried:

@@ -10,6 +10,11 @@ import logging
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import metadata as load_metadata
 
+from .activity import (
+    activity_rejection_reason,
+    is_meaningful_activity,
+    is_voice_activity,
+)
 from .alexaapi import AlexaAPI, HistoryContinuation, HistoryPage
 from .alexahttp2 import HTTP2EchoClient
 from .alexalogin import AlexaLogin
@@ -73,7 +78,10 @@ __all__ = [
     "HistoryPage",
     "TokenManager",
     "WebsocketEchoClient",
+    "activity_rejection_reason",
     "hide_email",
     "hide_serial",
+    "is_meaningful_activity",
+    "is_voice_activity",
     "obfuscate",
 ]

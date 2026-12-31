@@ -3,7 +3,7 @@
 from .python_legacy_tokens import generate_legacy_tokens
 from .python_token_syntax import (
     INTERPOLATED_PREFIXES, PYTHON_LITERAL_ADDITION, PYTHON_TOKEN_ADDITION, STRING_PREFIXES,
-    FStringExpressionToken, FStringLiteralToken, PrefixedStringToken,
+    FStringExpressionToken, FStringLiteralToken, PrefixedStringToken, mark_field,
 )
 from .token_pattern import compiled_token_pattern
 
@@ -45,7 +45,7 @@ def generate_tokens(source_code, addition='', token_class=None, *, interpolate=T
     # Custom patterns and factories use the legacy regex match boundaries.
     if not interpolate or addition or token_class is not None:
         return generate_legacy_tokens(source_code, addition, token_class, interpolate)
-    pattern = compiled_token_pattern(_SOURCE_ADDITION)
+    pattern = compiled_token_pattern(_SOURCE_ADDITION, source_code)
     return _source_tokens(source_code, pattern)
 
 
@@ -75,7 +75,7 @@ def _source_tokens(source, pattern):
             prefix = token.lower()
             if prefix in INTERPOLATED_PREFIXES:
                 if field_pattern is None:
-                    field_pattern = compiled_token_pattern(_FIELD_ADDITION)
+                    field_pattern = compiled_token_pattern(_FIELD_ADDITION, source)
                 string = _read_string(source, quote_start, prefix, field_pattern)
                 if string is not None:
                     start, parts = string
@@ -124,7 +124,7 @@ def _read_string(source, start, prefix, pattern):
                 return None
             _append_literal(parts, source, literal_start, pos, quote)
             pos, tokens = field
-            parts.extend(FStringExpressionToken(token) for token in tokens)
+            parts.extend(mark_field(tokens))
             literal_start = pos
         elif char == '\\':
             pos = _after_escape(source, pos, raw)

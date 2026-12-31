@@ -41,6 +41,36 @@ def test_standard_scaler_one_many_consistent():
             assert math.isclose(one.vars[i], many.vars[i])
 
 
+@pytest.mark.parametrize("split", [False, True])
+def test_standard_scaler_batch_large_offset(split: bool) -> None:
+    offsets = np.array([0.0, 1.0, 3.0])
+    X = pd.DataFrame({"timestamp": 1e9 + offsets})
+    scaler = preprocessing.StandardScaler()
+    for batch in _pd_split(X, 2) if split else [X]:
+        scaler.learn_many(batch)
+
+    assert scaler.vars["timestamp"] == pytest.approx(14 / 9)
+    scaled = scaler.transform_many(X)["timestamp"].to_numpy()
+    np.testing.assert_allclose(scaled, (offsets - offsets.mean()) / offsets.std(), atol=1e-7)
+
+
+def test_standard_scaler_batch_missing_values() -> None:
+    scaler = preprocessing.StandardScaler()
+    scaler.learn_many(
+        pd.DataFrame({"x": [np.nan, 1e16, 1e16 + 2, 1e16 + 6], "missing": [np.nan] * 4})
+    )
+    scaler.learn_many(pd.DataFrame({"x": [np.nan]}))
+
+    assert scaler.counts == {"x": 3}
+    assert scaler.vars["x"] == pytest.approx(56 / 9)
+
+
+def test_standard_scaler_batch_constant_with_large_offset() -> None:
+    scaler = preprocessing.StandardScaler()
+    scaler.learn_many(pd.DataFrame({"x": [1e200, 1e200]}))
+    assert scaler.vars["x"] == 0.0
+
+
 @pytest.mark.parametrize("with_std", [False, True])
 def test_standard_scaler_sparse_features(with_std):
     scaler = preprocessing.StandardScaler(with_std=with_std)
@@ -689,6 +719,16 @@ def test_standard_scaler_transform_many_backend_agnostic(
     np.testing.assert_allclose(got, expected, atol=1e-9)
 
 
+def _moment_value(
+    value: float | utils.Rolling[stats.Mean | stats.Var], window_size: int | None
+) -> float:
+    if window_size is not None:
+        assert isinstance(value, utils.Rolling)
+        return value.obj.get()
+    assert not isinstance(value, utils.Rolling)
+    return value
+
+
 @pytest.mark.parametrize("window_size", [None, 7])
 def test_standard_scaler_learn_many_backend_agnostic(
     frame_backend: FrameBackend, window_size: int | None
@@ -703,10 +743,10 @@ def test_standard_scaler_learn_many_backend_agnostic(
     scaler.learn_many(frame_backend.frame(data))
 
     for col in data:
-        ref_mean = reference.means[col].get() if window_size else reference.means[col]
-        got_mean = scaler.means[col].get() if window_size else scaler.means[col]
-        ref_var = reference.vars[col].get() if window_size else reference.vars[col]
-        got_var = scaler.vars[col].get() if window_size else scaler.vars[col]
+        ref_mean = _moment_value(reference.means[col], window_size)
+        got_mean = _moment_value(scaler.means[col], window_size)
+        ref_var = _moment_value(reference.vars[col], window_size)
+        got_var = _moment_value(scaler.vars[col], window_size)
         assert scaler.counts[col] == reference.counts[col]
         assert math.isclose(got_mean, ref_mean, abs_tol=1e-9)
         assert math.isclose(got_var, ref_var, abs_tol=1e-9)
@@ -792,13 +832,13 @@ def test_standard_scaler_emerging_features_learn_backend_agnostic(
         scaler.learn_many(frame_backend.frame(batch))
 
     for col in ("a", "b", "c"):
-        ref_mean = reference.means[col].get() if window_size else reference.means[col]
-        got_mean = scaler.means[col].get() if window_size else scaler.means[col]
+        ref_mean = _moment_value(reference.means[col], window_size)
+        got_mean = _moment_value(scaler.means[col], window_size)
         assert scaler.counts[col] == reference.counts[col]
         assert math.isclose(got_mean, ref_mean, abs_tol=1e-9)
         if with_std:
-            ref_var = reference.vars[col].get() if window_size else reference.vars[col]
-            got_var = scaler.vars[col].get() if window_size else scaler.vars[col]
+            ref_var = _moment_value(reference.vars[col], window_size)
+            got_var = _moment_value(scaler.vars[col], window_size)
             assert math.isclose(got_var, ref_var, abs_tol=1e-9)
 
 

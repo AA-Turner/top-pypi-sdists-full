@@ -30,6 +30,7 @@ from . import runtime_gates
 from . import budget_gate
 from guardianhub.agents import eval_selection
 from guardianhub.agents import governance
+from guardianhub.agents import change_gate
 from guardianhub.agents.plan_risk import describe
 from .constants import get_activity_options
 from .utils import end_if_cancelled, failure_reason, with_unfinished_steps
@@ -128,6 +129,9 @@ class SpecialistMissionWorkflow:
         self._early_gate_signals: List[Dict[str, Any]] = []
         self.active_category: str = "GENERAL_RECON"
         self.active_profile: str = "default"
+        # A step waiting at a gate its agent declared (agents/agent_gates.py): one at a time
+        self._change_lock = asyncio.Lock()
+        self._mission_request: Optional[MissionRequest] = None
 
     # =====================================================================
     # 🔍 TEMPORAL QUERIES (class level: defined inside __init__ they were never registered)
@@ -164,6 +168,9 @@ class SpecialistMissionWorkflow:
         if not self._gates_loaded and workflow.patched("early-gate-signals-v1"):
             workflow.logger.info(f"⏸️ [GATE UPDATE SIGNAL] {gate}={status} arrived before gates were loaded; holding it")
             self._early_gate_signals.append(payload)
+            return
+        if change_gate.is_agent_gate(self.gate_statuses, gate):
+            self._decide_change(payload)            # stricter than the other gates: it lets something change
             return
         sutram_base_url = payload.get("sutram_base_url")
         source_state = payload.get("sutram_source_state")
@@ -371,6 +378,9 @@ class SpecialistMissionWorkflow:
             incoming_status = gate_entry.get("status") or gate_entry.get("Status")
 
             # Only update if the gate already exists in self.gate_statuses
+            if change_gate.is_agent_gate(self.gate_statuses, incoming_gate_name):
+                workflow.logger.warning(f"🛑 [{incoming_gate_name}] a plan cannot decide a change: ignored")
+                continue
             if incoming_gate_name in existing_gates_map and incoming_status:
                 existing_item = existing_gates_map[incoming_gate_name]
 
@@ -580,6 +590,79 @@ class SpecialistMissionWorkflow:
         workflow.logger.info(f"▶️ [{gateway}] {request.session_id}: approved by {item.get('decided_by')}")
         return None
 
+    # ---------------------------------------------------------------- the agent's own gates
+    def _decide_change(self, payload: Dict[str, Any]) -> None:
+        item = next((g for g in self.gate_statuses if isinstance(g, dict) and g.get("approval_id")
+                     and g.get("gateway") == str(payload.get("gate") or "").strip().upper() and g.get("status") == "PENDING"), None)
+        problem = change_gate.decision_problem(item, payload)
+        if problem:
+            workflow.logger.warning(f"🛑 [CHANGE] decision not taken: {problem}")
+            return
+        item["decided_by"], item["reason"] = payload["actor"], payload.get("reason")
+        item["status"] = payload["status"]
+
+    @workflow.signal(name="change_request_signal")
+    async def handle_change_request(self, payload: Dict[str, Any]):
+        """A step of this mission waits for a person (workflows/change_request.py): hold, decide, answer it."""
+        try:
+            answer = await self._hold_change(payload.get("request") or {}, str(payload.get("approval_id") or ""))
+        except Exception as e:
+            end_if_cancelled(e)
+            workflow.logger.warning(f"⚠️ [CHANGE] {type(e).__name__}: {e}")
+            answer = {"approved": False, "why": "the approval could not be asked for"}
+        try:
+            await workflow.get_external_workflow_handle(str(payload.get("reply_to"))).signal(str(payload.get("reply")), answer)
+        except Exception as e:
+            end_if_cancelled(e)
+            workflow.logger.warning(f"⚠️ [CHANGE] the waiting step is gone: {type(e).__name__}")
+
+    async def _hold_change(self, asked: Dict[str, Any], approval_id: str) -> Dict[str, Any]:
+        """One change, one person's decision. Without a gate its agent declared, nothing changes."""
+        request, (gate, wrong) = self._mission_request, change_gate.gate_of(asked)
+        if not (request and asked.get("fingerprint") and approval_id):
+            return {"approved": False, "why": "the approval could not be asked for"}
+        if gate and any(isinstance(g, dict) and str(g.get("gateway") or "").upper() == gate["gateway"] and not g.get("approval_id")
+                        for g in self.gate_statuses):
+            gate, wrong = None, f"{gate['gateway']} is a gate this mission started with, not the agent's"
+        if not gate:
+            return {"approved": False, "why": f"it needs a person's approval, and it could not be asked for: {wrong}"}
+        async with self._change_lock:
+            hours = runtime_gates.thresholds(request.metadata)["review_hours"]
+            item = change_gate.gate_item(gate, asked, approval_id, hours)
+            self.gate_statuses = [g for g in self.gate_statuses
+                                  if not (isinstance(g, dict) and g.get("gateway") == gate["gateway"])] + [item]
+            workflow.logger.warning(f"⏸️ [{gate['gateway']}] {request.session_id}: {asked.get('tool')} waits for a person")
+            await self._post_timeline(request, runtime_gates.timeline_event(item, "PENDING"))
+            timed_out = False
+            try:
+                await workflow.wait_condition(lambda: item["status"] in (change_gate.APPROVED, change_gate.REJECTED),
+                                              timeout=timedelta(hours=hours))
+            except asyncio.TimeoutError:
+                timed_out = True
+                item["status"], item["reason"] = change_gate.REJECTED, f"nobody decided within {hours:g} h"
+            recorded = await self._record_change(request, item, asked)
+            answer = change_gate.answer_of(item, recorded)
+            await self._post_timeline(request, runtime_gates.timeline_event(
+                item, item["status"], actor=item.get("decided_by"), reason=answer["why"] or item.get("reason")))
+            await self._record_scores(request.session_id, [{**runtime_gates.decision_score(
+                item["status"], actor=item.get("decided_by"), reason=item.get("reason"), timed_out=timed_out),
+                "name": f"gate.{gate['gateway'].lower()}.decision"}])
+            return answer
+
+    async def _record_change(self, request: MissionRequest, item: Dict[str, Any], asked: Dict[str, Any]) -> bool:
+        """The decision in the mission ledger, where the step looks for it. Without the record nothing may change."""
+        try:
+            done = await workflow.execute_activity(
+                "record_change_decision",
+                arg={"tenant_id": self._ledger_tenant or self.tenant_id, "session_id": request.session_id,
+                     "record": change_gate.record_of(item, asked, request.session_id, workflow.now().isoformat(timespec="seconds"))},
+                start_to_close_timeout=timedelta(seconds=30), retry_policy=RetryPolicy(maximum_attempts=5))
+            return bool((done or {}).get("recorded"))
+        except Exception as e:
+            end_if_cancelled(e)
+            workflow.logger.warning(f"⚠️ [CHANGE] decision not recorded: {type(e).__name__}")
+            return False
+
     async def _collect_evaluations(self) -> None:
         """Langfuse evaluators score the mission trace asynchronously: wait, then record their scores."""
         if not self._ledger_tenant or not workflow.patched("evaluations-v1"):
@@ -681,6 +764,7 @@ class SpecialistMissionWorkflow:
         mission_dna = request.metadata.get("mission_dna") or {}
         gate_statuses = request.metadata.get("gate_statuses") or []
         self.gate_statuses = gate_statuses
+        self._mission_request = request
         self._gates_loaded = True
         early_signals, self._early_gate_signals = self._early_gate_signals, []
         for held in early_signals:

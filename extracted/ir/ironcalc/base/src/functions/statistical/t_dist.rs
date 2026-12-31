@@ -1,4 +1,4 @@
-use statrs::distribution::{Continuous, ContinuousCDF, StudentsT};
+use super::incomplete_beta::{beta_reciprocal, incomplete_beta, inverse_incomplete_beta};
 
 use crate::expressions::types::CellReferenceIndex;
 use crate::{
@@ -31,6 +31,16 @@ pub(crate) fn sample_var(xs: &[f64]) -> f64 {
     s / ((n - 1) as f64)
 }
 
+/// Returns the x such that the upper tail of the Cauchy distribution
+/// (Student's t with one degree of freedom) is q: P(X > x) = q
+fn cauchy_upper_quantile(q: f64) -> f64 {
+    if q == 0.5 {
+        // tan(PI/2) is not infinity in floating point
+        return 0.0;
+    }
+    1.0 / (std::f64::consts::PI * q).tan()
+}
+
 enum TTestType {
     Paired,
     TwoSampleEqualVar,
@@ -40,6 +50,51 @@ enum TTestType {
 enum TTestTails {
     OneTailed,
     TwoTailed,
+}
+
+/// With x = df / (df + t^2), the probability that |T| is above |t| is
+/// I_x(df / 2, 1 / 2). This is (x, 1 - x), each computed without rounding
+/// where it is small.
+fn student_t_to_beta(t: f64, df: f64) -> (f64, f64) {
+    if t * t <= df {
+        let u = t * t / df;
+        (1.0 / (1.0 + u), u / (1.0 + u))
+    } else {
+        // Also for a t whose square does not fit in a double
+        let s = df.sqrt() / t.abs();
+        let u = s * s;
+        (u / (1.0 + u), 1.0 / (1.0 + u))
+    }
+}
+
+/// (P(T <= t), P(T > t)) for Student's t distribution with df degrees of
+/// freedom, which need not be an integer.
+pub(super) fn student_t_cdf(t: f64, df: f64) -> (f64, f64) {
+    let (x, y) = student_t_to_beta(t, df);
+    let tail = 0.5 * incomplete_beta(0.5 * df, 0.5, x, y).0;
+    if t >= 0.0 {
+        (1.0 - tail, tail)
+    } else {
+        (tail, 1.0 - tail)
+    }
+}
+
+/// The density of Student's t distribution:
+/// (1 + t^2 / df)^(-(df + 1) / 2) / (sqrt(df) B(df / 2, 1 / 2))
+fn student_t_density(t: f64, df: f64) -> f64 {
+    let (x, _) = student_t_to_beta(t, df);
+    let decay = if t * t <= df {
+        (-0.5 * (df + 1.0) * (t * t / df).ln_1p()).exp()
+    } else {
+        x.powf(0.5 * (df + 1.0))
+    };
+    decay * beta_reciprocal(0.5 * df, 0.5) / df.sqrt()
+}
+
+/// The t >= 0 for which P(|T| > t) = p.
+pub(super) fn student_t_two_tailed_inverse(p: f64, df: f64) -> f64 {
+    let (x, y) = inverse_incomplete_beta(0.5 * df, 0.5, p, 1.0 - p);
+    (df * y / x).sqrt()
 }
 
 impl<'a> Model<'a> {
@@ -64,6 +119,16 @@ impl<'a> Model<'a> {
             Err(e) => return e,
         };
 
+        // Below one degree of freedom the density is a division by zero,
+        // T.DIST(,,) included, while the cumulative function is out of range
+        if !cumulative && df < 1.0 {
+            return CalcResult::Error {
+                error: Error::DIV,
+                origin: cell,
+                message: "deg_freedom must be >= 1 in T.DIST".to_string(),
+            };
+        }
+
         if df < 1.0 {
             return CalcResult::Error {
                 error: Error::NUM,
@@ -72,18 +137,11 @@ impl<'a> Model<'a> {
             };
         }
 
-        let dist = match StudentsT::new(0.0, 1.0, df) {
-            Ok(d) => d,
-            Err(_) => {
-                return CalcResult::Error {
-                    error: Error::NUM,
-                    origin: cell,
-                    message: "Invalid parameters for T.DIST".to_string(),
-                }
-            }
+        let result = if cumulative {
+            student_t_cdf(x, df).0
+        } else {
+            student_t_density(x, df)
         };
-
-        let result = if cumulative { dist.cdf(x) } else { dist.pdf(x) };
 
         if !result.is_finite() {
             return CalcResult::Error {
@@ -128,18 +186,7 @@ impl<'a> Model<'a> {
             };
         }
 
-        let dist = match StudentsT::new(0.0, 1.0, df) {
-            Ok(d) => d,
-            Err(_) => {
-                return CalcResult::Error {
-                    error: Error::NUM,
-                    origin: cell,
-                    message: "Invalid parameters for T.DIST.2T".to_string(),
-                }
-            }
-        };
-
-        let upper_tail = 1.0 - dist.cdf(x);
+        let upper_tail = student_t_cdf(x, df).1;
         let mut result = 2.0 * upper_tail;
 
         result = result.clamp(0.0, 1.0);
@@ -179,18 +226,7 @@ impl<'a> Model<'a> {
             };
         }
 
-        let dist = match StudentsT::new(0.0, 1.0, df) {
-            Ok(d) => d,
-            Err(_) => {
-                return CalcResult::Error {
-                    error: Error::NUM,
-                    origin: cell,
-                    message: "Invalid parameters for T.DIST.RT".to_string(),
-                }
-            }
-        };
-
-        let result = 1.0 - dist.cdf(x);
+        let result = student_t_cdf(x, df).1;
 
         if !result.is_finite() || result < 0.0 {
             return CalcResult::Error {
@@ -219,6 +255,16 @@ impl<'a> Model<'a> {
             Err(e) => return e,
         };
 
+        // T.INV(0, 1) is the Cauchy inverse at 0. Excel returns #DIV/0! for
+        // that pair and #NUM! for T.INV(0, 2).
+        if p == 0.0 && df == 1.0 {
+            return CalcResult::Error {
+                error: Error::DIV,
+                origin: cell,
+                message: "T.INV is undefined for probability 0 and 1 degree of freedom".to_string(),
+            };
+        }
+
         if p <= 0.0 || p >= 1.0 || df < 1.0 {
             return CalcResult::Error {
                 error: Error::NUM,
@@ -227,18 +273,24 @@ impl<'a> Model<'a> {
             };
         }
 
-        let dist = match StudentsT::new(0.0, 1.0, df) {
-            Ok(d) => d,
-            Err(_) => {
-                return CalcResult::Error {
-                    error: Error::NUM,
-                    origin: cell,
-                    message: "Invalid parameters for T.INV".to_string(),
-                }
-            }
-        };
+        if df == 1.0 {
+            // One degree of freedom is the Cauchy distribution, that has a
+            // closed form. It is also exact in the tails, where the generic
+            // inverse fails: T.INV(1E-300, 1) is -3.18E+299.
+            let x = if p < 0.5 {
+                -cauchy_upper_quantile(p)
+            } else {
+                cauchy_upper_quantile(1.0 - p)
+            };
+            return CalcResult::Number(x);
+        }
 
-        let x = dist.inverse_cdf(p);
+        // By symmetry, from the tail on the side of p
+        let x = if p < 0.5 {
+            -student_t_two_tailed_inverse(2.0 * p, df)
+        } else {
+            student_t_two_tailed_inverse(2.0 * (1.0 - p), df)
+        };
 
         if !x.is_finite() {
             return CalcResult::Error {
@@ -267,7 +319,31 @@ impl<'a> Model<'a> {
             Err(e) => return e,
         };
 
-        if p <= 0.0 || p > 1.0 || df < 1.0 {
+        // With one degree of freedom Excel uses the closed form of the Cauchy
+        // distribution: T.INV.2T(0, 1) is #DIV/0! (it is #NUM! for
+        // T.INV.2T(0, 2)) and there is no upper bound on the probability, so
+        // T.INV.2T(1.1, 1) is -0.158384440324536.
+        if df == 1.0 && p >= 0.0 {
+            if p == 0.0 {
+                return CalcResult::Error {
+                    error: Error::DIV,
+                    origin: cell,
+                    message: "T.INV.2T is undefined for probability 0 and 1 degree of freedom"
+                        .to_string(),
+                };
+            }
+            let x = cauchy_upper_quantile(p / 2.0);
+            if !x.is_finite() {
+                return CalcResult::Error {
+                    error: Error::NUM,
+                    origin: cell,
+                    message: "Invalid result for T.INV.2T".to_string(),
+                };
+            }
+            return CalcResult::Number(x);
+        }
+
+        if p <= 0.0 || p >= 2.0 || df < 1.0 {
             return CalcResult::Error {
                 error: Error::NUM,
                 origin: cell,
@@ -275,20 +351,14 @@ impl<'a> Model<'a> {
             };
         }
 
-        let dist = match StudentsT::new(0.0, 1.0, df) {
-            Ok(d) => d,
-            Err(_) => {
-                return CalcResult::Error {
-                    error: Error::NUM,
-                    origin: cell,
-                    message: "Invalid parameters for T.INV.2T".to_string(),
-                }
-            }
+        // A probability between 1 and 2 is not rejected: the result carries
+        // on by symmetry into negative values, T.INV.2T(1.5, 10) is
+        // -T.INV.2T(0.5, 10)
+        let x = if p > 1.0 {
+            -student_t_two_tailed_inverse(2.0 - p, df)
+        } else {
+            student_t_two_tailed_inverse(p, df)
         };
-
-        // Two-sided: F(x) = 1 - p/2
-        let target_cdf = 1.0 - p / 2.0;
-        let x = dist.inverse_cdf(target_cdf);
 
         if !x.is_finite() {
             return CalcResult::Error {
@@ -298,7 +368,25 @@ impl<'a> Model<'a> {
             };
         }
 
-        CalcResult::Number(x.abs())
+        CalcResult::Number(x)
+    }
+
+    /// Reads a sample of T.TEST from a range. The paired test pairs the values
+    /// of the two samples in reading order, so it keeps the full width of a
+    /// range more than one row tall (`values_from_used_rows`); the other types
+    /// do not pair values and read only the used area (`values_from_used_range`).
+    fn t_test_sample(
+        &mut self,
+        left: CellReferenceIndex,
+        right: CellReferenceIndex,
+        cell: CellReferenceIndex,
+        paired: bool,
+    ) -> Result<Vec<Option<f64>>, CalcResult> {
+        if paired {
+            self.values_from_used_rows(left, right, cell)
+        } else {
+            self.values_from_used_range(left, right, cell)
+        }
     }
 
     // T.TEST(array1, array2, tails, type)
@@ -307,11 +395,18 @@ impl<'a> Model<'a> {
             return CalcResult::new_args_number_error(cell);
         }
 
+        // The type decides how the samples are read, so it is read first. Its
+        // errors are returned below, after those of the samples and the tails.
+        let test_type_number = self.get_number(&args[3], cell);
+        let paired = matches!(&test_type_number, Ok(f) if f.trunc() == 1.0);
+
         let values1_opts = match self.evaluate_node_in_context(&args[0], cell) {
-            CalcResult::Range { left, right } => match self.values_from_range(left, right) {
-                Ok(v) => v,
-                Err(error) => return error,
-            },
+            CalcResult::Range { left, right } => {
+                match self.t_test_sample(left, right, cell, paired) {
+                    Ok(v) => v,
+                    Err(error) => return error,
+                }
+            }
             CalcResult::Array(a) => match self.values_from_array(a) {
                 Ok(v) => v,
                 Err(error) => {
@@ -332,10 +427,12 @@ impl<'a> Model<'a> {
         };
 
         let values2_opts = match self.evaluate_node_in_context(&args[1], cell) {
-            CalcResult::Range { left, right } => match self.values_from_range(left, right) {
-                Ok(v) => v,
-                Err(error) => return error,
-            },
+            CalcResult::Range { left, right } => {
+                match self.t_test_sample(left, right, cell, paired) {
+                    Ok(v) => v,
+                    Err(error) => return error,
+                }
+            }
             CalcResult::Array(a) => match self.values_from_array(a) {
                 Ok(v) => v,
                 Err(error) => {
@@ -372,7 +469,7 @@ impl<'a> Model<'a> {
             }
             Err(e) => return e,
         };
-        let test_type = match self.get_number(&args[3], cell) {
+        let test_type = match test_type_number {
             Ok(f) => {
                 let tf = f.trunc();
                 match tf {
@@ -556,23 +653,11 @@ impl<'a> Model<'a> {
             );
         }
 
-        let dist = match StudentsT::new(0.0, 1.0, df) {
-            Ok(d) => d,
-            Err(_) => {
-                return CalcResult::new_error(
-                    Error::NUM,
-                    cell,
-                    "Invalid parameters for Student's t distribution".to_string(),
-                );
-            }
-        };
-
-        let t_abs = t_stat.abs();
-        let cdf = dist.cdf(t_abs);
+        let upper_tail = student_t_cdf(t_stat.abs(), df).1;
 
         let mut p = match tails {
-            TTestTails::OneTailed => 1.0 - cdf,
-            TTestTails::TwoTailed => 2.0 * (1.0 - cdf),
+            TTestTails::OneTailed => upper_tail,
+            TTestTails::TwoTailed => 2.0 * upper_tail,
         };
 
         // clamp tiny fp noise

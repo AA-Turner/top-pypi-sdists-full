@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 from ....sdk import errors
 from ....foundation.token_budget.token_budget import count_tokens
-from ....shared.reads.search_contract import Channel
+from ....shared.reads.search_contract import Channel, EntityType
 from ...delivery.delivery import ContinuationError
 from ...delivery.delivery import encode as _encode_delivery_cursor
 from ...delivery.context import current_delivery
@@ -67,37 +67,43 @@ def _split_cursor(cursor: str | None) -> tuple[str | None, str | None]:
     return parsed.get(Channel.EXACT), parsed.get(Channel.SEMANTIC)
 
 
-def _join_cursor(exact: str | None, semantic: str | None) -> str | None:
-    cursors = {
+def _get_channel_cursors(exact: str | None, semantic: str | None) -> dict[str, str]:
+    return {
         key: value
         for key, value in ((Channel.EXACT.value, exact), (Channel.SEMANTIC.value, semantic))
         if value
     }
+
+
+def _join_cursor(exact: str | None, semantic: str | None) -> str | None:
+    cursors = _get_channel_cursors(exact, semantic)
     return _pack_cursor(cursors) if cursors else None
 
 
 #: A hit's fingerprint in a search cursor: 6 bytes of blake2b as 8 base64url characters. Ids only, and short:
 #: a cursor rides every page inside the token budget; two of one search's 100 hits collide about once in 10^11.
 HIT_FINGERPRINT_CHARS = 8
-_REST, _THEN = "rest", "then"
+_REST, _THEN, _NAMED = "rest", "then", "named"
 
 
 @dataclass(frozen=True)
 class SearchCursor:
     """A search page to read: the channel cursors it fetches with and, after a cut, the fingerprints of the
-    hits not yet shown (`rest`, in order) and the channel cursors that come after them (`then_*`)."""
+    hits not yet shown (`rest`, in order) and the channel cursors that come after them (`then_*`). `named`: the chats
+    page one found by name alone, so a later page whose passages find one does not show it again."""
 
     exact: str | None = None
     semantic: str | None = None
     rest: tuple[str, ...] | None = None
     then_exact: str | None = None
     then_semantic: str | None = None
+    named: tuple[str, ...] = ()
 
 
 def get_hit_fingerprints(hits: list[dict], merged_by: Callable[[dict], Any] | None = None) -> list[str]:
     """Each hit's fingerprint, in order. A hit is named by what `merged_by` merged it on (a collapsed
     experiment), else by its kind, id (or doc id) and channel, so an exact and a semantic hit on one run stay
-    apart; a key seen before also counts how often. Not the snippet: the engine sends one hit per document,
+    apart, but not a chat, which is one result however it is found; a key seen before also counts how often. Not the snippet: the engine sends one hit per document,
     previewing its best chunk for that read, which can change between pages. 6 bytes of hash: a clash
     between two hits of one search is about one in 10**11, and costs one hit shown in the other's place."""
     seen: Counter[str] = Counter()
@@ -109,8 +115,9 @@ def get_hit_fingerprints(hits: list[dict], merged_by: Callable[[dict], Any] | No
         else:
             card = hit.get("card") if isinstance(hit.get("card"), dict) else {}
             why = hit.get("why_matched") if isinstance(hit.get("why_matched"), dict) else {}
+            channel = "" if hit.get("entity_type") == EntityType.SESSION else why.get("channel")
             key = "|".join(str(part) for part in (
-                hit.get("entity_type"), hit.get("id") or card.get("doc_id") or "", why.get("channel") or ""))
+                hit.get("entity_type"), hit.get("id") or card.get("doc_id") or "", channel or ""))
         digest = hashlib.blake2b(f"{key}#{seen[key]}".encode(), digest_size=6).digest()
         seen[key] += 1
         prints.append(base64.urlsafe_b64encode(digest).decode())
@@ -118,38 +125,44 @@ def get_hit_fingerprints(hits: list[dict], merged_by: Callable[[dict], Any] | No
 
 
 def split_search_cursor(cursor: str | None) -> SearchCursor:
-    """search's opaque cursor; a malformed `rest` is refused like any malformed cursor."""
+    """search's opaque cursor; malformed fingerprints are refused like any malformed cursor."""
     if not cursor:
         return SearchCursor()
     parsed = _unpack_cursor(cursor, hint="search")
     rest, then = parsed.get(_REST), parsed.get(_THEN) or {}
-    bad_rest = rest is not None and (not isinstance(rest, str) or not rest or len(rest) % HIT_FINGERPRINT_CHARS)
+    named = parsed.get(_NAMED)
+    bad_prints = any(
+        prints is not None and (not isinstance(prints, str) or not prints or len(prints) % HIT_FINGERPRINT_CHARS)
+        for prints in (rest, named))
     bad_then = not isinstance(then, dict) or any(
         value is not None and not isinstance(value, str) for value in then.values())
-    if bad_rest or bad_then:
+    if bad_prints or bad_then:
         raise errors.ValidationError("malformed cursor: pass the next_cursor value from a previous search call",
                                      status=422)
-    prints = None if rest is None else tuple(
-        dict.fromkeys(rest[i:i + HIT_FINGERPRINT_CHARS] for i in range(0, len(rest), HIT_FINGERPRINT_CHARS)))
-    return SearchCursor(parsed.get(Channel.EXACT), parsed.get(Channel.SEMANTIC), prints,
-                        then.get(Channel.EXACT), then.get(Channel.SEMANTIC))
+    return SearchCursor(parsed.get(Channel.EXACT), parsed.get(Channel.SEMANTIC),
+                        None if rest is None else _split_fingerprints(rest),
+                        then.get(Channel.EXACT), then.get(Channel.SEMANTIC), _split_fingerprints(named or ""))
+
+
+def _split_fingerprints(joined: str) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(
+        joined[i:i + HIT_FINGERPRINT_CHARS] for i in range(0, len(joined), HIT_FINGERPRINT_CHARS)))
 
 
 def join_search_cursor(page: SearchCursor) -> str | None:
     """The cursor for `page`: with `rest`, one that re-reads `page`'s channels and shows those hits; without,
-    the channel cursors that follow (`then_*`), or None when nothing follows."""
-    if not page.rest:
-        return _join_cursor(page.then_exact, page.then_semantic)
-    payload: dict[str, Any] = {
-        key: value
-        for key, value in ((Channel.EXACT.value, page.exact), (Channel.SEMANTIC.value, page.semantic))
-        if value
-    }
-    payload[_REST] = "".join(page.rest)
-    then = _join_cursor(page.then_exact, page.then_semantic)
-    if then:
-        payload[_THEN] = _unpack_cursor(then, hint="search")
-    return _pack_cursor(payload)
+    the channel cursors that follow (`then_*`), or None when nothing follows. `named` rides only toward a semantic
+    page: no other can find a chat again."""
+    then = _get_channel_cursors(page.then_exact, page.then_semantic)
+    if page.rest:
+        payload: dict[str, Any] = {**_get_channel_cursors(page.exact, page.semantic), _REST: "".join(page.rest)}
+        if then:
+            payload[_THEN] = then
+    else:
+        payload = dict(then)
+    if page.named and page.then_semantic:
+        payload[_NAMED] = "".join(page.named)
+    return _pack_cursor(payload) if payload else None
 
 
 def is_deliverable(native: str | None) -> bool:

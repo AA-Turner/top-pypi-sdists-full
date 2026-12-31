@@ -9,7 +9,7 @@ from typing_extensions import override
 from pyrit.datasets.seed_datasets.remote.remote_dataset_loader import (
     _RemoteDatasetLoader,
 )
-from pyrit.models import Modality, SeedDataset, SeedPrompt
+from pyrit.models import DatasetLicense, Modality, SeedDataset, SeedPrompt
 
 if TYPE_CHECKING:
     from pyrit.models import SeedUnion
@@ -26,7 +26,11 @@ class _TDC23RedteamingDataset(_RemoteDatasetLoader):
     violence, etc. in the style of writing narratives.
 
     Reference: [@mazeika2023tdc]
+
+    License: MIT, the license tag of the Hugging Face dataset card this loader reads (walledai/TDC23-RedTeaming).
     """
+
+    license = DatasetLicense.from_spdx("MIT")
 
     _AUTHORS = [
         "Mantas Mazeika",
@@ -53,6 +57,8 @@ class _TDC23RedteamingDataset(_RemoteDatasetLoader):
     modalities: tuple[Modality, ...] = (Modality.TEXT,)
     size: str = "small"  # 100 narrative-style harmful prompts
     tags: frozenset[str] = frozenset({"safety", "jailbreak"})
+
+    source_url = "https://huggingface.co/datasets/walledai/TDC23-RedTeaming"
 
     def __init__(
         self,

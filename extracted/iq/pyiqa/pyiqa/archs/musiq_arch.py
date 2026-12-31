@@ -29,9 +29,7 @@ default_model_urls = {
 
 
 class StdConv(nn.Conv2d):
-    """
-    Reference: https://github.com/joe-siyuan-qiao/WeightStandardization
-    """
+    """Reference: https://github.com/joe-siyuan-qiao/WeightStandardization."""
 
     def forward(self, x):
         # implement same padding
@@ -51,9 +49,8 @@ class StdConv(nn.Conv2d):
 
 
 class Bottleneck(nn.Module):
-    """Residual bottleneck block used by the MUSIQ convolutional feature stem.
+    """Residual bottleneck block used by the MUSIQ convolutional feature stem."""
 
-    """
     def __init__(self, inplanes, outplanes, stride=1):
         """Initialize the bottleneck and configure its layers, parameters, and optional pretrained state.
 
@@ -149,9 +146,8 @@ class DropPath(nn.Module):
 
 
 class Mlp(nn.Module):
-    """Two-layer feed-forward MLP with activation and dropout for MUSIQ transformer blocks.
+    """Two-layer feed-forward MLP for MUSIQ transformer blocks."""
 
-    """
     def __init__(
         self,
         in_features,
@@ -195,9 +191,8 @@ class Mlp(nn.Module):
 
 
 class MultiHeadAttention(nn.Module):
-    """Multi-head self-attention layer for MUSIQ token sequences.
+    """Multi-head self-attention layer for MUSIQ token sequences."""
 
-    """
     def __init__(self, dim, num_heads=6, bias=False, attn_drop=0.0, out_drop=0.0):
         """Initialize the multi head attention and configure its layers, parameters, and optional pretrained state.
 
@@ -258,9 +253,8 @@ class MultiHeadAttention(nn.Module):
 
 
 class TransformerBlock(nn.Module):
-    """MUSIQ transformer block combining multi-head attention and an MLP.
+    """MUSIQ transformer block combining multi-head attention and an MLP."""
 
-    """
     def __init__(
         self,
         dim,
@@ -369,9 +363,8 @@ class AddScaleEmbs(nn.Module):
 
 
 class TransformerEncoder(nn.Module):
-    """Transformer encoder that aggregates MUSIQ multiscale image tokens.
+    """Transformer encoder that aggregates MUSIQ multiscale image tokens."""
 
-    """
     def __init__(
         self,
         input_dim,
@@ -452,8 +445,7 @@ class TransformerEncoder(nn.Module):
 
 @ARCH_REGISTRY.register()
 class MUSIQ(nn.Module):
-    """
-    MUSIQ model architecture.
+    """MUSIQ model architecture.
 
     Args:
         - patch_size (int): Size of the patches to extract from the images.
@@ -542,10 +534,11 @@ class MUSIQ(nn.Module):
 
         # set num_class to 10 if pretrained model used AVA dataset
         # if not specified pretrained dataset, use AVA for default
-        if pretrained_model_path is None and pretrained:
+        if pretrained:
             url_key = 'ava' if isinstance(pretrained, bool) else pretrained
             num_class = 10 if url_key == 'ava' else num_class
-            pretrained_model_path = default_model_urls[url_key]
+            if pretrained_model_path is None:
+                pretrained_model_path = default_model_urls[url_key]
 
         self.conv_root = StdConv(3, resnet_token_dim, 7, 2, bias=False)
         self.gn_root = nn.GroupNorm(32, resnet_token_dim, eps=1e-6)
@@ -586,8 +579,7 @@ class MUSIQ(nn.Module):
             load_pretrained_network(self, pretrained_model_path, True)
 
     def forward(self, x, return_mos=True, return_dist=False):
-        """
-        Forward pass of the MUSIQ network.
+        """Forward pass of the MUSIQ network.
 
         Args:
             x (torch.Tensor): Input tensor.
@@ -598,7 +590,6 @@ class MUSIQ(nn.Module):
             torch.Tensor or tuple: If only one of return_mos and return_dist is True, returns a tensor. If both are True, returns a tuple of tensors.
 
         """
-
         # normalize inputs to [-1, 1] as the official code
         if not self.training:
             x = (x - 0.5) * 2

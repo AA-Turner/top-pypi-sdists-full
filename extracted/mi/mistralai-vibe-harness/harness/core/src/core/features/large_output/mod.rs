@@ -9,7 +9,8 @@ use crate::core::model_input_projection::{
     IMAGE_PLACEHOLDER, is_image_content, project_model_input_content,
 };
 use crate::core::wire::content::ContentBlock;
-use crate::core::wire::tool::{ProtocolError, StructuredContent, ToolResult};
+use crate::core::wire::message::UnknownFields;
+use crate::core::wire::tool::{ProtocolError, StructuredContent, ToolResult, ToolResultUnknown};
 
 use self::type_inference::infer_typescript_type;
 
@@ -121,6 +122,10 @@ pub(crate) struct PendingWrite {
     tool_name: String,
     limits: CharacterLimits,
     type_definition: String,
+    /// Fields a newer build wrote on the pending write object.
+    unknown: UnknownFields,
+    /// Fields a newer build wrote on the original result object.
+    original_result_unknown: ToolResultUnknown,
 }
 
 impl PendingWrite {
@@ -139,7 +144,20 @@ impl PendingWrite {
             tool_name,
             limits,
             type_definition,
+            unknown: UnknownFields::new(),
+            original_result_unknown: ToolResultUnknown::default(),
         }
+    }
+
+    /// Keeps the fields a newer build wrote on this pending write and its original result.
+    pub(crate) fn with_unknown(
+        mut self,
+        unknown: UnknownFields,
+        original_result_unknown: ToolResultUnknown,
+    ) -> Self {
+        self.unknown = unknown;
+        self.original_result_unknown = original_result_unknown;
+        self
     }
 
     pub(crate) fn relative_path(&self) -> &str {
@@ -164,6 +182,14 @@ impl PendingWrite {
 
     pub(crate) fn type_definition(&self) -> &str {
         &self.type_definition
+    }
+
+    pub(crate) fn unknown(&self) -> &UnknownFields {
+        &self.unknown
+    }
+
+    pub(crate) fn original_result_unknown(&self) -> &ToolResultUnknown {
+        &self.original_result_unknown
     }
 
     pub(crate) fn complete(self, resolved_path: &str) -> ToolResult {
@@ -249,6 +275,8 @@ pub(crate) fn evaluate_result(
                 tool_name: tool_name.to_string(),
                 limits,
                 type_definition: infer_typescript_type(&value),
+                unknown: UnknownFields::new(),
+                original_result_unknown: ToolResultUnknown::default(),
             }),
         })),
     }

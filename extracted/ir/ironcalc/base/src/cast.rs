@@ -1,5 +1,5 @@
 use crate::functions::date_and_time::parse_time_of_day;
-use crate::number_format::parse_finite_number;
+use crate::number_format::{number_to_text, parse_finite_number};
 use crate::{
     calc_result::{CalcResult, Range},
     expressions::{
@@ -28,6 +28,30 @@ pub(crate) enum StringOrArray {
     Array(Vec<Vec<ArrayNode>>),
 }
 
+/// Extracts the payload of an [`ArrayNode`] produced by a unary broadcast, so the
+/// scalar and array paths can share one element-wise core.
+pub(crate) trait FromArrayNode: Sized {
+    fn from_array_node(node: ArrayNode) -> Option<Self>;
+}
+
+impl FromArrayNode for f64 {
+    fn from_array_node(node: ArrayNode) -> Option<Self> {
+        match node {
+            ArrayNode::Number(f) => Some(f),
+            _ => None,
+        }
+    }
+}
+
+impl FromArrayNode for String {
+    fn from_array_node(node: ArrayNode) -> Option<Self> {
+        match node {
+            ArrayNode::String(s) => Some(s),
+            _ => None,
+        }
+    }
+}
+
 /// Collapses a scalar [`CalcResult`] into a single array element.
 /// Ranges, arrays and lambdas cannot be a single element, so they become `#VALUE!`.
 pub(crate) fn calc_result_to_array_node(result: CalcResult) -> ArrayNode {
@@ -45,7 +69,7 @@ pub(crate) fn calc_result_to_array_node(result: CalcResult) -> ArrayNode {
 /// [`Model::cast_to_string`]. Errors propagate.
 pub(crate) fn array_node_to_string(node: &ArrayNode) -> Result<String, Error> {
     match node {
-        ArrayNode::Number(f) => Ok(format!("{f}")),
+        ArrayNode::Number(f) => Ok(number_to_text(*f)),
         ArrayNode::String(s) => Ok(s.clone()),
         ArrayNode::Boolean(b) => Ok(if *b {
             "TRUE".to_string()
@@ -58,6 +82,29 @@ pub(crate) fn array_node_to_string(node: &ArrayNode) -> Result<String, Error> {
 }
 
 impl<'a> Model<'a> {
+    /// The element that what a LAMBDA gives becomes in the array built by
+    /// BYROW, BYCOL, MAP, MAKEARRAY or SCAN. A single value is that value,
+    /// also as a 1x1 array or a reference to a single cell (`CHAR(r)` for a
+    /// row `r` of one element is a 1x1 array). Anything larger, or a LAMBDA,
+    /// cannot be one element: `#CALC!`.
+    pub(crate) fn lambda_result_to_array_node(&mut self, result: CalcResult) -> ArrayNode {
+        match result {
+            CalcResult::Array(array) => match array.as_slice() {
+                [row] if row.len() == 1 => row[0].clone(),
+                _ => ArrayNode::Error(Error::CALC),
+            },
+            CalcResult::Range { left, right } => {
+                if left == right {
+                    calc_result_to_array_node(self.evaluate_cell(left))
+                } else {
+                    ArrayNode::Error(Error::CALC)
+                }
+            }
+            CalcResult::Lambda(_) => ArrayNode::Error(Error::CALC),
+            other => calc_result_to_array_node(other),
+        }
+    }
+
     pub(crate) fn cast_number(&self, s: &str) -> Option<f64> {
         match parse_finite_number(s.trim()) {
             Some(f) => Some(f),
@@ -68,7 +115,8 @@ impl<'a> Model<'a> {
                     currencies.push(currency);
                 }
                 // Try to parse as a formatted number (e.g., dates, currencies, percentages)
-                if let Ok((v, _number_format)) = parse_formatted_number(s, &currencies, self.locale)
+                if let Ok((v, _number_format)) =
+                    parse_formatted_number(s, &currencies, self.locale, self.date_system())
                 {
                     return Some(v);
                 }
@@ -127,7 +175,9 @@ impl<'a> Model<'a> {
                                 }
                                 CalcResult::EmptyCell => ArrayNode::Empty,
                                 CalcResult::EmptyArg => ArrayNode::Empty,
-                                CalcResult::Array(_) | CalcResult::Lambda(_) => {
+                                CalcResult::Array(_)
+                                | CalcResult::Lambda(_)
+                                | CalcResult::Union(_) => {
                                     // if we do things right this can never happen.
                                     // the evaluation of a cell should never return an array or lambda
                                     ArrayNode::Number(0.0)
@@ -141,7 +191,7 @@ impl<'a> Model<'a> {
             }
             CalcResult::Array(s) => Ok(NumberOrArray::Array(s)),
             error @ CalcResult::Error { .. } => Err(error),
-            CalcResult::Lambda(_) => Err(CalcResult::new_error(
+            CalcResult::Lambda(_) | CalcResult::Union(_) => Err(CalcResult::new_error(
                 Error::VALUE,
                 cell,
                 "LAMBDA cannot be used as a number".to_string(),
@@ -213,9 +263,54 @@ impl<'a> Model<'a> {
         cell: CellReferenceIndex,
         op: impl Fn(f64) -> Result<f64, Error>,
     ) -> CalcResult {
+        self.apply_number_unary_node(
+            value,
+            cell,
+            |f| op(f).map(ArrayNode::Number),
+            CalcResult::Number,
+        )
+    }
+
+    /// Like [`Self::apply_number_unary`] for transforms from a number to a text,
+    /// such as CHAR or UNICHAR. A scalar argument yields a `String`; a range or
+    /// array argument yields an array of strings (with `#VALUE!` where an
+    /// element does not coerce to a number).
+    pub(crate) fn apply_number_to_text_unary(
+        &mut self,
+        node: &Node,
+        cell: CellReferenceIndex,
+        op: impl Fn(f64) -> Result<String, Error>,
+    ) -> CalcResult {
+        match self.get_number_or_array(node, cell) {
+            Ok(value) => self.apply_number_unary_node(
+                value,
+                cell,
+                |f| op(f).map(ArrayNode::String),
+                CalcResult::String,
+            ),
+            Err(e) => e,
+        }
+    }
+
+    /// Shared core of the numeric unary broadcasts: `op` maps each coerced number
+    /// to an array element, `scalar` lifts that element's payload to a
+    /// `CalcResult` when the argument was a single number.
+    fn apply_number_unary_node<T>(
+        &mut self,
+        value: NumberOrArray,
+        cell: CellReferenceIndex,
+        op: impl Fn(f64) -> Result<ArrayNode, Error>,
+        scalar: impl Fn(T) -> CalcResult,
+    ) -> CalcResult
+    where
+        T: FromArrayNode,
+    {
         match value {
             NumberOrArray::Number(f) => match op(f) {
-                Ok(x) => CalcResult::Number(x),
+                Ok(node) => match T::from_array_node(node) {
+                    Some(x) => scalar(x),
+                    None => CalcResult::new_error(Error::VALUE, cell, String::new()),
+                },
                 Err(e) => CalcResult::new_error(e, cell, String::new()),
             },
             NumberOrArray::Array(a) => {
@@ -235,7 +330,7 @@ impl<'a> Model<'a> {
                         };
                         let out = match n {
                             Some(f) => match op(f) {
-                                Ok(x) => ArrayNode::Number(x),
+                                Ok(x) => x,
                                 Err(e) => ArrayNode::Error(e),
                             },
                             None => ArrayNode::Error(Error::VALUE),
@@ -316,11 +411,13 @@ impl<'a> Model<'a> {
                 origin: cell,
                 message: "Arrays not supported yet".to_string(),
             }),
-            CalcResult::Array(_) | CalcResult::Lambda(_) => Err(CalcResult::Error {
-                error: Error::NIMPL,
-                origin: cell,
-                message: "Arrays not supported yet".to_string(),
-            }),
+            CalcResult::Array(_) | CalcResult::Lambda(_) | CalcResult::Union(_) => {
+                Err(CalcResult::Error {
+                    error: Error::NIMPL,
+                    origin: cell,
+                    message: "Arrays not supported yet".to_string(),
+                })
+            }
         }
     }
 
@@ -355,11 +452,9 @@ impl<'a> Model<'a> {
         result: CalcResult,
         cell: CellReferenceIndex,
     ) -> Result<String, CalcResult> {
-        // FIXME: I think when casting a number we should convert it to_precision(x, 15)
-        // See function Exact
         let result = self.dereference(result, cell);
         match result {
-            CalcResult::Number(f) => Ok(format!("{f}")),
+            CalcResult::Number(f) => Ok(number_to_text(f)),
             CalcResult::String(s) => Ok(s),
             CalcResult::Boolean(f) => {
                 if f {
@@ -375,11 +470,13 @@ impl<'a> Model<'a> {
                 origin: cell,
                 message: "Arrays not supported yet".to_string(),
             }),
-            CalcResult::Array(_) | CalcResult::Lambda(_) => Err(CalcResult::Error {
-                error: Error::NIMPL,
-                origin: cell,
-                message: "Arrays not supported yet".to_string(),
-            }),
+            CalcResult::Array(_) | CalcResult::Lambda(_) | CalcResult::Union(_) => {
+                Err(CalcResult::Error {
+                    error: Error::NIMPL,
+                    origin: cell,
+                    message: "Arrays not supported yet".to_string(),
+                })
+            }
         }
     }
 
@@ -399,12 +496,7 @@ impl<'a> Model<'a> {
     ) -> Result<bool, CalcResult> {
         let result = self.dereference(result, cell);
         match result {
-            CalcResult::Number(f) => {
-                if f == 0.0 {
-                    return Ok(false);
-                }
-                Ok(true)
-            }
+            CalcResult::Number(f) => Ok(f != 0.0),
             CalcResult::String(s) => {
                 if s.to_lowercase() == *"true" {
                     return Ok(true);
@@ -425,11 +517,13 @@ impl<'a> Model<'a> {
                 origin: cell,
                 message: "Arrays not supported yet".to_string(),
             }),
-            CalcResult::Array(_) | CalcResult::Lambda(_) => Err(CalcResult::Error {
-                error: Error::NIMPL,
-                origin: cell,
-                message: "Arrays not supported yet".to_string(),
-            }),
+            CalcResult::Array(_) | CalcResult::Lambda(_) | CalcResult::Union(_) => {
+                Err(CalcResult::Error {
+                    error: Error::NIMPL,
+                    origin: cell,
+                    message: "Arrays not supported yet".to_string(),
+                })
+            }
         }
     }
 

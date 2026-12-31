@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: prime-runs
-Version: 0.1.7
+Version: 0.1.8
 Summary: Prime Intellect Runs SDK - Track eval and training runs on the Prime platform
 Project-URL: Homepage, https://github.com/PrimeIntellect-ai/prime
 Project-URL: Documentation, https://github.com/PrimeIntellect-ai/prime/tree/main/packages/prime-runs
@@ -22,8 +22,7 @@ Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Requires-Python: >=3.10
 Requires-Dist: httpx>=0.25.0
-Requires-Dist: orjson>=3.11.6
-Requires-Dist: prime-traces>=0.0.12
+Requires-Dist: prime-traces>=0.0.15
 Provides-Extra: dev
 Requires-Dist: pytest-asyncio>=0.23.0; extra == 'dev'
 Requires-Dist: pytest>=7.0.0; extra == 'dev'
@@ -127,9 +126,9 @@ run.finish()
   platform raises escapes into your loop; `on_error="raise"` surfaces the first
   failure from `flush()` or `finish()`, for tests and CI. Platform errors are
   the `prime_traces` exception family.
-- **Degrades.** A transient failure costs its batch, three in a row retire the
-  sink (a training run pauses it for five minutes instead), and a full queue
-  (10,000 records waiting) drops a new batch rather than stalling the run.
+- **Degrades.** A transient failure costs its batch, three in a row pause the
+  sink for five minutes, and a full queue (10,000 records waiting) drops a new
+  batch rather than stalling the run. Records logged during a pause are lost.
   Losses are counted in `run.dropped_records` and `run.failed_records`.
 - **Drains on exit.** `finish()` gives queued uploads up to `finish_timeout`
   (300 s) before closing the run out; an abort path can pass

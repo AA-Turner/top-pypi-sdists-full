@@ -2,6 +2,8 @@
 discard/resume, queued artifact uploads (twin: app/files/artifacts)."""
 
 from __future__ import annotations
+
+from probe.generated.api_paths import PROJECT_ARTIFACTS, PROJECT_EXPERIMENT_ARTIFACTS, RUN_ARTIFACTS
 from ....foundation.signal_safe import keep_handlers_out
 from ...routes import UNPLACED_PROJECT
 from ...delivery.journal.journal import Journal
@@ -155,15 +157,15 @@ class DeliveryMixin:
         # parity guard could not see, so after the 5b cut an experiment-anchored
         # reference was journaled to a 410 and dead-lettered on drain.
         if anchor is Anchor.RUN:
-            path = f"/v1/runs/{anchor_id}/artifacts"
+            path = RUN_ARTIFACTS.format(run_ref=anchor_id)
         elif anchor is Anchor.EXPERIMENT:
             # Journaled by the experiment alone and placed when it drains
             # (`journal._placed`): queueing needs no network, a move before
             # delivery cannot dead-letter it, and the correlation digest names
             # no project.
-            path = f"/v1/projects/{UNPLACED_PROJECT}/experiments/{anchor_id}/artifacts"
+            path = PROJECT_EXPERIMENT_ARTIFACTS.format(project_ref=UNPLACED_PROJECT, experiment_ref=anchor_id)
         elif anchor is Anchor.PROJECT:
-            path = f"/v1/projects/{anchor_id}/artifacts"
+            path = PROJECT_ARTIFACTS.format(project_id=anchor_id)
         else:
             raise ValueError("receipt references require a run, experiment or project")
         body = {

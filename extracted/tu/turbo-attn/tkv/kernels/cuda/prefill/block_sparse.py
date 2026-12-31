@@ -161,6 +161,16 @@ def sparse_tile(tile: dict | None, walk_keys: int = 0) -> dict:
     return base
 
 
+def walk_tiles() -> list[dict]:
+    """Every build a block-sparse launch that names no tile takes: :func:`sparse_tile`'s choice on each
+    side of its walk-length switch, and the in-loop build each falls back to when the pre-decode scratch
+    does not fit."""
+    from tkv.kernels.cuda.prefill.turbo_attn_int8 import predec_fallback_tile
+
+    picked = [sparse_tile(None, keys) for keys in (1, SPARSE_TWO_CTA_MIN_KEYS)]
+    return [t for tile in picked for t in (tile, predec_fallback_tile(tile))]
+
+
 def dense_mask(
     sel: BlockSparseKV,
     cu_seqlens_q: torch.Tensor,

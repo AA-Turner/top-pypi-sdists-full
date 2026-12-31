@@ -14,7 +14,6 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
-from functools import partial
 from pathlib import Path
 from threading import Lock
 from typing import BinaryIO, ClassVar, Literal, TextIO
@@ -506,7 +505,6 @@ class ProcessService(BaseService):
         ProcessKillEvent,
     ]
 
-    shared_file: Callable[[dict[str, str], Path], bool] | None = None
     # Embedders can consume bulk records from disk. This only selects live
     # events: the process log and ProcessCompletedEvent retain every line.
     stdout_filter: Callable[[str], bool] | None = None
@@ -783,6 +781,29 @@ class ProcessService(BaseService):
     def interrupt_in_progress(self) -> bool:
         return self._interrupt_task is not None and not self._interrupt_task.done()
 
+    async def pause_snapshot_hooks(self, snapshot: SnapshotEvent) -> None:
+        # Block new hooks and interrupt only this attempt's foreground work.
+        # Normal cleanup then flushes recorders before releasing shared resources.
+        snapshot._force_stop_signal.set()
+        running = await self.bus.filter(
+            ProcessStartedEvent,
+            child_of=snapshot,
+            past=True,
+            future=False,
+            where=lambda event: not event.is_background and event.subprocess.returncode is None,
+        )
+        kills = [
+            ProcessKillEvent(
+                event_parent_id=started.event_id,
+                plugin_name=started.plugin_name,
+                hook_name=started.hook_name,
+                pid=started.pid,
+                grace_period=min(started.timeout, GRACEFUL_SHUTDOWN_TIMEOUT),
+            )
+            for started in running
+        ]
+        await asyncio.gather(*(self.bus.emit(event).now() for event in kills))
+
     def force_stop_snapshot(self, snapshot: SnapshotEvent) -> None:
         """Stop the process groups owned by this attempt, not its crawl or siblings."""
         snapshot._force_stop_signal.set()
@@ -873,6 +894,9 @@ class ProcessService(BaseService):
             return None
         if self.env_filter is not None:
             event.env = self.env_filter(event.env)
+        # Setup owns installation. A cold shebang still goes through the
+        # launcher, which must use the same lookup-only policy as a warm one.
+        event.env["ABXPKG_NO_INSTALL"] = "1"
         plugin_output_dir = Path(event.output_dir)
         # ProcessService guarantees the dir for direct and scheduled hooks, even
         # one removed mid-run. Remote mounts can synchronously upload a directory
@@ -1271,7 +1295,6 @@ class ProcessService(BaseService):
                     plugin_output_dir,
                     file_paths=new_paths,
                     containment_root=plugin_output_dir.parent,
-                    shared_file=partial(self.shared_file, event.env) if self.shared_file else None,
                 )
                 stdout_state.elapsed("scan", scanning, time.monotonic())
                 return stdout, stderr, new_files

@@ -10,6 +10,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from probe.generated.api_paths import EDIT, EDIT_REVERT, RUN_EDITS
+
 from .... import errors
 from .....generated.records import (
     EditCounts,
@@ -149,15 +151,15 @@ class EditsMixin:
             raise errors.ValidationError("an edit needs a reason: it is what History shows")
         body = {**edit.to_body(), "reason": reason, "replace": should_replace, "dry_run": is_dry_run}
         if can_queue and not is_dry_run:
-            return self.write("POST", f"/v1/runs/{run_id}/edits", body)
-        return self.transport.post(f"/v1/runs/{run_id}/edits", body)
+            return self.write("POST", RUN_EDITS.format(run_ref=run_id), body)
+        return self.transport.post(RUN_EDITS.format(run_ref=run_id), body)
 
     def list_edits(self, run_id: str) -> list[dict]:
         """A run's edits, newest first (History), its renames and new descriptions (`set_display`) included."""
-        return self.transport.get(f"/v1/runs/{run_id}/edits", params={"include": "display"}).get("edits", [])
+        return self.transport.get(RUN_EDITS.format(run_ref=run_id), params={"include": "display"}).get("edits", [])
 
     def get_edit(self, edit_id: str) -> dict:
-        return self.transport.get(f"/v1/edits/{edit_id}")
+        return self.transport.get(EDIT.format(edit_id=edit_id))
 
     def revert_edit(self, edit_id: str, *, reason: str, can_queue: bool = False) -> dict | None:
         """Undo an edit. Refused while a later edit changed the same data, or once the run wrote over it.
@@ -165,8 +167,8 @@ class EditsMixin:
         if not reason or not reason.strip():
             raise errors.ValidationError("a revert needs a reason")
         if can_queue:
-            return self.write("POST", f"/v1/edits/{edit_id}/revert", {"reason": reason})
-        return self.transport.post(f"/v1/edits/{edit_id}/revert", {"reason": reason})
+            return self.write("POST", EDIT_REVERT.format(edit_id=edit_id), {"reason": reason})
+        return self.transport.post(EDIT_REVERT.format(edit_id=edit_id), {"reason": reason})
 
     def wait_for_edit(self, edit_id: str, *, timeout: float = 600.0, interval: float = 1.0) -> dict:
         """Poll an edit until it is applied or failed; raises TimeoutError past `timeout` seconds."""

@@ -161,7 +161,7 @@ _HOMES = {
     "WRITE_ORIGIN_HEADER": "probe.sdk.delivery.transport.headers",
     "agent_session_headers": "probe.sdk.delivery.transport.headers",
     "recorded_session_headers": "probe.sdk.delivery.transport.headers",
-    "run_write_origin": "probe.sdk.delivery.transport.headers",
+    "get_write_origin": "probe.sdk.delivery.transport.headers",
     "ATTRIBUTION_HEADER": "probe.sdk.delivery.transport.transport",
     "SURFACE_HEADER": "probe.sdk.delivery.transport.transport",
     "TOOL_HEADER": "probe.sdk.delivery.transport.transport",

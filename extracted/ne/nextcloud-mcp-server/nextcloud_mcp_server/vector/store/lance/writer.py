@@ -14,13 +14,39 @@ groups that give the same rows as applying them one by one.
 from __future__ import annotations
 
 import dataclasses
+import logging
+import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
 import anyio
+import anyio.lowlevel
 import anyio.to_thread
 
-from nextcloud_mcp_server.vector.store.types import And, AnyOf, Eq, Filter
+from nextcloud_mcp_server.observability.metrics import (
+    vector_store_batches_total,
+    vector_store_write_queue_rows,
+    vector_store_write_wait_seconds,
+)
+from nextcloud_mcp_server.vector import write_pacing
+from nextcloud_mcp_server.vector.store.types import And, AnyOf, Eq, Filter, Or
+
+logger = logging.getLogger(__name__)
+
+STORE_LABEL = "lance"
+
+# Why a batch committed (mcp_vector_store_batches_total{reason}).
+BATCH_MIN_ROWS = "min_rows"
+BATCH_MAX_WAIT = "max_wait"
+# A held batch re-checks its rules at least this often: a document that
+# leaves flight without a write (it fails, is skipped or is deferred) or
+# starts to wait for a prepare slot wakes no one, and the in-flight count
+# is a plain per-process number, safe to read from any event loop.
+HOLD_RECHECK_SECONDS = 0.25
+BATCH_ALL_WAITING = "all_waiting"
+BATCH_UNMARKED = "unmarked"
+BATCH_CANCELLED = "cancelled"
 
 # Kinds of operation, and of commit group: one group holds one kind.
 UPSERT = "upsert"
@@ -48,6 +74,12 @@ class Op:
     barrier: bool = False
     # A live caller waits for it (cleared when that caller drives or leaves).
     waiter: bool = False
+    # Made inside an ingest document job (write_pacing): may wait for more.
+    may_wait: bool = dataclasses.field(default_factory=write_pacing.may_wait)
+    # Its caller was cancelled while it was queued: it waits no further.
+    cancelled: bool = False
+    # The writer's clock when it was queued.
+    arrived: float = 0.0
     # Written in the commit thread, read in the loop once the thread joined.
     done: bool = False
     error: BaseException | None = None
@@ -68,7 +100,15 @@ def as_error(exc: BaseException) -> Exception:
 def doc_scope(node: Filter) -> frozenset[str] | None:
     """The doc_ids a filter is limited to, or None when it can span
     documents: a top-level ``Eq``/``AnyOf`` on ``doc_id``, alone or as a
-    child of an ``And``."""
+    child of an ``And``. An ``Or`` is limited to the union of its children's
+    scopes when every child has one (a document write's cleanup delete,
+    ADR-047 §8); with an unscoped child it can span documents."""
+    if isinstance(node, Or):
+        children = [doc_scope(child) for child in node.children]
+        scoped = [c for c in children if c is not None]
+        if not children or len(scoped) < len(children):
+            return None
+        return frozenset().union(*scoped)
     nodes = node.children if isinstance(node, And) else (node,)
     scopes = []
     for child in nodes:
@@ -163,16 +203,42 @@ class Writer:
     operation done (or failed) as its commit returns. ``lock`` is held
     while a batch commits; ``ensure_ready`` takes it too (and creates the
     indexes inside it), so it runs alone.
+
+    Waiting (``max_wait`` above 0): a batch whose queued operations all
+    may wait (:mod:`~nextcloud_mcp_server.vector.write_pacing`) commits once
+    its rows reach ``min_rows``, its oldest operation has waited
+    ``max_wait`` seconds, or every document in flight in this process is
+    already queued. An operation that may not wait ends the wait at once.
+    ``queue_max_rows`` bounds the queued rows: an operation that may wait
+    and would exceed it waits before it is queued (alone it is always
+    admitted into an empty queue).
     """
 
     def __init__(
-        self, commit: Callable[[list[Op]], None], max_rows: Callable[[], int]
+        self,
+        commit: Callable[[list[Op]], None],
+        max_rows: Callable[[], int],
+        *,
+        max_wait: Callable[[], float] = lambda: 0.0,
+        min_rows: Callable[[], int] = lambda: 1,
+        queue_max_rows: Callable[[], int | None] = lambda: None,
+        in_flight: Callable[[], int] = write_pacing.in_flight,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._commit = commit
         self._max_rows = max_rows
+        self._max_wait = max_wait
+        self._min_rows = min_rows
+        self._queue_max_rows = queue_max_rows
+        self._in_flight = in_flight
+        self._clock = clock
         self.lock = anyio.Lock()
         self._queue: list[Op] = []
         self._tick: anyio.Event | None = None
+        # The thread of the loop whose callers last submitted (the driver).
+        self._driver: int | None = None
+        # Called after each batch that committed (the upkeep trigger).
+        self.on_commit: Callable[[], None] | None = None
 
     def _awaited(self) -> bool:
         """Whether a queued operation has a live caller to drive it."""
@@ -183,6 +249,60 @@ class Writer:
         if tick is not None:
             tick.set()
 
+    async def _next_tick(self, timeout: float | None = None) -> None:
+        """Wait until the writer wakes (an op arrives, a commit ends), or
+        for at most ``timeout`` seconds."""
+        if self._tick is None:
+            self._tick = anyio.Event()
+        tick = self._tick
+        if timeout is None:
+            await tick.wait()
+            return
+        with anyio.move_on_after(timeout):
+            await tick.wait()
+
+    def queued_rows(self) -> int:
+        return sum(op.rows for op in self._queue)
+
+    def _set_gauge(self) -> None:
+        vector_store_write_queue_rows.labels(store=STORE_LABEL).set(self.queued_rows())
+
+    def hold(self) -> tuple[str | None, float]:
+        """Why the queue commits now (a batch reason), or None and the
+        seconds it may still wait."""
+        max_wait = self._max_wait()
+        if not self._queue:
+            return BATCH_UNMARKED, 0.0
+        if any(op.cancelled for op in self._queue):
+            return BATCH_CANCELLED, 0.0
+        if max_wait <= 0 or not all(op.may_wait for op in self._queue):
+            return BATCH_UNMARKED, 0.0
+        if self.queued_rows() >= self._min_rows():
+            return BATCH_MIN_ROWS, 0.0
+        waited = self._clock() - min(op.arrived for op in self._queue)
+        if waited >= max_wait:
+            return BATCH_MAX_WAIT, 0.0
+        queued_docs: set[str] = set()
+        for op in self._queue:
+            queued_docs |= op.docs
+        if self._in_flight() <= len(queued_docs):
+            return BATCH_ALL_WAITING, 0.0
+        return None, max_wait - waited
+
+    def queued_ops(self) -> int:
+        return len(self._queue)
+
+    def check_driver(self) -> None:
+        """Raise unless called on the thread whose loop drives this writer.
+
+        ``lock`` is an ``anyio.Lock``: taken from another event loop it
+        would not hold back this loop's batches."""
+        driver = self._driver
+        if driver is not None and driver != threading.get_ident():
+            raise RuntimeError(
+                "the Lance writer is driven by another event loop's thread"
+            )
+
     async def exclusive(self, fn: Callable[..., Any], *args: Any) -> Any:
         """Run ``fn`` in a worker thread with no batch committing."""
         try:
@@ -191,36 +311,76 @@ class Writer:
         finally:
             self._wake()
 
+    async def _admit(self, op: Op) -> None:
+        """Wait, for an op that may wait, until the queue has room for it."""
+        limit = self._queue_max_rows()
+        if limit is None or not op.may_wait:
+            return
+        while self._queue and self.queued_rows() + op.rows > limit:
+            await self._next_tick()
+
     async def submit(self, op: Op) -> None:
         """Queue ``op`` and return once every commit holding it succeeded.
 
-        Cancelling the caller does not take ``op`` out of the queue: it is
-        committed all the same."""
+        Cancelling the caller does not take a queued ``op`` out of the
+        queue: it is committed all the same, without waiting further."""
+        self._driver = threading.get_ident()
+        await self._admit(op)
         op.waiter = True
+        op.arrived = self._clock()
         self._queue.append(op)
+        self._set_gauge()
+        self._wake()
         try:
+            if op.may_wait and self._max_wait() > 0:
+                # Let documents that are starting reach the writer before
+                # the queue is counted against the documents in flight.
+                await anyio.lowlevel.checkpoint()
             while not op.done:
                 if self.lock.locked():
-                    if self._tick is None:
-                        self._tick = anyio.Event()
-                    await self._tick.wait()
+                    await self._next_tick()
+                    continue
+                reason, wait = self.hold()
+                if reason is None:
+                    await self._next_tick(min(wait, HOLD_RECHECK_SECONDS))
                     continue
                 op.waiter = False
                 with anyio.CancelScope(shield=True):
-                    await self._drive(op)
+                    await self._drive(op, reason)
         except BaseException:
             op.waiter = False
+            if not op.done:
+                # Its wait ends: whoever drives next commits it at once.
+                op.cancelled = True
+                self._wake()
             # A cancelled waiter whose queue nobody else will drive.
             if self._queue and not self.lock.locked() and not self._awaited():
                 with anyio.CancelScope(shield=True):
-                    await self._drive(None)
+                    await self._drive(None, BATCH_CANCELLED)
             raise
         finally:
             op.waiter = False
         if op.error is not None:
             raise op.error
 
-    async def _drive(self, own: Op | None) -> None:
+    def _committed(self) -> None:
+        """Call ``on_commit`` (it only wakes the upkeep; never waits)."""
+        if self.on_commit is None:
+            return
+        try:
+            self.on_commit()
+        except Exception:  # noqa: BLE001 -- a hook never fails a write
+            logger.warning("Lance writer: on_commit hook failed", exc_info=True)
+
+    def _observe(self, batch: list[Op], reason: str) -> None:
+        now = self._clock()
+        vector_store_batches_total.labels(store=STORE_LABEL, reason=reason).inc()
+        wait = vector_store_write_wait_seconds.labels(store=STORE_LABEL)
+        for op in batch:
+            wait.observe(max(0.0, now - op.arrived))
+        self._set_gauge()
+
+    async def _drive(self, own: Op | None, reason: str) -> None:
         """Commit batches until ``own`` is done and a queued operation has
         a live caller to take over, or the queue is empty. An operation
         whose caller has left (cancelled) or whose caller is done is never
@@ -229,6 +389,7 @@ class Writer:
         try:
             while self._queue:
                 batch = take_batch(self._queue, self._max_rows())
+                self._observe(batch, reason)
                 try:
                     await anyio.to_thread.run_sync(self._commit, batch)
                 except BaseException as exc:  # the commit marks its own errors
@@ -237,6 +398,8 @@ class Writer:
                     for op in batch:
                         if not op.done:
                             op.error, op.done = err, True
+                else:
+                    self._committed()
                 if (own is None or own.done) and self._awaited():
                     break
         finally:

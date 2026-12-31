@@ -168,9 +168,8 @@ _PREFETCH_ENABLED = _read_prefetch_flag()
 def _warn_simt_flag(name: str, value: str) -> None:
     "Warn about a flag value selecting the SIMT body."
     logger.warning(
-        "%s=%s is scheduled for removal: it keeps decode on the SIMT body, which "
-        "is being retired in favour of the tensor-core body (#1904). It still "
-        "works in this release; the next minor release refuses it.",
+        "%s=%s selects the SIMT body, also for shapes where the tensor-core body "
+        "is faster. Unset it to restore the default choice of body.",
         name,
         value,
     )
@@ -613,57 +612,40 @@ def device_card(device=None) -> tuple[tuple[int, int], str] | None:
     return _capability_cached(dev), _device_name_cached(dev)
 
 
-#: The stream-K GQA verify's arithmetic (TQ_SKV_INT8, _turbo_attn_verify_arithmetic.cuh): the
-#: int8 policy (s8 Q/K/V, u8 P, int32 tensor-core sums: the int8 prefill route's contract) on the
-#: card models and head dims where it timed no slower than the fp16 policy in every cell, and
-#: screened no worse in fidelity than the int8 route with the S8 ring; fp16 elsewhere. A listed
-#: card's stream-K wins (:data:`_VERIFY_STREAMK_K_BY_CARD`) are timed with the int8 policy.
-#:
-#: Qwen3.8-27B K7 geometry, ring W128, L2-cold, no-JIT, int8/fp16 stream-K us (median of 3):
-#: RTX 4090 (gqa-8588-i8sk-matrix5-rtx4090), 0.4% to 9.9% faster at B1-B8 x 4K-128K, e.g. B8:
-#: 84.3/91.2 at 4K, 486/533 at 32K, 1893/2024 at 128K. Not the RTX 4000 Ada
-#: (gqa-8588-i8sk-sweep3-rtx4000ada): median 3% faster but up to 6% slower (B8 8K, B6 8K).
-#: Fidelity (qwen-8588-i8sk-fidelity-4090-r3, teacher-forced top-64 vs BYPASS): TVD 0.01822 /
-#: KL 0.00228, vs 0.01873 / 0.00273 for the int8 route with the ring (paired CI95 below zero).
-_VERIFY_STREAMK_INT8_CARDS: dict[str, frozenset[int]] = {
-    "NVIDIA GeForce RTX 4090": frozenset({256}),
-    # RTX 5090 (sm_120, gq-tkv-verify-routes-sweep-5090-v2-740564, L2-cold, ring off):
-    # int8 stream-K beats both split MMA and int8 prefill at B8 8K for D=128 GQA=3
-    # (k=1..7, e.g. k=7: 108.8 vs 140.5/136.5 us, -20.3%) and D=256 GQA=6
-    # (k=1..3, e.g. k=1: 74.8 vs 107.3 us, -30.3%; k=3: 100.7 vs 108.3 us, -7.0%).
-    "NVIDIA GeForce RTX 5090": frozenset({128, 256}),
-}
-#: Pins the arithmetic for a bench or test; None reads :data:`_VERIFY_STREAMK_INT8_CARDS`.
+#: Pins the stream-K GQA verify's arithmetic for a bench or test; None: :func:`verify_streamk_int8_on`.
 _VERIFY_STREAMK_INT8: bool | None = None
 
 
-def verify_streamk_int8_on(
-    vec_size: int, device_name: str | None, *, capability: tuple[int, int] | None = None
-) -> bool:
-    """Whether a stream-K GQA verify build for ``(capability, device_name)`` takes the int8
-    arithmetic. On sm_90+ (Hopper, Blackwell sm_100/103/120/121) both D=128 and D=256 use int8
-    arithmetic regardless of card marketing name; on sm_8x only explicitly timed cards in
-    :data:`_VERIFY_STREAMK_INT8_CARDS` take it."""
-    head_dim = 32 * int(vec_size)
+def verify_streamk_int8_on(vec_size: int, *, capability: tuple[int, int] | None = None) -> bool:
+    """Whether a stream-K GQA verify build for ``capability`` (default: the lowest the process
+    builds for) takes the int8 arithmetic (TQ_SKV_INT8, _turbo_attn_verify_arithmetic.cuh) and not
+    the 16-bit one. sm_90+ takes int8. Below it the packed body runs 16-bit arithmetic on every
+    card: level with int8 in time and about ten times closer to the exact scores
+    (``benchmarks/bench_verify_routes.py``, arms ``mma_sk`` and ``mma_sk8``, with ``--precision``)."""
     caps = build_capabilities()
-    if head_dim not in (128, 256) or not caps or min(caps) < (8, 0):
+    if 32 * int(vec_size) not in (128, 256) or not caps or min(caps) < (8, 0):
         return False
     if _VERIFY_STREAMK_INT8 is not None:
         return bool(_VERIFY_STREAMK_INT8)
-    if device_name in _VERIFY_STREAMK_INT8_CARDS:
-        return head_dim in _VERIFY_STREAMK_INT8_CARDS[device_name]
-    eff_cap = capability if capability is not None else min(caps)
-    if eff_cap >= (9, 0):
-        return True
-    return False
+    return (capability if capability is not None else min(caps)) >= (9, 0)
 
 
 def verify_streamk_int8(vec_size: int, device=None) -> bool:
     """:func:`verify_streamk_int8_on` for ``device`` (default: the current CUDA device)."""
     card = device_card(device)
-    if card is None:
-        return verify_streamk_int8_on(vec_size, None)
-    return verify_streamk_int8_on(vec_size, card[1], capability=card[0])
+    return verify_streamk_int8_on(vec_size, capability=None if card is None else card[0])
+
+
+def verify_block_int8(
+    block_m: int, gqa_ratio: int, vec_size: int, *, int8: bool, page_mask: bool
+) -> bool:
+    """Whether a stream-K verify of this block takes the int8 arithmetic, given the card's own
+    (``int8``, :func:`verify_streamk_int8_on`). Only the packed body reads a page mask, so a masked
+    block whose 16-bit operands do not fit its shared memory takes the int8 ones."""
+    return bool(int8) or (
+        bool(page_mask)
+        and verify_packed_smem_bytes(block_m, gqa_ratio, vec_size) > verify_mma_smem_budget()
+    )
 
 
 def verify_streamk_wins(
@@ -764,12 +746,7 @@ def verify_streamk_arith_builds(
     if _VERIFY_STREAMK_GQA is not None:
         if not _VERIFY_STREAMK_GQA:
             return ((False, False),)
-        names = timed_devices(capability) if capability is not None else (None,)
-        return tuple(
-            sorted(
-                {(True, verify_streamk_int8_on(vec_size, n, capability=capability)) for n in names}
-            )
-        )
+        return ((True, verify_streamk_int8_on(vec_size, capability=capability)),)
     if capability is None or not _streamk_shape_ok(vec_size, block_m):
         return ((False, False),)
     choices = set()
@@ -777,7 +754,7 @@ def verify_streamk_arith_builds(
         on = verify_streamk_on(
             vec_size, block_m, gqa=gqa, ring=ring, capability=capability, device_name=name
         )
-        choices.add((on, on and verify_streamk_int8_on(vec_size, name, capability=capability)))
+        choices.add((on, on and verify_streamk_int8_on(vec_size, capability=capability)))
         # A win at some batch widths only: the other widths keep the split body.
         if (
             on
@@ -892,12 +869,8 @@ _VERIFY_STREAMK_K_BY_CARD: dict[
 ] = {
     (8, 9): {
         # RTX 4090: the split body or int8 wins a batch-1 4K cell at every (head dim,
-        # ring, k), and int8 most k7 cells at head dim 256 (on the fp16 arithmetic).
-        # Qwen3.8 K7 W128 (256, 6, ring) on the int8 arithmetic (:data:`_VERIFY_STREAMK_INT8_CARDS`),
-        # gqa-8588-i8sk-sweep3-rtx4090, stream-K time over int8 time, three repeats all win:
-        # B8 0.88 at 128 tokens to 0.94 at 64K (the ~54K a sequence the pool holds at 8),
-        # 0.96 at 128K; B16 0.62 at 128 to 0.87 at 16K, 0.91 at 32K (the pool holds ~27K);
-        # B1-B7 lose at short contexts.
+        # ring, k), and int8 most k7 cells at head dim 256. Qwen3.8 K7 W128 (256, 6, ring) at 8
+        # and 16 sequences serves the 16-bit packed body, whose scores are the closer ones.
         "NVIDIA GeForce RTX 4090": {(256, 6, True): {7: frozenset({8, 16})}},
         "NVIDIA RTX 4000 Ada Generation": {
             # Inkling's head dim 128 (k7 by 6-26% over int8 at ring 128).
@@ -1301,10 +1274,13 @@ def verify_bake_builds(
     logical_head_dim: int,
     score_mod: bool,
     oscar_out: bool,
+    page_mask: bool = False,
 ) -> list[tuple[bool, bool, int]]:
     """``(streamk, streamk_int8, row_tile)`` of every codec verify build a card of the bake's
     architectures launches for the shape (:func:`verify_streamk_arith_builds`), the packed
-    body's whole block where :func:`tq_splitk_batch_mtp_decode` takes it."""
+    body's whole block where :func:`tq_splitk_batch_mtp_decode` takes it. ``page_mask``: the model's
+    verify also launches over the blocks a sparse indexer picks, which is the stream-K body on every
+    card, whatever that card's table says of a whole walk."""
     choices = sorted(
         {
             arith
@@ -1312,6 +1288,19 @@ def verify_bake_builds(
             for arith in verify_streamk_arith_builds(
                 vec_size, block_m, gqa=gqa_ratio, ring=ring, capability=cap
             )
+        }
+        | {
+            (
+                True,
+                verify_block_int8(
+                    block_m,
+                    gqa_ratio,
+                    vec_size,
+                    int8=verify_streamk_int8_on(vec_size, capability=cap),
+                    page_mask=True,
+                ),
+            )
+            for cap in (capabilities or (None,) if page_mask else ())
         }
     )
     builds = []
@@ -1577,6 +1566,7 @@ def decode_mma_sliced(
     fuse_q_rot: bool,
     emit_aging_scores: bool,
     logical_head_dim: int | None = None,
+    swa_direct: bool = False,
 ) -> bool:
     "Whether the tensor-core decode uses the sliced path."
     return (
@@ -1585,13 +1575,18 @@ def decode_mma_sliced(
         and loader_kind == "codec"
         and not int(smem_half)
         and bool(_DECODE_MMA_DIRECT)
-        and bool(vq_mode_k)
-        and bool(vq_mode_v)
-        and int(k_bit_width) == 4
-        and int(v_bit_width) == 4
+        and (
+            (int(k_bit_width) % 2 == 0 and int(v_bit_width) % 2 == 0)
+            if swa_direct
+            else (
+                (int(k_bit_width), int(v_bit_width)) == (4, 4)
+                and bool(vq_mode_k)
+                and bool(vq_mode_v)
+                and not fuse_q_rot
+            )
+        )
         and int(vec_size) in (2, 4, 8)
         and int(gqa_ratio) <= 8
-        and not fuse_q_rot
         and not emit_aging_scores
         and (logical_head_dim is None or int(logical_head_dim) == 32 * int(vec_size))
     )
@@ -1890,6 +1885,43 @@ _RING_MINB: dict[tuple, int] = {}
 def ring_build(loader) -> int:
     """``TQ_RING`` for ``loader``: 1 when it carries ring tensors, else 0."""
     return int(getattr(loader, "ring_q", None) is not None)
+
+
+#: ``TQ_RING`` of the single-token build that serves only the window ring (``ring_w > 0``).
+RING_WINDOW = 2
+
+
+def decode_ring_build(loader) -> int:
+    """The single-token decode's ``TQ_RING`` request for ``loader``: :data:`RING_WINDOW` when its
+    ring is a window, 1 when it is the comb (``ring_w < 0``), else 0."""
+    on = ring_build(loader)
+    return RING_WINDOW if on and int(getattr(loader, "ring_w", 0)) > 0 else on
+
+
+def window_ring_build(
+    ring: int,
+    hpw: int,
+    *,
+    vec_size: int,
+    smem_half: int,
+    loader_kind: str,
+) -> int:
+    """The ``TQ_RING`` a single-token build compiles for a requested ``ring`` and resolved ``hpw``.
+
+    Only the fp16 tensor-core body that reads its fragments straight from the code rows has a window
+    build: its zone sits whole on the launch's last split and sets its time, so it spends registers
+    there that the comb, which reads ring rows in every split's walk, would pay for. Every other
+    build serves both from ``TQ_RING=1``."""
+    if int(ring) != RING_WINDOW:
+        return int(ring)
+    own = (
+        int(hpw) == DECODE_HPW_MMA
+        and loader_kind == "codec"
+        and bool(int(smem_half))
+        and bool(_DECODE_MMA_DIRECT)
+        and int(vec_size) < _WIDE_MMA_VEC
+    )
+    return RING_WINDOW if own else 1
 
 
 # MTP per-row ``s[block_m][TILE_TOKENS]`` register array. This budget bounds
@@ -2390,6 +2422,7 @@ def unified_splitk_cache_name(
     softcap: float = 0.0,
     alibi: bool = False,
     relbias: int = 0,
+    swa_direct: bool = False,
 ) -> str:
     "Return the on-disk name for a unified split-K kernel variant."
     use_nsmem = _resolve_use_nsmem(vec_size, use_nsmem)
@@ -2409,6 +2442,9 @@ def unified_splitk_cache_name(
         logical_head_dim=logical_head_dim,
         layout_ok=mma_layout_ok,
     )
+    ring = window_ring_build(
+        ring, hpw, vec_size=vec_size, smem_half=smem_half, loader_kind=loader_kind
+    )
     # RangePolicy is unified (meta ABI 9): scan_lo and row_lo_for hoist
     # sliding_window > 0 at runtime with zero per-iter mask in either regime.
     # Power-of-two codec builds also serve OSCAR Q/out at runtime via the
@@ -2424,6 +2460,7 @@ def unified_splitk_cache_name(
     rc_tag = f"_rc{int(reduce_nchunk)}" if int(reduce_nchunk) != 1 else ""
     pf_tag = "_pf1" if prefetch else ""
     pf_tag += f"_hpw{hpw}" if hpw != 1 else ""
+    pf_tag += "_swd1" if swa_direct and hpw == DECODE_HPW_MMA else ""
     pf_tag += "_mdf0" if hpw == DECODE_HPW_MMA and not _DECODE_MMA_DIRECT else ""
     pf_tag += (
         mma_precision_tag(wide=int(vec_size) >= _WIDE_MMA_VEC, bypass=loader_kind == "bypass")
@@ -2618,6 +2655,7 @@ def _compile_unified_splitk(
     softcap: float = 0.0,
     alibi: bool = False,
     relbias: int = 0,
+    swa_direct: bool = False,
 ):
     "Compile or retrieve a unified split-K decode kernel variant."
     # Not a build axis: from meta ABI 5 every build carries each split-K reduce both with and
@@ -2670,6 +2708,10 @@ def _compile_unified_splitk(
         logical_head_dim=logical_head_dim,
     )
     hpw = resolve_decode_hpw(hpw, gqa_ratio, **hpw_axes, ring=ring, layout_ok=mma_layout_ok)
+    ring = window_ring_build(
+        ring, hpw, vec_size=vec_size, smem_half=smem_half, loader_kind=loader_kind
+    )
+    swa_direct = bool(swa_direct) and hpw == DECODE_HPW_MMA
     if int(tile_tokens) < 4 and hpw != DECODE_HPW_MMA:
         # Tile widths below 4 are the tensor-core body's (width 2: its
         # head-dim-sliced walk); the SIMT tile loop is not built for them.
@@ -2726,6 +2768,7 @@ def _compile_unified_splitk(
             if int(hpw) == DECODE_HPW_MMA
             else None
         ),
+        *((("swa_direct",),) if swa_direct else ()),
         *((("softcap", softcap),) if softcap else ()),
         *((("alibi",),) if alibi else ()),
         *((("relbias",) if relbias == 1 else ("relbias", "logits"),) if relbias else ()),
@@ -2783,6 +2826,7 @@ def _compile_unified_splitk(
                 softcap=softcap,
                 alibi=alibi,
                 relbias=relbias,
+                swa_direct=swa_direct,
             )
             read = ring_min_blocks(
                 ring_free,
@@ -2805,6 +2849,7 @@ def _compile_unified_splitk(
                         fuse_q_rot=fuse_q_rot,
                         emit_aging_scores=emit_aging_scores,
                         logical_head_dim=logical_head_dim,
+                        swa_direct=swa_direct,
                     ),
                 ),
             )
@@ -2864,6 +2909,7 @@ def _compile_unified_splitk(
         softcap=softcap,
         alibi=alibi,
         relbias=relbias,
+        swa_direct=swa_direct,
     )
     entries = [
         "tq_decode_unified_splitk" if loader_kind == "codec" else "tq_decode_unified_splitk_bypass"
@@ -2899,6 +2945,7 @@ def _compile_unified_splitk(
                 {
                     "TQ_DECODE_MMA": 1,
                     "TQ_DECODE_MMA_DIRECT": _DECODE_MMA_DIRECT,
+                    **({"TQ_MMA_SWA_DIRECT": 1} if swa_direct else {}),
                     **mma_precision_defines(
                         wide=int(vec_size) >= _WIDE_MMA_VEC, bypass=loader_kind == "bypass"
                     ),
@@ -2983,6 +3030,7 @@ def _get_unified_splitk_module(
     softcap: float = 0.0,
     alibi: bool = False,
     relbias: int = 0,
+    swa_direct: bool = False,
 ):
     "Retrieve a single-token unified split-K module."
     if min_blocks_per_sm is None:
@@ -3041,6 +3089,7 @@ def _get_unified_splitk_module(
         softcap=softcap,
         alibi=alibi,
         relbias=relbias,
+        swa_direct=swa_direct,
     )
 
 
@@ -3806,7 +3855,7 @@ def tq_splitk_batch_decode(
         # key, not per call: every layer of a step, and every step of a
         # shape, asks the same question (_SPLITK_BUILD_MEMO).
         memo_key = (
-            q.device.index, gqa_ratio, vec_size, head_dim, ring_build(loader), emit_aging,
+            q.device.index, gqa_ratio, vec_size, head_dim, decode_ring_build(loader), emit_aging,
             emit_lse, fuse_q_rot, oscar_q is not None, oscar_out is not None, int(tile_tokens),
             min_blocks_per_sm, int(q.shape[0]), sh_flag, rc_flag, pf_flag, nsmem_override,
             headpack, hpw, softcap, alibi_t is not None, rel_bias_form(rb_t), would_mma, _codec_layout_key(loader),
@@ -3826,7 +3875,7 @@ def tq_splitk_batch_decode(
             layout_ok = _mma_layout_gate("decode", loader, vec_size, head_dim, would_mma)
             compile_args = UnifiedSplitKCompileArgs(
                 gqa_ratio=gqa_ratio,
-                ring=ring_build(loader),
+                ring=decode_ring_build(loader),
                 vec_size=vec_size,
                 k_bit_width=loader.k_bw,
                 v_bit_width=loader.v_bw,
@@ -4237,6 +4286,13 @@ def tq_splitk_batch_mtp_decode(
             )
         )
     )
+    streamk_int8 = bool(streamk) and verify_block_int8(
+        block_m,
+        gqa_ratio,
+        vec_size,
+        int8=verify_streamk_int8(vec_size, device=q.device),
+        page_mask=page_token_mask is not None,
+    )
     if mma_rows:
         row_tile = verify_mma_row_tile(
             block_m,
@@ -4260,7 +4316,7 @@ def tq_splitk_batch_mtp_decode(
                 logical_head_dim=head_dim,
                 score_mod=bool(softcap) or alibi_slopes is not None or rel_bias is not None,
                 oscar_out=oscar_out is not None,
-                int8=bool(streamk) and verify_streamk_int8(vec_size, device=q.device),
+                int8=streamk_int8,
             )
         ):
             row_tile = int(block_m)
@@ -4404,6 +4460,7 @@ def tq_splitk_batch_mtp_decode(
         alibi=alibi_t is not None,
         relbias=rel_bias_form(rb_t),
         streamk=streamk,
+        streamk_int8=streamk_int8 if streamk else None,
     )
     mod = _get_unified_splitk_mtp_module(
         *compile_args.positional(), **compile_args.as_get_module_kwargs()

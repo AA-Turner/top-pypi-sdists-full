@@ -200,7 +200,7 @@ class CommandState(StrEnum):
 class RunCounts(BaseModel):
     """Child-row tallies nested under RunOut.counts (dashboard contract)."""
 
-    spans: int
+    timeline_events: int
     metrics: int
     artifacts: int
 
@@ -217,7 +217,7 @@ class EditTarget(BaseModel):
     to_step: int | None = None
     from_time: datetime | None = None
     to_time: datetime | None = None
-    step_spans: bool = False
+    step_events: bool = False
     file_ids: list[UUID] = Field(default_factory=list)
 
 
@@ -226,7 +226,7 @@ class EditCounts(BaseModel):
 
     points: int = 0
     written: int = 0
-    spans: int = 0
+    timeline_events: int = 0
     files: int = 0
     findings: int = 0
     collisions: int = 0
@@ -366,7 +366,7 @@ class Artifact(BaseModel):
     workspace_id: UUID | None = None
     shared_folder_id: UUID | None = None
     paper_id: UUID | None = None
-    span_id: UUID | None = None
+    timeline_event_id: UUID | None = None
     step_index: int | None = None
     dims_hash: str | None = None
     kind: str

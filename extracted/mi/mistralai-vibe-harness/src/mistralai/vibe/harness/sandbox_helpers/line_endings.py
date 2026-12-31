@@ -14,6 +14,8 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
+from .text_encodings import shown, with_escaped_bytes
+
 MAX_NEWLINE_SNIFF_BYTES = 1_024 * 1_024
 _SNIFF_CHUNK_BYTES = 4_096
 # Bounds on choosing a new file's line ending, so a write stays cheap in a
@@ -109,7 +111,7 @@ def replace_passages(
     passage ends on, else ``default_newline``. Returns the new text and each
     (replaced passage, replacement) pair, both as written.
     """
-    text = to_lf(original)
+    text = to_lf(shown(original))
     positions = _OriginalPositions(original)
     pieces: list[str] = []
     passages: list[tuple[str, int]] = []
@@ -129,7 +131,10 @@ def replace_passages(
             or (line_end.group() if line_end is not None else None)
             or default_newline
         )
-        pieces += [original[cursor:passage_start], from_lf(new, newline)]
+        pieces += [
+            original[cursor:passage_start],
+            with_escaped_bytes(passage, from_lf(new, newline)),
+        ]
         passages.append((passage, len(pieces) - 1))
         cursor = passage_end
     pieces.append(original[cursor:])
@@ -205,11 +210,7 @@ def _git_repository(directory: Path) -> Path | None:
 
 
 def _git_eol(path: Path, repository: Path) -> str | None:
-    """The line ending git's ``eol`` attribute gives ``path``, if any.
-
-    git only runs when an attributes file could apply, so most writes cost a
-    few ``stat`` calls.
-    """
+    """The line ending git's ``eol`` attribute gives ``path``, if any."""
     if not _has_git_attributes(path, repository):
         return None
     git = shutil.which("git")
@@ -233,9 +234,11 @@ def _git_eol(path: Path, repository: Path) -> str | None:
                 relative,
             ],
             capture_output=True,
+            stdin=subprocess.DEVNULL,
             text=True,
             timeout=_GIT_ATTRIBUTE_TIMEOUT_SECONDS,
             check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except (OSError, ValueError, subprocess.SubprocessError):
         return None

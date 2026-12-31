@@ -25,7 +25,7 @@ class FileUpload:
     path: str
     kind: str
     meta: dict = field(default_factory=dict)
-    span_id: str | None = None
+    timeline_event_id: str | None = None
     step_index: int | None = None
     content_type: str | None = None
 
@@ -48,8 +48,8 @@ def upload_files_together(run: Any, files: list[FileUpload]) -> dict[int, dict]:
         if len(picked) < 2:
             return {}
         run._progress.bump()  # an upload is work done (2.8), as `log_artifact` counts it
-        for span_id in sorted({files[index].span_id for index, _ in picked if files[index].span_id}):
-            run._flush_for_span(span_id)  # a cited span lands before the presign (else 422: the file goes alone)
+        for timeline_event_id in sorted({files[index].timeline_event_id for index, _ in picked if files[index].timeline_event_id}):
+            run._flush_for_event(timeline_event_id)  # a cited event lands before the presign (else 422: the file goes alone)
         with ThreadPoolExecutor(max_workers=_upload_many.PUTS_AT_ONCE, thread_name_prefix="probe-upload") as pool:
             for start in range(0, len(picked), _upload_many.MANY_MAX):
                 chunk = picked[start : start + _upload_many.MANY_MAX]
@@ -84,7 +84,7 @@ def _to_item(run: Any, file: FileUpload) -> _upload_many.Item | None:
             content_hash=digest,
             size_bytes=size,
             content_type=file.content_type,
-            span_id=file.span_id,
+            timeline_event_id=file.timeline_event_id,
             step_index=file.step_index,
             kind=kind_to_send(file.kind),
             meta=meta or None,

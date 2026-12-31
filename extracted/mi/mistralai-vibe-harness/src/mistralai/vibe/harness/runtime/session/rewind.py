@@ -83,6 +83,7 @@ class RewindPlan:
     # `(action_id, call_id)` pairs from removed `process.start` entries, so starts abandoned before
     # returning a `processId` still resolve to their deterministic process IDs.
     removed_process_start_calls: tuple[tuple[str, str], ...] = ()
+    post_compaction_turn_ids: frozenset[str] = frozenset()
 
     def removed_process_ids_for(self, session_id: str) -> frozenset[str]:
         if not self.removed_process_start_calls:
@@ -108,6 +109,7 @@ class CoreUserMessage:
     # For an agent's message or a child's result, what Core's rendering of it holds: the
     # sender's agent path, and its text when it has one. Empty for a user message.
     agent_marks: tuple[str, ...] = ()
+    turn_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -180,6 +182,18 @@ def plan_rewind(
     unfinished_turn_ids = {turn.id for turn in turns if _ended_early(turn)}
     compactions = [index for index, entry in enumerate(entries) if _is_compaction(entry)]
     since = compactions[-1] + 1 if compactions else 0
+    pre_compaction_turn_ids = {
+        entry.turn_id for entry in entries[:since] if entry.turn_id is not None
+    }
+    post_compaction_turn_ids = (
+        frozenset(
+            entry.turn_id
+            for entry in entries[since:]
+            if entry.turn_id is not None and entry.turn_id not in pre_compaction_turn_ids
+        )
+        if compactions
+        else frozenset()
+    )
     removed_process_ids, removed_process_start_calls = _removed_process_starts(entries, removed)
     return RewindPlan(
         anchor=anchor,
@@ -195,6 +209,7 @@ def plan_rewind(
                 or entry.turn_id in unfinished_turn_ids,
                 agent_marks=_agent_marks(entry),
                 context_messages=_context_messages_after(entries, since + offset),
+                turn_id=entry.turn_id,
             )
             for offset, entry in enumerate(entries[since:])
             if _is_core_user_message(entry)
@@ -205,6 +220,7 @@ def plan_rewind(
         kept_preview=first_prompt_preview(entries[:cut_position]),
         removed_process_ids=removed_process_ids,
         removed_process_start_calls=removed_process_start_calls,
+        post_compaction_turn_ids=post_compaction_turn_ids,
     )
 
 
@@ -265,7 +281,7 @@ def locate_cut(seed: core_protocol.ConversationSeed, plan: RewindPlan) -> Conver
     """
 
     held = [
-        item.message
+        (item.message, item.turn_id)
         for item in seed.messages
         if item.source == "history"
         and isinstance(item.message, core_protocol.UserMessage)
@@ -278,20 +294,39 @@ def locate_cut(seed: core_protocol.ConversationSeed, plan: RewindPlan) -> Conver
     )
     if anchor is None:
         raise not_in_model_context(plan)
-    contents = [to_session_content(message.content) for message in held]
+    contents = [to_session_content(message.content) for message, _ in held]
     texts = [
         "".join(
             block.text
             for block in message.content
             if isinstance(block, core_protocol.TextContentBlock)
         )
-        for message in held
+        for message, _ in held
     ]
+    held_turn_ids = [turn_id for _, turn_id in held]
     cuts = (
         set()
         if plan.rewrites_possible
-        else _cuts(contents, texts, messages, anchor, compacted=plan.compacted, exact=True)
-    ) or _cuts(contents, texts, messages, anchor, compacted=plan.compacted, exact=False)
+        else _cuts(
+            contents,
+            texts,
+            held_turn_ids,
+            messages,
+            anchor,
+            compacted=plan.compacted,
+            post_compaction_turn_ids=plan.post_compaction_turn_ids,
+            exact=True,
+        )
+    ) or _cuts(
+        contents,
+        texts,
+        held_turn_ids,
+        messages,
+        anchor,
+        compacted=plan.compacted,
+        post_compaction_turn_ids=plan.post_compaction_turn_ids,
+        exact=False,
+    )
     if len(cuts) != 1:
         raise not_in_model_context(plan)
     return cuts.pop()
@@ -300,10 +335,12 @@ def locate_cut(seed: core_protocol.ConversationSeed, plan: RewindPlan) -> Conver
 def _cuts(
     held: Sequence[list[ContentBlock]],
     held_texts: Sequence[str],
+    held_turn_ids: Sequence[str | None],
     messages: Sequence[CoreUserMessage],
     anchor: int,
     *,
     compacted: bool,
+    post_compaction_turn_ids: frozenset[str],
     exact: bool,
 ) -> set[ConversationCut]:
     """The cuts the line-ups place: one is the answer, more are ambiguous, none is no line-up.
@@ -321,14 +358,23 @@ def _cuts(
         found: list[tuple[int, bool]] = []
         if message.may_be_missing:
             found.append((remaining, False))
-        if remaining and (
-            _holds(held_texts[remaining - 1], message.agent_marks)
-            if message.content is None
-            else held[remaining - 1] == message.content
-            # A Hook rewrites a user's input, never into an agent's message.
-            or (not exact and remaining - 1 not in agent_slots)
+        slot = remaining - 1
+        held_turn_id = held_turn_ids[slot] if remaining else None
+        turn_matches = (
+            message.turn_id is None or held_turn_id is None or message.turn_id == held_turn_id
+        )
+        if (
+            remaining
+            and turn_matches
+            and (
+                _holds(held_texts[slot], message.agent_marks)
+                if message.content is None
+                else held[slot] == message.content
+                # A Hook rewrites a user's input, never into an agent's message.
+                or (not exact and slot not in agent_slots)
+            )
         ):
-            found.append((remaining - 1, True))
+            found.append((slot, True))
         return found
 
     # Core messages that render one of the agents' entries.
@@ -343,7 +389,11 @@ def _cuts(
     # before[count]: each number of Core messages the first `count` messages can line up
     # with. Each message takes at most one, so without a compaction the first `count` take at
     # most `count`.
-    before = [set(range(len(held) + 1)) if compacted else {0}]
+    max_carried = next(
+        (slot for slot, turn_id in enumerate(held_turn_ids) if turn_id in post_compaction_turn_ids),
+        len(held),
+    )
+    before = [set(range(max_carried + 1)) if compacted else {0}]
     for count in range(1, anchor + 1):
         previous = before[count - 1]
         before.append(

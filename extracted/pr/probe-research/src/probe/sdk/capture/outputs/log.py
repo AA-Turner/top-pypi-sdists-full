@@ -8,6 +8,8 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+
+from probe.generated.units import SECONDS_PER_DAY
 from ....foundation.durable import homedir, removal
 from ..logs import stream as _logstream
 from ....foundation.safe_warn import safe_warn as _diagnostics
@@ -24,7 +26,7 @@ LOG_ENV = _early.LOG_ENV
 LOG_NAME = "probe/run.log"
 CAPTURE_LOG = "log"
 #: Local logs, ledgers and capture records older than this are pruned.
-RETAIN_SECONDS = 30 * 86_400
+RETAIN_SECONDS = 30 * SECONDS_PER_DAY
 _OFF = _early.OFF
 #: A run of base64-looking characters: where an encoded credential hides.
 _ENCODED_RUN = re.compile(r"[A-Za-z0-9+/_-]{24,}={0,2}")

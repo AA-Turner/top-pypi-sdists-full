@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, JsonValue
 
 from ...compat import StrEnum
+from ...units import BYTES_PER_KIB
 from ..file.wire import Artifact
 from .evidence import SampleEvidence
 from .outcome import SampleSplit
@@ -15,7 +16,7 @@ from .task import Task
 from .weights import WeightVersion
 
 #: Text in a list row is cut to this; `GET /v1/samples/{id}` returns it whole.
-MAX_PREVIEW_BYTES = 4 * 1024
+MAX_PREVIEW_BYTES = 4 * BYTES_PER_KIB
 #: `stats --measure mean:reward_parts.<name>` and the like: the mean of one numeric field.
 MEAN_OF_PREFIX = "mean:"
 #: `stats --measure wmean:token_stats.<name>`: a per-sample token mean weighted by its `masked_tokens`.

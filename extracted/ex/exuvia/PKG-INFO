@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: exuvia
-Version: 0.4.222
+Version: 0.4.228
 Summary: Build, schedule and share internal data apps with your coding agent: Python and SQL pipelines, React views, Parquet outputs, on your own infrastructure.
 Project-URL: Homepage, https://exuvia.run
 Project-URL: Documentation, https://exuvia.run/docs/

@@ -82,7 +82,7 @@ namespace {
 
 constexpr int D = BF16_HEAD_DIM;
 #ifndef BF16_Q_REG
-#define BF16_Q_REG ((BF16_HEAD_DIM <= 128) || (BF16_HEAD_DIM == 256 && BF16_TILE_N <= 32))
+#define BF16_Q_REG ((BF16_HEAD_DIM <= 128) || BF16_TILE_N <= 32)
 #endif
 constexpr bool Q_IN_REG = (BF16_Q_REG != 0);
 // For D <= 128 we have plenty of registers to interleave exp2f inside P.V and double-buffer
@@ -466,7 +466,7 @@ __global__ void __launch_bounds__(LAUNCH_THREADS, BF16_MINB)
     return;
   }
 
-  // ---- Load Q into registers once for D <= 128; stream from L1 for D >= 256 (0 B spills) ----
+  // ---- Load Q into registers once; a wide D = 256 tile streams it from L1 ----
   const uint8_t* const q_ptr_g =
       p.q + (long long)(q0 + tok_g) * p.q_tok_bytes + (long long)qh_g * p.q_head_bytes +
       d_off * 2;
@@ -980,9 +980,14 @@ __global__ void __launch_bounds__(LAUNCH_THREADS, BF16_MINB)
     // SPLIT_D (D = 512): 2 buffers (K at 0, V at BUF_BYTES) + score exchange at 2 * BUF_BYTES.
     float* const sxchg = reinterpret_cast<float*>(smem + 2 * BUF_BYTES);
     const int chunk_base = d_half * (DV / 8);  // 0 or 32
+    const uint32_t k_buf = smem_base, v_buf = smem_base + BUF_BYTES;
+#if BF16_KV_FMT == 3
+    const codec::Side k_side = codec::side_of(p, false, kvh, smem_base + SMEM_BYTES);
+    const codec::Side v_side = codec::side_of(p, true, kvh, smem_base + SMEM_BYTES);
+#endif
 
-    issue_load(j_first, smem_base, k_base_h, p.k_page_bytes, p.k_tok_bytes, p.k_scale);
-    issue_load(j_first, smem_base + BUF_BYTES, v_base_h, p.v_page_bytes, p.v_tok_bytes, p.v_scale);
+    issue_load(j_first, k_buf, k_base_h, p.k_page_bytes, p.k_tok_bytes, p.k_scale);
+    issue_load(j_first, v_buf, v_base_h, p.v_page_bytes, p.v_tok_bytes, p.v_scale);
 
     for (int step = 0; step < n_iter; ++step) {
       const int j = j_first - step;
@@ -993,28 +998,33 @@ __global__ void __launch_bounds__(LAUNCH_THREADS, BF16_MINB)
       }
       __syncthreads();
 
-      // Half-D Q . K^T
+      // Half-D Q . K^T (double-buffered ldmatrix.x4 to overlap LDSM latency with HMMA)
       float s_f[NT_S][4];
 #pragma unroll
       for (int nt = 0; nt < NT_S; ++nt) {
         s_f[nt][0] = s_f[nt][1] = s_f[nt][2] = s_f[nt][3] = 0.f;
       }
-      const uint32_t kbase = smem_base + k_lane_off;
-#pragma unroll 1
+      float* const my_sx = sxchg + warp * SXCHG_FLOATS_PER_WARP + lane;
+      const uint32_t kbase = k_buf + k_lane_off;
+      uint32_t bfrag[2][4];
+      ldsm_x4(bfrag[0], kbase + ((chunk_base ^ k_xor) << 4));
+#pragma unroll
       for (int ks = 0; ks < KSTEPS; ++ks) {
         uint32_t qf[4];
         load_q_step(ks, qf);
 #pragma unroll
         for (int np = 0; np < NT_S / 2; ++np) {
-          uint32_t bfrag[4];
-          ldsm_x4(bfrag, kbase + np * (16 * BF_ROW) + (((chunk_base + 2 * ks) ^ k_xor) << 4));
-          Loader::mma_f32(s_f[2 * np], qf, bfrag[0], bfrag[1]);
-          Loader::mma_f32(s_f[2 * np + 1], qf, bfrag[2], bfrag[3]);
+          const int at = ks * (NT_S / 2) + np, nxt = at + 1;
+          if (nxt < KSTEPS * (NT_S / 2)) {
+            ldsm_x4(bfrag[nxt & 1], kbase + nxt % (NT_S / 2) * (16 * BF_ROW) +
+                                        (((chunk_base + 2 * (nxt / (NT_S / 2))) ^ k_xor) << 4));
+          }
+          Loader::mma_f32(s_f[2 * np], qf, bfrag[at & 1][0], bfrag[at & 1][1]);
+          Loader::mma_f32(s_f[2 * np + 1], qf, bfrag[at & 1][2], bfrag[at & 1][3]);
         }
       }
 
       // Write partial S to SMEM (0 bank conflicts: stride 32 across lanes).
-      float* const my_sx = sxchg + warp * SXCHG_FLOATS_PER_WARP + lane;
 #pragma unroll
       for (int nt = 0; nt < NT_S; ++nt) {
         my_sx[(nt * 4 + 0) * 32] = s_f[nt][0];
@@ -1024,11 +1034,18 @@ __global__ void __launch_bounds__(LAUNCH_THREADS, BF16_MINB)
       }
       __syncthreads();
 
-      // K[j] is now free: issue K[j-1] while reducing S + softmax!
+      // K[j] is now free: a copy of K[j-1] runs while S is reduced.
+#if BF16_KV_FMT == 3
+      const codec::Tile here = codec::tile_of(p, b, j, seq_len), next = codec::tile_of(p, b, j - 1, seq_len);
+      if (has_next && next.all_own()) codec::copy_own(p, k_side, b, next, tid, k_buf);
+      cp_async_commit();
+#else
       if (has_next) {
-        issue_load(j - 1, smem_base, k_base_h, p.k_page_bytes, p.k_tok_bytes, p.k_scale);
+        issue_load(j - 1, k_buf, k_base_h, p.k_page_bytes, p.k_tok_bytes, p.k_scale);
       }
+#endif
 
+      uint32_t pa[KSTEPS_PV][4];
       // Reduce S = S_0 + S_1
       const float* const peer_sx = sxchg + (warp ^ 1) * SXCHG_FLOATS_PER_WARP + lane;
 #pragma unroll
@@ -1041,21 +1058,34 @@ __global__ void __launch_bounds__(LAUNCH_THREADS, BF16_MINB)
 
       float neg_mg = 0.f, neg_mg8 = 0.f;
       apply_mask_and_rescale(j, s_f, neg_mg, neg_mg8);
-      uint32_t pa[KSTEPS_PV][4];
 #pragma unroll
       for (int kk = 0; kk < KSTEPS_PV; ++kk) {
         pack_p_kstep(s_f, kk, neg_mg, neg_mg8, pa[kk]);
       }
 
+#if BF16_KV_FMT == 3
+      // Codes of the next tile are on their way while this one's values are multiplied. Only a copied V is awaited.
+      codec::Codes<BF16_BW_K> k_codes;
+      codec::Codes<BF16_BW_V> v_codes;
+      if (has_next) {
+        codec::fetch<BF16_BW_K, PAGED>(p, k_side, bt_row, b, next, tid, k_codes);
+        codec::fetch<BF16_BW_V, PAGED>(p, v_side, bt_row, b, next, tid, v_codes);
+      }
+      if (here.all_own() || step == 0) {
+        cp_async_wait_1();
+        __syncthreads();
+      }
+#else
       // Wait for V[j]
       if constexpr (Loader::CP_ASYNC_DIRECT) {
         if (has_next) cp_async_wait_1();
         else cp_async_wait_all();
       }
       __syncthreads();
+#endif
 
       // Half-D P . V
-      const uint32_t vbase = smem_base + BUF_BYTES + v_lane_off;
+      const uint32_t vbase = v_buf + v_lane_off;
 #pragma unroll
       for (int kk = 0; kk < KSTEPS_PV; ++kk) {
 #pragma unroll
@@ -1068,10 +1098,14 @@ __global__ void __launch_bounds__(LAUNCH_THREADS, BF16_MINB)
         }
       }
 
-      __syncthreads();
       if (has_next) {
-        issue_load(j - 1, smem_base + BUF_BYTES, v_base_h, p.v_page_bytes, p.v_tok_bytes,
-                   p.v_scale);
+        __syncthreads();
+#if BF16_KV_FMT == 3
+        if (!next.all_own()) codec::decode_tile<BF16_BW_K, BF16_PAIR_K>(p, k_side, b, next, tid, k_codes, k_buf);
+        codec::place<BF16_BW_V, BF16_PAIR_V>(p, v_side, b, next, tid, v_codes, v_buf);
+#else
+        issue_load(j - 1, v_buf, v_base_h, p.v_page_bytes, p.v_tok_bytes, p.v_scale);
+#endif
       }
     }
   }

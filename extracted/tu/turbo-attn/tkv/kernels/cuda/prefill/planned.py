@@ -63,6 +63,16 @@ def _prices(geometry: dict, device, tiles: dict[int, dict], head_dim: int, flags
 _ROWS_OUT = {False: 0, True: 1, "verify": 2}
 
 
+def side_tables(centroids: torch.Tensor, *, vq_mode: bool, bit_width: int):
+    """One side's LUT, unit and register table, and the decode its served builds are compiled for.
+
+    A table can exist at a width whose served decode is the LUT (4 bits), so its kind alone names a
+    build that no bake holds and that the served one was chosen over.
+    """
+    lut, _, unit, tab, kind = ti8._luts(centroids, vq_mode=vq_mode, bit_width=bit_width)
+    return lut, unit, tab, ti8._served_kind(bit_width, vq_mode, kind, "auto")
+
+
 def bind_prefill(
     *,
     kv_cache: torch.Tensor,
@@ -111,8 +121,8 @@ def bind_prefill(
     requant = ti8.requant_side(k_bits, vq_mode_k) or ti8.requant_side(v_bits, vq_mode_v)
     fresh_s8 = bool(flags.prefill_int8_fresh_s8)
     forms = {None: 0, "logits": 2, "factors": ti8.factors_form()}
-    k_lut, _, k_unit, k_tab, k_dec = ti8._luts(k_centroids, vq_mode=vq_mode_k, bit_width=k_bits)
-    v_lut, _, v_unit, v_tab, v_dec = ti8._luts(v_centroids, vq_mode=vq_mode_v, bit_width=v_bits)
+    k_lut, k_unit, k_tab, k_dec = side_tables(k_centroids, vq_mode=vq_mode_k, bit_width=k_bits)
+    v_lut, v_unit, v_tab, v_dec = side_tables(v_centroids, vq_mode=vq_mode_v, bit_width=v_bits)
 
     host = _devmod.launch_host().prefill
     tiles = _build_tiles(flags)
@@ -121,7 +131,7 @@ def bind_prefill(
         int(head_dim), requant, bounds.seqs, bounds.splits, fresh_chunks, fresh_s8
     ):
         tile = ti8.launch_tile(
-            tiles[build], batch=1 if one_sequence else 2, ring=ring is not None,
+            tiles[build], batch=1 if one_sequence else 2, ring=ring is not None, head_dim=head_dim,
             softcap=bool(softcap), alibi=alibi_slopes is not None, relbias=forms[rel_bias],
         )  # fmt: skip
         if bf16_chunk:

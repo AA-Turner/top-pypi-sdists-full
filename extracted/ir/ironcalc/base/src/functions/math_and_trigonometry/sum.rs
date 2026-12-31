@@ -74,10 +74,35 @@ impl<'a> Model<'a> {
 
     // Helper function to extract and validate two matrices (ranges or arrays) with compatible shapes.
     // Returns (rows, cols, values_left, values_right) or an error.
+    // Two whole columns or rows are read only as far as the used area
+    // (`paired_used_corners`): the pairs left out are pairs of empty cells,
+    // which the functions that use this give no weight.
     pub(crate) fn fn_get_two_matrices(
         &mut self,
         args: &[Node],
         cell: CellReferenceIndex,
+    ) -> Result<TwoMatricesResult, CalcResult> {
+        self.get_two_matrices(args, cell, true, Error::VALUE)
+    }
+
+    // As `fn_get_two_matrices`, reading every cell of whole columns and rows:
+    // for CHISQ.TEST, whose degrees of freedom come from the shape of the
+    // ranges. Arguments that do not pair up, a single value among them, are
+    // #N/A there.
+    pub(crate) fn fn_get_two_matrices_unclipped(
+        &mut self,
+        args: &[Node],
+        cell: CellReferenceIndex,
+    ) -> Result<TwoMatricesResult, CalcResult> {
+        self.get_two_matrices(args, cell, false, Error::NA)
+    }
+
+    fn get_two_matrices(
+        &mut self,
+        args: &[Node],
+        cell: CellReferenceIndex,
+        in_used_area: bool,
+        mismatch: Error,
     ) -> Result<TwoMatricesResult, CalcResult> {
         if args.len() != 2 {
             return Err(CalcResult::new_args_number_error(cell));
@@ -109,11 +134,16 @@ impl<'a> Model<'a> {
                 let cols2 = r2.column - l2.column + 1;
                 if !is_same_shape_or_1d(rows1, cols1, rows2, cols2) {
                     return Err(CalcResult::new_error(
-                        Error::VALUE,
+                        mismatch.clone(),
                         cell,
                         "Ranges must be of the same shape".to_string(),
                     ));
                 }
+                let (r1, r2) = if in_used_area {
+                    self.paired_used_corners((l1, r1), (l2, r2), cell)?
+                } else {
+                    (r1, r2)
+                };
                 let values_left = self.values_from_range(l1, r1)?;
                 let values_right = self.values_from_range(l2, r2)?;
                 (rows1, cols1, values_left, values_right)
@@ -132,7 +162,7 @@ impl<'a> Model<'a> {
                 let cols1 = if rows1 > 0 { left[0].len() as i32 } else { 0 };
                 if !is_same_shape_or_1d(rows1, cols1, rows2, cols2) {
                     return Err(CalcResult::new_error(
-                        Error::VALUE,
+                        mismatch.clone(),
                         cell,
                         "Array and range must be of the same shape".to_string(),
                     ));
@@ -164,7 +194,7 @@ impl<'a> Model<'a> {
                 let cols2 = if rows2 > 0 { right[0].len() as i32 } else { 0 };
                 if !is_same_shape_or_1d(rows1, cols1, rows2, cols2) {
                     return Err(CalcResult::new_error(
-                        Error::VALUE,
+                        mismatch.clone(),
                         cell,
                         "Range and array must be of the same shape".to_string(),
                     ));
@@ -190,7 +220,7 @@ impl<'a> Model<'a> {
 
                 if !is_same_shape_or_1d(rows1, cols1, rows2, cols2) {
                     return Err(CalcResult::new_error(
-                        Error::VALUE,
+                        mismatch.clone(),
                         cell,
                         "Arrays must be of the same shape".to_string(),
                     ));
@@ -219,7 +249,7 @@ impl<'a> Model<'a> {
             }
             _ => {
                 return Err(CalcResult::new_error(
-                    Error::VALUE,
+                    mismatch.clone(),
                     cell,
                     "Both arguments must be ranges or arrays".to_string(),
                 ));

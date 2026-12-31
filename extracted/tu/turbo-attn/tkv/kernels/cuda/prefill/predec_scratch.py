@@ -21,7 +21,7 @@ def predec_tile_keys(keys: int) -> int:
 
 
 def predec_bytes_per_key(num_kv_heads: int, head_dim: int) -> int:
-    """Scratch bytes one key costs: an s8 K row, an s8 V row and two fp32 norms per KV head."""
+    """Scratch bytes one key costs: s8 K/V rows and three fp32 scales (kn, vn/log2, 1/vn) per KV head."""
     return choice.library().key_bytes(int(num_kv_heads), int(head_dim))
 
 

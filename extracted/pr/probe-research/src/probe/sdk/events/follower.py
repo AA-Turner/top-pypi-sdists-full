@@ -11,6 +11,9 @@ from collections.abc import Iterator
 import httpx
 from pydantic import ValidationError
 
+from probe.generated.api_paths import LIVE_EVENTS
+from probe.generated.units import MS_PER_SECOND
+
 from ... import errors
 from ...generated.live import LAST_EVENT_ID_HEADER, RETRY_MILLISECONDS, LiveEvent, LiveQuery
 from ..delivery.transport.streams import cut_stream
@@ -21,7 +24,7 @@ from .sse import SseFrame, read_frames
 log = logging.getLogger("probe.events")
 
 #: The live SSE route (CONTRACT.md "Live events").
-STREAM_PATH = "/v1/live/events"
+STREAM_PATH = LIVE_EVENTS
 
 #: A read waits this long for a frame: the server sends a keepalive every 15 s, so silence past it is a dead link.
 READ_TIMEOUT_S = 45.0
@@ -134,7 +137,7 @@ class EventStream:
     def _take(self, frame: SseFrame) -> LiveEvent | None:
         """Move the cursor past `frame`; the event it carries, unless already delivered."""
         if frame.retry_ms is not None:
-            self._retry_s = max(0.1, frame.retry_ms / 1000)
+            self._retry_s = max(0.1, frame.retry_ms / MS_PER_SECOND)
         position = frame.get_position()
         if frame.data is None:
             if position is not None:

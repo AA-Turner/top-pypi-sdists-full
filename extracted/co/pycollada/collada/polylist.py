@@ -62,7 +62,7 @@ class Polygon(object):
 
             tri_indices = numpy.array([
                 self.indices[0], self.indices[i + 1], self.indices[i + 2]
-            ], dtype=numpy.float32)
+            ])
 
             tri_vertices = numpy.array([
                 self.vertices[0], self.vertices[i + 1], self.vertices[i + 2]
@@ -79,7 +79,7 @@ class Polygon(object):
                     self.normal_indices[0],
                     self.normal_indices[i + 1],
                     self.normal_indices[i + 2]
-                ], dtype=numpy.float32)
+                ])
 
             tri_texcoords = []
             tri_texcoord_indices = []
@@ -94,7 +94,7 @@ class Polygon(object):
                     texcoord_indices[0],
                     texcoord_indices[i + 1],
                     texcoord_indices[i + 2]
-                ], dtype=numpy.float32))
+                ]))
 
             tri = triangleset.Triangle(
                 tri_indices, tri_vertices,
@@ -141,7 +141,7 @@ class Polylist(primitive.Primitive):
         self.nindices = max_offset + 1
         self.vcounts = vcounts
         self.sources = sources
-        self.index.shape = (-1, self.nindices)
+        self.index = self.index.reshape((-1, self.nindices))
         self.npolygons = len(self.vcounts)
         self.nvertices = numpy.sum(self.vcounts) if len(self.index) > 0 else 0
         self.polyends = numpy.cumsum(self.vcounts)
@@ -324,7 +324,7 @@ class BoundPolylist(primitive.BoundPrimitive):
         This gets created when a polylist is instantiated in a scene. Do not create this manually."""
         M = numpy.asmatrix(matrix).transpose()
         self._vertex = None if pl._vertex is None else numpy.asarray(pl._vertex * M[:3, :3]) + matrix[:3, 3]
-        self._normal = None if pl._normal is None else numpy.asarray(pl._normal * M[:3, :3])
+        self._normal = self._transformNormals(pl._normal, matrix)
         self._texcoordset = pl._texcoordset
         matnode = materialnodebysymbol.get(pl.material)
         if matnode:

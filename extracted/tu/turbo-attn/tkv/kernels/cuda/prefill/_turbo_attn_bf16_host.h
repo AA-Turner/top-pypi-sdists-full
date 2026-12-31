@@ -17,6 +17,7 @@
 #include <string>
 
 #include "_tkv_launch.h"
+#include "_tkv_smem.h"
 #include "_turbo_attn_bf16_meta.h"
 #include "_turbo_attn_bf16_params.h"
 
@@ -32,9 +33,9 @@ struct Variant {
   std::string file;
 };
 
-// Past 48 KB a kernel must be allowed its shared memory, once per device.
+// A kernel is allowed its shared memory once per device (_tkv_smem.h).
 inline void allow_smem(const Variant& v, int role, int device) {
-  if (v.m.smem <= 48 * 1024) return;
+  if (!tkv_smem::needs_opt_in(v.k[role], (size_t)v.m.smem)) return;
   const uint64_t bit = device >= 0 && device < 64 ? 1ull << device : 0;
   if (bit != 0 && (v.smem_allowed[role].load(std::memory_order_acquire) & bit)) return;
   TORCH_CHECK(cudaFuncSetAttribute(v.k[role], cudaFuncAttributeMaxDynamicSharedMemorySize,

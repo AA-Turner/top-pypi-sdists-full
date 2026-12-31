@@ -1,11 +1,15 @@
 #![deny(missing_docs)]
 
 use std::borrow::Cow;
-use std::{collections::HashMap, fmt::Debug};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt::Debug,
+};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    autofilters::types::AutoFilter,
     cf_types::ExtendedStyle,
     constants::{LAST_COLUMN, LAST_ROW},
     expressions::{
@@ -13,10 +17,13 @@ use crate::{
         types::Area,
         utils::{is_valid_column_number, is_valid_row},
     },
-    model::{FmtSettings, Model},
+    model::{
+        DefinedNameEntry, FmtSettings, FormattedCell, Model, NamedFunctionCheck, NamedFunctionEntry,
+    },
     types::{
-        Alignment, ArrayKind, BorderItem, Cell, CellType, Col, Color, HorizontalAlignment,
-        MergedCell, SheetProperties, SheetState, Style, Theme, VerticalAlignment,
+        Alignment, ArrayKind, BorderItem, Cell, CellType, Col, Color, DateSystem, FontScheme,
+        HorizontalAlignment, MergedCell, SheetProperties, SheetState, Style, Theme,
+        VerticalAlignment,
     },
 };
 
@@ -26,6 +33,7 @@ use crate::user_model::history::{
 
 use super::border_utils::is_max_border;
 use super::ui::WorkbookView;
+use super::visible_cells::expand_runs;
 
 #[derive(Serialize, Deserialize)]
 pub enum CellArrayStructure {
@@ -115,6 +123,16 @@ fn update_style(old_value: &Style, style_path: &str, value: &str) -> Result<Styl
         }
         "font.color" => {
             style.font.color = Color::from_param(value)?;
+        }
+        "font.name" => {
+            // Excel keeps font names to 31 characters; a font chosen by name
+            // no longer follows the theme's fonts.
+            let name = value.trim();
+            if name.is_empty() || name.chars().count() > 31 {
+                return Err(format!("Invalid value for font name: '{value}'."));
+            }
+            style.font.name = name.to_string();
+            style.font.scheme = FontScheme::None;
         }
         "font.size" => {
             let new_size: i32 = value
@@ -252,13 +270,15 @@ impl<'a> Debug for UserModel<'a> {
 impl<'a> UserModel<'a> {
     /// Creates a user model from an existing model
     pub fn from_model(model: Model) -> UserModel {
-        UserModel {
+        let mut user_model = UserModel {
             model,
             history: History::default(),
             send_queue: vec![],
             pause_evaluation: false,
             view: WorkbookView::default(),
-        }
+        };
+        user_model.apply_focus_on_open();
+        user_model
     }
 
     /// Creates a new UserModel.
@@ -287,13 +307,7 @@ impl<'a> UserModel<'a> {
     /// * [Model::from_bytes]
     pub fn from_bytes(s: &[u8], language_id: &'a str) -> Result<UserModel<'a>, String> {
         let model = Model::from_bytes(s, language_id)?;
-        Ok(UserModel {
-            model,
-            history: History::default(),
-            send_queue: vec![],
-            pause_evaluation: false,
-            view: WorkbookView::default(),
-        })
+        Ok(UserModel::from_model(model))
     }
 
     /// Returns the internal representation of a model
@@ -452,11 +466,12 @@ impl<'a> UserModel<'a> {
             .worksheet(sheet)?
             .cell(row, column)
             .map(Cow::into_owned);
-        // If it is a spill cell we want to save the old value as None, because the value of a spill cell is determined by the anchor cell
-        let old_value = if matches!(old_value, Some(Cell::SpillCell { .. })) {
-            None
-        } else {
-            old_value
+        // The value of a spill cell is determined by the anchor cell, so we don't save it.
+        // We do save its style: undo puts back an empty cell with that style (and no
+        // number format picked up from the typed value) and the anchor spills into it again.
+        let old_value = match old_value {
+            Some(Cell::SpillCell { s, .. }) => Some(Cell::EmptyCell { s }),
+            other => other,
         };
         let mut diff_list = vec![Diff::SetCellValue {
             sheet,
@@ -591,6 +606,21 @@ impl<'a> UserModel<'a> {
         self.model.get_formatted_cell_value(sheet, row, column)
     }
 
+    /// Returns the formatted value of a cell with the color its number
+    /// format gives it, if any
+    ///
+    /// See also:
+    /// * [Model::get_formatted_cell]
+    #[inline]
+    pub fn get_formatted_cell(
+        &self,
+        sheet: u32,
+        row: i32,
+        column: i32,
+    ) -> Result<FormattedCell, String> {
+        self.model.get_formatted_cell(sheet, row, column)
+    }
+
     /// Returns the type of the cell
     ///
     /// See also
@@ -632,10 +662,19 @@ impl<'a> UserModel<'a> {
     pub fn delete_sheet(&mut self, sheet: u32) -> Result<(), String> {
         let worksheet = self.model.workbook.worksheet(sheet)?;
         let sheet_id = worksheet.sheet_id;
+        let named_functions = self
+            .model
+            .workbook
+            .named_functions
+            .iter()
+            .filter(|nf| nf.sheet_id == Some(sheet_id))
+            .cloned()
+            .collect();
 
         self.push_diff_list(vec![Diff::DeleteSheet {
             sheet,
             old_data: Box::new(worksheet.clone()),
+            named_functions,
         }]);
 
         let sheet_count = self.model.workbook.worksheets.len() as u32;
@@ -766,40 +805,51 @@ impl<'a> UserModel<'a> {
     /// * [Model::range_clear_all]
     pub fn range_clear_all(&mut self, range: &Area) -> Result<(), String> {
         let sheet = range.sheet;
-        // TODO: full rows/columns
-        let mut old_value = Vec::new();
-        let mut old_style = Vec::new();
+        // Only the visible cells are cleared
+        let areas = self.clearable_visible_areas(range)?;
+        let mut diff_list = Vec::new();
+        for range in &areas {
+            // TODO: full rows/columns
+            let mut old_value = Vec::new();
+            let mut old_style = Vec::new();
+            let mut old_named_styles = Vec::new();
 
-        for row in range.row..range.row + range.height {
-            let mut data_row = Vec::new();
-            let mut style_row = Vec::new();
-            for column in range.column..range.column + range.width {
-                let old_value = self
-                    .model
-                    .workbook
-                    .worksheet(sheet)?
-                    .cell(row, column)
-                    .map(Cow::into_owned);
-                data_row.push(old_value);
-                let old_style = self.model.get_style_for_cell(sheet, row, column)?;
-                style_row.push(old_style);
+            for row in range.row..range.row + range.height {
+                let mut data_row = Vec::new();
+                let mut style_row = Vec::new();
+                for column in range.column..range.column + range.width {
+                    let named_style = self.model.get_cell_named_style(sheet, row, column)?;
+                    old_named_styles.push((row, column, named_style));
+                    let old_value = self
+                        .model
+                        .workbook
+                        .worksheet(sheet)?
+                        .cell(row, column)
+                        .map(Cow::into_owned);
+                    data_row.push(old_value);
+                    let old_style = self.model.get_style_for_cell(sheet, row, column)?;
+                    style_row.push(old_style);
+                }
+                old_value.push(data_row);
+                old_style.push(style_row);
             }
-            old_value.push(data_row);
-            old_style.push(style_row);
+            // Clearing the cells also removes their links: capture them for undo
+            let link_diffs = self.range_link_diffs(range)?;
+            self.model.range_clear_all(range)?;
+            diff_list.push(Diff::RangeClearAll {
+                sheet,
+                row: range.row,
+                column: range.column,
+                width: range.width,
+                height: range.height,
+                old_value,
+                old_style,
+            });
+            diff_list.extend(link_diffs);
+            for (row, column, named_style) in old_named_styles {
+                self.push_named_style_diff(sheet, row, column, named_style, &mut diff_list)?;
+            }
         }
-        // Clearing the cells also removes their links: capture them for undo
-        let link_diffs = self.range_link_diffs(range)?;
-        self.model.range_clear_all(range)?;
-        let mut diff_list = vec![Diff::RangeClearAll {
-            sheet,
-            row: range.row,
-            column: range.column,
-            width: range.width,
-            height: range.height,
-            old_value,
-            old_style,
-        }];
-        diff_list.extend(link_diffs);
 
         self.push_diff_list(diff_list);
         self.evaluate_if_not_paused();
@@ -812,35 +862,94 @@ impl<'a> UserModel<'a> {
     /// * [Model::range_clear_contents]
     pub fn range_clear_contents(&mut self, range: &Area) -> Result<(), String> {
         let sheet = range.sheet;
-        // TODO: full rows/columns
-        let mut old_value = Vec::new();
-        for row in range.row..range.row + range.height {
-            let mut data_row = Vec::new();
-            for column in range.column..range.column + range.width {
-                let old_value = self
-                    .model
-                    .workbook
-                    .worksheet(sheet)?
-                    .cell(row, column)
-                    .map(Cow::into_owned);
-                data_row.push(old_value);
+        // Only the visible cells are cleared
+        let areas = self.clearable_visible_areas(range)?;
+        let mut diff_list = Vec::new();
+        for range in &areas {
+            // TODO: full rows/columns
+            let mut old_value = Vec::new();
+            for row in range.row..range.row + range.height {
+                let mut data_row = Vec::new();
+                for column in range.column..range.column + range.width {
+                    let old_value = self
+                        .model
+                        .workbook
+                        .worksheet(sheet)?
+                        .cell(row, column)
+                        .map(Cow::into_owned);
+                    data_row.push(old_value);
+                }
+                old_value.push(data_row);
             }
-            old_value.push(data_row);
+            // Clearing the cells also removes their links: capture them for undo
+            let link_diffs = self.range_link_diffs(range)?;
+            self.model.range_clear_contents(range)?;
+            diff_list.push(Diff::RangeClearContents {
+                sheet,
+                row: range.row,
+                column: range.column,
+                width: range.width,
+                height: range.height,
+                old_value,
+            });
+            diff_list.extend(link_diffs);
         }
-        // Clearing the cells also removes their links: capture them for undo
-        let link_diffs = self.range_link_diffs(range)?;
-        self.model.range_clear_contents(range)?;
-        let mut diff_list = vec![Diff::RangeClearContents {
-            sheet,
-            row: range.row,
-            column: range.column,
-            width: range.width,
-            height: range.height,
-            old_value,
-        }];
-        diff_list.extend(link_diffs);
         self.push_diff_list(diff_list);
         self.evaluate_if_not_paused();
+        Ok(())
+    }
+
+    // The rectangles of visible cells of `range`, if all of them can be cleared.
+    // It fails before anything is cleared if one of them has part of an array formula.
+    fn clearable_visible_areas(&self, range: &Area) -> Result<Vec<Area>, String> {
+        let areas = self.visible_areas(range)?;
+        for area in &areas {
+            if !self.model.can_clear_range(area)? {
+                return Err("Cannot clear the range because it contains array formulas".to_string());
+            }
+        }
+        Ok(areas)
+    }
+
+    // The hidden columns of the sheet, one by one
+    pub(super) fn hidden_columns(&self, sheet: u32) -> Result<Vec<i32>, String> {
+        Ok(self
+            .model
+            .workbook
+            .worksheet(sheet)?
+            .cols
+            .iter()
+            .filter(|c| c.hidden)
+            .flat_map(|c| c.min..=c.max)
+            .collect())
+    }
+
+    // A cell without a style of its own shows the style of its row or column.
+    // This gives it that style, so that it keeps it when the style of the row or
+    // the column changes. It is what we do with the hidden cells of a row or column.
+    pub(super) fn pin_cell_style(
+        &mut self,
+        sheet: u32,
+        row: i32,
+        column: i32,
+        diff_list: &mut Vec<Diff>,
+    ) -> Result<(), String> {
+        if self
+            .model
+            .get_cell_style_or_none(sheet, row, column)?
+            .is_some()
+        {
+            return Ok(());
+        }
+        let style = self.model.get_style_for_cell(sheet, row, column)?;
+        self.model.set_cell_style(sheet, row, column, &style)?;
+        diff_list.push(Diff::SetCellStyle {
+            sheet,
+            row,
+            column,
+            old_value: Box::new(None),
+            new_value: Box::new(style),
+        });
         Ok(())
     }
 
@@ -873,18 +982,33 @@ impl<'a> UserModel<'a> {
         diff_list: &mut Vec<Diff>,
     ) -> Result<(), String> {
         let old_value = self.model.get_column_style(sheet, column)?;
+        let old_named_style = self.model.get_column_named_style(sheet, column)?;
+        // The cells in hidden rows keep their formatting
+        let hidden_rows = self.hidden_rows(sheet)?;
+        if old_value.is_some() {
+            let mut rows: Vec<i32> = hidden_rows.iter().copied().collect();
+            rows.sort_unstable();
+            for row in rows {
+                self.pin_cell_style(sheet, row, column, diff_list)?;
+            }
+        }
         self.model.delete_column_style(sheet, column)?;
         diff_list.push(Diff::DeleteColumnStyle {
             sheet,
             column,
             old_value: Box::new(old_value),
         });
+        self.push_column_named_style_diff(sheet, column, old_named_style, diff_list)?;
 
         let data_rows: Vec<i32> = self.model.workbook.worksheet(sheet)?.sheet_data.rows();
         let styled_rows = &self.model.workbook.worksheet(sheet)?.rows.clone();
 
         // Delete the formatting in all non empty cells
         for row in data_rows {
+            if hidden_rows.contains(&row) {
+                continue;
+            }
+            let old_named_style = self.model.get_cell_named_style(sheet, row, column)?;
             if let Some(old_style) = self.model.get_cell_style_or_none(sheet, row, column)? {
                 // We can always assume that style with style_index 0 exists and it is the default
                 self.model
@@ -912,9 +1036,14 @@ impl<'a> UserModel<'a> {
                     });
                 }
             }
+            self.push_named_style_diff(sheet, row, column, old_named_style, diff_list)?;
         }
         // Delete the formatting in all cells with a row style
         for row in styled_rows {
+            if row.hidden {
+                continue;
+            }
+            let old_named_style = self.model.get_cell_named_style(sheet, row.r, column)?;
             if let Some(old_style) = self.model.get_cell_style_or_none(sheet, row.r, column)? {
                 // We can always assume that style with style_index 0 exists and it is the default
                 self.model
@@ -942,6 +1071,7 @@ impl<'a> UserModel<'a> {
                     });
                 }
             }
+            self.push_named_style_diff(sheet, row.r, column, old_named_style, diff_list)?;
         }
         Ok(())
     }
@@ -953,12 +1083,22 @@ impl<'a> UserModel<'a> {
         diff_list: &mut Vec<Diff>,
     ) -> Result<(), String> {
         let old_value = self.model.get_row_style(sheet, row)?;
+        let old_named_style = self.model.get_row_named_style(sheet, row)?;
+        // The cells in hidden columns keep their formatting
+        let hidden_columns = self.hidden_columns(sheet)?;
+        if old_value.is_some() {
+            for &column in &hidden_columns {
+                self.pin_cell_style(sheet, row, column, diff_list)?;
+            }
+        }
+        let hidden_columns: HashSet<i32> = hidden_columns.into_iter().collect();
         self.model.delete_row_style(sheet, row)?;
         diff_list.push(Diff::DeleteRowStyle {
             sheet,
             row,
             old_value: Box::new(old_value),
         });
+        self.push_row_named_style_diff(sheet, row, old_named_style, diff_list)?;
 
         // Delete the formatting in all non empty cells
         let columns: Vec<i32> = self
@@ -968,6 +1108,10 @@ impl<'a> UserModel<'a> {
             .sheet_data
             .columns_in_row(row);
         for column in columns {
+            if hidden_columns.contains(&column) {
+                continue;
+            }
+            let old_named_style = self.model.get_cell_named_style(sheet, row, column)?;
             if let Some(old_style) = self.model.get_cell_style_or_none(sheet, row, column)? {
                 // We can always assume that style with style_index 0 exists and it is the default
                 self.model
@@ -995,6 +1139,7 @@ impl<'a> UserModel<'a> {
                     });
                 }
             }
+            self.push_named_style_diff(sheet, row, column, old_named_style, diff_list)?;
         }
         Ok(())
     }
@@ -1007,22 +1152,31 @@ impl<'a> UserModel<'a> {
     pub fn range_clear_formatting(&mut self, range: &Area) -> Result<(), String> {
         let sheet = range.sheet;
         let mut diff_list = Vec::new();
+        // Only the visible cells are cleared
+        let rows =
+            expand_runs(&self.visible_rows(sheet, range.row, range.row + range.height - 1)?);
+        let columns = expand_runs(&self.visible_columns(
+            sheet,
+            range.column,
+            range.column + range.width - 1,
+        )?);
         if range.row == 1 && range.height == LAST_ROW {
-            for column in range.column..range.column + range.width {
+            for column in columns {
                 self.clear_column_formatting(sheet, column, &mut diff_list)?;
             }
             self.push_diff_list(diff_list);
             return Ok(());
         }
         if range.column == 1 && range.width == LAST_COLUMN {
-            for row in range.row..range.row + range.height {
+            for row in rows {
                 self.clear_row_formatting(sheet, row, &mut diff_list)?;
             }
             self.push_diff_list(diff_list);
             return Ok(());
         }
-        for row in range.row..range.row + range.height {
-            for column in range.column..range.column + range.width {
+        for &row in &rows {
+            for &column in &columns {
+                let old_named_style = self.model.get_cell_named_style(sheet, row, column)?;
                 if let Some(old_style) = self.model.get_cell_style_or_none(sheet, row, column)? {
                     // We can always assume that style with style_index 0 exists and it is the default
                     self.model
@@ -1050,6 +1204,7 @@ impl<'a> UserModel<'a> {
                         });
                     }
                 }
+                self.push_named_style_diff(sheet, row, column, old_named_style, &mut diff_list)?;
             }
         }
         self.push_diff_list(diff_list);
@@ -1071,9 +1226,11 @@ impl<'a> UserModel<'a> {
     /// See also [`Model::insert_rows`].
     pub fn insert_rows(&mut self, sheet: u32, row: i32, row_count: i32) -> Result<(), String> {
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        let old_auto_filter = self.model.get_auto_filter(sheet)?;
         self.model.insert_rows(sheet, row, row_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.auto_filter_snapshot_diffs(sheet, old_auto_filter)?);
         diff_list.push(Diff::InsertRows {
             sheet,
             row,
@@ -1103,9 +1260,11 @@ impl<'a> UserModel<'a> {
         column_count: i32,
     ) -> Result<(), String> {
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        let old_auto_filter = self.model.get_auto_filter(sheet)?;
         self.model.insert_columns(sheet, column, column_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.auto_filter_snapshot_diffs(sheet, old_auto_filter)?);
         diff_list.push(Diff::InsertColumns {
             sheet,
             column,
@@ -1168,15 +1327,18 @@ impl<'a> UserModel<'a> {
         })?;
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
-        self.model.delete_rows(sheet, row, row_count)?;
+        let old_auto_filter = self.model.get_auto_filter(sheet)?;
+        let old_formulas = self.model.delete_rows_displacing(sheet, row, row_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.auto_filter_snapshot_diffs(sheet, old_auto_filter)?);
         diff_list.extend(link_diffs);
         diff_list.push(Diff::DeleteRows {
             sheet,
             row,
             count: row_count,
             old_data,
+            old_formulas,
         });
         self.push_diff_list(diff_list);
         self.evaluate_if_not_paused();
@@ -1248,15 +1410,20 @@ impl<'a> UserModel<'a> {
         })?;
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
-        self.model.delete_columns(sheet, column, column_count)?;
+        let old_auto_filter = self.model.get_auto_filter(sheet)?;
+        let old_formulas = self
+            .model
+            .delete_columns_displacing(sheet, column, column_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.auto_filter_snapshot_diffs(sheet, old_auto_filter)?);
         diff_list.extend(link_diffs);
         diff_list.push(Diff::DeleteColumns {
             sheet,
             column,
             count: column_count,
             old_data,
+            old_formulas,
         });
         self.push_diff_list(diff_list);
         self.evaluate_if_not_paused();
@@ -1292,10 +1459,12 @@ impl<'a> UserModel<'a> {
         }
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        let old_auto_filter = self.model.get_auto_filter(sheet)?;
         self.model
             .move_columns_action(sheet, column, column_count, new_delta)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.auto_filter_snapshot_diffs(sheet, old_auto_filter)?);
         diff_list.push(Diff::MoveColumns {
             sheet,
             column,
@@ -1335,10 +1504,12 @@ impl<'a> UserModel<'a> {
         }
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        let old_auto_filter = self.model.get_auto_filter(sheet)?;
         self.model
             .move_rows_action(sheet, row, row_count, new_delta)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.auto_filter_snapshot_diffs(sheet, old_auto_filter)?);
         diff_list.push(Diff::MoveRows {
             sheet,
             row,
@@ -1404,38 +1575,16 @@ impl<'a> UserModel<'a> {
         }
         // If we are hiding columns we might need to adjust the selected column
         if hidden && self.view.sheet == sheet {
-            // We select the next visible column
-            let mut column = column_end + 1;
-            while self
-                .model
-                .workbook
-                .worksheet(sheet)?
-                .is_column_hidden(column)?
-            {
-                column += 1;
-                if column > LAST_COLUMN {
-                    break;
-                }
-            }
-            if column > LAST_COLUMN {
-                // We select the previous visible column
-                column = column_start - 1;
-                while self
-                    .model
-                    .workbook
-                    .worksheet(sheet)?
-                    .is_column_hidden(column)?
-                {
-                    column -= 1;
-                    if column <= 0 {
-                        // We can't find a visible column
-                        column = 1;
-                        break;
-                    }
-                }
-            }
+            // We select the next visible column, or the previous one if there are none
+            let column = self
+                .visible_column_around(sheet, column_start, column_end)?
+                .unwrap_or(1);
             self.set_selected_cell(1, column)?;
-            self.set_selected_range(1, column, LAST_ROW, column)?;
+            // This fails if the cell is merged with cells in other columns. In that
+            // case the merged cell is selected.
+            let _ = self.set_selected_range(1, column, LAST_ROW, column);
+            // The first row might be hidden
+            self.move_selection_to_visible_cell(sheet)?;
         }
         self.push_diff_list(diff_list);
         Ok(())
@@ -1464,30 +1613,20 @@ impl<'a> UserModel<'a> {
         }
         // Select the next visible row if needed
         if hidden && self.view.sheet == sheet {
-            // We select the next visible row
-            let mut row = row_end + 1;
-            while self.model.workbook.worksheet(sheet)?.is_row_hidden(row)? {
-                row += 1;
-                if row > LAST_ROW {
-                    break;
-                }
-            }
-            if row > LAST_ROW {
-                // We select the previous visible row
-                row = row_start - 1;
-                while self.model.workbook.worksheet(sheet)?.is_row_hidden(row)? {
-                    row -= 1;
-                    if row <= 0 {
-                        // We can't find a visible row
-                        row = 1;
-                        break;
-                    }
-                }
-            }
+            // We select the next visible row, or the previous one if there are none
+            let row = self
+                .visible_row_around(sheet, row_start, row_end)?
+                .unwrap_or(1);
             self.set_selected_cell(row, 1)?;
-            self.set_selected_range(row, 1, row, LAST_COLUMN)?;
+            // This fails if the cell is merged with cells in other rows. In that
+            // case the merged cell is selected.
+            let _ = self.set_selected_range(row, 1, row, LAST_COLUMN);
+            // The first column might be hidden
+            self.move_selection_to_visible_cell(sheet)?;
         }
         self.push_diff_list(diff_list);
+        // Functions like SUBTOTAL depend on the hidden rows
+        self.evaluate_if_not_paused();
         Ok(())
     }
 
@@ -1585,24 +1724,71 @@ impl<'a> UserModel<'a> {
         self.model.set_frozen_columns(sheet, frozen_columns)
     }
 
-    /// Paste `styles` in the selected area
-    pub fn on_paste_styles(&mut self, styles: &[Vec<Style>]) -> Result<(), String> {
-        let styles_height = styles.len() as i32;
-        let styles_width = styles[0].len() as i32;
+    /// Paints the selected area with the format of the cells in `source`, as
+    /// a format painter does: each cell gets the style of the cell it copies
+    /// and is based on the same named style.
+    ///
+    /// If the selected area is larger than `source`, the format is repeated;
+    /// if it is smaller, the whole of `source` is painted.
+    pub fn paint_format(&mut self, source: &Area) -> Result<(), String> {
+        if source.width < 1 || source.height < 1 {
+            return Err("The source area is empty".to_string());
+        }
+        // Hidden cells are not copied
+        let source_rows = expand_runs(&self.visible_rows(
+            source.sheet,
+            source.row,
+            source.row + source.height - 1,
+        )?);
+        let source_columns = expand_runs(&self.visible_columns(
+            source.sheet,
+            source.column,
+            source.column + source.width - 1,
+        )?);
+        if source_rows.is_empty() || source_columns.is_empty() {
+            // nothing to copy
+            return Ok(());
+        }
+        // Read the source first: it might overlap the area we paint
+        let mut formats = Vec::new();
+        for &row in &source_rows {
+            let mut format_row = Vec::new();
+            for &column in &source_columns {
+                format_row.push((
+                    self.model.get_style_for_cell(source.sheet, row, column)?,
+                    self.model.get_cell_named_style(source.sheet, row, column)?,
+                ));
+            }
+            formats.push(format_row);
+        }
+        let formats_height = source_rows.len();
+        let formats_width = source_columns.len();
         let sheet = self.view.sheet;
         let range = self.sheet_view(sheet)?.range;
 
-        // If the pasted area is smaller than the selected area we increase it
+        // If the painted area is smaller than the source we increase it.
+        // Hidden cells are skipped: the formats go to the visible cells, in order.
         let [row_start, column_start, row_end, column_end] = range;
-        let last_row = row_end.max(row_start + styles_height - 1);
-        let last_column = column_end.max(column_start + styles_width - 1);
+        let mut rows = expand_runs(&self.visible_rows(sheet, row_start, row_end)?);
+        if rows.len() < formats_height {
+            rows = self.visible_rows_from(sheet, row_start, formats_height)?;
+        }
+        let mut columns = expand_runs(&self.visible_columns(sheet, column_start, column_end)?);
+        if columns.len() < formats_width {
+            columns = self.visible_columns_from(sheet, column_start, formats_width)?;
+        }
+        let last_row = rows.last().copied().unwrap_or(row_end).max(row_end);
+        let last_column = columns
+            .last()
+            .copied()
+            .unwrap_or(column_end)
+            .max(column_end);
 
         let mut diff_list = Vec::new();
-        for row in row_start..=last_row {
-            for column in column_start..=last_column {
-                let row_index = ((row - row_start) % styles_height) as usize;
-                let column_index = ((column - column_start) % styles_width) as usize;
-                let style = &styles[row_index][column_index];
+        for (row_index, &row) in rows.iter().enumerate() {
+            for (column_index, &column) in columns.iter().enumerate() {
+                let (style, named_style) =
+                    &formats[row_index % formats_height][column_index % formats_width];
                 let old_value = self.model.get_cell_style_or_none(sheet, row, column)?;
                 self.model.set_cell_style(sheet, row, column, style)?;
                 diff_list.push(Diff::SetCellStyle {
@@ -1612,11 +1798,12 @@ impl<'a> UserModel<'a> {
                     old_value: Box::new(old_value),
                     new_value: Box::new(style.clone()),
                 });
+                self.set_cell_named_style(sheet, row, column, named_style, &mut diff_list)?;
             }
         }
         self.push_diff_list(diff_list);
 
-        // select the pasted range
+        // select the painted range
         let view = self.sheet_view_mut(sheet)?;
         view.range = [row_start, column_start, last_row, last_column];
         view.focus_row = last_row;
@@ -1669,7 +1856,19 @@ impl<'a> UserModel<'a> {
             // We need all the rows in the column to update the style
             // NB: This is too much, this is all the rows that have values
             let data_rows: Vec<i32> = self.model.workbook.worksheet(sheet)?.sheet_data.rows();
-            for column in range.column..range.column + range.width {
+            let hidden_rows = self.hidden_rows(sheet)?;
+            let mut sorted_hidden_rows: Vec<i32> = hidden_rows.iter().copied().collect();
+            sorted_hidden_rows.sort_unstable();
+            // Hidden columns are left as they are
+            for column in expand_runs(&self.visible_columns(
+                sheet,
+                range.column,
+                range.column + range.width - 1,
+            )?) {
+                // The cells in hidden rows keep their style
+                for &row in &sorted_hidden_rows {
+                    self.pin_cell_style(sheet, row, column, &mut diff_list)?;
+                }
                 // we set the style of the full column
                 let old_style = self.model.get_column_style(sheet, column)?;
                 let style = match old_style.as_ref() {
@@ -1687,6 +1886,9 @@ impl<'a> UserModel<'a> {
 
                 // We need to update the styles in all cells that have a row style
                 for row_s in styled_rows.iter() {
+                    if row_s.hidden {
+                        continue;
+                    }
                     let row = row_s.r;
                     self.update_single_cell_style(
                         sheet,
@@ -1701,6 +1903,9 @@ impl<'a> UserModel<'a> {
                 // Update style in all cells that have different styles
                 // FIXME: We need a better way to transverse of cells in a column
                 for &row in &data_rows {
+                    if hidden_rows.contains(&row) {
+                        continue;
+                    }
                     if self
                         .model
                         .workbook
@@ -1723,7 +1928,16 @@ impl<'a> UserModel<'a> {
         } else if range.column == 1 && range.width == LAST_COLUMN {
             // Full rows
             let styled_columns = &self.model.workbook.worksheet(sheet)?.cols.clone();
-            for row in range.row..range.row + range.height {
+            let hidden_columns = self.hidden_columns(sheet)?;
+            let hidden_columns_set: HashSet<i32> = hidden_columns.iter().copied().collect();
+            // Hidden rows are left as they are
+            for row in
+                expand_runs(&self.visible_rows(sheet, range.row, range.row + range.height - 1)?)
+            {
+                // The cells in hidden columns keep their style
+                for &column in &hidden_columns {
+                    self.pin_cell_style(sheet, row, column, &mut diff_list)?;
+                }
                 // Now update style in all cells that are not empty
                 let columns: Vec<i32> = self
                     .model
@@ -1732,6 +1946,9 @@ impl<'a> UserModel<'a> {
                     .sheet_data
                     .columns_in_row(row);
                 for column in columns {
+                    if hidden_columns_set.contains(&column) {
+                        continue;
+                    }
                     self.update_single_cell_style(
                         sheet,
                         row,
@@ -1744,6 +1961,9 @@ impl<'a> UserModel<'a> {
 
                 // We need to go through all the cells that have a column style and merge the styles
                 for col in styled_columns.iter() {
+                    if col.hidden {
+                        continue;
+                    }
                     for column in col.min..col.max + 1 {
                         self.update_single_cell_style(
                             sheet,
@@ -1772,8 +1992,16 @@ impl<'a> UserModel<'a> {
                 });
             }
         } else {
-            for row in range.row..range.row + range.height {
-                for column in range.column..range.column + range.width {
+            // Only the visible cells are styled
+            let rows =
+                expand_runs(&self.visible_rows(sheet, range.row, range.row + range.height - 1)?);
+            let columns = expand_runs(&self.visible_columns(
+                sheet,
+                range.column,
+                range.column + range.width - 1,
+            )?);
+            for &row in &rows {
+                for &column in &columns {
                     self.update_single_cell_style(
                         sheet,
                         row,
@@ -2101,12 +2329,11 @@ impl<'a> UserModel<'a> {
         for r in row..row + height {
             let mut row_vals = Vec::new();
             for c in column..column + width {
-                let cell = ws.cell(r, c).map(Cow::into_owned);
-                // SpillCells are transient — restored by re-evaluation, so store as None.
-                let cell = if matches!(cell, Some(Cell::SpillCell { .. })) {
-                    None
-                } else {
-                    cell
+                // SpillCells are transient; save their style as EmptyCell so undo can
+                // restore the style index, letting evaluate() recreate the SpillCell correctly.
+                let cell = match ws.cell(r, c).map(Cow::into_owned) {
+                    Some(Cell::SpillCell { s, .. }) => Some(Cell::EmptyCell { s }),
+                    other => other,
                 };
                 row_vals.push(cell);
             }
@@ -2128,17 +2355,19 @@ impl<'a> UserModel<'a> {
     }
 
     /// Returns the list of defined names
-    pub fn get_defined_name_list(&self) -> Vec<(String, Option<u32>, String)> {
+    pub fn get_defined_name_list(&self) -> Vec<DefinedNameEntry> {
         self.model.get_defined_name_list()
     }
 
     /// Delete an existing defined name
     pub fn delete_defined_name(&mut self, name: &str, scope: Option<u32>) -> Result<(), String> {
-        let old_value = self.model.get_defined_name_formula(name, scope)?;
+        let defined_name = self.model.get_defined_name(name, scope)?;
         let diff_list = vec![Diff::DeleteDefinedName {
             name: name.to_string(),
             scope,
-            old_value,
+            old_value: defined_name.formula.clone(),
+            old_hidden: defined_name.hidden,
+            old_comment: defined_name.comment.clone(),
         }];
         self.push_diff_list(diff_list);
         self.model.delete_defined_name(name, scope)?;
@@ -2146,56 +2375,170 @@ impl<'a> UserModel<'a> {
         Ok(())
     }
 
-    /// Create a new defined name
-    pub fn new_defined_name(
-        &mut self,
-        name: &str,
-        scope: Option<u32>,
-        formula: &str,
-    ) -> Result<(), String> {
-        self.model.new_defined_name(name, scope, formula)?;
+    /// Creates a new defined name. See [`DefinedNameEntry`] for the meaning
+    /// of the fields.
+    pub fn new_defined_name(&mut self, entry: DefinedNameEntry) -> Result<(), String> {
+        let DefinedNameEntry {
+            name,
+            scope,
+            hidden,
+            comment,
+            ..
+        } = entry.clone();
+        self.model.new_defined_name(entry)?;
+        // A name defined as a LAMBDA is stored as a named function
+        if let Ok(function) = self.model.get_named_function(&name, scope) {
+            let function = Box::new(self.model.named_function_entry(function, false));
+            self.push_diff_list(vec![Diff::CreateNamedFunction { function }]);
+            self.evaluate_if_not_paused();
+            return Ok(());
+        }
         // Diffs store the internal (English) formula so undo/redo replays
         // correctly regardless of the active language at replay time. A
         // just-created name is guaranteed to be retrievable, so propagate any
         // (unexpected) error rather than masking it with a localized formula.
-        let value = self.model.get_defined_name_formula(name, scope)?;
+        let value = self.model.get_defined_name_formula(&name, scope)?;
         let diff_list = vec![Diff::CreateDefinedName {
-            name: name.to_string(),
+            name,
             scope,
             value,
+            hidden,
+            comment,
         }];
         self.push_diff_list(diff_list);
         self.evaluate_if_not_paused();
         Ok(())
     }
 
-    /// Updates a defined name
+    /// Returns the list of named functions
+    pub fn get_named_function_list(&self) -> Vec<NamedFunctionEntry> {
+        self.model.get_named_function_list()
+    }
+
+    /// Creates a new named function. See [`NamedFunctionEntry`] for the
+    /// meaning of the fields.
+    pub fn new_named_function(&mut self, entry: NamedFunctionEntry) -> Result<(), String> {
+        let name = entry.name.clone();
+        let scope = entry.scope;
+        self.model.new_named_function(entry)?;
+        let function = self.model.get_named_function(&name, scope)?;
+        let function = Box::new(self.model.named_function_entry(function, false));
+        self.push_diff_list(vec![Diff::CreateNamedFunction { function }]);
+        self.evaluate_if_not_paused();
+        Ok(())
+    }
+
+    /// Deletes an existing named function
+    pub fn delete_named_function(&mut self, name: &str, scope: Option<u32>) -> Result<(), String> {
+        let function = self.model.get_named_function(name, scope)?;
+        let function = Box::new(self.model.named_function_entry(function, false));
+        self.push_diff_list(vec![Diff::DeleteNamedFunction { function }]);
+        self.model.delete_named_function(name, scope)?;
+        self.evaluate_if_not_paused();
+        Ok(())
+    }
+
+    /// Replaces the named function `name` with scope `scope` by `new`: every
+    /// field of the function takes the value in `new`.
+    pub fn update_named_function(
+        &mut self,
+        name: &str,
+        scope: Option<u32>,
+        new: NamedFunctionEntry,
+    ) -> Result<(), String> {
+        // Both entries in the diff carry the internal (English) body so
+        // undo/redo replays correctly regardless of the active language.
+        let old = Box::new(
+            self.model
+                .named_function_entry(self.model.get_named_function(name, scope)?, false),
+        );
+        let new_name = new.name.clone();
+        let new_scope = new.scope;
+        self.model.update_named_function(name, scope, new)?;
+        let new = Box::new(
+            self.model
+                .named_function_entry(self.model.get_named_function(&new_name, new_scope)?, false),
+        );
+        self.push_diff_list(vec![Diff::UpdateNamedFunction { old, new }]);
+        self.evaluate_if_not_paused();
+        Ok(())
+    }
+
+    /// Checks a named function being created or, when `current` is the
+    /// (name, scope) it replaces, edited. See [`Model::check_named_function`].
+    pub fn check_named_function(
+        &mut self,
+        entry: &NamedFunctionEntry,
+        current: Option<(&str, Option<u32>)>,
+    ) -> NamedFunctionCheck {
+        self.model.check_named_function(entry, current)
+    }
+
+    /// The number of cells whose formula uses the named function
+    pub fn named_function_usage_count(
+        &self,
+        name: &str,
+        scope: Option<u32>,
+    ) -> Result<usize, String> {
+        self.model.named_function_usage_count(name, scope)
+    }
+
+    /// Replaces the defined name `name` with scope `scope` by `new`: every
+    /// field of the name takes the value in `new`.
     pub fn update_defined_name(
         &mut self,
         name: &str,
         scope: Option<u32>,
-        new_name: &str,
-        new_scope: Option<u32>,
-        new_formula: &str,
+        new: DefinedNameEntry,
     ) -> Result<(), String> {
         // Both formulas in the diff are stored internally (in English) so
         // undo/redo replays correctly regardless of the active language.
-        let old_formula = self
+        let old_defined_name = self
             .model
-            .get_defined_name_formula(name, scope)
+            .get_defined_name(name, scope)
             .map_err(|_| "General: Failed to get old name")?;
-        self.model
-            .update_defined_name(name, scope, new_name, new_scope, new_formula)?;
+        let old_formula = old_defined_name.formula.clone();
+        let old_hidden = old_defined_name.hidden;
+        let old_comment = old_defined_name.comment.clone();
+        let DefinedNameEntry {
+            name: new_name,
+            scope: new_scope,
+            hidden: new_hidden,
+            comment: new_comment,
+            ..
+        } = new.clone();
+        self.model.update_defined_name(name, scope, new)?;
+        // A name updated to a LAMBDA is a named function from now on: the
+        // defined name is gone and a function was created.
+        if let Ok(function) = self.model.get_named_function(&new_name, new_scope) {
+            let function = Box::new(self.model.named_function_entry(function, false));
+            self.push_diff_list(vec![
+                Diff::DeleteDefinedName {
+                    name: name.to_string(),
+                    scope,
+                    old_value: old_formula,
+                    old_hidden,
+                    old_comment,
+                },
+                Diff::CreateNamedFunction { function },
+            ]);
+            self.evaluate_if_not_paused();
+            return Ok(());
+        }
         // Read back the canonical (English) formula that was just stored so the
         // diff stays canonical; a successful update guarantees it is retrievable.
-        let new_formula_internal = self.model.get_defined_name_formula(new_name, new_scope)?;
+        let new_formula_internal = self.model.get_defined_name_formula(&new_name, new_scope)?;
         let diff_list = vec![Diff::UpdateDefinedName {
             name: name.to_string(),
             scope,
             old_formula,
-            new_name: new_name.to_string(),
+            old_hidden,
+            old_comment,
+            new_name,
             new_scope,
             new_formula: new_formula_internal,
+            new_hidden,
+            new_comment,
         }];
         self.push_diff_list(diff_list);
         self.evaluate_if_not_paused();
@@ -2230,6 +2573,59 @@ impl<'a> UserModel<'a> {
         }];
         self.push_diff_list(diff_list);
         self.model.set_locale(locale)
+    }
+
+    /// Returns the cell the workbook focuses on when it is opened, as
+    /// `(sheet, row, column)`, or `None` if the setting is off.
+    ///
+    /// See also:
+    /// * [Model::get_focus_on_open]
+    pub fn get_focus_on_open(&self) -> Option<(u32, i32, i32)> {
+        self.model.get_focus_on_open()
+    }
+
+    /// Sets the cell the workbook focuses on when it is opened, as
+    /// `(sheet, row, column)`. With `None` the workbook opens on its first
+    /// visible sheet with A1 selected.
+    ///
+    /// See also:
+    /// * [Model::set_focus_on_open]
+    pub fn set_focus_on_open(&mut self, focus: Option<(u32, i32, i32)>) -> Result<(), String> {
+        let old_value = self.model.workbook.settings.focus_on_open;
+        self.model.set_focus_on_open(focus)?;
+        let new_value = self.model.workbook.settings.focus_on_open;
+        if old_value != new_value {
+            self.push_diff_list(vec![Diff::SetFocusOnOpen {
+                old_value,
+                new_value,
+            }]);
+        }
+        Ok(())
+    }
+
+    /// Returns the date system of the workbook
+    ///
+    /// See also:
+    /// * [Model::get_date_system]
+    pub fn get_date_system(&self) -> DateSystem {
+        self.model.get_date_system()
+    }
+
+    /// Sets the date system of the workbook. The stored values do not change,
+    /// so existing dates are read in the new system.
+    ///
+    /// See also:
+    /// * [Model::set_date_system]
+    pub fn set_date_system(&mut self, date_system: DateSystem) {
+        let old_value = self.model.get_date_system();
+        if old_value == date_system {
+            return;
+        }
+        self.push_diff_list(vec![Diff::SetDateSystem {
+            old_value,
+            new_value: date_system,
+        }]);
+        self.model.set_date_system(date_system);
     }
 
     /// Gets the timezone of the model
@@ -2279,6 +2675,29 @@ impl<'a> UserModel<'a> {
                 sheet,
                 old_value: old_merged_cells.clone(),
                 new_value: old_merged_cells,
+            }])
+        } else {
+            Ok(vec![])
+        }
+    }
+
+    /// Returns a snapshot diff of the autofilter of the sheet when it differs
+    /// from `old_auto_filter`, and nothing otherwise.
+    ///
+    /// It works like [`UserModel::merged_cells_snapshot_diffs`]: structural
+    /// actions displace the autofilter on their own when they are (re)played,
+    /// the snapshot goes *before* the structural diff so that undo restores
+    /// the exact original autofilter.
+    pub(super) fn auto_filter_snapshot_diffs(
+        &self,
+        sheet: u32,
+        old_auto_filter: Option<AutoFilter>,
+    ) -> Result<Vec<Diff>, String> {
+        if self.model.get_auto_filter(sheet)? != old_auto_filter {
+            Ok(vec![Diff::SetAutoFilter {
+                sheet,
+                old_value: Box::new(old_auto_filter.clone()),
+                new_value: Box::new(old_auto_filter),
             }])
         } else {
             Ok(vec![])

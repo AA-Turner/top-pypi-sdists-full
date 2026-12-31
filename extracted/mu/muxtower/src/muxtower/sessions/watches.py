@@ -20,6 +20,7 @@ from muxtower.concierge.events import Event, render, tell
 from muxtower.errors import Conflict, Invalid, box_not_known
 from muxtower.infra.bus import EventBus
 from muxtower.runtimes.models import AgentState
+from muxtower.sessions.archive_reminder import Reminder
 from muxtower.sessions.directory import SessionDirectory, by_remote_control
 from muxtower.sessions.finished import Mark, Turns
 from muxtower.sessions.models import Session
@@ -41,6 +42,7 @@ LOOK_AGAIN_SECONDS = 30.0  # for a reply whose turn has no evidence yet (`finish
 class Watched:
     name: str
     mark: Mark
+    may_remind: bool = True  # not told yet that its watcher started it, nor known never to be
 
 
 @dataclass
@@ -79,6 +81,8 @@ class SessionWatches:
         self.releases: Releases | None = None  # when one whose last turn failed is told (set by the app)
         self.unseen = Unseen()  # watchers whose events wait for an input box that is not seen
         self.box_unseen: Callable[[str], None] = lambda _: None  # the owner told of one: set by the app (a push)
+        # Whether a watcher is reminded that it started this session (`archive_reminder.py`): set by the app.
+        self.reminder: Callable[[str, Session], Reminder] = lambda _watcher, _session: Reminder.NEVER
         self._lock = threading.Lock()
         self._watchers: dict[str, Watcher] = {}
         self._number = 0
@@ -124,7 +128,7 @@ class SessionWatches:
         ended."""
         with self._lock:
             watchers = {k: v for k, v in self._watchers.items() if v.watched}
-        for w in watchers.values():
+        for watcher_id, w in watchers.items():
             for session_id, watched in list(w.watched.items()):
                 session = self.directory.find(session_id)
                 if session is None or session.archived_at:
@@ -134,7 +138,12 @@ class SessionWatches:
                 news = self.turns.news(session, watched.mark)
                 if news is None:
                     continue
-                self._tell(w, tell(self._event(session_id, watched, news.kind, session), session, news))
+                event = tell(self._event(session_id, watched, news.kind, session), session, news)
+                if news.kind == "finished" and watched.may_remind:
+                    reminder = self.reminder(watcher_id, session)
+                    event.archive_hint = reminder is Reminder.SAY
+                    watched.may_remind = reminder is Reminder.LATER
+                self._tell(w, event)
 
     @property
     def _holding(self) -> bool:

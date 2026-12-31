@@ -444,7 +444,7 @@ pub(crate) fn awaiting_action_id(state: &HarnessState) -> String {
                 ToolExecutionState::Direct(pending) => {
                     Some(pending.action(&active.turn_id).action_id().to_string())
                 }
-                ToolExecutionState::ProgramPending { execution } => execution
+                ToolExecutionState::ProgramPending { execution, .. } => execution
                     .pending_actions(&active.turn_id)
                     .first()
                     .map(|action| action.action_id().to_string()),
@@ -683,4 +683,21 @@ pub(crate) fn started_with_long_request() -> HarnessState {
 pub(crate) fn message_text(message: &impl AsMessage) -> String {
     content_blocks_to_text(&message_content(message.as_message()), "test message")
         .unwrap_or_default()
+}
+
+/// Adds a field a newer build wrote to every object under `value`, each under its own name, so
+/// a field written back onto another object than the one it was on shows as a difference.
+pub(crate) fn add_a_newer_field_to_every_object(value: &mut Value) {
+    fn add(value: &mut Value, count: &mut u32) {
+        match value {
+            Value::Object(object) => {
+                object.values_mut().for_each(|child| add(child, count));
+                *count += 1;
+                object.insert(format!("saved_by_newer_build_{count}"), json!(count));
+            }
+            Value::Array(items) => items.iter_mut().for_each(|item| add(item, count)),
+            _ => {}
+        }
+    }
+    add(value, &mut 0);
 }

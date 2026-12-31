@@ -12,11 +12,15 @@ mod constraints;
 mod declaration;
 mod display;
 mod execute;
+#[cfg(test)]
+mod exists_in_group_tests;
+#[cfg(test)]
+mod exists_waits_tests;
 mod expression;
 mod extensions;
 #[cfg(test)]
 mod extensions_tests;
-pub use extensions::{ExtensionGraph, ExtensionHost, ExtensionResult, Extensions};
+pub use extensions::{ExtensionGraph, ExtensionHost, ExtensionResult, Extensions, HostChanges};
 mod registered;
 #[cfg(test)]
 mod registered_tests;

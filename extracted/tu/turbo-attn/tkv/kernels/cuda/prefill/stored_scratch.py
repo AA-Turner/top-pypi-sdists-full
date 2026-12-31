@@ -16,8 +16,8 @@ from tkv.kernels.cuda.prefill.predec_scratch import predec_scratch_keys_for_depl
 from tkv.kernels.cuda.prefill.split_scratch import device_key
 from tkv.kernels.cuda.prefill.turbo_attn_bf16_paged import default_tile
 
-#: ``kOnce`` and ``kMaxSplits`` of ``_stored_choice.h``.
-ONCE, MOST_PARTS = 1, 16
+#: ``kOnce``, ``kMaxSplits``, ``kFewRowsSplits`` and ``kFewPartRows`` of ``_stored_choice.h``.
+ONCE, MOST_PARTS, FEW_ROWS_PARTS, FEW_PART_ROWS = 1, 16, 128, 1024
 
 
 def decoded_key_bytes(num_kv_heads: int, head_dim: int) -> int:
@@ -138,7 +138,10 @@ def demand(
         )  # fmt: skip
         lib.stored(ask, prices, choice.int64s(q_lens), choice.int64s(kv_lens), out)
         # A step stands for those of more rows, up to the next one here, which is twice as large.
-        rows = max(rows, min(most, out.parts * min(2 * sum(q_lens) - 1, max_num_batched_tokens)))
+        part_rows = out.parts * min(2 * sum(q_lens) - 1, max_num_batched_tokens)
+        if out.splits > MOST_PARTS or out.splits & (out.splits - 1):
+            part_rows = min(part_rows, FEW_PART_ROWS)
+        rows = max(rows, min(most, part_rows))
         if out.form == ONCE:
             held = max(held, min(room_keys, sum(kv_lens)))
     return _bytes(held, rows, **geometry)
@@ -151,10 +154,15 @@ def ceiling(
     room_keys = predec_scratch_keys_for_deployment(max_model_len, None, max_num_seqs)
     total = max_model_len * max_num_seqs
     tiles = -(-max_model_len // default_tile(geometry["head_dim"])[1])
-    parts = 1 << (min(MOST_PARTS, tiles).bit_length() - 1)
-    parts = parts + 1 if total > room_keys else parts if parts > 1 else 0
+
+    def part_rows(parts: int) -> int:
+        parts = parts + 1 if total > room_keys else parts if parts > 1 else 0
+        return parts * max_num_batched_tokens
+
     limit = partials_limit(room_keys, **geometry) if limit is None else limit
-    rows = min(parts * max_num_batched_tokens, rows_within(limit, **geometry))
+    usual = 1 << (min(MOST_PARTS, tiles).bit_length() - 1)
+    rows = max(part_rows(usual), min(part_rows(min(FEW_ROWS_PARTS, tiles)), FEW_PART_ROWS))
+    rows = min(rows, rows_within(limit, **geometry))
     return _bytes(min(room_keys, total), rows, **geometry)
 
 

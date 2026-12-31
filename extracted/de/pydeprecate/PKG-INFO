@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pyDeprecate
-Version: 0.16.0
+Version: 0.17.0
 Summary: Python deprecation decorator: call forwarding, argument mapping, class proxying, CI audit. Zero deps.
 Author: Jiri Borovec
 License-Expression: Apache-2.0
@@ -37,8 +37,7 @@ Dynamic: description-content-type
 Dynamic: license-file
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/Borda/pyDeprecate/raw/v0.16.0/docs/assets/brand/banner-dark.svg">
-  <img alt="pyDeprecate — seamless API migration" src="https://github.com/Borda/pyDeprecate/raw/v0.16.0/docs/assets/brand/banner-light.svg">
+  <img src="https://github.com/Borda/pyDeprecate/raw/v0.17.0/docs/assets/brand/mark.svg" alt="" width="120">
 </picture>
 
 # pyDeprecate
@@ -55,15 +54,15 @@ The [documentation site](https://borda.github.io/pyDeprecate/stable/) owns the f
 
 [![PyPI Status](https://badge.fury.io/py/pyDeprecate.svg)](https://badge.fury.io/py/pyDeprecate) [![PyPI Status](https://pepy.tech/badge/pyDeprecate)](https://pepy.tech/project/pyDeprecate) [![Conda](https://img.shields.io/conda/v/conda-forge/pyDeprecate?label=conda&color=success)](https://anaconda.org/conda-forge/pyDeprecate) ![Conda](https://img.shields.io/conda/dn/conda-forge/pyDeprecate?color=blue) [![CodeFactor](https://www.codefactor.io/repository/github/borda/pydeprecate/badge)](https://www.codefactor.io/repository/github/borda/pydeprecate) [![Documentation](https://img.shields.io/badge/docs-borda.github.io-blue)](https://borda.github.io/pyDeprecate/)
 
-[![CI testing](https://github.com/Borda/pyDeprecate/actions/workflows/ci_testing.yml/badge.svg?tag=v0.16.0)](https://github.com/Borda/pyDeprecate/actions/workflows/ci_testing.yml) [![Install pkg](https://github.com/Borda/pyDeprecate/actions/workflows/ci_install-pkg.yml/badge.svg?tag=v0.16.0)](https://github.com/Borda/pyDeprecate/actions/workflows/ci_install-pkg.yml) [![codecov](https://codecov.io/gh/Borda/pyDeprecate/release/v0.16.0/graph/badge.svg?token=BG7RQ86UJA)](https://codecov.io/gh/Borda/pyDeprecate) [![pre-commit.ci status](https://results.pre-commit.ci/badge/github/Borda/pyDeprecate/main.svg)](https://results.pre-commit.ci/latest/github/Borda/pyDeprecate/main)
+[![CI testing](https://github.com/Borda/pyDeprecate/actions/workflows/ci_testing.yml/badge.svg?tag=v0.17.0)](https://github.com/Borda/pyDeprecate/actions/workflows/ci_testing.yml) [![Install pkg](https://github.com/Borda/pyDeprecate/actions/workflows/ci_install-pkg.yml/badge.svg?tag=v0.17.0)](https://github.com/Borda/pyDeprecate/actions/workflows/ci_install-pkg.yml) [![codecov](https://codecov.io/gh/Borda/pyDeprecate/release/v0.17.0/graph/badge.svg?token=BG7RQ86UJA)](https://codecov.io/gh/Borda/pyDeprecate) [![pre-commit.ci status](https://results.pre-commit.ci/badge/github/Borda/pyDeprecate/main.svg)](https://results.pre-commit.ci/latest/github/Borda/pyDeprecate/main)
 
 ## 📖 Overview
 
 Keep the old entry point *temporarily*, tell users what changed, and forward calls to its replacement. Remove the deprecated entry point *after* callers have migrated.
 
-![Deprecation lifecycle: warn, migrate callers, audit deadlines, then remove the old API](https://github.com/Borda/pyDeprecate/raw/v0.16.0/docs/assets/images/pydeprecate-lifecycle.svg)
+![Deprecation lifecycle: warn, migrate callers, audit deadlines, then remove the old API](https://github.com/Borda/pyDeprecate/raw/v0.17.0/docs/assets/images/pydeprecate-lifecycle.svg)
 
-The usual migration has four steps:
+The usual migration has four steps (the [lifecycle guide](https://borda.github.io/pyDeprecate/stable/usage/lifecycle.html) walks through the full six-step flow):
 
 1. **Publish** the replacement API.
 2. **Deprecate** the old entry point with introduction and removal versions.
@@ -74,13 +73,15 @@ Read the [getting-started guide](https://borda.github.io/pyDeprecate/stable/gett
 
 Read [Mastering API Deprecation in Python](https://medium.com/codex/mastering-api-deprecation-in-python-the-pain-points-and-how-pydeprecate-can-help-1dbfd90e2b62) for the motivation and migration pain points.
 
+https://github.com/user-attachments/assets/5c1807a7-6a66-4c63-91e1-b3086a4c818b
+
 ## ✨ Features
 
 ### 🔁 Runtime compatibility
 
 - **Forward** function and method calls while preserving signatures, annotations, and metadata.
 - Rename, drop, or inject arguments during forwarding.
-- Keep old class, Enum, dataclass, and object names available through proxies.
+- Keep old class, Enum, dataclass, and object names available through proxies. Enum members using standard by-value reduction retain their identity across pickle round trips when deprecated in place.
 - Deprecate an entire module or selected attributes.
 
 See the [use-case decision table](https://borda.github.io/pyDeprecate/stable/usage/index.html#quick-decision-table) to choose a pattern.
@@ -88,15 +89,15 @@ See the [use-case decision table](https://borda.github.io/pyDeprecate/stable/usa
 ### 🧩 Callable support
 
 - Support functions, methods, constructors, generators, and async functions.
-- Warn on generator *iteration* and coroutine *awaiting*.
+- Warn on generator *iteration* and coroutine *awaiting*. Async sources await coroutine targets, including async callable objects, and pass through the values returned by synchronous targets.
 - Deprecate property getters, setters, and deleters, plus `cached_property` getters.
 - Keep the base library free of runtime dependencies.
 
 See [async functions](https://borda.github.io/pyDeprecate/stable/usage/async.html) and [properties](https://borda.github.io/pyDeprecate/stable/usage/properties.html) for timing and accessor rules.
 
-### 🎛 Migration controls
+### 🧭 Migration controls
 
-- Warn **once per callable** by default, with configurable warning budgets.
+- Set warning limits for whole calls, deprecated arguments or individual proxy attributes.
 - Send notices through Python warnings, logging, or a custom callable.
 - Configure message templates and conditional `skip_if` behavior.
 - Raise `DeprecatedError` when a deprecation must become fatal.
@@ -132,7 +133,7 @@ Choose the installation for your workflow:
 
 The CLI itself uses only the standard library; `[audit]` adds `packaging` for the version-aware commands. See [installation details](https://borda.github.io/pyDeprecate/stable/getting-started.html#installation) for the full package and extras reference.
 
-## 🚀 Quick Start
+## 🚀 Quick start
 
 Forward an existing function to its replacement with `@deprecated(target=...)`:
 
@@ -173,7 +174,7 @@ FutureWarning: The `addition` was deprecated since v1.0 in favor of `__main__.co
 
 See [simple function forwarding](https://borda.github.io/pyDeprecate/stable/usage/functions.html#simple-function-forwarding) for argument handling and callable-target limits.
 
-## 📊 Comparison with Other Tools
+## 📊 Comparison with other tools
 
 A hand-written `warnings.warn` shim covers the **first row only**. pyDeprecate covers the rest of the migration from the *same decorator*:
 
@@ -183,12 +184,12 @@ A hand-written `warnings.warn` shim covers the **first row only**. pyDeprecate c
 | Forward calls to the replacement            | Write a shim per function                  | `target=new_function`                |
 | Rename or drop arguments                    | Translate keyword arguments by hand        | `args_mapping`                       |
 | Keep old class, constant, and module names  | Subclass or write a module `__getattr__`   | Transparent proxies                  |
-| Warn once instead of on every call          | Track call state yourself                  | `num_warns` budget per wrapper       |
+| Warn once instead of on every call          | Track call state yourself                  | `num_warns` warning limits           |
 | Fail CI once the removal version is reached | Not available                              | `pydeprecate expiry`                 |
 
-Use `warnings.deprecated` (PEP 702, Python 3.13+) or `typing_extensions.deprecated` when you *only* need a type-checker signal; stack it above `@deprecated` with `category=None`, so callers get the type-checker signal and only one runtime warning. See the [Python deprecation tools comparison](https://borda.github.io/pyDeprecate/stable/adoption/compare-python-deprecation-tools.html) for `deprecation`, `Deprecated` and other libraries.
+Use `warnings.deprecated` (PEP 702, Python 3.13+) or `typing_extensions.deprecated` when you *only* need a type-checker signal; stack it above `@deprecated` with `category=None`, so callers get the type-checker signal and only one runtime warning. See the [Python deprecation tools comparison](https://borda.github.io/pyDeprecate/stable/adoption/compare-python-deprecation-tools.html) for `deprecation`, `Deprecated` and other libraries, and [Convert existing deprecations](https://github.com/Borda/pyDeprecate/blob/main/docs/adoption/convert-existing.md) to replace hand-written warnings, shims and subclasses.
 
-## 📚 Use-cases and Applications
+## 📚 Use-cases and applications
 
 Each example below is a complete basic setup you can paste and run. The [use-case guide](https://borda.github.io/pyDeprecate/stable/usage/index.html#quick-decision-table) helps you choose a pattern for other cases.
 
@@ -223,7 +224,9 @@ print(resize_width(100, scale=2))  # warns: FutureWarning
 FutureWarning: The `resize_width` uses deprecated arguments: `scale` -> `factor`. They were deprecated since v0.2 and will be removed in v0.4.
 ```
 
-### 🔀 Move a function and rename its arguments
+A rename also works when the caller passes the old value positionally before `*args`. The extra arguments keep their order. Supplying the old and new names together keeps the new value and normally emits `UserWarning`. Binding the same parameter twice raises `TypeError`.
+
+### 🚚 Move a function and rename its arguments
 
 Combine a callable `target` with `args_mapping` when the replacement also renamed or dropped arguments. Map an old name to `None` to drop it before forwarding:
 
@@ -450,7 +453,7 @@ red
 FutureWarning: The `color` was deprecated since v2.0 in favor of `Palette.colour`. It will be removed in v3.0.
 ```
 
-Reads, writes and deletes all redirect. Map a name to `None` to warn without renaming. See [selective attributes](https://borda.github.io/pyDeprecate/stable/usage/attributes.html#selective-attribute-deprecation) for Enum members and dataclass fields.
+Reads, writes and deletes all redirect. Map a name to `None` to warn without renaming. See [selective attributes](https://borda.github.io/pyDeprecate/stable/usage/attributes.html#selective-attribute-deprecation) for Enum members.
 
 ### 📦 Rename a constant
 
@@ -481,6 +484,8 @@ print(DEFAULTS["lr"])  # warns: FutureWarning
 FutureWarning: The `DEFAULTS` was deprecated since v1.2. It will be removed in v2.0.
 ```
 
+When `target=` replaces an object, a warn-only attribute falls back to the original object only if the active replacement lacks the attribute. A value that the replacement computes in `__getattr__` counts for reads and writes, not for deletion. A descriptor that refuses deletion leaves the original object intact.
+
 ### 📁 Deprecate a module
 
 Call `deprecated_module` **once at the bottom** of the old module file. Every public attribute access on the old module then warns, on each access by default:
@@ -495,7 +500,7 @@ from deprecate import deprecated_module
 deprecated_module(__name__, target=new_calculator, deprecated_in="2.0", remove_in="3.0")
 ```
 
-Names missing from `old_calculator` are forwarded to `new_calculator`, so `old_calculator.add(1, 2)` keeps working with a `FutureWarning`. Leave out `target` to keep the module in place and only warn. See [module deprecation](https://borda.github.io/pyDeprecate/stable/usage/modules.html) for attribute renames during the redirect.
+Missing public names on `old_calculator` are forwarded to `new_calculator`, so `old_calculator.add(1, 2)` keeps working with a `FutureWarning`. Leave out `target` to keep the module in place. If you remove names there with `attrs_mapping`, list the surviving exports in `__all__` for star imports. Add `from new_calculator import *` above the call so type checkers see its re-exported names. See [module deprecation](https://borda.github.io/pyDeprecate/stable/usage/modules.html) for export lists, attribute mappings, and typed redirect shims.
 
 ### ➕ More patterns
 
@@ -508,7 +513,7 @@ Names missing from `old_calculator` are forwarded to `new_calculator`, so `old_c
 
 For existing installations, read the [migration guide](https://borda.github.io/pyDeprecate/stable/migration/index.html) before upgrading.
 
-## 🎛 Control the Warnings
+## 🎛 Control the warnings
 
 Every decorator and proxy takes the same options for where its notice goes, how often it fires, what it says, and when it applies.
 
@@ -559,8 +564,9 @@ WARNING:root:`clean` is deprecated, call `normalize` instead.
 WARNING:root:`clean` is deprecated, call `normalize` instead.
 ```
 
-- `stream` accepts any callable that takes the message, such as `print` or your own function. `stream=None` silences the notice; `deprecated_module` still warns with it until v1.0.
-- `num_warns` defaults to `1`, so each wrapper warns once per process. A positive number sets the budget and `-1` warns on every call.
+- `stream` accepts any callable that takes the message, including `print` or an initially empty callable collector. `stream=None` silences the notice; `deprecated_module` still warns with it until v1.0. Functions and proxies reject other non-callable values such as `False` with `TypeError` at decoration. A module raises only when it tries to deliver a notice, so a zero warning budget can hide the error.
+- `num_warns=1` gives each wrapper one **whole-call notice** by default. Argument-only remaps get one notice per deprecated argument, and proxy attribute maps get one per listed name. `-1` allows unlimited attempts.
+- `deprecated_module` defaults to `-1` and warns on each public access. A finite module budget covers all names. Python’s warning filters can hide repeated notices.
 - `message_template` always accepts `%(source_name)s`, `%(deprecated_in)s` and `%(remove_in)s`. With a callable `target` it also accepts `%(target_name)s` and `%(target_path)s`.
 
 See [customization](https://borda.github.io/pyDeprecate/stable/usage/customization.html) for every placeholder and stream recipe.
@@ -598,7 +604,7 @@ print(export_csv([1, 2]))  # warns: FutureWarning
 
 See [conditional skip](https://borda.github.io/pyDeprecate/stable/usage/functions.html#conditional-skip) for the callback rules.
 
-## 🗺 API at a Glance
+## 🗺 API at a glance
 
 Choose an entry point for the object you are deprecating:
 
@@ -607,10 +613,11 @@ Choose an entry point for the object you are deprecating:
 | `deprecated`          | Deprecate functions, methods, and properties. | [Decorator API](https://borda.github.io/pyDeprecate/stable/api-reference.html#decorator)                |
 | `deprecated_callable` | Deprecate callables and reject class sources. | [Decorator API](https://borda.github.io/pyDeprecate/stable/api-reference.html#decorator)                |
 | `deprecated_class`    | Deprecate classes, Enums, and dataclasses.    | [Class guide](https://borda.github.io/pyDeprecate/stable/usage/classes.html)                            |
+| `deprecated_fields`   | Rename an instance field (since v0.17).       | [Fields](https://borda.github.io/pyDeprecate/stable/usage/attributes.html#rename-a-dataclass-field)     |
 | `deprecated_instance` | Deprecate objects and constants.              | [Instance guide](https://borda.github.io/pyDeprecate/stable/usage/classes.html#constants-and-instances) |
 | `deprecated_module`   | Deprecate a module in place or redirect it.   | [Module guide](https://borda.github.io/pyDeprecate/stable/usage/modules.html)                           |
 
-![An old call reaches the deprecated wrapper, which warns and forwards to the new API](https://github.com/Borda/pyDeprecate/raw/v0.16.0/docs/assets/images/pydeprecate-flow.svg)
+![An old call reaches the deprecated wrapper, which warns and forwards to the new API](https://github.com/Borda/pyDeprecate/raw/v0.17.0/docs/assets/images/pydeprecate-flow.svg)
 
 Use `deprecated_in` and `remove_in` to define the migration window. A callable `target` identifies the replacement in the default warning message. See the [parameter matrix](https://borda.github.io/pyDeprecate/stable/getting-started.html#parameter-matrix-across-the-api) and the [complete API reference](https://borda.github.io/pyDeprecate/stable/api-reference.html) for every option.
 
@@ -641,7 +648,9 @@ pydeprecate status path/to/your/package                   # deprecation status t
 pydeprecate all path/to/your/package --version 2.0.0      # every check in one scan, plus the table
 ```
 
-`check` exits `1` on configuration errors and *only reports* advisory findings such as identity mappings. `expiry` exits `1` on any expired wrapper, and `status` *only reports*. See [CLI exit codes](https://borda.github.io/pyDeprecate/stable/audit/cli.html#exit-codes) before making one a required CI gate.
+`check` exits `1` on configuration errors and *only reports* advisory findings such as identity mappings. `expiry` exits `1` on any expired wrapper, and `status` *only reports*, with `--include-pep702` available for an inventory of unscheduled PEP 702 symbols. See [CLI exit codes](https://borda.github.io/pyDeprecate/stable/audit/cli.html#exit-codes) before making one a required CI gate.
+
+If you use an audit baseline, resolve gaps affecting accepted entries before replacing the baseline with a new report.
 
 ### 🪝 Run on every commit
 
@@ -662,7 +671,7 @@ The hook **imports the scanned package**, so its imports must resolve without yo
 Add a step after checking out the repository and installing your package:
 
 ```yaml
-- uses: Borda/pyDeprecate@v0.15.0
+- uses: Borda/pyDeprecate@v0.17.0
   with:
     subcommand: expiry
     path: src/mypackage
@@ -686,7 +695,13 @@ def test_no_expired_deprecations():
     assert not expired, "\n".join(expired)
 ```
 
-`find_deprecation_wrappers(my_package)` lists every wrapper and its configuration, and `generate_deprecation_table(my_package)` renders the release-planning table.
+`deprecate.audit.audit_deprecations(my_package)` (since v0.17) evaluates every audit rule in one scan and returns findings with stable ids, together with the parts it could not check. Pass a module or its dotted path. If you omit the version, the audit resolves it before walking submodules.
+
+`find_deprecation_wrappers(my_package)` lists discovered wrappers and their configurations. `generate_deprecation_table(my_package)` renders the release-planning table. Import and static scans include methods of classes deprecated in place and follow **one level of public nested classes**, including inherited methods. Check deeper classes separately.
+
+For CI, `pydeprecate all --gate=policy --strict src/` makes policy violations and recorded gaps fail the run. Plain `all` treats policy as advisory. Review recorded gaps: check an inner deadline of a stacked decorator by hand only when the scan could not read that layer, or use the import scan on trusted code. Inspect Python subdirectories without `__init__.py`. See [audit scope](https://borda.github.io/pyDeprecate/stable/audit/index.html#scanning-a-package-for-deprecated-wrappers).
+
+Since v0.17, `validate_deprecation_policy(my_package, min_grace={"module": "1.0", "instance": None})` can set a different minimum grace window for each kind of API. Omitted kinds use the default window of three minor releases. In `pyproject.toml`, use `min-grace = { module = "1.0", instance = false }` under `[tool.pydeprecate.policy]`. The CLI flag `--min-grace` overrides that table with one window for every kind.
 
 The [audit guide](https://borda.github.io/pyDeprecate/stable/audit/index.html) covers the Python API, deprecation tables, [policy checks](https://borda.github.io/pyDeprecate/stable/audit/policy.html#enforcing-a-deprecation-policy) and [chain detection](https://borda.github.io/pyDeprecate/stable/audit/index.html#detecting-deprecation-chains).
 
@@ -726,7 +741,7 @@ test_deprecated_function_shows_warning()
 test_new_function_no_warning()
 ```
 
-A wrapper warns once by default (`num_warns=1`). A `pytest.warns` check must therefore be the **first call** of that deprecated function in the test process, or the wrapper needs `num_warns=-1`. See [testing deprecated code](https://borda.github.io/pyDeprecate/stable/integrations/testing.html) for more patterns.
+Use `pytest.warns` while the relevant budget is **still available**. With `num_warns=1`, an earlier whole-call notice spends that wrapper’s budget, while an argument rename only spends the budget for the old name used. Isolate the wrapper in your test or set `num_warns=-1` for repeated checks. See [testing deprecated code](https://borda.github.io/pyDeprecate/stable/integrations/testing.html) for more patterns.
 
 ## 📝 Documentation tools
 
@@ -771,13 +786,13 @@ See [automatic docstring updates](https://borda.github.io/pyDeprecate/stable/usa
 
 ### 📘 MkDocs preview
 
-![MkDocs demo — deprecation notice rendered as a warning admonition](https://github.com/Borda/pyDeprecate/raw/v0.16.0/docs/assets/images/demo-docs-mkdocs.png)
+![MkDocs demo — deprecation notice rendered as a warning admonition](https://github.com/Borda/pyDeprecate/raw/v0.17.0/docs/assets/images/demo-docs-mkdocs.png)
 
 View the [MkDocs demo](https://borda.github.io/pyDeprecate/stable/demo-mkdocs/api.html) for rendered notices.
 
 ### 📗 Sphinx preview
 
-![Sphinx demo — deprecation notice rendered as a styled deprecated directive](https://github.com/Borda/pyDeprecate/raw/v0.16.0/docs/assets/images/demo-docs-sphinx.png)
+![Sphinx demo — deprecation notice rendered as a styled deprecated directive](https://github.com/Borda/pyDeprecate/raw/v0.17.0/docs/assets/images/demo-docs-sphinx.png)
 
 View the [Sphinx demo](https://borda.github.io/pyDeprecate/stable/demo-sphinx/api.html) for rendered notices.
 
@@ -795,7 +810,7 @@ The [troubleshooting guide](https://borda.github.io/pyDeprecate/stable/troublesh
 
 See [limitations](https://borda.github.io/pyDeprecate/stable/limitations.html) for the few corners that behave differently than you might expect, each with a workaround. If one blocks a real use case, [open an issue](https://github.com/Borda/pyDeprecate/issues): we are happy to discuss it and integrate a fix when it fits.
 
-![pyDeprecate — navigate API transitions smoothly without the chaos or crashes](https://github.com/Borda/pyDeprecate/raw/v0.16.0/docs/assets/images/path-illustration.webp)
+![pyDeprecate — navigate API transitions smoothly without the chaos or crashes](https://github.com/Borda/pyDeprecate/raw/v0.17.0/docs/assets/images/path-illustration.webp)
 
 ## 🏷️ Show that you use pyDeprecate
 
@@ -811,8 +826,8 @@ Add this badge to show that your project provides an API migration path:
 
 ## 🤝 Contributing
 
-Contributions, bug reports, and migration stories are welcome.
+Contributions, bug reports, and migration stories are welcome. Ask questions or share how you use pyDeprecate in [GitHub Discussions](https://github.com/Borda/pyDeprecate/discussions), and see [which projects use it](https://github.com/Borda/pyDeprecate/blob/main/docs/community.md).
 
-Read the [Contributing Guide](https://github.com/Borda/pyDeprecate/raw/v0.16.0/.github/CONTRIBUTING.md) for development and testing instructions.
+Read the [Contributing Guide](https://github.com/Borda/pyDeprecate/raw/v0.17.0/.github/CONTRIBUTING.md) for development and testing instructions.
 
-Follow the [Code of Conduct](https://github.com/Borda/pyDeprecate/raw/v0.16.0/.github/CODE_OF_CONDUCT.md) when participating in the community.
+Follow the [Code of Conduct](https://github.com/Borda/pyDeprecate/raw/v0.17.0/.github/CODE_OF_CONDUCT.md) when participating in the community.

@@ -3,9 +3,6 @@
 import warnings
 from typing import Literal
 
-import onnxruntime as rt
-from onnxruntime.capi.onnxruntime_pybind11_state import Fail as OnnxRuntimeFail  # type: ignore[import-not-found]
-
 from onnx_asr.adapters import SeAdapter, TextResultsAsrAdapter, VadAdapter
 from onnx_asr.asr import Asr
 from onnx_asr.model_specs import AsrTypes, VadTypes
@@ -44,7 +41,8 @@ class PreprocessorRuntimeConfig(OnnxSessionOptions, total=False):
     use_conv_preprocessors: bool | None
     """Use convolution instead of the standard STFT operator in ONNX preprocessors.
 
-    None selects the convolution-based graph. This option has no effect on NumPy preprocessors.
+    None selects the convolution-based graph except for automatic FireRed preprocessing
+    on TensorRT without CUDA. This option has no effect on NumPy preprocessors.
     """
 
 
@@ -70,13 +68,21 @@ class Manager:
                 if any, or the ONNX Runtime default (CPU).
                 Prefer an explicit provider list: providers selected in `sess_options`
                 bypass automatic provider filtering and TensorRT shape profiles.
-            preprocessor_config: Preprocessing flags and session options. Flags
-                alone retain the default session settings; explicit session
-                options replace them.
+            preprocessor_config: Preprocessing flags and session options. Automatic
+                selection skips both TensorRT providers when CUDA is listed.
+                Explicit session options replace the default session settings.
             resampler_config: Session options for resampling. If omitted, use the
                 default session settings, excluding TensorRT providers.
 
         """
+        try:
+            import onnxruntime  # noqa: F401, PLC0415
+        except ModuleNotFoundError as exc:
+            if exc.name != "onnxruntime":
+                raise
+            msg = "Install 'onnx-asr[cpu]' or a compatible build of ONNX Runtime to run inference."
+            raise ModuleNotFoundError(msg, name=exc.name) from exc
+
         self.default_onnx_config: OnnxSessionOptions = onnx_config.copy() if onnx_config is not None else {}
         sess_options = self.default_onnx_config.get("sess_options")
         has_providers = getattr(sess_options, "has_providers", None)
@@ -106,16 +112,18 @@ class Manager:
             and not has_session_providers
         )
 
+        prefer_cuda = self._preprocessor_is_automatic and "CUDAExecutionProvider" in get_onnx_providers(
+            self.default_onnx_config
+        )
         self.preprocessor_config = preprocessor_options or update_onnx_providers(
             self.default_onnx_config,
             new_options={"TensorrtExecutionProvider": {"trt_fp16_enable": False}},
+            excluded_providers=TensorRtOptions.get_provider_names() if prefer_cuda else None,
         )
 
-        preprocessor_providers = get_onnx_providers(self.preprocessor_config)
         if self.use_numpy_preprocessors is None:
-            self.use_numpy_preprocessors = (
-                not preprocessor_providers or preprocessor_providers[0] == "CPUExecutionProvider"
-            )
+            providers = get_onnx_providers(self.preprocessor_config)
+            self.use_numpy_preprocessors = not providers or providers[0] == "CPUExecutionProvider"
         if self.use_conv_preprocessors is None:
             self.use_conv_preprocessors = self.use_numpy_preprocessors is False
 
@@ -141,11 +149,11 @@ class Manager:
         else:
             use_conv = self.use_conv_preprocessors
             if (
-                name == "firered"
-                and self._preprocessor_is_automatic
-                and get_onnx_providers(self.preprocessor_config)[:1] == ["TensorrtExecutionProvider"]
+                self._preprocessor_is_automatic
+                and name == "kaldi_povey"
+                and get_onnx_providers(self.preprocessor_config)[0] in TensorRtOptions.get_provider_names()
             ):
-                # TensorRT's TF32 convolution can distort FireRed features.
+                # TensorRT Conv can shift or merge FireRed speech segments.
                 use_conv = False
             preprocessor = OnnxPreprocessor(
                 f"{name}_conv" if use_conv else name,
@@ -161,19 +169,21 @@ class Manager:
         return Resampler(sample_rate, self._with_tensorrt_profile(self.resampler_config))
 
     def _create_asr_adapter(self, asr: Asr) -> TextResultsAsrAdapter:
-        return TextResultsAsrAdapter(asr, self._create_resampler(asr._get_sample_rate()))
+        return TextResultsAsrAdapter(asr, self._create_resampler(asr.model_info.sample_rate))
 
     def _create_se_adapter(self, se: SpeakerEmbedding) -> SeAdapter:
-        return SeAdapter(se, self._create_resampler(se._get_sample_rate()))
+        return SeAdapter(se, self._create_resampler(se.model_info.sample_rate))
 
     @staticmethod
-    def _add_onnxruntime_load_note(exc: OnnxRuntimeFail, *, from_hf_cache: bool) -> None:
+    def _add_onnxruntime_load_note(exc: Exception, *, from_hf_cache: bool) -> None:
+        import onnxruntime as rt  # noqa: PLC0415
+
         message = str(exc)
         version = rt.__version__
         if from_hf_cache and "External data path validation failed" in message and "escapes" in message:
             exc.add_note(
                 f"onnx-asr note: ONNX Runtime {version} rejected the external weight path in the Hugging Face cache. "
-                "Try ONNX Runtime <1.24 or >=1.32.0 if compatible, or download to a local directory. "
+                "Download to a local directory or use an ONNX Runtime build with the Hugging Face cache fix. "
                 f"See {_TROUBLESHOOTING_URL}#external-weights-in-the-hugging-face-cache"
             )
         elif "TransposeDQWeightsForMatMulNBits" in message and "Missing required scale" in message:
@@ -189,6 +199,7 @@ class Manager:
         *,
         quantization: str | None = None,
         config: OnnxSessionOptions | None = None,
+        decoder_config: OnnxSessionOptions | None = None,
     ) -> TextResultsAsrAdapter:
         """Create a speech recognizer with preprocessing and audio resampling.
 
@@ -196,15 +207,23 @@ class Manager:
             resolver: Resolver for the ASR model specification and files.
             quantization: Export variant to load, or `None` to use the model specification's default.
             config: Session options for the model only, replacing the default model session options.
+            decoder_config: ONNX Runtime session options for decoding. Defaults to the model settings.
 
         """
+        from onnxruntime.capi.onnxruntime_pybind11_state import Fail as OnnxRuntimeFail  # type: ignore[import-not-found]  # noqa: PLC0415
+
         if config is None:
             config = update_onnx_providers(
                 self.default_onnx_config, excluded_providers=resolver.model_type._get_excluded_providers()
             )
         model_files = resolver.resolve_model(quantization=quantization)
         try:
-            asr = resolver.model_type(model_files, self._create_preprocessor, self._with_tensorrt_profile(config))
+            asr = resolver.model_type(
+                model_files,
+                self._create_preprocessor,
+                self._with_tensorrt_profile(config),
+                self._with_tensorrt_profile(decoder_config) if decoder_config is not None else None,
+            )
         except OnnxRuntimeFail as exc:
             self._add_onnxruntime_load_note(exc, from_hf_cache=resolver.local_dir is None)
             raise

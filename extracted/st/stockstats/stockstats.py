@@ -30,6 +30,7 @@ import functools
 import itertools
 import math
 import re
+import warnings
 from collections import deque
 from typing import Optional, Callable, Union
 
@@ -669,13 +670,17 @@ class StockDataFrame(pd.DataFrame):
         self[meta.name] = np.where(divisor != 0, (tp - tp_sma) / divisor, 0.0)
 
     def _tr(self):
-        prev_close = self._shift_arr(self.close.values, -1)
-        high = self.high.values
-        low = self.low.values
+        # NumPy fmax skips NaN, but pandas nullable arrays propagate pd.NA.
+        close = self.close.to_numpy(dtype=float, na_value=np.nan)
+        prev_close = self._shift_arr(close, -1)
+        high = self.high.to_numpy(dtype=float, na_value=np.nan)
+        low = self.low.to_numpy(dtype=float, na_value=np.nan)
         c1 = high - low
         c2 = np.abs(high - prev_close)
         c3 = np.abs(low - prev_close)
-        tr = np.maximum(c1, np.maximum(c2, c3))
+        # without a previous close the range of the bar itself is left, like on
+        # the first bar
+        tr = np.fmax(c1, np.fmax(c2, c3))
         np.nan_to_num(tr, copy=False)
         return self.to_series(tr)
 
@@ -784,16 +789,18 @@ class StockDataFrame(pd.DataFrame):
             while dq and dq[0] <= i - window:
                 dq.popleft()
 
-            # Remove smaller/larger elements depending on mode
-            while dq and (
-                (mode == "max" and arr[dq[-1]] <= arr[i])
-                or (mode == "min" and arr[dq[-1]] >= arr[i])
-            ):
-                dq.pop()
+            # A missing value can't be the highest or the lowest one
+            if pd.notna(arr[i]):
+                # Remove smaller/larger elements depending on mode
+                while dq and (
+                    (mode == "max" and arr[dq[-1]] <= arr[i])
+                    or (mode == "min" and arr[dq[-1]] >= arr[i])
+                ):
+                    dq.pop()
 
-            dq.append(i)
+                dq.append(i)
 
-            if i >= window - 1:
+            if i >= window - 1 and dq:
                 out[i] = i - dq[0]  # periods since high/low
 
         return out
@@ -1028,7 +1035,8 @@ class StockDataFrame(pd.DataFrame):
         else:
             total = self.close.values + self.high.values + self.low.values
             tp = total / 3.0
-        return self.to_series(tp)
+        # Keep missing prices as NaN, zero would count as a price.
+        return pd.Series(tp, index=self.close.index)
 
     def _get_tp(self, meta: _Meta):
         self[meta.name] = self._tp()
@@ -1131,8 +1139,11 @@ class StockDataFrame(pd.DataFrame):
             return pd.Series(nan_arr, index=series.index, name=series.name)
 
         sw = np.lib.stride_tricks.sliding_window_view(arr, window)
-        means = sw.mean(axis=1)
-        mad_vals = np.mean(np.abs(sw - means[:, None]), axis=1)
+        # skip missing values, the moving average does the same
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", category=RuntimeWarning)
+            means = np.nanmean(sw, axis=1)
+            mad_vals = np.nanmean(np.abs(sw - means[:, None]), axis=1)
 
         out = np.zeros(n, dtype=float)
         out[window - 1:] = mad_vals
@@ -1611,9 +1622,11 @@ class StockDataFrame(pd.DataFrame):
         https://www.investopedia.com/articles/trading/11/trading-with-vwap-mvwap.asp
         """
         window = meta.as_int
-        tpv = self.volume * self._tp()
-        rolling_tpv = self.mov_sum(tpv, window).values
-        rolling_vol = self.mov_sum(self.volume, window).values
+        tp = self._tp()
+        # the volume of a bar without a price has no weight
+        volume = self.volume.where(tp.notna())
+        rolling_tpv = self.mov_sum(volume * tp, window).values
+        rolling_vol = self.mov_sum(volume, window).values
         vwma = np.divide(rolling_tpv, rolling_vol,
                          out=np.zeros_like(rolling_tpv, dtype=float),
                          where=rolling_vol != 0)
@@ -2186,7 +2199,7 @@ class StockDataFrame(pd.DataFrame):
 
     def _get_rate(self, _: _Meta):
         """same as percent"""
-        self["rate"] = self.close.pct_change() * 100
+        self["rate"] = self.close.pct_change(fill_method=None) * 100
 
     def _col_diff(self, col):
         ret = self[col].diff()

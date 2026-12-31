@@ -650,6 +650,28 @@ def _download_one(
     return max(files, key=lambda p: p.stat().st_size)
 
 
+def playback_video(
+    url: str, dest_dir: Path, existing: Path | None, *, cookies_file: str,
+    error_patterns: dict | None, user_agent_overrides: list | None,
+) -> Path | None:
+    """Reuse a muxed STT input, or try one progressive format for an opted-in job."""
+    def usable(path: Path) -> bool:
+        return (
+            path.suffix.lower() in {".mp4", ".webm"}
+            and 0 < path.stat().st_size <= 50 * 1024 * 1024
+            and {"audio", "video"} <= (probe_media_streams(path) or set())
+        )
+
+    if existing and usable(existing):
+        return existing
+    video = _download_one(
+        url, "best[ext=mp4][filesize<=?50M]/best[ext=webm][filesize<=?50M]",
+        dest_dir, _require_yt_dlp(), cookies_file=cookies_file, progress_hook=None,
+        error_patterns=error_patterns, user_agent_overrides=user_agent_overrides,
+    )
+    return video if usable(video) else None
+
+
 def download_audio(
     url: str,
     dest_dir: Path,

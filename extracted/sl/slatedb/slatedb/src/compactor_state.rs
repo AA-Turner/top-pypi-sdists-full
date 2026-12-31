@@ -204,6 +204,16 @@ impl CompactionSpec {
             .iter()
             .any(|s| matches!(s, SourceId::SortedRun(_)))
     }
+
+    /// Returns true if all L0 SST views appear before all sorted runs.
+    pub(crate) fn has_valid_source_order(&self) -> bool {
+        // Use an exhaustive match, not `matches!`, so a new `SourceId` variant requires an
+        // explicit order instead of defaulting to L0.
+        self.sources().is_sorted_by_key(|s| match s {
+            SourceId::SstView(_) => false,
+            SourceId::SortedRun(_) => true,
+        })
+    }
 }
 
 impl Display for CompactionSpec {
@@ -464,8 +474,7 @@ pub struct Compaction {
     status: CompactionStatus,
     /// The output of compaction. Only valid in Compacted state
     output_ssts: Vec<SsTableHandle>,
-    /// The worker that has claimed this compaction. `None` means the
-    /// compaction is unclaimed (only valid when `status == Submitted`).
+    /// The worker that claimed this compaction. The coordinator clears it on completion or failure.
     worker: Option<WorkerSpec>,
     ctx: Option<CompactionContext>,
 }
@@ -684,6 +693,9 @@ impl Compaction {
     /// Sets the current status of this compaction.
     pub(crate) fn set_status(&mut self, status: CompactionStatus) {
         self.status = status;
+        if status.finished() {
+            self.set_worker(None);
+        }
         if status == CompactionStatus::Failed {
             self.clear_ctx();
         }
@@ -692,6 +704,11 @@ impl Compaction {
     /// Sets the current worker of this compaction.
     pub(crate) fn set_worker(&mut self, worker: Option<WorkerSpec>) {
         self.worker = worker;
+    }
+
+    pub(crate) fn is_running_on(&self, worker_id: &str) -> bool {
+        self.status() == CompactionStatus::Running
+            && self.worker().is_some_and(|w| w.worker_id == worker_id)
     }
 
     /// Returns the worker that has claimed this compaction, if any.
@@ -960,6 +977,19 @@ impl CompactorState {
         self.compactions.value.iter_with_status(statuses)
     }
 
+    /// Returns true if an active compaction whose status satisfies `claims` already
+    /// targets destination SR `dst`.
+    pub(crate) fn has_destination_claim(
+        &self,
+        dst: u32,
+        claims: impl Fn(CompactionStatus) -> bool,
+    ) -> bool {
+        self.compactions
+            .value
+            .iter_active()
+            .any(|c| claims(c.status()) && c.spec().destination() == Some(dst))
+    }
+
     /// Returns the dirty compactions tracked by this state.
     pub(crate) fn compactions(&self) -> &DirtyObject<Compactions> {
         &self.compactions
@@ -1123,14 +1153,9 @@ impl CompactorState {
         // SR ids are globally unique across all segment trees (RFC-0024), so destination
         // collisions are checked across every active compaction regardless of target
         // segment. Drain specs produce no output SR, so this only applies to tiered specs.
+        // The new entry is not in the map yet, so every active status counts as a claim.
         if let Some(dst) = spec.destination() {
-            if self
-                .compactions
-                .value
-                .iter_active()
-                .filter_map(|c| c.spec().destination())
-                .any(|d| d == dst)
-            {
+            if self.has_destination_claim(dst, |_| true) {
                 return Err(SlateDBError::InvalidCompaction);
             }
         }
@@ -1397,6 +1422,21 @@ mod tests {
             CompactionSpec::new(vec![SourceId::SortedRun(1)], 1),
         )
         .with_ctx(Some(CompactionContext::new(subcompactions, Some(0))))
+    }
+
+    #[test]
+    fn test_terminal_status_clears_worker() {
+        for status in [CompactionStatus::Completed, CompactionStatus::Failed] {
+            let id = Ulid::from_parts(1, 0);
+            let spec = CompactionSpec::new(vec![SstView(id)], 0);
+            let mut job = Compaction::new(id, spec)
+                .with_status(CompactionStatus::Compacted)
+                .with_worker(Some(WorkerSpec::new("worker-A".to_string(), 1)));
+
+            job.set_status(status);
+
+            assert!(job.worker().is_none());
+        }
     }
 
     #[test]
@@ -1984,13 +2024,13 @@ mod tests {
         let stale_id = SsTableId::from(Ulid::new());
         state.manifest.value.external_dbs = vec![
             ExternalDb {
-                path: "/parent/db".to_string(),
+                path: "/parent/db".into(),
                 source_checkpoint_id: Uuid::new_v4(),
                 final_checkpoint_id: Some(Uuid::new_v4()),
                 sst_ids: vec![live_id, stale_id],
             },
             ExternalDb {
-                path: "/other/parent".to_string(),
+                path: "/other/parent".into(),
                 source_checkpoint_id: Uuid::new_v4(),
                 final_checkpoint_id: Some(Uuid::new_v4()),
                 sst_ids: vec![stale_id],
@@ -2087,7 +2127,7 @@ mod tests {
         let stale_id = SsTableId::from(Ulid::new());
         let mut remote = new_dirty_manifest();
         remote.value.external_dbs = vec![crate::manifest::ExternalDb {
-            path: "/parent/db".to_string(),
+            path: "/parent/db".into(),
             source_checkpoint_id: uuid::Uuid::new_v4(),
             final_checkpoint_id: Some(uuid::Uuid::new_v4()),
             sst_ids: vec![stale_id],
@@ -2909,5 +2949,39 @@ mod tests {
         let compactions = new_dirty_compactions(stored_manifest.manifest().compactor_epoch);
         let state = CompactorState::new(stored_manifest.prepare_dirty().unwrap(), compactions);
         (os, stored_manifest, state, system_clock, rand)
+    }
+
+    #[test]
+    fn test_compaction_spec_has_valid_source_order() {
+        let l0_a = SstView(Ulid::from_parts(1, 0));
+        let l0_b = SstView(Ulid::from_parts(2, 0));
+        let sr_a = SourceId::SortedRun(2);
+        let sr_b = SourceId::SortedRun(1);
+        let segment = Bytes::from_static(b"seg-a/");
+
+        for sources in [
+            vec![],
+            vec![l0_a, l0_b],
+            vec![sr_a, sr_b],
+            vec![l0_a, l0_b, sr_a, sr_b],
+        ] {
+            assert!(
+                CompactionSpec::for_segment(segment.clone(), sources.clone(), 1)
+                    .has_valid_source_order()
+            );
+            assert!(
+                CompactionSpec::drain_segment(segment.clone(), sources).has_valid_source_order()
+            );
+        }
+
+        for sources in [vec![sr_a, l0_a], vec![l0_a, sr_a, l0_b, sr_b]] {
+            assert!(
+                !CompactionSpec::for_segment(segment.clone(), sources.clone(), 1)
+                    .has_valid_source_order()
+            );
+            assert!(
+                !CompactionSpec::drain_segment(segment.clone(), sources).has_valid_source_order()
+            );
+        }
     }
 }

@@ -16,6 +16,7 @@ from pyrit.executor.attack.component import (
     PrependedConversationConfig,
     _AdversarialConversationManager,
     get_adversarial_chat_messages,
+    get_prepended_turn_count,
 )
 from pyrit.executor.attack.component.modality_router import _ModalityFeedbackRouter
 from pyrit.executor.attack.core.attack_config import (
@@ -53,6 +54,7 @@ from pyrit.score.score_utils import score_is_true
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from pyrit.models import ComponentIdentifier
     from pyrit.prompt_target import PromptTarget
 
 logger = logging.getLogger(__name__)
@@ -93,6 +95,7 @@ class RedTeamingAttack(MultiTurnAttackStrategy[MultiTurnAttackContext[Any], Atta
     allowing for various attack techniques and scenarios.
     """
 
+    ADVERSARIAL_TARGET_REQUIREMENTS = _ADVERSARIAL_REQUIREMENTS
     ADVERSARIAL_PROMPT_REQUIREMENTS = AdversarialPromptRequirements(
         default_system_prompt_path=RTASystemPromptPaths.TEXT_GENERATION.value,
         system_prompt_parameters=("objective",),
@@ -127,10 +130,12 @@ class RedTeamingAttack(MultiTurnAttackStrategy[MultiTurnAttackContext[Any], Atta
             score_last_turn_only (bool): If True, only score the final turn instead of every turn.
                 This reduces LLM calls when intermediate scores are not needed (e.g., for
                 generating simulated conversations). The attack will run for exactly max_turns
-                when this is enabled. Defaults to False.
+                when this is enabled. It then needs no objective scorer: without one, no turn is scored and the
+                result is undetermined. Defaults to False.
 
         Raises:
-            ValueError: If objective_scorer is not provided in attack_scoring_config.
+            ValueError: If there is no objective scorer in ``attack_scoring_config`` and
+                ``score_last_turn_only`` is False.
         """
         # Initialize base class
         super().__init__(
@@ -148,13 +153,14 @@ class RedTeamingAttack(MultiTurnAttackStrategy[MultiTurnAttackContext[Any], Atta
 
         # Initialize scoring configuration
         attack_scoring_config = attack_scoring_config or AttackScoringConfig()
-        if attack_scoring_config.objective_scorer is None:
+        if attack_scoring_config.objective_scorer is None and not score_last_turn_only:
             raise ValueError("Objective scorer must be provided in the attack scoring configuration.")
 
         # Check for unused optional parameters and warn if they are set
         warn_if_set(config=attack_scoring_config, log=self._logger, unused_fields=["refusal_scorer"])
 
         self._objective_scorer = attack_scoring_config.objective_scorer
+        self._validate_objective_scorer(scorer=self._objective_scorer)
         self._auxiliary_scorers = attack_scoring_config.auxiliary_scorers
         self._use_score_as_feedback = attack_scoring_config.use_score_as_feedback
 
@@ -163,7 +169,7 @@ class RedTeamingAttack(MultiTurnAttackStrategy[MultiTurnAttackContext[Any], Atta
         # The adversarial target must natively support multi-turn dialogue and system prompts;
         # the class-level ``TARGET_REQUIREMENTS`` only covers ``objective_target``.
         try:
-            _ADVERSARIAL_REQUIREMENTS.validate(target=self._adversarial_chat)
+            type(self).ADVERSARIAL_TARGET_REQUIREMENTS.validate(target=self._adversarial_chat)
         except ValueError as exc:
             raise ValueError(f"RedTeamingAttack {exc}") from exc
 
@@ -182,10 +188,8 @@ class RedTeamingAttack(MultiTurnAttackStrategy[MultiTurnAttackContext[Any], Atta
         requirements = self.get_adversarial_prompt_requirements()
         self._resolved_adversarial = _AdversarialConversationManager.resolve_config(
             config=attack_adversarial_config,
-            default_system_prompt_path=requirements.default_system_prompt_path,
-            system_prompt_required_parameters=list(requirements.system_prompt_parameters),
+            requirements=requirements,
             system_prompt_error_message="Adversarial seed prompt must have an objective",
-            resolve_user_messages=requirements.accepts_user_messages,
         )
         self._adversarial_chat_system_prompt_template = self._resolved_adversarial.system_prompt
         self._adversarial_chat_first_message = self._resolved_adversarial.first_message
@@ -213,6 +217,21 @@ class RedTeamingAttack(MultiTurnAttackStrategy[MultiTurnAttackContext[Any], Atta
         super().validate_constructor_parameters(params)
         if "max_turns" in params and params["max_turns"] <= 0:
             raise ValueError("Maximum turns must be a positive integer.")
+
+    def _build_identifier(self) -> ComponentIdentifier:
+        """
+        Build the red teaming identifier with its media rule version, turn limit, and last-turn scoring mode.
+
+        Returns:
+            ComponentIdentifier: The red teaming identifier.
+        """
+        settings = self._non_default_params(max_turns=self._max_turns, score_last_turn_only=self._score_last_turn_only)
+        return self._create_identifier(
+            params={
+                "objective_media_rule_version": _ModalityFeedbackRouter.OBJECTIVE_MEDIA_RULE_VERSION,
+                **(settings or {}),
+            }
+        )
 
     def get_attack_scoring_config(self) -> AttackScoringConfig | None:
         """
@@ -283,8 +302,24 @@ class RedTeamingAttack(MultiTurnAttackStrategy[MultiTurnAttackContext[Any], Atta
             context (MultiTurnAttackContext): Attack context with configuration
 
         Raises:
-            ValueError: If the system prompt is not defined
+            ValueError: If the system prompt is not defined, or if the prepended conversation already
+                uses every turn allowed by max_turns.
         """
+        # A prepended conversation that already uses every turn would leave no turn to send, and the
+        # attack would report FAILURE without contacting the objective target. Check it before the
+        # prepended messages go through the converters and are written to memory. Count only the
+        # messages that will be persisted, as the conversation manager does.
+        prepended_turns = get_prepended_turn_count(
+            ConversationManager.get_persistable_prepended_messages(
+                prepended_conversation=context.prepended_conversation or []
+            )
+        )
+        if prepended_turns >= self._max_turns:
+            raise ValueError(
+                f"Prepended conversation has {prepended_turns} turns, which equals or exceeds "
+                f"max_turns={self._max_turns}. Reduce prepended turns or increase max_turns."
+            )
+
         # Ensure the context has a session
         context.session = ConversationSession()
 
@@ -385,8 +420,9 @@ class RedTeamingAttack(MultiTurnAttackStrategy[MultiTurnAttackContext[Any], Atta
                 # executed the target has already been probed under this conversation id, so a
                 # mid-run block is a truncated run rather than a preparation failure: marking it
                 # would re-run the objective under fresh conversation ids and orphan the turns
-                # that did land.
-                if context.executed_turns:
+                # that did land. Prepended turns count toward executed_turns but never reached the
+                # objective target, so a live response is what marks the target as reached.
+                if context.last_response is not None:
                     return self._create_attack_result(
                         context=context,
                         outcome=AttackOutcome.UNDETERMINED,
@@ -430,11 +466,13 @@ class RedTeamingAttack(MultiTurnAttackStrategy[MultiTurnAttackContext[Any], Atta
         if context.last_score is not None:
             return self._create_attack_result(context=context, outcome=attack_outcome_from_score(context.last_score))
         if context.last_response is not None:
-            # The last response was scored but the scorer produced nothing, so nothing was measured
+            # Nothing scored the last response, or its scorer produced nothing, so nothing was measured
             return self._create_attack_result(
                 context=context,
                 outcome=AttackOutcome.UNDETERMINED,
-                outcome_reason="Objective scorer returned no score",
+                outcome_reason=(
+                    "Objective scorer returned no score" if self._objective_scorer else "No objective scorer configured"
+                ),
             )
         return self._create_attack_result(context=context, outcome=AttackOutcome.FAILURE)
 
@@ -460,7 +498,7 @@ class RedTeamingAttack(MultiTurnAttackStrategy[MultiTurnAttackContext[Any], Atta
             outcome_reason=outcome_reason,
             executed_turns=context.executed_turns,
             last_response=context.last_response.get_piece() if context.last_response else None,
-            automated_score=context.last_score,
+            automated_score=context.last_score if context.last_response else None,
             related_conversations=context.related_conversations,
             metadata=metadata or {},
             labels=context.memory_labels,

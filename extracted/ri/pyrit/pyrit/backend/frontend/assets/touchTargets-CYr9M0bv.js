@@ -1,0 +1,1 @@
+var e=`(max-width: 600px)`,t=`@media ${e}`,n=`(max-width: 900px)`,r=`@media (max-height: 760px)`,i=`@media (max-height: 760px) and (min-width: 601px)`,a=`@media (pointer: coarse)`,o=`2.75rem`,s={[a]:{minWidth:o,minHeight:o}},c={[a]:{minHeight:o}};export{r as a,s as c,t as i,c as l,o as n,i as o,e as r,a as s,n as t};

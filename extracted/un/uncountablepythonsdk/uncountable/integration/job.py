@@ -136,7 +136,7 @@ class HttpJob(ABC):
     ) -> GenericHttpResponse: ...
 
 
-class CustomHttpJob(Job[GenericHttpRequest], HttpJob):
+class _CustomHttpJobBase(Job[GenericHttpRequest], HttpJob):
     @property
     @override
     def payload_type(self) -> type[GenericHttpRequest]:
@@ -160,6 +160,18 @@ class CustomHttpJob(Job[GenericHttpRequest], HttpJob):
             .user_id
         )
 
+    @override
+    def run_outer(self, args: JobArguments) -> JobResult:
+        args.logger.log_warning(
+            message=(
+                f"Unexpected call to run_outer for {type(self).__name__}: "
+                f"{args.job_definition.id}"
+            )
+        )
+        return JobResult(success=False)
+
+
+class CustomHttpJob(_CustomHttpJobBase):
     @staticmethod
     @abstractmethod
     def handle_request(
@@ -175,7 +187,7 @@ class CustomHttpJob(Job[GenericHttpRequest], HttpJob):
         """
         ...
 
-    @typing.override
+    @override
     def respond_to_request(
         self,
         *,
@@ -188,12 +200,33 @@ class CustomHttpJob(Job[GenericHttpRequest], HttpJob):
             request=request, job_definition=job_definition, profile_meta=profile_meta
         )
 
+
+class SynchronousEnqueueHttpJob(_CustomHttpJobBase):
+    @staticmethod
+    @abstractmethod
+    def handle_request(
+        *,
+        request: GenericHttpRequest,
+        job_definition: HttpJobDefinitionBase,
+        profile_meta: ProfileMetadata,
+        job_queue: JobQueue,
+    ) -> GenericHttpResponse: ...
+
     @override
-    def run_outer(self, args: JobArguments) -> JobResult:
-        args.logger.log_warning(
-            message=f"Unexpected call to run_outer for CustomHttpJob: {args.job_definition.id}"
+    def respond_to_request(
+        self,
+        *,
+        request: GenericHttpRequest,
+        job_definition: HttpJobDefinitionBase,
+        profile_meta: ProfileMetadata,
+        job_queue: JobQueue,
+    ) -> GenericHttpResponse:
+        return self.handle_request(
+            request=request,
+            job_definition=job_definition,
+            profile_meta=profile_meta,
+            job_queue=job_queue,
         )
-        return JobResult(success=False)
 
 
 def _resolve_webhook_signature_key(

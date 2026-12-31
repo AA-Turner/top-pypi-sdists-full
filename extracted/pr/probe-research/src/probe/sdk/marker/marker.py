@@ -111,7 +111,7 @@ REPAIR_HINT = f"run `{AGENT_COMMAND} repair --json`"
 #: Who records -> the daemon again: its key from the sign-in, and its AI libraries. A
 #: `--who-records` change records less by the gate's rule, so only on the person's ask (UC2).
 DAEMON_HINT = ("ask your agent to set Who records to the daemon "
-               f"(`{AGENT_COMMAND} install --yes --json --who-records daemon --directed`)")
+               f"(`{AGENT_COMMAND} install --yes --json --who-records daemon --manual`)")
 
 _ELLIPSIS = "…"  # …
 #: The status line's one glyph. Its colour says the kind of state (green on, yellow read, red off or broken); the words

@@ -4,15 +4,18 @@ from .arrive_together import ArrivalStart, ArriveTogetherAction, MeetingPoint
 from .base import BaseAction, TickTiming
 from .communication_loss import CommunicationLossAction
 from .despawn import DespawnAction
+from .ecu_send import EcuSendAction
+from .teleport import TeleportAction
 from .emergency import EmergencyAction
 from .follow_speed import FollowSpeedAction
 from .spawn import SpawnAction
 from .environment import EnvironmentAction
-from .lane_change import LaneChangeAction, LaneChangeDirection
+from .lane_change import LaneChangeAction, LaneChangeDirection, LaneChoice
 from .perception_fault import PerceptionFaultInjectionAction
 from .play_motion import PlayMotionAction
 from .routing import RoutingAction, RoutingMode
 from .set_speed import SetSpeedAction
+from .speed_cap import SpeedCapAction
 from .smart_pedestrian import (
     SmartPedestrianControllerAction,
     TimedPrompt,
@@ -34,6 +37,8 @@ __all__ = [
     "ArrivalStart",
     "CommunicationLossAction",
     "DespawnAction",
+    "EcuSendAction",
+    "TeleportAction",
     "EmergencyAction",
     "FollowSpeedAction",
     "SpawnAction",
@@ -41,12 +46,14 @@ __all__ = [
     "LaneChangeAction",
     "MeetingPoint",
     "LaneChangeDirection",
+    "LaneChoice",
     "PerceptionFaultInjectionAction",
     "PlayMotionAction",
     "ReplayTrafficAction",
     "RoutingAction",
     "RoutingMode",
     "SetSpeedAction",
+    "SpeedCapAction",
     "SmartPedestrianControllerAction",
     "TimedPrompt",
     "WalkWaypoint",

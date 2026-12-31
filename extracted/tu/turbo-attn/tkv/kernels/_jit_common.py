@@ -1240,5 +1240,6 @@ def compile_kernel(
         params_repr=params_repr,
         extra_include_paths=extra_include_paths,
         derived_defines=derived_defines,
+        in_process=True,
     )
     return mod

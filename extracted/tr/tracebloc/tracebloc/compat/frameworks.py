@@ -10,7 +10,9 @@ how to fix it.
 Use :func:`require_module` at the chokepoints where an optional
 framework is about to be imported. If the framework is missing, it
 raises :class:`FrameworkNotInstalledError` with a message that names
-the exact ``pip install`` command to run.
+the exact ``pip install`` command to run. A framework that is there but
+fails while importing (a missing shared library, an incompatible
+dependency) is reported as that, with its own error in the message.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Iterable, Iterator, Optional
 
+from tracebloc.console.exception_text import format_exception
 from tracebloc.exceptions import FrameworkNotInstalledError
 
 _PYPI_EXTRAS_URL = "https://pypi.org/project/tracebloc/"
@@ -194,6 +197,48 @@ def extras_for(module_name: str) -> str:
     return extra_for_module(module_name) or module_name
 
 
+def is_missing(module_name: str, error: ImportError) -> bool:
+    """Whether ``error`` says ``module_name`` itself (or its parent package) is not there.
+
+    False when the module was found and failed while importing: a shared
+    library or one of its own dependencies is missing, or a name is gone.
+    """
+    if not isinstance(error, ModuleNotFoundError) or not error.name:
+        return False
+    return module_name == error.name or module_name.startswith(f"{error.name}.")
+
+
+def import_failure(
+    module_name: str,
+    error: ImportError,
+    purpose: str | None = None,
+    extra: str | None = None,
+) -> FrameworkNotInstalledError:
+    """The error to raise when importing ``module_name`` raised ``error``.
+
+    "Not installed" only when the module is missing; otherwise the message
+    says the import failed and carries the original error. ``extra`` is the
+    extra to name, by default the one that ships ``module_name``.
+    """
+    install = f"    pip install 'tracebloc[{extra or extras_for(module_name)}]'"
+    purpose_line = f" (required for {purpose})" if purpose else ""
+    if is_missing(module_name, error):
+        problem = f"'{module_name}' is not installed{purpose_line}."
+        fix = f"Install it with:\n{install}"
+    else:
+        problem = (
+            f"'{module_name}' is installed but failed to import{purpose_line}:\n"
+            f"    {format_exception(error)}"
+        )
+        fix = (
+            "Fix the error above. If the installation is broken, reinstall it with:\n"
+            f"{install} --force-reinstall"
+        )
+    return FrameworkNotInstalledError(
+        f"{problem}\n\n{fix}\n\nSee all available extras: {_PYPI_EXTRAS_URL}"
+    )
+
+
 def require_module(
     module_name: str, purpose: Optional[str] = None
 ) -> ModuleType:
@@ -211,21 +256,14 @@ def require_module(
 
     Raises:
         FrameworkNotInstalledError: if the module cannot be imported.
-            Message names the exact ``pip install`` command to run.
+            Message names the exact ``pip install`` command to run, and the
+            original error when the module is installed but fails to import.
     """
     try:
         return importlib.import_module(module_name)
-    except ImportError:
-        extra = extras_for(module_name)
-        purpose_line = f" (required for {purpose})" if purpose else ""
-        raise FrameworkNotInstalledError(
-            f"'{module_name}' is not installed{purpose_line}.\n"
-            f"\n"
-            f"Install it with:\n"
-            f"    pip install 'tracebloc[{extra}]'\n"
-            f"\n"
-            f"See all available extras: {_PYPI_EXTRAS_URL}"
-        ) from None
+    except ImportError as error:
+        cause = None if is_missing(module_name, error) else error
+        raise import_failure(module_name, error, purpose) from cause
 
 
 # Logical framework names (as used in constants.py / task registry) mapped

@@ -264,7 +264,7 @@ impl SnowflakeWriter {
     }
 }
 
-/// Float list column `column` as the JSON text Snowflake's `PARSE_JSON` reads back exactly: each float as the shortest number text that reads back as the same double (a 32-bit one widened, as a float column widens it), NaN and infinities as `NaN`, `Infinity` and `-Infinity`, which standard JSON has no form for but Snowflake keeps as doubles, and a NULL list or element as `null`.
+/// Float list column `column` as the JSON text Snowflake's `PARSE_JSON` reads back exactly: each float as the shortest number text that reads back as the same double (a 32-bit one widened, as a float column widens it), always with an exponent, such as `1e0` or `-0e0`, because `PARSE_JSON` reads `1.0` as an INTEGER, `0.25` as a DECIMAL and `-0.0` as `0`, where an in-place Parquet load stores each as a DOUBLE; NaN and infinities as `NaN`, `Infinity` and `-Infinity`, which standard JSON has no form for but Snowflake keeps as doubles, and a NULL list or element as `null`.
 fn float_lists_text(column: &arrow_array::ArrayRef) -> Result<arrow_array::ArrayRef, String> {
     use arrow_array::Array;
     use arrow_array::cast::AsArray;
@@ -289,7 +289,7 @@ fn float_lists_text(column: &arrow_array::ArrayRef) -> Result<arrow_array::Array
                 Some(value) if value.is_nan() => writer.raw("NaN"),
                 Some(value) if value == f64::INFINITY => writer.raw("Infinity"),
                 Some(value) if value == f64::NEG_INFINITY => writer.raw("-Infinity"),
-                Some(value) => writer.float(value),
+                Some(value) => writer.raw(&format!("{value:e}")),
             }
         }
         writer.raw("]");
@@ -332,7 +332,8 @@ pub(crate) fn lists_as_json(batch: RecordBatch) -> Result<RecordBatch, String> {
             arrow_schema::DataType::List(_) => {
                 let one = RecordBatch::try_from_iter([(field.name().as_str(), column.clone())])
                     .map_err(|error| error.to_string())?;
-                let text = normalise_batch(&one, &[])?;
+                let text =
+                    normalise_batch(&one, (&[], crate::row_batches::models::NonFinite::Keep, 0))?;
                 fields.push(text.schema().field(0).clone());
                 columns.push(text.column(0).clone());
             }

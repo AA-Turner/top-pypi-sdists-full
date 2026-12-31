@@ -20,14 +20,24 @@ runner -> bridge
                           the ``id`` or the scenario's end.  The bridge
                           answers ``error`` for a device it does not have.
 ``reconnect``             ``id``: carry what that cut stopped again.
+``send``                  send a message now: ``device`` (its name; ``null``
+                          for the virtual ECUs' that has the ECU ``name``),
+                          ``name`` and ``fields``.
+``watch``                 report a message an ECU sends, or a virtual ECU's
+                          variables, until the scenario ends: ``id``,
+                          ``device`` (as ``send``'s) and ``name``.
 bridge -> runner
-``hello``                 on connecting: ``protocol`` (:data:`PROTOCOL_VERSION`).
+``hello``                 on connecting: ``protocol`` (:data:`PROTOCOL_VERSION`)
+                          and ``features`` (:data:`BRIDGE_FEATURES`: the
+                          messages above a bridge may lack).
 ``ready``                 the ECUs are initialized; the scenario may start.
 ``error``                 ``message``: initialization failed, or the bridge
                           refused the request.
 ``command``               the ECUs' latest command: ``mode`` (one of
                           :data:`COMMAND_MODES`) and its fields
                           (:data:`COMMAND_FIELDS`), whenever an ECU sends one.
+``message``               a ``watch``'s ``id`` and the message's newest
+                          ``fields``, at most once a tick, when they changed.
 ``ended``                 the ECUs are finalized.
 ========================  ===================================================
 
@@ -46,6 +56,7 @@ from typing import Any, Dict, List, NoReturn, Optional
 
 from ..nesting import loads_json
 from .wire import (
+    BRIDGE_FEATURES,
     COMMAND_FIELDS,
     COMMAND_MODES,
     COMMAND_VALUE_LIMIT,
@@ -62,12 +73,14 @@ from .wire import _PREVIEW_BYTES as _PREVIEW_BYTES
 from .wire import _preview as _preview
 
 __all__ = [
+    "BRIDGE_FEATURES",
     "COMMAND_FIELDS",
     "COMMAND_MODES",
     "COMMAND_VALUE_LIMIT",
     "DEFAULT_PORT",
     "LINK_DIRECTIONS",
     "MAX_LINE_BYTES",
+    "MAX_TIMEOUT_S",
     "RUNNER_MESSAGES",
     "PROTOCOL_VERSION",
     "LineReader",
@@ -80,6 +93,11 @@ __all__ = [
 #: The longest line :class:`LineReader` buffers, bytes: a peer that sends more
 #: without a newline is refused rather than buffered without bound.
 MAX_LINE_BYTES = 1 << 20
+
+#: The longest wait :meth:`LineReader.read` makes in one select, seconds
+#: (some eleven days): epoll refuses a timeout past about 2.1e6 s with an
+#: OverflowError (#4474).  The ``hils.*_timeout_s`` settings are at most this.
+MAX_TIMEOUT_S = 1e6
 
 
 def _parse(line: bytes) -> Dict[str, Any]:
@@ -167,7 +185,11 @@ class LineReader:
                 return self._take()
             while True:
                 try:
-                    ready = selector.select(wait)
+                    # Clamped (:data:`MAX_TIMEOUT_S`): a longer wait returns
+                    # what arrived by then, as a shorter one would.
+                    ready = selector.select(
+                        None if wait is None else min(wait, MAX_TIMEOUT_S)
+                    )
                 except (OSError, ValueError):
                     self._eof = True
                     return self._take()

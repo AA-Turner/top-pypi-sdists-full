@@ -74,6 +74,10 @@ def extract_usage(usage: Any) -> Optional[dict]:
 
     # cache 書込トークン (Anthropic 等が報告)。fallback の cache_creation 単価計算に使う。
     cache_creation = _g("cache_creation_input_tokens")
+    if cache_creation is None:  # OpenAI は details の中の cache_write_tokens で返す (総入力に含まれる)
+        details = _g("prompt_tokens_details") or _g("input_tokens_details")
+        cache_creation = (details.get("cache_write_tokens") if isinstance(details, dict)
+                          else getattr(details, "cache_write_tokens", None))
 
     # cache の読出し / 書込みの内訳 (単価が 0.1 倍 / 1.25 倍と 12.5 倍違う)。明示値 (cache_read_tokens /
     # cache_creation_tokens。0 を含む) が最優先、無ければ上で解決済みの cached / cache_creation をそのまま使う

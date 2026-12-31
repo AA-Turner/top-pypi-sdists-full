@@ -7906,6 +7906,67 @@ def existing_pr_relaunch_remedy(
     }
 
 
+@dataclass(frozen=True)
+class MergedPrMatch:
+    """A PR already **merged** on one of *issue*'s conventional branch
+    name(s) (#4513) — purely NAMED in the message
+    :func:`closed_or_merged_add_refusal` returns for a CLOSED issue; it
+    never triggers that refusal on its own (an open issue with a merged
+    PR on an old branch is the ordinary shape of a reopen-and-requeue, or
+    of re-driving a still-open `merged-partial` issue's remainder — both
+    legitimate). Resolved by
+    :func:`coord.commands.drive_queue._merged_pr_match`, the one place
+    that owns the `gh pr list` read this module stays pure of — mirrors
+    :class:`ExistingPrMatch`'s own open-PR split exactly.
+    """
+
+    number: int
+    branch: str
+    url: str
+
+
+def closed_or_merged_add_refusal(
+    repo: str,
+    issue: int,
+    *,
+    issue_closed: bool,
+    merged_pr: "MergedPrMatch | None",
+) -> str | None:
+    """#4513: the refusal ``coord drive-queue add`` raises for an issue
+    that is CLOSED — a re-add minutes after the real PR landed and the
+    issue closed (the quadraui#4023 incident: ``add`` accepted it, leaving
+    a fresh ``waiting`` row with nothing left to drive) would otherwise
+    leave exactly that stray row behind.
+
+    Pure, mirroring :func:`existing_pr_relaunch_remedy`'s own split: the
+    live `gh` reads happen in `coord.commands.drive_queue`; this only
+    turns the two already-resolved facts into refusal text, or ``None``
+    to let the `add` proceed. Sits beside the #2377 "PR exists but checks
+    are not green" refusal (:func:`existing_pr_relaunch_remedy`) — that
+    one guards an OPEN PR a relaunch would clobber; this one guards the
+    issue having nothing left to queue at all.
+
+    *merged_pr* alone, with *issue_closed* ``False``, never refuses
+    (#4513 review): ``coord drive-queue remove`` + ``add`` is the
+    documented remedy for a reopened issue, and right after `remove` the
+    old work branch's PR still reads MERGED even though the issue is open
+    again — refusing there would permanently block the documented
+    remedy. The same shape covers an operator re-adding a still-open
+    `merged-partial` issue to drive its own remainder on the SAME issue.
+    *merged_pr* is only ever used to NAME the PR in the closed-issue
+    message (the ordinary shape: the ``type='work'`` merge itself closed
+    the issue), never as an independent reason.
+    """
+    key = entry_key(repo, issue)
+    if issue_closed:
+        detail = (
+            f" (PR #{merged_pr.number} already merged this work)"
+            if merged_pr is not None else ""
+        )
+        return f"refusing to queue {key} — issue is closed{detail}"
+    return None
+
+
 # ── `add`-time preflight (#2339) ─────────────────────────────────────────────
 
 #: Board statuses a queue attempt can never move on its own — every launch

@@ -4,7 +4,9 @@ isort:skip_file
 """
 
 import builtins
+import collections.abc
 import google.protobuf.descriptor
+import google.protobuf.internal.containers
 import google.protobuf.message
 import sentry_protos.billing.v1.date_pb2
 import typing
@@ -34,16 +36,49 @@ class GetContractBalanceRequest(google.protobuf.message.Message):
 global___GetContractBalanceRequest = GetContractBalanceRequest
 
 @typing.final
-class GetContractBalanceResponse(google.protobuf.message.Message):
+class BalanceByExpiry(google.protobuf.message.Message):
+    """Credits that expire on the same day are held as one balance."""
+
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     BALANCE_CENTS_FIELD_NUMBER: builtins.int
+    EXPIRES_AT_FIELD_NUMBER: builtins.int
     balance_cents: builtins.int
+    @property
+    def expires_at(self) -> sentry_protos.billing.v1.date_pb2.Date:
+        """First UTC day this credit is unavailable. Absent for permanent credit."""
+
     def __init__(
         self,
         *,
         balance_cents: builtins.int = ...,
+        expires_at: sentry_protos.billing.v1.date_pb2.Date | None = ...,
     ) -> None: ...
-    def ClearField(self, field_name: typing.Literal["balance_cents", b"balance_cents"]) -> None: ...
+    def HasField(self, field_name: typing.Literal["expires_at", b"expires_at"]) -> builtins.bool: ...
+    def ClearField(self, field_name: typing.Literal["balance_cents", b"balance_cents", "expires_at", b"expires_at"]) -> None: ...
+
+global___BalanceByExpiry = BalanceByExpiry
+
+@typing.final
+class GetContractBalanceResponse(google.protobuf.message.Message):
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    BALANCE_CENTS_FIELD_NUMBER: builtins.int
+    BALANCES_FIELD_NUMBER: builtins.int
+    balance_cents: builtins.int
+    """Sum of balances."""
+    @property
+    def balances(self) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[global___BalanceByExpiry]:
+        """Unspent credit by expiry date, in the order it is spent: earliest expiry
+        first, permanent credit last.
+        """
+
+    def __init__(
+        self,
+        *,
+        balance_cents: builtins.int = ...,
+        balances: collections.abc.Iterable[global___BalanceByExpiry] | None = ...,
+    ) -> None: ...
+    def ClearField(self, field_name: typing.Literal["balance_cents", b"balance_cents", "balances", b"balances"]) -> None: ...
 
 global___GetContractBalanceResponse = GetContractBalanceResponse

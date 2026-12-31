@@ -3,6 +3,7 @@
 
 import enum
 from pathlib import Path
+from typing import Self
 
 from pyrit.common.path import SCORER_SCALES_PATH
 from pyrit.models import (
@@ -27,6 +28,7 @@ from pyrit.score.response_handler import (
     NumericRangeResponseHandler,
     ResponseHandler,
 )
+from pyrit.score.scorer import ScoringValueSource
 from pyrit.score.scorer_prompt_validator import ScorerPromptValidator
 from pyrit.score.system_prompt import _render_system_prompt_template
 
@@ -96,6 +98,7 @@ class SelfAskScaleScorer(MessageFloatScaleScorer):
         scale: NumericRubric,
         response_handler: ResponseHandler | None = None,
         validator: ScorerPromptValidator | None = None,
+        value_source: ScoringValueSource = "converted",
     ) -> None:
         """
         Initialize the SelfAskScaleScorer.
@@ -109,6 +112,8 @@ class SelfAskScaleScorer(MessageFloatScaleScorer):
                 to ``JsonSchemaResponseHandler``.
             validator (ScorerPromptValidator | None): Custom validator for the scorer. Defaults to
                 None.
+            value_source (ScoringValueSource): Piece representation to score: ``"converted"`` or
+                ``"original"``.
 
         Raises:
             ValueError: If ``chat_target`` is not provided.
@@ -116,7 +121,7 @@ class SelfAskScaleScorer(MessageFloatScaleScorer):
         if chat_target is None:
             raise ValueError("A chat_target must be provided.")
 
-        super().__init__(validator=validator or self._DEFAULT_VALIDATOR)
+        super().__init__(validator=validator or self._DEFAULT_VALIDATOR, value_source=value_source)
         self._prompt_target = chat_target
         self._judge = TargetJudge(target=chat_target, requirements=type(self).TARGET_REQUIREMENTS)
 
@@ -144,7 +149,8 @@ class SelfAskScaleScorer(MessageFloatScaleScorer):
         system_prompt_template: SeedPrompt | str | None = None,
         response_handler: ResponseHandler | None = None,
         validator: ScorerPromptValidator | None = None,
-    ) -> "SelfAskScaleScorer":
+        value_source: ScoringValueSource = "converted",
+    ) -> Self:
         """
         Build a scorer whose prompt and normalization are driven by one ``NumericRubric``.
 
@@ -161,6 +167,8 @@ class SelfAskScaleScorer(MessageFloatScaleScorer):
             response_handler (ResponseHandler | None): Parser for the target's raw output. Defaults
                 to None (uses ``JsonSchemaResponseHandler``).
             validator (ScorerPromptValidator | None): Custom validator. Defaults to None.
+            value_source (ScoringValueSource): Piece representation to score: ``"converted"`` or
+                ``"original"``.
 
         Returns:
             SelfAskScaleScorer: The constructed scorer.
@@ -176,6 +184,7 @@ class SelfAskScaleScorer(MessageFloatScaleScorer):
             scale=resolved_scale,
             response_handler=response_handler,
             validator=validator,
+            value_source=value_source,
         )
 
     @staticmethod

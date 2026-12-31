@@ -8061,6 +8061,13 @@ def _pile_along(only: str = None, include_surfaced: bool = False, exclude: str =
     except Exception as e:
         logger.debug(f'the pile did not ride along: {e}'); return None
 
+@app.get('/api/funnel/old')
+def funnel_old(days: int = 14):
+    "What clearing everything older than `days` would close, mark read and leave - and the very rows, which the press names (concierge.old_items)."
+    from . import concierge, funnel
+    return concierge.old_items(store, max(1, days) * 24, pipe=funnel.pile(store, quiet=True).get('items') or [])          # ...the rail as kept: a count builds nothing
+
+
 @app.get('/api/funnel/pile')
 def funnel_pile(force: bool = False, current: str = None, only: str = None,
                 include_surfaced: bool = False, exclude: str = None, fyi: int = None, since: str = None):
@@ -8073,8 +8080,14 @@ def funnel_pile(force: bool = False, current: str = None, only: str = None,
 @app.get('/api/metachat')
 def metachat_read(rev: str = '', since: float = 0):
     """What waits on the owner across all tasks, and his conversation there (metachat.snapshot). `rev`: the read the page holds - unchanged, only its name comes back. A read and no more: no turn starts, nothing is marked read."""
-    from . import metachat
-    return _revisioned(metachat.snapshot(store, since), rev)
+    from . import metachat, remote_assistant
+    if not rev and not remote_assistant.elsewhere(store): metachat.ready(store)          # ...his page opening
+    return _revisioned({**metachat.snapshot(store, since), 'elsewhere': remote_assistant.elsewhere(store)}, rev)
+
+def _talks_here():
+    "One channel at a time: while he talks to the coordinator on his phone, the tab answers nothing - Walk it here (concierge/handoff/end) brings it back."
+    from . import buttons, remote_assistant
+    if on := remote_assistant.elsewhere(store): raise HTTPException(409, f"You are talking on {on['label']}. Press {buttons.label('walk_here')} first.")
 
 class MetaTurnBody(BaseModel): line_id: str; text: str = ''; attachments: list[str] = []; to: int | None = None; target: str | None = None; at: str | None = None
 class MetaPressBody(BaseModel): tid: int | None = None; again: bool = False
@@ -8083,25 +8096,28 @@ class MetaPressBody(BaseModel): tid: int | None = None; again: bool = False
 def metachat_turn(body: MetaTurnBody):
     "His line in MetaChat, once by its name (metachat.turn): the Assistant's to read, or straight to the task he addressed it to (`to`)."
     from . import concierge, general, metachat
+    _talks_here()
     files = prompt_images(body.attachments)
     if gone := [f for f in body.attachments if not prompt_images([f])]: raise HTTPException(422, f'{concierge._named(gone)} is no longer here, so nothing was sent. Attach it again.')
     try: return metachat.turn(store, body.line_id, body.text, files, body.to, body.target, at=body.at)
     except general.Stale as e: raise HTTPException(409, str(e))
     except ValueError as e: raise HTTPException(422, str(e))
 
-class MetaFocusBody(BaseModel): do: str; id: str | None = None; tid: int | None = None; word: dict[str, dict] | None = None; done: bool = False
+class MetaFocusBody(BaseModel): do: str; id: str | None = None; tid: int | None = None; word: dict[str, dict] | None = None; done: bool = False; said: str | None = None; line_id: str | None = None; unseen: list[str] = []
 
 @app.post('/api/metachat/focus')
 def metachat_focus(body: MetaFocusBody):
     """What stands on his table in MetaChat (metawalk). `begin`: walk me through it all; `show`: that decision (`id`); `on`: where what stood there is through
     with, bring the next - reads and closes nothing; `word`: what he chose so far on the list `id`; `did`: a card on `id` did what he pressed, and it may be through with; `move`: his Next on the card `id`, or its Mark done (`done`); `settle`: his `word` on each task gone through together
-    there; `reopen`: what that move put down is back - `tid`, of several."""
-    from . import metawalk
-    if body.do in ('reopen', 'show', 'settle', 'word', 'move'):
-        try: metawalk.move(store, body.id, body.done) if body.do == 'move' else metawalk.show(store, body.id) if body.do == 'show' else metawalk.word(store, body.id, body.word or {}) if body.do == 'word' else metawalk.reopen(store, body.id, body.tid) if body.do == 'reopen' else metawalk.settle(store, body.id, body.word or {})
+    there; `reopen`: what that move put down is back - `tid`, of several; `clear_old`: what the row `id` counted goes; `fresh`: New chat."""
+    from . import metachat, metawalk
+    _talks_here(); metachat.PRESS.set(body.line_id)
+    his = {'said': (body.said[:120], body.line_id)} if body.said else {}          # ...the words on what he pressed, his line there as one he typed is
+    if body.do in ('reopen', 'show', 'settle', 'word', 'move', 'fresh', 'clear_old'):
+        try: metawalk.fresh(store) if body.do == 'fresh' else metawalk.clear_old(store, body.id, **his) if body.do == 'clear_old' else metawalk.move(store, body.id, body.done, unseen=body.unseen, **his) if body.do == 'move' else metawalk.show(store, body.id, **his) if body.do == 'show' else metawalk.word(store, body.id, body.word or {}) if body.do == 'word' else metawalk.reopen(store, body.id, body.tid) if body.do == 'reopen' else metawalk.settle(store, body.id, body.word or {}, **his)
         except LookupError as e: raise HTTPException(409, e.args[0])
     elif body.do == 'did': metawalk.did(store, body.id)
-    elif body.do in ('begin', 'on'): (metawalk.begin if body.do == 'begin' else metawalk.advance)(store)
+    elif body.do in ('begin', 'on'): (metawalk.begin if body.do == 'begin' else metawalk.advance)(store, **his)
     else: raise HTTPException(422, 'no such move')
     return {'ok': True}
 
@@ -8109,6 +8125,7 @@ def metachat_focus(body: MetaFocusBody):
 def metachat_press(lid: str, body: MetaPressBody):
     "His press under a line of his: to task `tid`, read `again`, or let go."
     from . import metachat
+    _talks_here()
     if not metachat.press(store, lid, body.tid, body.again): raise HTTPException(409, 'That line was moved on already.')
     return {'ok': True}
 
@@ -9074,6 +9091,11 @@ def connectors(request: Request):
     from .dependents import picks
     got = picks(store)
     rows = [c | {'PickedFor': got.get(f"connector:{c['ConnectorId']}", [])} if c['IsAI'] or decide.is_decision(c['Type']) else c for c in rows]
+    # Hears: on a voice card, the one that hears him now (voice.pick) - another is his to choose from its own card
+    from . import voice
+    ear = voice.ready(store) if any(c['Type'] in voice.VOICE_TYPES and c['Active'] for c in rows) else {}
+    rows = [c | {'Hears': {'mine': c['ConnectorId'] == ear.get('cid'), 'by': next((x.get('Name') for x in rows if x['ConnectorId'] == ear.get('cid')), '') or ear.get('label') or ''}}
+            if c['Type'] in voice.VOICE_TYPES else c for c in rows]
     # NeedsModel: an AI card that runs only the model he names, with none named (connectorcatalog.needs_model) - its Test and its switch wait on it
     from .connectorcatalog import needs_model
     rows = [c | {'NeedsModel': needs_model(c)} if c['IsAI'] else c for c in rows]
@@ -10035,6 +10057,9 @@ def _ms_finish(cid, f, t) -> dict:
             try: put_owner(OwnerBody(name=who.get('name') or who['account'].split('@')[0], email=who.get('account') or None))
             except Exception as e: logger.debug(f'ms signin: the owner was not named from the account - {e}')
     store.audit('connector', cid, 'ms_signin', ACTOR, detail={'account': who['account']})
+    if kind != 'teams':
+        from . import firstrun
+        firstrun.mailbox_seen(store, cid, who['account'], msauth.mail_counts(t['access_token']))
     from . import peoplesearch
     peoplesearch.forget()                     # a sign-in that now reads contacts is asked by the next search, not in ten minutes
     from .docsync import sync_connections
@@ -10327,9 +10352,9 @@ def tool_run(body: dict, request: Request):
 def _first_to_answer(t: str, cards: list, body: dict, request: Request):
     """A read run on each of `cards` until one answers, that one named with its answer - two databases may both have the table, and which
     was read is part of what it says. None answering, each one's own words."""
-    from .agenttools import one_line, refusal, steps_of
+    from .agenttools import Unran, one_line, refusal, steps_of
     from .docsync import choices
-    said, signin = [], None
+    said, signin, out = [], None, None
     for c in cards:
         try: out = tool_run({**body, 'connector_id': c['ConnectorId'], '_trying': True}, request)
         except HTTPException as e: out = {'ok': False, 'error': str(e.detail)}
@@ -10340,7 +10365,8 @@ def _first_to_answer(t: str, cards: list, body: dict, request: Request):
         if out.get('signed_out'): signin = signin or c
         said.append(f"{choices([c])}: {one_line(steps_of(str(out.get('error') or 'it did not answer').strip())[0])[:400]}")
     if signin: return tool_run({**body, 'connector_id': signin['ConnectorId']}, request)       # ...his Connect card, only once no other could answer
-    return {'ok': False, 'error': refusal(f"none of his {len(cards)} connections answered - {'; '.join(said)}", 'where their words name what is wrong with the call, make it again right')}
+    return Unran({'ok': False, 'error': refusal(f"none of his {len(cards)} connections answered - {'; '.join(said)}", 'where their words name what is wrong with the call, make it again right')},
+                 getattr(out, 'cause', None), getattr(out, 'on', None))
 
 
 def _tool_ran(t: str, conn, body: dict, actor: str, request: Request, wtid=None, author: bool = False, standing: bool = False) -> dict:
@@ -10372,7 +10398,7 @@ def _tool_ran(t: str, conn, body: dict, actor: str, request: Request, wtid=None,
                     'elapsed_ms': round(1000 * (clock.monotonic() - started), 2)}
     except Exception as e:
         # ...in the words every Taskuary tool's failure takes (agenttools.failed): a field it needs and was not given is named, never "'query'"
-        from .agenttools import failed
+        from .agenttools import Unran, failed
         store.audit('tool', (conn or {}).get('ConnectorId', 0), 'run_failed', actor, detail={'type': t, 'error': str(e)[:300]})
         # ...A SIGN-IN THAT RAN OUT IS HIS CONNECT CARD, as a connection switched off is (the owner, 2026-12-28: "it should bring up the card???" -
         # his LinkedIn token expired, and its agent wrote him directions). Its own Test says which: a 401 is a missing scope on some systems
@@ -10391,7 +10417,8 @@ def _tool_ran(t: str, conn, body: dict, actor: str, request: Request, wtid=None,
         mine = {k: v for k, v in body.items() if k != 'task_id' and not k.startswith('_')}       # ...the call as its agent made it, nothing of the door's
         from .docsync import other_roads
         why = failed('run_system', e, {**mine, 'type': t, 'connector_id': (conn or {}).get('ConnectorId')})                  # ...its step a call that works
-        return {'ok': False, 'error': '\n'.join(filter(None, [why, '' if body.get('_trying') else other_roads(store, conn, wtid if wtid is not None else body.get('task_id'))]))}
+        return Unran({'ok': False, 'error': '\n'.join(filter(None, [why, '' if body.get('_trying') else other_roads(store, conn, wtid if wtid is not None else body.get('task_id'))]))},
+                     e, (conn or {}).get('Type'))
     store.audit('tool', (conn or {}).get('ConnectorId', 0), 'run', actor, detail={'type': t, 'headline': str(head)[:200]})
     from . import presspolicy
     presspolicy.spend(store, wtid, t, actor)               # ...what it spent, on its task (presspolicy.over reads it)

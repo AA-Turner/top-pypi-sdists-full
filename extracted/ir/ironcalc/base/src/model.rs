@@ -10,26 +10,25 @@ use crate::expressions::parser::static_analysis::run_static_analysis_on_node;
 use crate::{
     calc_result::{CalcResult, Range},
     cell::CellValue,
+    colors::get_number_format_color,
     constants::{self, LAST_COLUMN, LAST_ROW},
     expressions::{
-        lexer::LexerMode,
         parser::{
             move_formula::{move_formula, MoveContext},
             new_parser_english,
             static_analysis::StaticResult,
-            stringify::{
-                rename_defined_name_in_node, to_english_string, to_localized_string, to_rc_format,
-            },
+            stringify::{to_english_string, to_localized_string, to_stored_formula},
             ArrayNode, CompletionContext, NamedVariable, Node, Parser,
         },
         token::{get_error_by_name, Error, OpProduct, OpSum, OpUnary},
         types::*,
-        utils::{self, is_valid_column_number, is_valid_identifier, is_valid_row},
+        utils::{self, is_valid_column_number, is_valid_row},
     },
     formatter::{
         format::{format_number, parse_formatted_number},
         lexer::is_likely_date_number_format,
     },
+    functions::Function,
     implicit_intersection::implicit_intersection,
     language::{get_default_language, get_language, Language},
     locale::{get_default_locale, get_locale, Locale},
@@ -38,6 +37,8 @@ use crate::{
 };
 
 use crate::evaluation::{CellKey, Evaluation, FormulaCell, Seen};
+pub(crate) use crate::names::ParsedDefinedName;
+pub use crate::names::{DefinedNameEntry, NamedFunctionCheck, NamedFunctionEntry};
 use crate::{cf_types::CfCellResult, tz::Tz};
 
 #[cfg(any(test, feature = "mock_time"))]
@@ -96,17 +97,16 @@ pub(crate) enum CellStructure {
     },
 }
 
-/// A parsed formula for a defined name
-#[derive(Clone)]
-pub(crate) enum ParsedDefinedName {
-    /// CellReference (`=C4`)
-    CellReference(CellReferenceIndex),
-    /// A Range (`=C4:D6`)
-    RangeReference(Range),
-    /// `=LAMBDA(params..., body)`
-    LambdaDefinition(Vec<NamedVariable>, Node),
-    /// `=SomethingElse`
-    InvalidDefinedNameFormula,
+/// The value of a cell as it is displayed: its text and, if the section of
+/// the number format used sets one (`[Red]`, `[Color10]`, ...), its color.
+#[derive(serde::Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct FormattedCell {
+    /// The formatted value, as [Model::get_formatted_cell_value] returns it
+    pub text: String,
+    /// The color of the number format section, as `#RRGGBB`, if it sets one.
+    /// It takes precedence over the font color of the cell.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 /// Formatting settings for a locale
@@ -127,6 +127,44 @@ pub struct FmtSettings {
     pub number_fmt: String,
     /// Example of number format
     pub number_example: String,
+}
+
+/// A union of references where a value is expected
+fn not_a_value(cell: CellReferenceIndex) -> CalcResult {
+    CalcResult::new_error(
+        Error::VALUE,
+        cell,
+        "A union of references is not a value".to_string(),
+    )
+}
+
+/// One area is a range, more than one are a union. All of them have to be in
+/// the same sheet.
+fn references_result(mut areas: Vec<Range>, cell: CellReferenceIndex) -> CalcResult {
+    let sheet = match areas.first() {
+        Some(area) => area.left.sheet,
+        None => {
+            return CalcResult::new_error(Error::VALUE, cell, "Expected a reference".to_string())
+        }
+    };
+    if areas
+        .iter()
+        .any(|area| area.left.sheet != sheet || area.right.sheet != sheet)
+    {
+        return CalcResult::new_error(
+            Error::VALUE,
+            cell,
+            "The references of a union have to be in the same sheet".to_string(),
+        );
+    }
+    if areas.len() == 1 {
+        let area = areas.remove(0);
+        return CalcResult::Range {
+            left: area.left,
+            right: area.right,
+        };
+    }
+    CalcResult::Union(areas)
 }
 
 /// The top left element of an array, which is what the implicit intersection
@@ -200,6 +238,9 @@ pub struct Model<'a> {
     pub parsed_formulas: Vec<Vec<(Arc<Node>, StaticResult)>>,
     /// A list of parsed defined names
     pub(crate) parsed_defined_names: HashMap<(Option<u32>, String), ParsedDefinedName>,
+    /// The parsed named functions: parameters and body, keyed by (sheet index
+    /// the function is local to, lowercase name)
+    pub(crate) parsed_named_functions: HashMap<(Option<u32>, String), (Vec<NamedVariable>, Node)>,
     /// An optimization to lookup strings faster
     pub(crate) shared_strings: HashMap<String, usize>,
     /// An instance of the parser
@@ -233,10 +274,10 @@ pub struct Model<'a> {
     pub(crate) shared_formula_lookup: Vec<SharedFormulaLookup>,
 }
 
-/// Formula text to index in `Worksheet::shared_formulas`, for one sheet.
+/// Formula to index in `Worksheet::shared_formulas`, for one sheet.
 #[derive(Default)]
 pub(crate) struct SharedFormulaLookup {
-    pub(crate) index: HashMap<String, i32>,
+    pub(crate) index: HashMap<StoredFormula, i32>,
     /// How many formulas of the list the index was built from. A formula the
     /// index does not know is new only if this is the length of the list. The
     /// size of the index says nothing: a formula can be in the list twice,
@@ -247,7 +288,9 @@ pub(crate) struct SharedFormulaLookup {
 /// The lookup for a list of shared formulas. If a formula is in the list twice
 /// the first one stays, as it would for someone looking through the list from
 /// the start.
-pub(crate) fn build_shared_formula_lookup(shared_formulas: &[String]) -> SharedFormulaLookup {
+pub(crate) fn build_shared_formula_lookup(
+    shared_formulas: &[StoredFormula],
+) -> SharedFormulaLookup {
     let mut index = HashMap::with_capacity(shared_formulas.len());
     for (i, formula) in shared_formulas.iter().enumerate() {
         index.entry(formula.clone()).or_insert(i as i32);
@@ -352,16 +395,20 @@ impl<'a> Model<'a> {
                     column_right += cell.column;
                 }
                 // FIXME: HACK. The parser is currently parsing Sheet3!A1:A10 as Sheet3!A1:(present sheet)!A10
+                // The corners are put in order, as in value context. A formula
+                // parsed at one cell and evaluated at another (a shared formula,
+                // the body of a LAMBDA defined name) can give a range like
+                // A6:$A$3.
                 CalcResult::Range {
                     left: CellReferenceIndex {
                         sheet: *sheet_index,
-                        row: row_left,
-                        column: column_left,
+                        row: row_left.min(row_right),
+                        column: column_left.min(column_right),
                     },
                     right: CellReferenceIndex {
                         sheet: *sheet_index,
-                        row: row_right,
-                        column: column_right,
+                        row: row_left.max(row_right),
+                        column: column_left.max(column_right),
                     },
                 }
             }
@@ -386,9 +433,14 @@ impl<'a> Model<'a> {
             },
             // A variable holds what it was bound to, a reference included
             Node::NamedVariableKind { .. } => self.variable_value(node, cell),
+            // INDEX of a reference is a reference, to a single cell as well
+            Node::FunctionKind {
+                kind: Function::Index,
+                args,
+            } => self.index_reference(args, cell),
             // A defined name that stands for a reference is that reference,
             // to a single cell as well
-            Node::DefinedNameKind((name, scope, _)) => {
+            Node::DefinedNameKind { name, scope, .. } => {
                 if let Ok(Some(parsed_defined_name)) = self.get_parsed_defined_name(name, *scope) {
                     match parsed_defined_name {
                         ParsedDefinedName::CellReference(reference) => {
@@ -403,8 +455,10 @@ impl<'a> Model<'a> {
                                 right: range.right,
                             };
                         }
-                        ParsedDefinedName::LambdaDefinition(..)
-                        | ParsedDefinedName::InvalidDefinedNameFormula => {}
+                        ParsedDefinedName::Formula(formula) => {
+                            return self.evaluate_node_with_reference(&formula, cell);
+                        }
+                        ParsedDefinedName::InvalidDefinedNameFormula => {}
                     }
                 }
                 self.evaluate_node_in_context(node, cell)
@@ -426,13 +480,208 @@ impl<'a> Model<'a> {
                     ),
                 }
             }
-            Node::NamedVariableKind { name, id: None } => CalcResult::new_error(
-                Error::NAME,
-                cell,
-                format!("Variable name \"{name}\" not found."),
-            ),
+            // Not bound by LET or LAMBDA: a named function used as a value
+            // (`MAP(A1:A3, MyFn)`)
+            Node::NamedVariableKind { name, id: None } => {
+                match self.named_function_lambda(name, Some(cell.sheet)) {
+                    Some(lambda) => lambda,
+                    None => CalcResult::new_error(
+                        Error::NAME,
+                        cell,
+                        format!("Variable name \"{name}\" not found."),
+                    ),
+                }
+            }
             _ => CalcResult::new_error(Error::ERROR, cell, "Not a variable".to_string()),
         }
+    }
+
+    /// The reference a node stands for, as a `Range` (also for a single cell)
+    /// or as a `Union`. Like [`Model::evaluate_node_with_reference`], that
+    /// knows nothing of unions and gives `#VALUE!` for them.
+    pub(crate) fn evaluate_reference_or_union(
+        &mut self,
+        node: &Node,
+        cell: CellReferenceIndex,
+    ) -> CalcResult {
+        match node {
+            Node::OpUnionKind(areas) => self.get_union(areas, cell),
+            Node::OpIntersectKind { left, right } => self.get_intersection(left, right, cell),
+            // A defined name may stand for a union
+            Node::DefinedNameKind { name, scope, .. } => {
+                if let Ok(Some(ParsedDefinedName::Formula(formula))) =
+                    self.get_parsed_defined_name(name, *scope)
+                {
+                    return self.evaluate_reference_or_union(&formula, cell);
+                }
+                self.evaluate_node_with_reference(node, cell)
+            }
+            Node::NamedVariableKind { .. } => self.variable_value(node, cell),
+            _ => self.evaluate_node_with_reference(node, cell),
+        }
+    }
+
+    /// The arguments of a function that takes a list of references, with
+    /// every union of references among them replaced by its areas: for
+    /// `SUM((A1:A3,C1:C3),E1)` they are `A1:A3`, `C1:C3` and `E1`. So a
+    /// function that already goes through its arguments takes unions too.
+    ///
+    /// An argument that is not a union is left as it is, and it is not
+    /// evaluated here.
+    pub(crate) fn union_areas_as_arguments<'n>(
+        &mut self,
+        args: &'n [Node],
+        cell: CellReferenceIndex,
+    ) -> Cow<'n, [Node]> {
+        if !args.iter().any(|arg| self.may_be_union(arg)) {
+            return Cow::Borrowed(args);
+        }
+        let mut expanded = Vec::with_capacity(args.len() + 1);
+        for arg in args {
+            if self.may_be_union(arg) {
+                if let CalcResult::Union(areas) = self.evaluate_reference_or_union(arg, cell) {
+                    for area in areas {
+                        expanded.push(Node::RangeKind {
+                            sheet_name: None,
+                            sheet_index: area.left.sheet,
+                            absolute_row1: true,
+                            absolute_column1: true,
+                            row1: area.left.row,
+                            column1: area.left.column,
+                            absolute_row2: true,
+                            absolute_column2: true,
+                            row2: area.right.row,
+                            column2: area.right.column,
+                        });
+                    }
+                    continue;
+                }
+            }
+            // Not a union after all, or an error that the function will find
+            expanded.push(arg.clone());
+        }
+        Cow::Owned(expanded)
+    }
+
+    /// True if a node is written as something that can give a union: a union,
+    /// an intersection (of a union), or a defined name that is one of them.
+    fn may_be_union(&self, node: &Node) -> bool {
+        match node {
+            Node::OpUnionKind(_) | Node::OpIntersectKind { .. } => true,
+            Node::DefinedNameKind { name, scope, .. } => matches!(
+                self.get_parsed_defined_name(name, *scope),
+                Ok(Some(ParsedDefinedName::Formula(
+                    Node::OpUnionKind(_) | Node::OpIntersectKind { .. }
+                )))
+            ),
+            _ => false,
+        }
+    }
+
+    /// The areas of a reference: one for a range, several for a union.
+    /// `Err` is the error to return if it is not a reference.
+    fn get_areas(
+        &mut self,
+        node: &Node,
+        cell: CellReferenceIndex,
+    ) -> Result<Vec<Range>, CalcResult> {
+        match self.evaluate_reference_or_union(node, cell) {
+            CalcResult::Range { left, right } => Ok(vec![Range { left, right }]),
+            CalcResult::Union(areas) => Ok(areas),
+            error @ CalcResult::Error { .. } => Err(error),
+            _ => Err(CalcResult::new_error(
+                Error::VALUE,
+                cell,
+                "Expected a reference".to_string(),
+            )),
+        }
+    }
+
+    /// `(area1,area2,...)`: several references taken as one.
+    ///
+    /// All of them have to be in the same sheet, or it is `#VALUE!`.
+    fn get_union(&mut self, nodes: &[Node], cell: CellReferenceIndex) -> CalcResult {
+        let mut areas: Vec<Range> = Vec::new();
+        for node in nodes {
+            match self.get_areas(node, cell) {
+                Ok(a) => areas.extend(a),
+                Err(error) => return error,
+            }
+        }
+        references_result(areas, cell)
+    }
+
+    /// `left right`: the cells that two references share, which is a range
+    /// like any other. `A1:C5 B2:D8` is `B2:C5`.
+    ///
+    /// It is `#NULL!` if they share none, and `#VALUE!` if they are in
+    /// different sheets or if one of them is not a reference.
+    ///
+    /// If one of them is a union, it is what each of its areas shares with
+    /// the other: `(A1:A9,C1:C9) A5:C5` is `(A5,C5)`.
+    fn get_intersection(
+        &mut self,
+        left: &Node,
+        right: &Node,
+        cell: CellReferenceIndex,
+    ) -> CalcResult {
+        let left_areas = self.get_areas(left, cell);
+        let right_areas = self.get_areas(right, cell);
+        let (left_areas, right_areas) = match (left_areas, right_areas) {
+            (Ok(l), Ok(r)) => (l, r),
+            // an error on the left comes first
+            (Err(error), _) | (_, Err(error)) => return error,
+        };
+        let mut areas = Vec::new();
+        for a in &left_areas {
+            for b in &right_areas {
+                if a.left.sheet != a.right.sheet
+                    || b.left.sheet != b.right.sheet
+                    || a.left.sheet != b.left.sheet
+                {
+                    return CalcResult::new_error(
+                        Error::VALUE,
+                        cell,
+                        "References in different sheets do not intersect".to_string(),
+                    );
+                }
+                // The first row and column that are in both, and the last ones
+                let row1 = a.left.row.min(a.right.row).max(b.left.row.min(b.right.row));
+                let row2 = a.left.row.max(a.right.row).min(b.left.row.max(b.right.row));
+                let column1 = a
+                    .left
+                    .column
+                    .min(a.right.column)
+                    .max(b.left.column.min(b.right.column));
+                let column2 = a
+                    .left
+                    .column
+                    .max(a.right.column)
+                    .min(b.left.column.max(b.right.column));
+                if row1 <= row2 && column1 <= column2 {
+                    areas.push(Range {
+                        left: CellReferenceIndex {
+                            sheet: a.left.sheet,
+                            row: row1,
+                            column: column1,
+                        },
+                        right: CellReferenceIndex {
+                            sheet: a.left.sheet,
+                            row: row2,
+                            column: column2,
+                        },
+                    });
+                }
+            }
+        }
+        if areas.is_empty() {
+            return CalcResult::new_error(
+                Error::NULL,
+                cell,
+                "The references do not intersect".to_string(),
+            );
+        }
+        references_result(areas, cell)
     }
 
     fn get_range(&mut self, left: &Node, right: &Node, cell: CellReferenceIndex) -> CalcResult {
@@ -523,11 +772,23 @@ impl<'a> Model<'a> {
     /// the English language and locale regardless of the user's active
     /// language. This temporarily switches the parser, parses, and restores it.
     pub(crate) fn parse_internal_formula(&mut self, body: &str, context: &CellReferenceRC) -> Node {
+        self.parse_internal_body(body, context, &[])
+    }
+
+    /// [`Model::parse_internal_formula`] for the body of a named function
+    /// whose parameters are `bound`: those names are the parameters, even if
+    /// there is a named function called the same.
+    pub(crate) fn parse_internal_body(
+        &mut self,
+        body: &str,
+        context: &CellReferenceRC,
+        bound: &[String],
+    ) -> Node {
         let locale = self.locale;
         let language = self.language;
         self.parser.set_locale(get_default_locale());
         self.parser.set_language(get_default_language());
-        let node = self.parser.parse(body, context);
+        let node = self.parser.parse_with_bound_names(body, context, bound);
         self.parser.set_locale(locale);
         self.parser.set_language(language);
         node
@@ -546,16 +807,27 @@ impl<'a> Model<'a> {
         formula: &str,
         context: &CellReferenceRC,
     ) -> Result<String, String> {
+        self.user_body_to_internal(formula, context, &[])
+    }
+
+    /// [`Model::user_formula_to_internal`] for the body of a named function
+    /// whose parameters are `bound`
+    pub(crate) fn user_body_to_internal(
+        &mut self,
+        formula: &str,
+        context: &CellReferenceRC,
+        bound: &[String],
+    ) -> Result<String, String> {
         let trimmed = formula.trim();
         let had_equals = trimmed.starts_with('=');
         let body = trimmed.strip_prefix('=').unwrap_or(trimmed);
-        let mut node = self.parser.parse(body, context);
-        if let Node::ParseErrorKind { .. } = node {
+        let mut node = self.parser.parse_with_bound_names(body, context, bound);
+        if let Node::ParseErrorKind(_) = node {
             // The user's language could not parse it: it might already be in the
             // internal English form.
-            node = self.parse_internal_formula(body, context);
+            node = self.parse_internal_body(body, context, bound);
         }
-        if let Node::ParseErrorKind { .. } = node {
+        if let Node::ParseErrorKind(_) = node {
             return Err(format!("Invalid formula: '{formula}'"));
         }
         let english = to_english_string(&node, context);
@@ -603,6 +875,17 @@ impl<'a> Model<'a> {
         formula: &str,
         context: &CellReferenceRC,
     ) -> String {
+        self.internal_body_to_display(formula, context, &[])
+    }
+
+    /// [`Model::internal_formula_to_display`] for the body of a named
+    /// function whose parameters are `bound`
+    pub(crate) fn internal_body_to_display(
+        &self,
+        formula: &str,
+        context: &CellReferenceRC,
+        bound: &[String],
+    ) -> String {
         let trimmed = formula.trim();
         let had_equals = trimmed.starts_with('=');
         let body = trimmed.strip_prefix('=').unwrap_or(trimmed);
@@ -619,8 +902,9 @@ impl<'a> Model<'a> {
         let defined_names = self.workbook.get_defined_names_with_scope();
         let mut parser =
             new_parser_english(worksheet_names, defined_names, self.workbook.tables.clone());
-        let node = parser.parse(body, context);
-        if let Node::ParseErrorKind { .. } = node {
+        parser.set_named_functions(self.workbook.get_named_functions_with_scope());
+        let node = parser.parse_with_bound_names(body, context, bound);
+        if let Node::ParseErrorKind(_) = node {
             return formula.to_string();
         }
         let local = to_localized_string(&node, context, self.locale, self.language);
@@ -657,13 +941,32 @@ impl<'a> Model<'a> {
         }
     }
 
+    /// The value of a node.
+    ///
+    /// A union of references is not a value, so it is `#VALUE!` here. A
+    /// function that can take a union asks for it with
+    /// [`Model::evaluate_node_or_union`].
     pub(crate) fn evaluate_node_in_context(
         &mut self,
         node: &Node,
         cell: CellReferenceIndex,
     ) -> CalcResult {
+        match self.evaluate_node_or_union(node, cell) {
+            CalcResult::Union(_) => not_a_value(cell),
+            result => result,
+        }
+    }
+
+    /// Like [`Model::evaluate_node_in_context`], but a union of references,
+    /// `(A1:B2,D6:E7)`, is returned as [`CalcResult::Union`]: for the
+    /// arguments of the functions that can take one.
+    pub(crate) fn evaluate_node_or_union(
+        &mut self,
+        node: &Node,
+        cell: CellReferenceIndex,
+    ) -> CalcResult {
         use Node::*;
-        match node {
+        let result = match node {
             OpSumKind { kind, left, right } => match kind {
                 OpSum::Add => self.handle_arithmetic(left, right, cell, &|f1, f2| Ok(f1 + f2)),
                 OpSum::Minus => self.handle_arithmetic(left, right, cell, &|f1, f2| Ok(f1 - f2)),
@@ -697,6 +1000,8 @@ impl<'a> Model<'a> {
                 CalcResult::new_error(Error::REF, cell, "Wrong reference".to_string())
             }
             OpRangeKind { left, right } => self.get_range(left, right, cell),
+            OpIntersectKind { left, right } => self.get_intersection(left, right, cell),
+            OpUnionKind(areas) => self.get_union(areas, cell),
             WrongRangeKind { .. } => {
                 CalcResult::new_error(Error::REF, cell, "Wrong range".to_string())
             }
@@ -774,22 +1079,10 @@ impl<'a> Model<'a> {
                         }
                     }
                 } else {
-                    // Not bound by LET — look up as a defined-name Lambda.
-                    // Prefer sheet-local (current sheet) over global (scope = None),
-                    // matching Excel's name resolution order.
-                    let name_lower = name.to_lowercase();
-                    let found = self
-                        .parsed_defined_names
-                        .get(&(Some(cell.sheet), name_lower.clone()))
-                        .or_else(|| self.parsed_defined_names.get(&(None, name_lower)))
-                        .cloned();
-                    match found {
-                        Some(ParsedDefinedName::LambdaDefinition(param_names, body)) => {
-                            let lambda_id = self.get_next_lambda_id();
-                            self.lambdas.insert(lambda_id, (param_names, body));
-                            CalcResult::Lambda(lambda_id)
-                        }
-                        _ => {
+                    // Not bound by LET: a named function
+                    match self.named_function_lambda(name, Some(cell.sheet)) {
+                        Some(lambda) => lambda,
+                        None => {
                             return CalcResult::new_error(
                                 Error::NAME,
                                 cell,
@@ -801,7 +1094,7 @@ impl<'a> Model<'a> {
                 self.call_lambda(lambda_result, args, cell)
             }
             ArrayKind(s) => CalcResult::Array(s.to_owned()),
-            DefinedNameKind((name, scope, _)) => {
+            DefinedNameKind { name, scope, .. } => {
                 if let Ok(Some(parsed_defined_name)) = self.get_parsed_defined_name(name, *scope) {
                     match parsed_defined_name {
                         ParsedDefinedName::CellReference(reference) => {
@@ -811,17 +1104,19 @@ impl<'a> Model<'a> {
                             left: range.left,
                             right: range.right,
                         },
-                        ParsedDefinedName::LambdaDefinition(param_names, body) => {
-                            let lambda_id = self.get_next_lambda_id();
-                            self.lambdas.insert(lambda_id, (param_names, body));
-                            CalcResult::Lambda(lambda_id)
+                        ParsedDefinedName::Formula(formula) => {
+                            // the name may stand for a union
+                            self.evaluate_node_or_union(&formula, cell)
                         }
                         ParsedDefinedName::InvalidDefinedNameFormula => CalcResult::new_error(
                             Error::NAME,
                             cell,
-                            format!("Defined name \"{name}\" is not a reference."),
+                            format!("Defined name \"{name}\" is not a valid formula."),
                         ),
                     }
+                } else if let Some(lambda) = self.named_function_lambda(name, *scope) {
+                    // A named function qualified with a sheet: `Sheet1!MyFn`
+                    lambda
                 } else {
                     CalcResult::new_error(
                         Error::NAME,
@@ -850,12 +1145,10 @@ impl<'a> Model<'a> {
                 OpUnary::Percentage => self.apply_number_unary(right, cell, |f| Ok(f / 100.0)),
             },
             ErrorKind(kind) => CalcResult::new_error(kind.clone(), cell, "".to_string()),
-            ParseErrorKind {
-                formula, message, ..
-            } => CalcResult::new_error(
+            ParseErrorKind(error) => CalcResult::new_error(
                 Error::ERROR,
                 cell,
-                format!("Error parsing {formula}: {message}"),
+                format!("Error parsing {}: {}", error.formula, error.message),
             ),
             EmptyArgKind => CalcResult::EmptyArg,
             SpillRangeOperator { child } => match self.evaluate_node_with_reference(child, cell) {
@@ -931,6 +1224,14 @@ impl<'a> Model<'a> {
                 let lambda_result = self.evaluate_node_in_context(lambda, cell);
                 self.call_lambda(lambda_result, args, cell)
             }
+        };
+        match result {
+            // Like Excel: a number too big for a double, as in EXP(1000) or
+            // 9E+307*10, is a #NUM! error that ISERROR and IFERROR can see
+            CalcResult::Number(value) if !value.is_finite() => {
+                CalcResult::new_error(Error::NUM, cell, "Number out of range".to_string())
+            }
+            result => result,
         }
     }
 
@@ -1051,6 +1352,11 @@ impl<'a> Model<'a> {
                             self.workbook.worksheets[sheet as usize].update_cell(r, c, new_cell)?;
                         }
                     }
+                    self.note_cells_written(
+                        sheet,
+                        row + original_height - 1,
+                        column + original_width - 1,
+                    );
                     // All cells (anchor + spills) have been written above.
                     return Ok(());
                 }
@@ -1144,7 +1450,8 @@ impl<'a> Model<'a> {
                 return self.set_cells_with_result(cell_reference, cell, &CalcResult::Number(0.0));
             }
             // CalcResult::Array is handled before this match (see above); it always returns early.
-            CalcResult::Array(_) | CalcResult::Lambda(_) => {
+            // A union never gets here: as a value it is #VALUE!
+            CalcResult::Array(_) | CalcResult::Lambda(_) | CalcResult::Union(_) => {
                 debug_assert!(false, "Unexpected array result in non-array formula");
                 return Err("Unexpected array result in non-array formula".to_string());
             }
@@ -1178,6 +1485,7 @@ impl<'a> Model<'a> {
                     )?;
                 }
             }
+            self.note_cells_written(sheet, row + height - 1, column + width - 1);
         }
 
         // The formula cell is on the sheet already and only its value changes:
@@ -1235,6 +1543,7 @@ impl<'a> Model<'a> {
                     },
                 };
                 worksheet.update_cell(row, column, new_cell)?;
+                self.note_cells_written(sheet, row, column);
             }
         }
         Ok(())
@@ -1347,6 +1656,7 @@ impl<'a> Model<'a> {
         for (_, r, c) in clears {
             worksheet.cell_clear_contents(r, c)?;
         }
+        self.note_cells_written(sheet, row + height - 1, column + width - 1);
         Ok(None)
     }
 
@@ -1655,7 +1965,10 @@ impl<'a> Model<'a> {
                     CalcResult::String(s) => ArrayNode::String(s),
                     CalcResult::Error { error, .. } => ArrayNode::Error(error),
                     CalcResult::EmptyCell | CalcResult::EmptyArg => ArrayNode::Empty,
-                    CalcResult::Range { .. } | CalcResult::Array(_) | CalcResult::Lambda(_) => {
+                    CalcResult::Range { .. }
+                    | CalcResult::Array(_)
+                    | CalcResult::Lambda(_)
+                    | CalcResult::Union(_) => {
                         // This should never happen, but we need to handle it anyway
                         debug_assert!(false, "Unexpected array result in non-array formula");
                         ArrayNode::Error(Error::NIMPL)
@@ -1833,13 +2146,14 @@ impl<'a> Model<'a> {
             Ok(lang) => lang,
             Err(_) => return Err("Invalid language".to_string()),
         };
-        let parser = Parser::new(
+        let mut parser = Parser::new(
             worksheet_names,
             defined_names,
             workbook.tables.clone(),
             locale,
             language,
         );
+        parser.set_named_functions(workbook.get_named_functions_with_scope());
         let mut shared_strings = HashMap::new();
         for (index, s) in workbook.shared_strings.iter().enumerate() {
             shared_strings.insert(s.to_string(), index);
@@ -1851,6 +2165,7 @@ impl<'a> Model<'a> {
             shared_formula_lookup: Vec::new(),
             shared_strings,
             parsed_defined_names: HashMap::new(),
+            parsed_named_functions: HashMap::new(),
             parser,
             language,
             locale,
@@ -1866,6 +2181,7 @@ impl<'a> Model<'a> {
 
         model.parse_formulas();
         model.parse_defined_names();
+        model.parse_named_functions();
         model.evaluate_conditional_formatting();
 
         Ok(model)
@@ -2567,7 +2883,7 @@ impl<'a> Model<'a> {
 
                 //  We try to parse as number
                 if let Ok((v, number_format)) =
-                    parse_formatted_number(&value, &currencies, self.locale)
+                    parse_formatted_number(&value, &currencies, self.locale, self.date_system())
                 {
                     if let Some(num_fmt) = number_format {
                         // Should not apply the format in the following cases:
@@ -2630,6 +2946,20 @@ impl<'a> Model<'a> {
             .any(|m| m.intersects(row, column, width, height))
         {
             return Err("Cannot set an array formula over merged cells".to_string());
+        }
+        // Re-entering an array formula over exactly its own range replaces it:
+        // the old formula and its spill are cleared first (styles are kept).
+        if let CellStructure::ArrayFormula { range } =
+            self.get_cell_structure(sheet, row, column)?
+        {
+            if range == (width, height) {
+                let ws = self.workbook.worksheet_mut(sheet)?;
+                for r in row..row + height {
+                    for c in column..column + width {
+                        ws.cell_clear_contents(r, c)?;
+                    }
+                }
+            }
         }
         // Every cell of the area is about to be overwritten, so each one gets the
         // same treatment as a cell the user types into: refuse if it belongs to
@@ -2754,13 +3084,17 @@ impl<'a> Model<'a> {
     /// it to them if it is new.
     ///
     /// It tries to use the 'cache' lookup first to avoid quadratic time complexity when adding new formulas.
-    fn shared_formula_index(
+    pub(crate) fn shared_formula_index(
         &mut self,
         sheet: u32,
         parsed_formula: Node,
         static_result: StaticResult,
     ) -> Result<i32, String> {
-        let text = to_rc_format(&parsed_formula);
+        let stored = to_stored_formula(
+            &parsed_formula,
+            &self.workbook.settings.locale,
+            &self.language.code,
+        );
         let sheet_index = sheet as usize;
         let shared_formulas = &mut self.workbook.worksheet_mut(sheet)?.shared_formulas;
         if self.shared_formula_lookup.len() <= sheet_index {
@@ -2770,22 +3104,22 @@ impl<'a> Model<'a> {
         let lookup = &mut self.shared_formula_lookup[sheet_index];
         // The lookup is believed only if it was built from the whole list and,
         // for the formula it knows, the list agrees with it.
-        let agrees = |lookup: &SharedFormulaLookup, shared_formulas: &Vec<String>| {
+        let agrees = |lookup: &SharedFormulaLookup, shared_formulas: &Vec<StoredFormula>| {
             lookup.built_from == shared_formulas.len()
-                && match lookup.index.get(&text) {
-                    Some(index) => shared_formulas.get(*index as usize) == Some(&text),
+                && match lookup.index.get(&stored) {
+                    Some(index) => shared_formulas.get(*index as usize) == Some(&stored),
                     None => true,
                 }
         };
         if !agrees(lookup, shared_formulas) {
             *lookup = build_shared_formula_lookup(shared_formulas);
         }
-        if let Some(index) = lookup.index.get(&text) {
+        if let Some(index) = lookup.index.get(&stored) {
             return Ok(*index);
         }
         let index = shared_formulas.len() as i32;
-        lookup.index.insert(text.clone(), index);
-        shared_formulas.push(text);
+        lookup.index.insert(stored.clone(), index);
+        shared_formulas.push(stored);
         lookup.built_from = shared_formulas.len();
         self.parsed_formulas[sheet_index].push((Arc::new(parsed_formula), static_result));
         Ok(index)
@@ -2808,10 +3142,10 @@ impl<'a> Model<'a> {
         let mut parsed_formula = self.parser.parse(formula, &cell_reference);
         // If the formula fails to parse try adding a parenthesis
         // SUM(A1:A3  => SUM(A1:A3)
-        if let Node::ParseErrorKind { .. } = parsed_formula {
+        if let Node::ParseErrorKind(_) = parsed_formula {
             let new_parsed_formula = self.parser.parse(&format!("{formula})"), &cell_reference);
             match new_parsed_formula {
-                Node::ParseErrorKind { .. } => {}
+                Node::ParseErrorKind(_) => {}
                 _ => parsed_formula = new_parsed_formula,
             }
         }
@@ -2849,10 +3183,10 @@ impl<'a> Model<'a> {
         let mut parsed_formula = self.parser.parse(formula, &cell_reference);
         // If the formula fails to parse try adding a parenthesis
         // SUM(A1:A3  => SUM(A1:A3)
-        if let Node::ParseErrorKind { .. } = parsed_formula {
+        if let Node::ParseErrorKind(_) = parsed_formula {
             let new_parsed_formula = self.parser.parse(&format!("{formula})"), &cell_reference);
             match new_parsed_formula {
-                Node::ParseErrorKind { .. } => {}
+                Node::ParseErrorKind(_) => {}
                 _ => parsed_formula = new_parsed_formula,
             }
         }
@@ -2938,42 +3272,6 @@ impl<'a> Model<'a> {
         Ok(None)
     }
 
-    // Returns the formula for a defined name
-    pub(crate) fn get_defined_name_formula(
-        &self,
-        name: &str,
-        scope: Option<u32>,
-    ) -> Result<String, String> {
-        let name_upper = name.to_uppercase();
-        let defined_names = &self.workbook.defined_names;
-        let sheet_id = match scope {
-            Some(index) => Some(self.workbook.worksheet(index)?.sheet_id),
-            None => None,
-        };
-        for df in defined_names {
-            if df.name.to_uppercase() == name_upper && df.sheet_id == sheet_id {
-                return Ok(df.formula.clone());
-            }
-        }
-        Err("Defined name not found".to_string())
-    }
-
-    /// Returns the list of defined names as `(name, scope, formula)`.
-    ///
-    /// Formulas are stored internally in English; they are translated into the
-    /// active language/locale for display.
-    pub fn get_defined_name_list(&self) -> Vec<(String, Option<u32>, String)> {
-        let context = self.defined_name_context();
-        self.workbook
-            .get_defined_names_with_scope()
-            .into_iter()
-            .map(|(name, scope, formula)| {
-                let formula = self.internal_formula_to_display(&formula, &context);
-                (name, scope, formula)
-            })
-            .collect()
-    }
-
     /// Gets the Excel Value (Bool, Number, String) of a cell
     ///
     /// See also:
@@ -3036,17 +3334,75 @@ impl<'a> Model<'a> {
         row: i32,
         column: i32,
     ) -> Result<String, String> {
-        match self.workbook.worksheet(sheet_index)?.cell(row, column) {
-            Some(cell) => {
+        Ok(self.get_formatted_cell(sheet_index, row, column)?.text)
+    }
+
+    /// Returns the formatted value of the cell (`sheet`, `row`, `column`)
+    /// together with the color its number format gives it, if any.
+    ///
+    /// The color comes from the section of the number format used for the
+    /// value: with `#,##0.00;[Red]\-#,##0.00` a negative number is red and a
+    /// positive one has no color.
+    ///
+    /// See also:
+    /// * [Model::get_formatted_cell_value()]
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// # use ironcalc_base::Model;
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let mut model = Model::new_empty("model", "en", "UTC", "en")?;
+    /// model.set_user_input(0, 1, 1, "-42.1".to_string())?;
+    /// let mut style = model.get_style_for_cell(0, 1, 1)?;
+    /// style.num_fmt = r"#,##0.00;[Red]\-#,##0.00".to_string();
+    /// model.set_cell_style(0, 1, 1, &style)?;
+    /// let formatted = model.get_formatted_cell(0, 1, 1)?;
+    /// assert_eq!(formatted.text, "-42.10");
+    /// assert_eq!(formatted.color, Some("#FF0000".to_string()));
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn get_formatted_cell(
+        &self,
+        sheet_index: u32,
+        row: i32,
+        column: i32,
+    ) -> Result<FormattedCell, String> {
+        let Some(cell) = self.workbook.worksheet(sheet_index)?.cell(row, column) else {
+            return Ok(FormattedCell {
+                text: "".to_string(),
+                color: None,
+            });
+        };
+        let formatted = match cell.value(&self.workbook.shared_strings, self.language) {
+            CellValue::Number(value) => {
                 let format = self.get_style_for_cell(sheet_index, row, column)?.num_fmt;
-                let formatted_value =
-                    cell.formatted_value(&self.workbook.shared_strings, self.language, |value| {
-                        format_number(value, &format, self.locale).text
-                    });
-                Ok(formatted_value)
+                let formatted = format_number(value, &format, self.locale, self.date_system());
+                FormattedCell {
+                    text: formatted.text,
+                    color: formatted.color.and_then(get_number_format_color),
+                }
             }
-            None => Ok("".to_string()),
-        }
+            CellValue::None => FormattedCell {
+                text: "".to_string(),
+                color: None,
+            },
+            CellValue::String(text) => FormattedCell { text, color: None },
+            CellValue::Boolean(value) => {
+                let booleans = &self.language.booleans;
+                let text = if value {
+                    &booleans.r#true
+                } else {
+                    &booleans.r#false
+                };
+                FormattedCell {
+                    text: text.to_string(),
+                    color: None,
+                }
+            }
+        };
+        Ok(formatted)
     }
 
     /// Return the typeof a cell
@@ -3104,7 +3460,8 @@ impl<'a> Model<'a> {
                     if is_likely_date_number_format(&style.num_fmt) {
                         let value = cell.value(&self.workbook.shared_strings, self.language);
                         if let CellValue::Number(n) = value {
-                            let formatted = format_number(n, &style.num_fmt, self.locale);
+                            let formatted =
+                                format_number(n, &style.num_fmt, self.locale, self.date_system());
                             if formatted.error.is_none() {
                                 return Ok(formatted.text);
                             }
@@ -3578,218 +3935,6 @@ impl<'a> Model<'a> {
             .set_row_height(column, height)
     }
 
-    /// Adds a new defined name.
-    /// If scope is None it is a global defined name, otherwise it is local to the sheet with index scope.
-    pub fn new_defined_name(
-        &mut self,
-        name: &str,
-        scope: Option<u32>,
-        formula: &str,
-    ) -> Result<(), String> {
-        let sheet_id = self.is_valid_defined_name(name, scope, formula)?;
-        // Defined-name formulas are stored internally in English so they keep
-        // working when the user switches language/locale.
-        let context = self.defined_name_context();
-        let internal_formula = self.user_formula_to_internal(formula, &context)?;
-        self.workbook.defined_names.push(DefinedName {
-            name: name.to_string(),
-            formula: internal_formula,
-            sheet_id,
-        });
-        self.reset_parsed_structures();
-
-        Ok(())
-    }
-
-    /// The context used to parse/stringify defined-name formulas. Defined names
-    /// have no natural anchor cell, so we use the first worksheet's A1.
-    pub(crate) fn defined_name_context(&self) -> CellReferenceRC {
-        CellReferenceRC {
-            sheet: self
-                .workbook
-                .worksheets
-                .first()
-                .map(|ws| ws.get_name())
-                .unwrap_or_else(|| "Sheet1".to_string()),
-            row: 1,
-            column: 1,
-        }
-    }
-
-    /// Validates if a defined name can be created
-    pub fn is_valid_defined_name(
-        &mut self,
-        name: &str,
-        scope: Option<u32>,
-        formula: &str,
-    ) -> Result<Option<u32>, String> {
-        if !is_valid_identifier(name) {
-            return Err("Name: Invalid defined name".to_string());
-        }
-        let name_upper = name.to_uppercase();
-        let defined_names = &self.workbook.defined_names;
-        let sheet_id = match scope {
-            Some(index) => match self.workbook.worksheet(index) {
-                Ok(ws) => Some(ws.sheet_id),
-                Err(_) => return Err("Scope: Invalid sheet index".to_string()),
-            },
-            None => None,
-        };
-        // if the defined name already exist return error
-        for df in defined_names {
-            if df.name.to_uppercase() == name_upper && df.sheet_id == sheet_id {
-                return Err("Name: Defined name already exists".to_string());
-            }
-        }
-
-        // Make sure the formula is valid — accept cell/range references OR a LAMBDA definition.
-        let is_reference =
-            common::ParsedReference::parse_reference_formula(None, formula, self.locale, |name| {
-                self.get_sheet_index_by_name(name)
-            })
-            .is_ok();
-
-        if !is_reference {
-            // Try the full parser to see if it is a LAMBDA definition.
-            // Defined-name formulas may carry a leading '='; strip it before parsing.
-            use crate::expressions::types::CellReferenceRC;
-            let formula_body = formula.strip_prefix('=').unwrap_or(formula);
-            let dummy_ref = CellReferenceRC {
-                sheet: self
-                    .workbook
-                    .worksheets
-                    .first()
-                    .map(|ws| ws.get_name())
-                    .unwrap_or_else(|| "Sheet1".to_string()),
-                row: 1,
-                column: 1,
-            };
-            // Accept the formula whether it is written in the active language
-            // or already in the internal English form (e.g. generated by
-            // undo/redo or cut & paste).
-            let mut node = self.parser.parse(formula_body, &dummy_ref);
-            if let Node::ParseErrorKind { .. } = node {
-                node = self.parse_internal_formula(formula_body, &dummy_ref);
-            }
-            if !matches!(node, Node::LambdaDefKind { .. }) {
-                return Err("Formula: Invalid defined name formula".to_string());
-            }
-        }
-
-        Ok(sheet_id)
-    }
-
-    /// Delete defined name of name and scope
-    pub fn delete_defined_name(&mut self, name: &str, scope: Option<u32>) -> Result<(), String> {
-        let name_upper = name.to_uppercase();
-        let defined_names = &self.workbook.defined_names;
-        let sheet_id = match scope {
-            Some(index) => Some(self.workbook.worksheet(index)?.sheet_id),
-            None => None,
-        };
-        let mut index = None;
-        for (i, df) in defined_names.iter().enumerate() {
-            if df.name.to_uppercase() == name_upper && df.sheet_id == sheet_id {
-                index = Some(i);
-            }
-        }
-        if let Some(i) = index {
-            self.workbook.defined_names.remove(i);
-            self.reset_parsed_structures();
-            Ok(())
-        } else {
-            Err("Defined name not found".to_string())
-        }
-    }
-
-    /// Update defined name
-    pub fn update_defined_name(
-        &mut self,
-        name: &str,
-        scope: Option<u32>,
-        new_name: &str,
-        new_scope: Option<u32>,
-        new_formula: &str,
-    ) -> Result<(), String> {
-        if !is_valid_identifier(new_name) {
-            return Err("Name: Invalid defined name".to_string());
-        };
-        let name_upper = name.to_uppercase();
-        let new_name_upper = new_name.to_uppercase();
-
-        if name_upper != new_name_upper || scope != new_scope {
-            for key in self.parsed_defined_names.keys() {
-                if key.1.to_uppercase() == new_name_upper && key.0 == new_scope {
-                    return Err("Name: Defined name already exists".to_string());
-                }
-            }
-        }
-        let defined_names = &self.workbook.defined_names;
-        let sheet_id = match scope {
-            Some(index) => Some(
-                self.workbook
-                    .worksheet(index)
-                    .map_err(|_| "Scope: Invalid sheet index")?
-                    .sheet_id,
-            ),
-            None => None,
-        };
-
-        let new_sheet_id = match new_scope {
-            Some(index) => Some(
-                self.workbook
-                    .worksheet(index)
-                    .map_err(|_| "Scope: Invalid sheet index")?
-                    .sheet_id,
-            ),
-            None => None,
-        };
-
-        let mut index = None;
-        for (i, df) in defined_names.iter().enumerate() {
-            if df.name.to_uppercase() == name_upper && df.sheet_id == sheet_id {
-                index = Some(i);
-            }
-        }
-        // Defined-name formulas are stored internally in English.
-        let context = self.defined_name_context();
-        let internal_formula = self.user_formula_to_internal(new_formula, &context)?;
-        if let Some(i) = index {
-            if let Some(df) = self.workbook.defined_names.get_mut(i) {
-                if new_name != df.name {
-                    // We need to rename the name in every formula:
-
-                    // Parse all formulas with the old name
-                    // All internal formulas are R1C1
-                    self.parser.set_lexer_mode(LexerMode::R1C1);
-                    let worksheets = &mut self.workbook.worksheets;
-                    for worksheet in worksheets {
-                        let cell_reference = CellReferenceRC {
-                            sheet: worksheet.get_name(),
-                            row: 1,
-                            column: 1,
-                        };
-                        let mut formulas = Vec::new();
-                        for formula in &worksheet.shared_formulas {
-                            let mut t = self.parser.parse(formula, &cell_reference);
-                            rename_defined_name_in_node(&mut t, name, scope, new_name);
-                            formulas.push(to_rc_format(&t));
-                        }
-                        worksheet.shared_formulas = formulas;
-                    }
-                    // Se the mode back to A1
-                    self.parser.set_lexer_mode(LexerMode::A1);
-                }
-                df.name = new_name.to_string();
-                df.sheet_id = new_sheet_id;
-                df.formula = internal_formula;
-                self.reset_parsed_structures();
-            }
-            Ok(())
-        } else {
-            Err("Defined name not found".to_string())
-        }
-    }
     /// Returns the style object of a column, if any
     pub fn get_column_style(&self, sheet: u32, column: i32) -> Result<Option<Style>, String> {
         if let Some(worksheet) = self.workbook.worksheets.get(sheet as usize) {
@@ -3832,7 +3977,12 @@ impl<'a> Model<'a> {
         column: i32,
         style: &Style,
     ) -> Result<(), String> {
-        let style_index = self.workbook.styles.get_style_index_or_create(style);
+        // The column stays based on the named style it had
+        let base_index = self.get_column_style_index(sheet, column)?;
+        let style_index = self
+            .workbook
+            .styles
+            .get_or_create_style_index_based_on(base_index, style)?;
         self.workbook
             .worksheet_mut(sheet)?
             .set_column_style(column, style_index)
@@ -3840,7 +3990,12 @@ impl<'a> Model<'a> {
 
     /// Sets a row with style
     pub fn set_row_style(&mut self, sheet: u32, row: i32, style: &Style) -> Result<(), String> {
-        let style_index = self.workbook.styles.get_style_index_or_create(style);
+        // The row stays based on the named style it had
+        let base_index = self.get_row_style_index(sheet, row)?;
+        let style_index = self
+            .workbook
+            .styles
+            .get_or_create_style_index_based_on(base_index, style)?;
         self.workbook
             .worksheet_mut(sheet)?
             .set_row_style(row, style_index)
@@ -3864,11 +4019,13 @@ impl<'a> Model<'a> {
             Ok(l) => l,
             Err(_) => return Err(format!("Invalid locale: {locale_id}")),
         };
+        // The values filters are kept: they match the formatted text of the cells
+        let ticked = self.auto_filter_ticked_rows()?;
         self.parser.set_locale(locale);
         self.locale = locale;
         self.workbook.settings.locale = locale_id.to_string();
         self.evaluate();
-        Ok(())
+        self.auto_filter_retick(ticked)
     }
 
     /// Sets the timezone of the model
@@ -3889,9 +4046,11 @@ impl<'a> Model<'a> {
             Ok(l) => l,
             Err(_) => return Err(format!("Invalid language: {language_id}")),
         };
+        // The values filters are kept: they match the formatted text of the cells
+        let ticked = self.auto_filter_ticked_rows()?;
         self.parser.set_language(language);
         self.language = language;
-        Ok(())
+        self.auto_filter_retick(ticked)
     }
 
     /// Gets the current language
@@ -3909,6 +4068,77 @@ impl<'a> Model<'a> {
         self.workbook.settings.locale.clone()
     }
 
+    /// Returns the cell the workbook focuses on when it is opened, as
+    /// `(sheet, row, column)` where `sheet` is the sheet index.
+    ///
+    /// Returns `None` if the setting is off or if the sheet no longer exists.
+    ///
+    /// See also:
+    /// * [Model::set_focus_on_open]
+    pub fn get_focus_on_open(&self) -> Option<(u32, i32, i32)> {
+        let focus = self.workbook.settings.focus_on_open?;
+        let sheet = self
+            .workbook
+            .worksheets
+            .iter()
+            .position(|ws| ws.sheet_id == focus.sheet_id)?;
+        Some((sheet as u32, focus.row, focus.column))
+    }
+
+    /// Sets the cell the workbook focuses on when it is opened, as
+    /// `(sheet, row, column)` where `sheet` is the sheet index.
+    /// With `None` the workbook opens on its first visible sheet with A1 selected.
+    ///
+    /// The setting is honored by [crate::UserModel] when it is created and it
+    /// is exported to xlsx as the active tab and the selected cell.
+    /// If the sheet is hidden when the workbook is opened the setting is ignored.
+    ///
+    /// See also:
+    /// * [Model::get_focus_on_open]
+    pub fn set_focus_on_open(&mut self, focus: Option<(u32, i32, i32)>) -> Result<(), String> {
+        let focus = match focus {
+            Some((sheet, row, column)) => {
+                let sheet_id = self.workbook.worksheet(sheet)?.sheet_id;
+                if !is_valid_row(row) {
+                    return Err(format!("Invalid row: '{row}'"));
+                }
+                if !is_valid_column_number(column) {
+                    return Err(format!("Invalid column: '{column}'"));
+                }
+                Some(FocusOnOpen {
+                    sheet_id,
+                    row,
+                    column,
+                })
+            }
+            None => None,
+        };
+        self.workbook.settings.focus_on_open = focus;
+        Ok(())
+    }
+
+    /// Returns the date system of the workbook
+    ///
+    /// See also:
+    /// * [Model::set_date_system]
+    pub fn get_date_system(&self) -> DateSystem {
+        self.workbook.settings.date_system
+    }
+
+    /// Sets the date system of the workbook and evaluates it again.
+    ///
+    /// The stored values do not change: a cell holding serial 45000 is a
+    /// different day in the 1904 system than in the other two. This matches
+    /// what Excel does when the setting is switched in an existing workbook.
+    ///
+    /// See also:
+    /// * [Model::get_date_system]
+    /// * [crate::types::DateSystem]
+    pub fn set_date_system(&mut self, date_system: DateSystem) {
+        self.workbook.settings.date_system = date_system;
+        self.evaluate();
+    }
+
     /// Gets the formatting settings based on the locale
     pub fn get_fmt_settings(&self) -> FmtSettings {
         let day_example = 46006.0; // December 15, 2025
@@ -3918,8 +4148,11 @@ impl<'a> Model<'a> {
         let short_date = &self.locale.dates.date_formats.short;
         // "M/d/yyyy"
         let long_date = &self.locale.dates.date_formats.long;
-        let short_date_example = format_number(day_example, short_date, self.locale).text;
-        let long_date_example = format_number(day_example, long_date, self.locale).text;
+        let date_system = self.date_system();
+        let short_date_example =
+            format_number(day_example, short_date, self.locale, date_system).text;
+        let long_date_example =
+            format_number(day_example, long_date, self.locale, date_system).text;
         // Number format ("#,##0.###")
         // The CLDR formats are a bit different than Excel's
         // let number_fmt = self.locale.numbers.decimal_formats.standard.clone();
@@ -3930,7 +4163,7 @@ impl<'a> Model<'a> {
             .replace(" ", " ");
 
         let number_fmt = "#,##0.00".to_string();
-        let number_example = format_number(1234.567, &number_fmt, self.locale).text;
+        let number_example = format_number(1234.567, &number_fmt, self.locale, date_system).text;
         FmtSettings {
             currency,
             currency_format,

@@ -1,8 +1,8 @@
 Metadata-Version: 2.4
 Name: aiohomematic-config
-Version: 2026.12.0
+Version: 2026.12.1
 Summary: Presentation-layer library for Homematic device configuration UI.
-Author-email: SukramJ <sukramj@icloud.com>
+Author-email: SukramJ <me@sukramj.dev>
 License: MIT License
 Project-URL: Homepage, https://github.com/sukramj/aiohomematic-config
 Project-URL: Source Code, https://github.com/sukramj/aiohomematic-config
@@ -27,8 +27,8 @@ Classifier: Typing :: Typed
 Requires-Python: >=3.14
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: aiohomematic>=2026.11.3
-Requires-Dist: openccu-data>=2026.9.0
+Requires-Dist: aiohomematic>=2026.12.16
+Requires-Dist: openccu-data>=2026.12.12
 Requires-Dist: pydantic>=2.10.0
 Dynamic: license-file
 

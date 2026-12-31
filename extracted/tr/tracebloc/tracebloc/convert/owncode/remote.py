@@ -13,9 +13,11 @@ from __future__ import annotations
 import ast
 import dataclasses
 import json
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from tracebloc.convert.hub_folder import module_notes, refuse_unread_weights
 from tracebloc.convert.interfaces import (
     ComparedOutput,
     ConversionInput,
@@ -58,6 +60,8 @@ HUB_KEYS = ("auto_map", "architectures", "transformers_version", "_name_or_path"
 #: Weight files, in the order read.
 WEIGHT_FILES = ("model.safetensors", "pytorch_model.bin")
 SHARD_INDEXES = ("model.safetensors.index.json", "pytorch_model.bin.index.json")
+
+NO_WEIGHTS_NOTE = "the folder holds no weights; the model starts untrained"
 
 
 def model_key(key: str) -> bool:
@@ -120,6 +124,7 @@ def _weights(root: Path) -> dict[str, Any] | None:
     for name in WEIGHT_FILES:
         if (root / name).is_file():
             return dict(load(root / name, name).weights)
+    refuse_unread_weights(root)
     return None
 
 
@@ -152,7 +157,12 @@ def recognise(source: ConversionInput, root: Path) -> Recognition:
     config = json.loads((root / "config.json").read_text(encoding="utf-8"))
     tokenizer = root / "tokenizer.json"
     return recognise_parts(
-        source, root, config, _weights(root), tokenizer if tokenizer.is_file() else None
+        source,
+        root,
+        config,
+        _weights(root),
+        tokenizer if tokenizer.is_file() else None,
+        module_notes(root, root),
     )
 
 
@@ -162,6 +172,7 @@ def recognise_parts(
     config: dict[str, Any],
     weights: dict[str, Any] | None,
     tokenizer: Path | None,
+    notes: Iterable[str] = (),
 ) -> Recognition:
     """Remote code in ``root``, with its config and weights already read."""
     if not isinstance(config.get("auto_map"), dict):
@@ -196,11 +207,7 @@ def recognise_parts(
             "auto_map": auto_map,
             "weights": weights,
             "tokenizer": tokenizer,
-            "notes": (
-                []
-                if weights
-                else ["the folder holds no weights; the model starts untrained"]
-            ),
+            "notes": [*([] if weights else [NO_WEIGHTS_NOTE]), *notes],
         },
     )
 

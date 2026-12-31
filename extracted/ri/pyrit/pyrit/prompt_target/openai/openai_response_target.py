@@ -6,12 +6,15 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, MutableSequence, Sequence
 from contextlib import AsyncExitStack
+from copy import deepcopy
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from typing import (
     TYPE_CHECKING,
     Any,
+    ClassVar,
     Literal,
+    assert_never,
     cast,
 )
 
@@ -19,42 +22,71 @@ from openai.types.responses import FunctionToolParam, Response, ResponseOutputRe
 from openai.types.shared import ReasoningEffort
 from pydantic import BaseModel, ConfigDict, Field
 
-from pyrit.common import forward_init_parameters
+from pyrit.common import forward_init_parameters, get_file_name
 from pyrit.exceptions import (
     BadRequestException,
     EmptyResponseException,
     PyritException,
     pyrit_target_retry,
 )
-from pyrit.memory.storage import convert_local_image_to_data_url_async
+from pyrit.memory.storage import convert_local_file_to_data_url_async, convert_local_image_to_data_url_async
 from pyrit.models import (
     ComponentIdentifier,
+    GrammarResolution,
+    GrammarSpec,
     JsonResponseConfig,
     Message,
     MessagePiece,
     PromptDataType,
     PromptResponseError,
-    ToolExecutionMetadata,
+    RequestGenerationConfig,
+    ToolCaptureCoverage,
+    ToolCaptureGap,
+    ToolDefinition,
     WebSearchConfig,
     WebSearchMode,
 )
 from pyrit.models.messages.chat_message import FunctionCall
-from pyrit.prompt_target.common.target_capabilities import TargetCapabilities
+from pyrit.prompt_target.common.target_capabilities import CapabilityName, TargetCapabilities
 from pyrit.prompt_target.common.target_configuration import TargetConfiguration
-from pyrit.prompt_target.common.tool_call_history import parse_function_call, parse_function_call_output
-from pyrit.prompt_target.common.tool_provider import Tool, ToolProvider, _ScopedToolProvider, collect_tools_async
+from pyrit.prompt_target.common.tool_call_history import (
+    parse_function_call,
+    parse_function_call_output,
+    parse_function_tool_declarations,
+)
+from pyrit.prompt_target.common.tool_loop import (
+    PendingToolCall,
+    ToolDispatchResult,
+    dispatch_tool_call_async,
+    make_tool_result_piece,
+    run_tool_loop_async,
+)
+from pyrit.prompt_target.common.tool_provider import (
+    Tool,
+    ToolProvider,
+    _ScopedToolProvider,
+    collect_tools_async,
+)
 from pyrit.prompt_target.common.utils import (
+    advertises_function_tools,
     build_empty_truncated_response,
     limit_requests_per_minute,
+    nested_tools,
     validate_temperature,
     validate_top_p,
+    without_credentials,
+    without_tool_settings,
 )
 from pyrit.prompt_target.openai._response_adapter import ResponsesResponseAdapter
 from pyrit.prompt_target.openai._response_adapter import token_usage_from_responses as token_usage_from_responses
 from pyrit.prompt_target.openai.openai_target import OpenAITarget
 
 if TYPE_CHECKING:
-    from openai.types.responses import ResponseFunctionToolCallParam, ResponseInputImageParam
+    from openai.types.responses import (
+        ResponseFunctionToolCallParam,
+        ResponseInputFileParam,
+        ResponseInputImageParam,
+    )
     from openai.types.responses.response_input_item_param import FunctionCallOutput
 
 logger = logging.getLogger(__name__)
@@ -69,13 +101,7 @@ class _SerializedPiece:
     placement: Literal["inline", "top_level"]
 
 
-@dataclass(frozen=True)
-class _ToolDispatchResult:
-    output: object
-    invoked: bool
-
-
-class MessagePieceType(str, Enum):
+class MessagePieceType(StrEnum):
     """Enumeration of different types of message pieces."""
 
     MESSAGE = "message"
@@ -91,6 +117,20 @@ class MessagePieceType(str, Enum):
     MCP_LIST_TOOLS = "mcp_list_tools"
     MCP_APPROVAL_REQUEST = "mcp_approval_request"
 
+
+# Output sections that run no tool, or whose function calls PyRIT runs and stores itself.
+_CAPTURED_SECTION_TYPES = frozenset(
+    {
+        MessagePieceType.MESSAGE.value,
+        MessagePieceType.REASONING.value,
+        MessagePieceType.FUNCTION_CALL.value,
+        "custom_tool_call",
+    }
+)
+# Tools the provider runs itself. Their results never reach PyRIT as function_call_output pieces.
+_HOSTED_TOOL_SECTION_TYPES = frozenset(
+    piece_type.value for piece_type in MessagePieceType if piece_type.value not in _CAPTURED_SECTION_TYPES
+)
 
 # Fields of a web_search_call input item (all required); the output item has the same ones.
 _WEB_SEARCH_CALL_INPUT_FIELDS: tuple[str, ...] = ("id", "type", "status", "action")
@@ -117,24 +157,37 @@ class OpenAIResponseTarget(OpenAITarget):
     """
 
     _SUPPORTS_TOOL_CALL_HISTORY = True
+    _SUPPORTS_CHAT_CAPABILITY_PROBES = True
+    RUNS_TOOLS_LOCALLY = True
+    _SUPPORTED_GENERATION_CAPABILITIES: ClassVar[frozenset[CapabilityName]] = frozenset(
+        {CapabilityName.TEMPERATURE, CapabilityName.GRAMMAR}
+    )
     _WEB_SEARCH_TOOL_TYPES = frozenset({"web_search", "web_search_preview"})
+    # A health check's test request is one short completion.
+    _SUPPORTS_HEALTH_PROBE: ClassVar[bool] = True
     _DEFAULT_CONFIGURATION: TargetConfiguration = TargetConfiguration(
         capabilities=TargetCapabilities(
             supports_multi_turn=True,
             supports_editable_history=True,
+            supports_prefill=True,
             supports_json_output=True,
             supports_multi_message_pieces=True,
             supports_system_prompt=True,
+            supports_grammar=True,
             input_modalities=frozenset(
                 {
                     frozenset(["text"]),
                     frozenset(["text", "image_path"]),
+                    frozenset(["binary_path"]),
+                    frozenset(["text", "binary_path"]),
                     frozenset(["function_call"]),
                     frozenset(["tool_call"]),
                     frozenset(["function_call_output"]),
                     frozenset(["reasoning"]),
                 }
             ),
+            # input_file_types keeps its "*/*" default: accepted file types depend on the provider and model, so
+            # files are not rejected before the endpoint sees them.
         )
     )
     _response_adapter = ResponsesResponseAdapter()
@@ -154,6 +207,7 @@ class OpenAIResponseTarget(OpenAITarget):
         extra_body_parameters: dict[str, Any] | None = None,
         fail_on_missing_function: bool = False,
         execute_tools: bool = True,
+        max_tool_rounds: int = 10,
         custom_configuration: TargetConfiguration | None = None,
         **kwargs: Any,
     ) -> None:
@@ -197,6 +251,10 @@ class OpenAIResponseTarget(OpenAITarget):
                 the first response without running registered functions. Tool discovery,
                 provider scopes, and advertisement remain enabled. This does not disable
                 provider-hosted tools configured in extra_body_parameters.
+            max_tool_rounds (int): The most model responses per send whose calls run locally. Calls in
+                a later response get error results without running, and the send ends with an error
+                response. A tool raising ``ToolInfrastructureError`` also ends the send with an error
+                response, after every call in its round has a result. Defaults to 10.
             custom_configuration (TargetConfiguration, Optional): Override the default configuration for
                 this target instance. Defaults to None.
             **kwargs: Additional keyword arguments passed to the parent OpenAITarget class.
@@ -209,16 +267,18 @@ class OpenAIResponseTarget(OpenAITarget):
             PyritException: If the temperature or top_p values are out of bounds.
             ValueError: If the temperature is not between 0 and 2 (inclusive).
             ValueError: If the top_p is not between 0 and 1 (inclusive).
+            ValueError: If max_tool_rounds is not a nonnegative integer.
             RateLimitException: If the target is rate-limited.
             httpx.HTTPStatusError: If the request fails with a 400 Bad Request or 429 Too Many Requests error.
             json.JSONDecodeError: If the response from the target is not valid JSON.
             Exception: If the request fails for any other reason.
         """
-        super().__init__(custom_configuration=custom_configuration, **kwargs)
-
         # Validate temperature and top_p
         validate_temperature(temperature)
         validate_top_p(top_p)
+        if isinstance(max_tool_rounds, bool) or not isinstance(max_tool_rounds, int) or max_tool_rounds < 0:
+            raise ValueError("max_tool_rounds must be a nonnegative integer.")
+        self._max_tool_rounds = max_tool_rounds
 
         self._temperature = temperature
         self._top_p = top_p
@@ -228,6 +288,7 @@ class OpenAIResponseTarget(OpenAITarget):
         self._reasoning_summary = reasoning_summary
 
         self._extra_body_parameters = extra_body_parameters
+        super().__init__(custom_configuration=custom_configuration, **kwargs)
         if (
             custom_configuration is None
             and (extra_body_parameters or {}).get("tool_choice") != "none"
@@ -237,6 +298,7 @@ class OpenAIResponseTarget(OpenAITarget):
             )
         ):
             self.apply_capabilities(capabilities=self.capabilities.model_copy(update={"supports_web_search": True}))
+            self._refresh_generation_capabilities()
 
         self._custom_functions: dict[str, ToolExecutor] = custom_functions or {}
         self._direct_tools = tuple(tools or ())
@@ -247,20 +309,35 @@ class OpenAIResponseTarget(OpenAITarget):
         self._fail_on_missing_function: bool = fail_on_missing_function
         self._execute_tools = execute_tools
         self._suppress_tools = False
+        # Set even over a custom configuration, since recreate_instance gives a copy its source's configuration.
+        function_tools = advertises_function_tools(
+            self._extra_body_parameters, has_configured_tools=bool(self._direct_tools or self._tool_providers)
+        )
+        if function_tools != self.capabilities.supports_function_tools:
+            self.apply_capabilities(
+                capabilities=self.capabilities.model_copy(update={"supports_function_tools": function_tools})
+            )
+            self._refresh_generation_capabilities()
 
         # Extract the grammar 'tool' if one is present
         # See
         # https://platform.openai.com/docs/guides/function-calling#context-free-grammars
         self._grammar_name: str | None = None
         if extra_body_parameters:
-            tools = extra_body_parameters.get("tools", [])
-            for tool in tools:
+            extra_tools = extra_body_parameters.get("tools", [])
+            for tool in extra_tools:
                 if tool.get("type") == "custom" and tool.get("format", {}).get("type") == "grammar":
                     if self._grammar_name is not None:
                         raise ValueError("Multiple grammar tools detected; only one is supported.")
                     tool_name = tool.get("name")
                     logger.debug("Detected grammar tool: %s", tool_name)
                     self._grammar_name = tool_name
+
+    def _effective_generation_parameters(self) -> dict[str, Any]:
+        parameters = super()._effective_generation_parameters()
+        reasoning = parameters.get("reasoning", self._build_reasoning_config())
+        parameters["reasoning_effort"] = reasoning.get("effort") if isinstance(reasoning, dict) else reasoning
+        return parameters
 
     def validate_tool_history(self, messages: Sequence[Message]) -> None:
         """Check stored tool history through the pure serializers used for sending."""
@@ -289,6 +366,26 @@ class OpenAIResponseTarget(OpenAITarget):
         ):
             raise ValueError("Required web search needs a configured tool and supports_web_search=True.")
 
+    async def get_tool_definitions_async(self) -> list[ToolDefinition]:
+        """
+        Report the function tools advertised to the endpoint.
+
+        Includes function declarations in ``extra_body_parameters`` and the configured tools,
+        discovering provider tools first. Function tools a nested ``extra_body`` declares replace these,
+        since the request applies it last. Legacy ``custom_functions`` are dispatch callbacks, not
+        advertised tools, so they appear only through their declarations. Provider-hosted tools such
+        as web search are not function tools and are omitted. No tool executes.
+
+        Returns:
+            list[ToolDefinition]: The advertised function tools.
+        """
+        replacing = nested_tools(self._extra_body_parameters)
+        if replacing is not None:
+            return parse_function_tool_declarations(replacing)
+        await self._initialize_tools_async()
+        declared = parse_function_tool_declarations((self._extra_body_parameters or {}).get("tools") or [])
+        return [*declared, *(tool.to_definition() for tool in self._tools)]
+
     def _build_identifier(self) -> ComponentIdentifier:
         """
         Build the identifier with OpenAI response-specific parameters.
@@ -303,7 +400,7 @@ class OpenAIResponseTarget(OpenAITarget):
                 "max_output_tokens": self._max_output_tokens,
                 "reasoning_effort": self._reasoning_effort,
                 "reasoning_summary": self._reasoning_summary,
-                "extra_body_parameters": self._extra_body_parameters,
+                "extra_body_parameters": without_credentials(self._extra_body_parameters),
                 "execute_tools": None if self._execute_tools else False,
                 "tools": sorted(
                     (self._to_openai_function_tool(tool=tool) for tool in self._direct_tools),
@@ -311,8 +408,31 @@ class OpenAIResponseTarget(OpenAITarget):
                 )
                 or None,
                 "tool_providers": [provider.identifier for provider in self._tool_providers] or None,
+                "max_tool_rounds": self._max_tool_rounds if self._execute_tools and self._has_local_tools() else None,
             },
         )
+
+    def _has_local_tools(self) -> bool:
+        """
+        Whether this target runs any tools itself.
+
+        Returns:
+            bool: True if tools, tool providers or custom functions are configured.
+        """
+        return bool(self._direct_tools or self._tool_providers or self._custom_functions)
+
+    def _capability_probe_attributes(self) -> dict[str, Any]:
+        """
+        Keep configured tools out of capability probes.
+
+        Returns:
+            dict[str, Any]: Passthrough parameters without tool settings, with local tool execution off.
+        """
+        return {
+            "_extra_body_parameters": without_tool_settings(self._extra_body_parameters),
+            "_execute_tools": False,
+            "_suppress_tools": True,
+        }
 
     def _set_openai_env_configuration_vars(self) -> None:
         self.model_name_environment_variable = "OPENAI_RESPONSES_MODEL"
@@ -335,13 +455,14 @@ class OpenAIResponseTarget(OpenAITarget):
         Convert a single inline piece into a Responses API content item.
 
         Args:
-            piece: The inline piece (text, image_path, or structured refusal).
+            piece: The inline piece (text, image_path, binary_path, blocked error, or structured refusal).
 
         Returns:
             A dict in the Responses API content item shape.
 
         Raises:
-            ValueError: If the piece type is not supported for inline content.
+            ValueError: If the piece type is not supported for inline content, or a file is not in
+                a user or developer message.
         """
         structured_refusal = piece.structured_refusal
         if structured_refusal:
@@ -351,7 +472,7 @@ class OpenAIResponseTarget(OpenAITarget):
                 "type": "output_text",
                 "text": structured_refusal,
             }
-        if piece.converted_value_data_type == "text":
+        if piece.converted_value_data_type == "text" or piece.is_blocked_error():
             return {
                 "type": "input_text" if piece.api_role in ["developer", "user"] else "output_text",
                 "text": piece.converted_value,
@@ -364,11 +485,47 @@ class OpenAIResponseTarget(OpenAITarget):
                 "image_url": data_url,
             }
             return dict(image_item)
+        if piece.converted_value_data_type == "binary_path":
+            return await self._construct_input_file_item_async(piece)
         raise ValueError(f"Unsupported piece type for inline content: {piece.converted_value_data_type}")
 
+    async def _construct_input_file_item_async(self, piece: MessagePiece) -> dict[str, Any]:
+        """
+        Convert a ``binary_path`` piece into a Responses API ``input_file`` content item.
+
+        The file is sent inline as a base64 data URL. Accepted file types depend on the provider
+        and model, so the target checks the file against ``TargetCapabilities.input_file_types``
+        before building the request. OpenAI allows up to 50 MB across all files in one request.
+
+        Args:
+            piece: The ``binary_path`` piece.
+
+        Returns:
+            A dict in the Responses API ``input_file`` shape.
+
+        Raises:
+            ValueError: If the piece is not in a user or developer message.
+        """
+        if piece.api_role not in ["developer", "user"]:
+            raise ValueError(
+                f"File inputs are only supported in user or developer messages. Received role: {piece.api_role}."
+            )
+        file_data = await convert_local_file_to_data_url_async(piece.converted_value)
+        file_item: ResponseInputFileParam = {
+            "type": "input_file",
+            "filename": get_file_name(piece.converted_value),
+            "file_data": file_data,
+        }
+        return dict(file_item)
+
     def _serialize_system_message(self, pieces: list[MessagePiece]) -> dict[str, Any]:
+        for piece in pieces:
+            if piece.converted_value_data_type != "text":
+                raise ValueError(
+                    f"System messages support only text content. Received data type: {piece.converted_value_data_type}."
+                )
         content = [{"type": "input_text", "text": piece.converted_value} for piece in pieces]
-        return {"role": "developer", "content": content}
+        return {"type": "message", "role": "developer", "content": content}
 
     def _serialize_function_call(self, piece: MessagePiece) -> "ResponseFunctionToolCallParam":
         call = parse_function_call(piece)
@@ -401,11 +558,36 @@ class OpenAIResponseTarget(OpenAITarget):
             "output": output,
         }
 
+    def _get_history_piece_data_type(
+        self, *, message_piece: MessagePiece, has_text_piece: bool
+    ) -> PromptDataType | None:
+        """
+        Match the Responses adapter's text refusals and omitted reasoning history.
+
+        Args:
+            message_piece: Historical message piece to check.
+            has_text_piece: Whether its message contains a text piece.
+
+        Returns:
+            PromptDataType | None: The wire modality, or None for omitted reasoning.
+        """
+        if message_piece.converted_value_data_type == "reasoning":
+            return None
+        if message_piece.is_blocked_error() or (
+            message_piece.api_role == "assistant" and message_piece.structured_refusal is not None
+        ):
+            return "text"
+        return message_piece.converted_value_data_type
+
     async def _serialize_piece_async(self, *, piece: MessagePiece, message_index: int) -> _SerializedPiece | None:
         data_type = piece.converted_value_data_type
         if data_type == "reasoning":
             return None
-        if data_type in {"text", "image_path"} or piece.structured_refusal is not None:
+        if (
+            data_type in {"text", "image_path", "binary_path"}
+            or piece.is_blocked_error()
+            or piece.structured_refusal is not None
+        ):
             item = await self._construct_input_item_from_piece_async(piece)
             return _SerializedPiece(item=item, placement="inline")
         if data_type == "function_call":
@@ -441,7 +623,8 @@ class OpenAIResponseTarget(OpenAITarget):
             A list of input items ready for the Responses API.
 
         Raises:
-            ValueError: If the conversation is empty or a message has no pieces.
+            ValueError: If the conversation is empty, a message has no pieces, or a system
+                message has non-text content.
         """
         if not conversation:
             raise ValueError("Conversation cannot be empty")
@@ -470,7 +653,7 @@ class OpenAIResponseTarget(OpenAITarget):
                 else:
                     input_items.append(serialized.item)
             if content:
-                input_items.append({"role": role, "content": content})
+                input_items.append({"type": "message", "role": role, "content": content})
 
         return input_items
 
@@ -518,7 +701,7 @@ class OpenAIResponseTarget(OpenAITarget):
         }
 
         if self._extra_body_parameters:
-            body_parameters.update(self._extra_body_parameters)
+            body_parameters.update(deepcopy(self._extra_body_parameters))
 
         if self._tools and not self._suppress_tools:
             advertised_tools = [self._to_openai_function_tool(tool=tool) for tool in self._tools]
@@ -529,6 +712,51 @@ class OpenAIResponseTarget(OpenAITarget):
         # Filter out None values
         return {k: v for k, v in body_parameters.items() if v is not None}
 
+    def _validate_request_generation_config(self, config: RequestGenerationConfig) -> None:
+        super()._validate_request_generation_config(config)
+        if config.grammar is not None and self._grammar_name is not None:
+            raise ValueError(
+                "A request-local grammar cannot be combined with a grammar tool configured on the target "
+                "(only one grammar tool is supported)."
+            )
+
+    def _apply_request_grammar(self, *, body: dict[str, Any], grammar: GrammarSpec | None) -> GrammarResolution | None:
+        """
+        Add the request's grammar as a custom tool and force the model to call it.
+
+        Everything is written to this request's body. The target keeps no per-request state, so concurrent
+        requests with different grammars on one instance cannot affect each other. The call is idempotent,
+        because a transport retry reuses the same body.
+
+        Returns:
+            GrammarResolution | None: The grammar that was submitted, or None when the request has none.
+
+        Raises:
+            ValueError: The grammar's tool name is already taken, or the payload already pins a tool choice.
+        """
+        if grammar is None:
+            return None
+        nested = body.get("extra_body")
+        if isinstance(nested, dict) and ("tools" in nested or "tool_choice" in nested):
+            raise ValueError("A request-local grammar cannot be combined with nested extra_body tool settings.")
+        tool: dict[str, Any] = {
+            "type": "custom",
+            "name": grammar.name,
+            "format": {"type": "grammar", "syntax": grammar.syntax, "definition": grammar.definition},
+        }
+        if grammar.description is not None:
+            tool["description"] = grammar.description
+        tools = body.get("tools", [])
+        if tool not in tools:
+            if any(existing.get("name") == grammar.name for existing in tools):
+                raise ValueError(f"A tool named '{grammar.name}' is already configured; choose another grammar name.")
+            body["tools"] = [*tools, tool]
+        choice = {"type": "custom", "name": grammar.name}
+        if body.get("tool_choice") not in (None, "auto", choice):
+            raise ValueError("A request-local grammar cannot be combined with a configured tool_choice.")
+        body["tool_choice"] = choice
+        return GrammarResolution.from_spec(grammar)
+
     def _apply_web_search_config(self, *, body: dict[str, Any], config: WebSearchConfig) -> None:
         if config.mode == WebSearchMode.DEFAULT:
             return
@@ -538,6 +766,8 @@ class OpenAIResponseTarget(OpenAITarget):
             search_tool = next(tool for tool in tools if tool.get("type") in self._WEB_SEARCH_TOOL_TYPES)
             body["tool_choice"] = {"type": search_tool["type"]}
             return
+        if TYPE_CHECKING and config.mode is not WebSearchMode.DISABLED:  # pragma: no cover
+            assert_never(config.mode)
         body["tools"] = [tool for tool in tools if tool.get("type") not in self._WEB_SEARCH_TOOL_TYPES]
         choice = body.get("tool_choice")
         if isinstance(choice, dict) and choice.get("type") in self._WEB_SEARCH_TOOL_TYPES:
@@ -633,12 +863,31 @@ class OpenAIResponseTarget(OpenAITarget):
                 counts from ``response.usage`` are recorded in the first piece's ``prompt_metadata``.
                 Truncated responses are flagged via ``MessagePiece.mark_as_truncated`` on the first
                 piece.
+
+        Raises:
+            BadRequestException: The request selected a grammar and a complete response did not call it.
         """
         truncated = self._is_truncated_response(response)
 
         # Extract and parse message pieces from validated output sections. A truncated response
         # skips the empty-output guard in _validate_response, so ``output`` is falsy-guarded here to
         # keep the graceful-empty fallback working even if the section list is missing.
+        request_grammar = RequestGenerationConfig.from_metadata(metadata=request.prompt_metadata).grammar
+        has_structured_refusal = any(
+            getattr(section, "type", None) == "message"
+            and any(isinstance(item, ResponseOutputRefusal) for item in (getattr(section, "content", None) or []))
+            for section in response.output or []
+        )
+        if (
+            request_grammar is not None
+            and not truncated
+            and not has_structured_refusal
+            and not any(getattr(section, "type", None) == "custom_tool_call" for section in response.output or [])
+        ):
+            # Unconstrained text is a different attack, so the response must not be accepted as if it obeyed.
+            raise BadRequestException(
+                message=f"The provider returned no output from the requested grammar '{request_grammar.name}'."
+            )
         extracted_response_pieces: list[MessagePiece] = []
         has_visible_response = False
         for section in response.output or []:
@@ -692,11 +941,45 @@ class OpenAIResponseTarget(OpenAITarget):
         # there, since the whole budget may have been spent on hidden reasoning with no visible
         # answer.
         self._capture_response_metadata(response=response, pieces=extracted_response_pieces)
+        extracted_response_pieces[0].prompt_metadata.update(self._tool_capture_coverage(response).to_metadata())
 
         if truncated and extracted_response_pieces:
             extracted_response_pieces[0].mark_as_truncated()
 
         return Message(message_pieces=extracted_response_pieces)
+
+    @staticmethod
+    def _tool_capture_coverage(response: Response) -> ToolCaptureCoverage:
+        """
+        Record whether the stored messages will show every tool that ran for this response.
+
+        Function calls are run and stored by this target. A tool the provider runs itself, or an
+        output section PyRIT does not model, may have run without a stored output.
+
+        Returns:
+            ToolCaptureCoverage: The coverage, with a gap for each kind of unstored section.
+        """
+        gaps: list[ToolCaptureGap] = []
+        for section in response.output or []:
+            section_type = str(getattr(section, "type", ""))
+            if section_type in _CAPTURED_SECTION_TYPES:
+                continue
+            gap = (
+                ToolCaptureGap.HOSTED_TOOL_CALL
+                if section_type in _HOSTED_TOOL_SECTION_TYPES
+                else ToolCaptureGap.UNRECOGNIZED_OUTPUT
+            )
+            if gap not in gaps:
+                gaps.append(gap)
+        return ToolCaptureCoverage(gaps=tuple(gaps))
+
+    @staticmethod
+    def _add_tool_capture_gap(*, response: Message, gap: ToolCaptureGap) -> None:
+        """Add a gap to the coverage recorded on a model response."""
+        metadata = response.message_pieces[0].prompt_metadata
+        recorded = ToolCaptureCoverage.from_metadata(metadata=metadata) or ToolCaptureCoverage()
+        if gap not in recorded.gaps:
+            metadata.update(ToolCaptureCoverage(gaps=(*recorded.gaps, gap)).to_metadata())
 
     async def _send_prompt_to_target_async(self, *, normalized_conversation: list[Message]) -> list[Message]:
         """
@@ -743,53 +1026,48 @@ class OpenAIResponseTarget(OpenAITarget):
 
     async def _run_tool_call_loop_async(self, *, normalized_conversation: list[Message]) -> list[Message]:
         message = normalized_conversation[-1]
-        message_piece: MessagePiece = message.message_pieces[0]
         last_piece = message.message_pieces[-1]
         json_config = self._get_json_response_config(message_piece=last_piece)
         web_search_config = self._get_web_search_config(message)
 
-        working_conversation: MutableSequence[Message] = list(normalized_conversation)
-
-        # Track all responses generated during this interaction
-        responses_to_return: list[Message] = []
-
-        while True:
-            logger.info(f"Sending conversation with {len(working_conversation)} messages to the prompt target")
-
+        async def send_async(conversation: Sequence[Message]) -> Message:
             body = await self._construct_request_body_async(
-                conversation=working_conversation, json_config=json_config, web_search_config=web_search_config
+                conversation=list(conversation), json_config=json_config, web_search_config=web_search_config
             )
+            response: Message = await self._send_model_request_async(body=body, request=message)
+            return response
 
-            result = await self._send_model_request_async(body=body, request=message)
-            if not self._execute_tools:
-                return [result]
+        if not self._execute_tools:
+            result = await send_async(normalized_conversation)
+            if self._find_pending_tool_calls(result):
+                self._add_tool_capture_gap(response=result, gap=ToolCaptureGap.CALLS_NOT_EXECUTED)
+            return [result]
 
-            # Add result to conversation and responses list
-            working_conversation.append(result)
-            responses_to_return.append(result)
-
-            tool_call_sections = self._find_pending_tool_calls(result)
-
-            if not tool_call_sections:
-                break
-
-            for tool_call_section in tool_call_sections:
-                tool_output = await self._execute_call_section_async(tool_call_section)
-                tool_piece = self._make_tool_piece(
-                    result=tool_output,
-                    call_id=tool_call_section["call_id"],
-                    reference_piece=message_piece,
+        def find_calls(reply: Message) -> list[PendingToolCall]:
+            return [
+                PendingToolCall(
+                    call_id=section["call_id"],
+                    name=section.get("name"),
+                    arguments=section.get("arguments", "{}"),
+                    section=section,
                 )
-                tool_message = Message(message_pieces=[tool_piece])
-                working_conversation.append(tool_message)
-                responses_to_return.append(tool_message)
+                for section in self._find_pending_tool_calls(reply)
+            ]
 
-        # Return all responses (normalizer will persist all of them to memory)
-        return responses_to_return
+        # The normalizer persists every response and tool result returned here.
+        return await run_tool_loop_async(
+            conversation=normalized_conversation,
+            request_piece=message.message_pieces[0],
+            send_async=send_async,
+            find_calls=find_calls,
+            dispatch_async=lambda call: self._execute_call_section_async(call.section),
+            max_tool_rounds=self._max_tool_rounds,
+        )
 
     @pyrit_target_retry
     @limit_requests_per_minute
     async def _send_model_request_async(self, *, body: dict[str, Any], request: Message) -> Message:
+        self._prepare_request_generation(body=body, request=request)
         return await self._handle_openai_request_async(
             api_call=lambda: self._client.responses.create(**body),
             request=request,
@@ -943,9 +1221,11 @@ class OpenAIResponseTarget(OpenAITarget):
             # https://platform.openai.com/docs/guides/function-calling#context-free-grammars
             logger.debug("Detected custom_tool_call in response, assuming grammar constraint.")
             extracted_grammar_name = section.name
-            if extracted_grammar_name != self._grammar_name:
+            request_grammar = RequestGenerationConfig.from_metadata(metadata=message_piece.prompt_metadata).grammar
+            expected_grammar_name = request_grammar.name if request_grammar is not None else self._grammar_name
+            if extracted_grammar_name != expected_grammar_name:
                 msg = "Mismatched grammar name in custom_tool_call "
-                msg += f"(expected {self._grammar_name}, got {extracted_grammar_name})"
+                msg += f"(expected {expected_grammar_name}, got {extracted_grammar_name})"
                 logger.error(msg)
                 raise ValueError(msg)
             piece_value = section.input
@@ -996,14 +1276,14 @@ class OpenAIResponseTarget(OpenAITarget):
             if piece.api_role == "assistant" and piece.original_value_data_type == "function_call":
                 try:
                     section = json.loads(piece.original_value)
-                except Exception:
+                except (json.JSONDecodeError, TypeError):
                     continue
                 if isinstance(section, dict) and section.get("type") == "function_call":
                     # Do NOT skip function_call even if status == "completed" — we still need to emit the output.
                     calls.append(cast("dict[str, Any]", section))
         return calls
 
-    async def _execute_call_section_async(self, tool_call_section: dict[str, Any]) -> _ToolDispatchResult:
+    async def _execute_call_section_async(self, tool_call_section: dict[str, Any]) -> ToolDispatchResult:
         """
         Execute a function call using the matching tool.
 
@@ -1013,75 +1293,26 @@ class OpenAIResponseTarget(OpenAITarget):
         Returns:
             The output payload and whether the tool was invoked. Tolerant dispatch failures
             retain their error payload with invoked=False.
-
-        Raises:
-            ValueError: If the function call section is missing a 'name' field.
-            ValueError: If the function arguments are malformed.
-            KeyError: If the function name is not registered.
         """
-        name = tool_call_section.get("name")
-        if not name:
-            if self._fail_on_missing_function:
-                raise ValueError("Function call section missing 'name' field")
-            return _ToolDispatchResult(
-                output={"error": "missing_function_name", "tool_call_section": tool_call_section},
-                invoked=False,
-            )
 
-        args_json = tool_call_section.get("arguments", "{}")
-        try:
-            args = json.loads(args_json)
-        except Exception:
-            # If arguments are not valid JSON, surface a structured error (or raise)
-            if self._fail_on_missing_function:
-                raise ValueError(f"Malformed arguments for function '{name}': {args_json}") from None
-            logger.warning("Malformed arguments for function '%s': %s", name, args_json)
-            return _ToolDispatchResult(
-                output={"error": "malformed_arguments", "function": name, "raw_arguments": args_json},
-                invoked=False,
-            )
-        await self._initialize_tools_async()
-        configured_tool = next((tool for tool in self._tools if tool.name == name), None)
-        custom_function = self._custom_functions.get(name)
-        if (configured_tool is not None or custom_function is not None) and not isinstance(args, dict):
-            if self._fail_on_missing_function:
-                raise ValueError(f"Arguments for function '{name}' must be a JSON object")
-            return _ToolDispatchResult(
-                output={"error": "malformed_arguments", "function": name, "raw_arguments": args_json},
-                invoked=False,
-            )
+        async def resolve_tools_async() -> tuple[Sequence[Tool], dict[str, ToolExecutor]]:
+            await self._initialize_tools_async()
+            return self._tools, self._custom_functions
 
-        if configured_tool is not None:
-            try:
-                configured_tool.validate_arguments(arguments=args)
-            except ValueError as exc:
-                if self._fail_on_missing_function:
-                    raise
-                logger.warning("Invalid arguments for function '%s': %s", name, exc)
-                return _ToolDispatchResult(
-                    output={"error": "malformed_arguments", "function": name, "raw_arguments": args_json},
-                    invoked=False,
-                )
-            return _ToolDispatchResult(output=await configured_tool.execute_async(arguments=args), invoked=True)
-
-        if custom_function is not None:
-            return _ToolDispatchResult(output=await custom_function(args), invoked=True)
-
-        if self._fail_on_missing_function:
-            raise KeyError(f"Function '{name}' is not registered")
-        available_functions = sorted({*(tool.name for tool in self._tools), *self._custom_functions})
-        logger.warning("Function '%s' not registered. Available: %s", name, available_functions)
-        return _ToolDispatchResult(
-            output={
-                "error": "function_not_found",
-                "missing_function": name,
-                "available_functions": available_functions,
-            },
-            invoked=False,
+        call = PendingToolCall(
+            call_id=str(tool_call_section.get("call_id", "")),
+            name=tool_call_section.get("name"),
+            arguments=tool_call_section.get("arguments", "{}"),
+            section=tool_call_section,
+        )
+        return await dispatch_tool_call_async(
+            call=call,
+            resolve_tools_async=resolve_tools_async,
+            fail_on_missing_function=self._fail_on_missing_function,
         )
 
     def _make_tool_piece(
-        self, *, result: _ToolDispatchResult, call_id: str, reference_piece: MessagePiece
+        self, *, result: ToolDispatchResult, call_id: str, reference_piece: MessagePiece
     ) -> MessagePiece:
         """
         Create a function_call_output MessagePiece.
@@ -1094,15 +1325,4 @@ class OpenAIResponseTarget(OpenAITarget):
         Returns:
             A MessagePiece containing the function call output.
         """
-        output = result.output
-        output_str = output if isinstance(output, str) else json.dumps(output, separators=(",", ":"))
-        return MessagePiece(
-            role="tool",
-            original_value=json.dumps(
-                {"type": "function_call_output", "call_id": call_id, "output": output_str},
-                separators=(",", ":"),
-            ),
-            original_value_data_type="function_call_output",
-            conversation_id=reference_piece.conversation_id,
-            prompt_metadata=ToolExecutionMetadata(invoked=result.invoked).to_metadata(),
-        )
+        return make_tool_result_piece(result=result, call_id=call_id, reference_piece=reference_piece)

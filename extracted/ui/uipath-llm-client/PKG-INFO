@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: uipath-llm-client
-Version: 1.24.3
+Version: 1.24.5
 Summary: UiPath LLM Client
 Author-email: Cosmin Maria <cosmin.maria@uipath.com>, Dragos Bobolea <dragos.bobolea@uipath.com>
 License-Expression: MIT
@@ -14,14 +14,14 @@ Requires-Dist: uipath-platform<1.0.0,>=0.3.4
 Provides-Extra: all
 Requires-Dist: anthropic<1.0.0,>=0.96.0; extra == 'all'
 Requires-Dist: google-genai<2.0.0,>=1.73.1; extra == 'all'
-Requires-Dist: litellm==1.83.7; extra == 'all'
+Requires-Dist: litellm==1.114.1; extra == 'all'
 Requires-Dist: openai<3.0.0,>=2.30.0; extra == 'all'
 Provides-Extra: anthropic
 Requires-Dist: anthropic<1.0.0,>=0.96.0; extra == 'anthropic'
 Provides-Extra: google
 Requires-Dist: google-genai<2.0.0,>=1.73.1; extra == 'google'
 Provides-Extra: litellm
-Requires-Dist: litellm==1.83.7; extra == 'litellm'
+Requires-Dist: litellm==1.114.1; extra == 'litellm'
 Provides-Extra: openai
 Requires-Dist: openai<3.0.0,>=2.30.0; extra == 'openai'
 Description-Content-Type: text/markdown

@@ -44,6 +44,7 @@ from .models import (
     KindChoice,
     LaneletSlot,
     RouteSearch,
+    SELECTOR_CANDIDATE,
     ScenarioDocument,
     action_entity,
     actor_kind,
@@ -70,6 +71,7 @@ from ..trajectory.authoring import (
 )
 from ..action_state import ActionState
 from ..metrics import ROUTE_METRICS, TIMED_ROUTE_METRICS
+from ..hils.values import ecu_fields, ecu_value
 from ..constants import FIXED_DELTA_SECONDS, MIN_BACKGROUND_SPEED_KMH
 from ..scaffold.names import SCENARIO_NAME_PATTERN
 from .field_bounds import bounds_text, within_bounds
@@ -294,6 +296,12 @@ class _Refs:
     #: each case (:class:`KindChoice`): an action of one that a case leaves
     #: out is not held to its kind in that case.
     chosen_kinds: frozenset[str] = frozenset()
+    #: The ids of the document's entity selectors (:class:`EntitySelector`),
+    #: which an entity field may name as it may an entity.
+    selectors: set[str] = field(default_factory=set)
+    #: Inside a selector's ``where`` tree: an entity field may hold
+    #: ``$candidate`` (:data:`SELECTOR_CANDIDATE`).
+    candidate: bool = False
 
 
 #: Spawn constraints and offset bindings describe lanelets, never entities or
@@ -361,7 +369,18 @@ def _check_field(
                 object_id,
             )
     elif spec.kind == "entity":
-        if str(value) not in refs.entities:
+        if str(value) == SELECTOR_CANDIDATE and not refs.candidate:
+            out.error(
+                f"{path}.{spec.name}",
+                f"{spec.label}: {SELECTOR_CANDIDATE} stands for a selector's "
+                "candidate, only in a selector's where.",
+                object_id,
+            )
+        elif (
+            str(value) not in refs.entities
+            and str(value) not in refs.selectors
+            and not (refs.candidate and str(value) == SELECTOR_CANDIDATE)
+        ):
             out.error(
                 f"{path}.{spec.name}",
                 f"{spec.label} references unknown entity {value!r}.",
@@ -761,6 +780,8 @@ def _check_condition(
     _check_map_area(out, path, node)
     _check_condition_frame(out, path, node)
     _check_equal_tolerance(out, path, spec, node)
+    if node.type == "ecu_value":
+        _check_ecu_value(out, path, node)
 
     for index, child in enumerate(node.children):
         _check_condition(out, f"{path}.children[{index}]", child, refs, owner)
@@ -1246,6 +1267,8 @@ def _check_action(out: _Collector, path: str, node: ActionNode, refs: _Refs) -> 
     _check_unknown_params(out, path, spec.fields, node.params, node.id)
     _check_searches(out, path, spec, node)
     _check_choices(out, path, spec, node.params, node.id)
+    if node.type == "ecu_send":
+        _check_ecu_send(out, path, node)
     if node.type == "routing":
         _check_routing(out, path, node)
     if node.type == "spawn":
@@ -1824,6 +1847,34 @@ def _check_traffic_constraints(out: _Collector, path: str, node: ActionNode) -> 
         out.error(
             f"{path}.constraints",
             f"The constraints do not parse: {exc}",
+            node.id,
+        )
+
+
+def _check_ecu_send(out: _Collector, path: str, node: ActionNode) -> None:
+    """The fields sent to an ECU are ``name=value``, as the action reads them."""
+    fields = node.params.get("fields")
+    if isinstance(fields, str) and fields.strip():
+        try:
+            ecu_fields(fields, "Fields")
+        except ValueError as exc:
+            out.error(f"{path}.fields", f"{exc}.", node.id)
+
+
+def _check_ecu_value(out: _Collector, path: str, node: ConditionNode) -> None:
+    """Text, such as an ECU's state, is only equal or not."""
+    value = _value(node, "value")
+    if _is_blank(value) or not isinstance(value, (str, int, float)):
+        return
+    try:
+        text = isinstance(ecu_value(value, "Value"), str)
+    except ValueError as exc:
+        out.error(f"{path}.value", f"{exc}.", node.id)
+        return
+    if text and str(_value(node, "rule")) != "equal_to":
+        out.error(
+            f"{path}.rule",
+            f'{value!r} is text, which only the "=" predicate compares.',
             node.id,
         )
 
@@ -3168,7 +3219,9 @@ def _validate_concrete(
             e.id: e.kind for e in document.entities if isinstance(e.kind, str)
         },
         chosen_kinds=chosen_kinds,
+        selectors={s.id for s in document.selectors},
     )
+    _check_selectors(out, document, refs)
 
     _check_node_ids(out, document)
     for index, action in enumerate(document.actions):
@@ -3998,6 +4051,94 @@ def _route_vertex_refs(value: Any) -> list[str]:
         if text not in found:
             found.append(text)
     return found
+
+
+#: The pick types that measure from an entity (:attr:`SelectorPick.of`).
+_PICKS_FROM_AN_ENTITY = ("nearest_ahead", "nearest")
+
+
+def _check_selectors(out: _Collector, document: ScenarioDocument, refs: _Refs) -> None:
+    """The entity selectors (:class:`EntitySelector`): ids of their own, a
+    pick that can be measured, a ``where`` tree over ``$candidate``; and no
+    initialization-phase action reading one, which no tick has picked for."""
+    seen: set[str] = set()
+    inside = replace(refs, candidate=True)
+    for index, selector in enumerate(document.selectors):
+        path = f"selectors[{index}]"
+        if selector.id in refs.entities:
+            out.error(
+                f"{path}.id",
+                f"Selector id {selector.id!r} is an entity's: an entity field "
+                "could not tell which it names.",
+                selector.id,
+            )
+        elif selector.id in seen:
+            out.error(
+                f"{path}.id", f"Duplicate selector id {selector.id!r}.", selector.id
+            )
+        seen.add(selector.id)
+        if not selector.kinds:
+            out.error(
+                f"{path}.kinds",
+                "A selector needs at least one kind of entity to choose from.",
+                selector.id,
+            )
+        pick = selector.pick
+        if pick.type in _PICKS_FROM_AN_ENTITY:
+            if pick.of is None:
+                out.error(
+                    f"{path}.pick.of",
+                    f"Pick {pick.type!r} is measured from an entity: name it (of).",
+                    selector.id,
+                )
+            elif pick.of not in refs.entities:
+                out.error(
+                    f"{path}.pick.of",
+                    f"Pick references unknown entity {pick.of!r}"
+                    + (
+                        " (a selector picks from entities, not from another "
+                        "selector's pick)"
+                        if pick.of in refs.selectors
+                        else ""
+                    )
+                    + ".",
+                    selector.id,
+                )
+        elif pick.of is not None:
+            out.error(
+                f"{path}.pick.of",
+                f"Pick {pick.type!r} is measured from nothing: of is not read.",
+                selector.id,
+            )
+        if pick.within_m is not None and (
+            isinstance(pick.within_m, bool)
+            or not (math.isfinite(pick.within_m) and pick.within_m > 0)
+        ):
+            out.error(
+                f"{path}.pick.within_m",
+                f"within_m must be positive and finite, not {pick.within_m!r}.",
+                selector.id,
+            )
+        if pick.type != "nearest_ahead" and not pick.same_lane:
+            out.error(
+                f"{path}.pick.same_lane",
+                "same_lane is nearest_ahead's: the others are measured off any lane.",
+                selector.id,
+            )
+        if selector.where is not None:
+            _check_condition(out, f"{path}.where", selector.where, inside)
+    if not document.selectors:
+        return
+    for path, owner, kind, ref in _reference_sites(document):
+        if kind == "entity" and ref in refs.selectors and owner is not None:
+            if owner.phase == "init":
+                out.error(
+                    path,
+                    f"Selector {ref!r} picks an entity each tick of the run: an "
+                    "initialization-phase action is done before the first, with "
+                    "nothing picked.",
+                    owner.id,
+                )
 
 
 def _reference_sites(

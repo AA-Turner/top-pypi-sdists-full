@@ -398,6 +398,14 @@ impl SynchronousRuntime {
             .rewind_conversation(serde_json::from_value(cut).expect("a valid conversation cut"))
     }
 
+    /// Omits the older images of Core's conversation, as a Runtime does before it saves a
+    /// state over its host's size limit.
+    pub(super) fn omit_older_images(&mut self, keep_latest: usize) -> usize {
+        self.session
+            .omit_older_images(keep_latest)
+            .expect("the older images are omitted")
+    }
+
     pub(super) fn new_with_conversation(config: HarnessConfig, seed: Value) -> Self {
         let mut runtime = Self::new(config.clone());
         runtime.session = HarnessSession::create_with_conversation(
@@ -456,6 +464,16 @@ impl SynchronousRuntime {
     pub(super) fn reopen_with_config(&mut self, config: HarnessConfig) {
         let previous = self.config.settings.context.clone();
         self.restore_checkpoint_value_moved_from(self.checkpoint_value(), config, Some(&previous));
+    }
+
+    /// The current checkpoint with a field a newer build wrote on every object of its tool
+    /// batch, each under its own name.
+    pub(super) fn checkpoint_with_a_newer_field_on_every_batch_object(&self) -> Value {
+        let mut saved = self.checkpoint_value();
+        crate::core::testing::add_a_newer_field_to_every_object(
+            &mut saved["turn"]["phase"]["batch"],
+        );
+        saved
     }
 
     /// Restores a serialized checkpoint, including accepted earlier V1 shapes.

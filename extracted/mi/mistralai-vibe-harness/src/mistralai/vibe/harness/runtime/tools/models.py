@@ -8,6 +8,9 @@ from ...core import protocol as core_protocol
 from ..model import RuntimeModel
 from ..processes import ProcessStateUpdate
 
+TOOL_EXECUTION_INTERRUPTED_CODE = "tool_execution_interrupted"
+"""The code of a tool call that ran without recording its outcome."""
+
 
 class ToolFailure(RuntimeModel):
     """A host-independent failure that Core and event projection can preserve."""
@@ -72,6 +75,7 @@ def build_tool_execution_failure(
 
 
 __all__ = [
+    "TOOL_EXECUTION_INTERRUPTED_CODE",
     "ToolExecutionFailed",
     "ToolExecutionResult",
     "ToolExecutionResultAdapter",

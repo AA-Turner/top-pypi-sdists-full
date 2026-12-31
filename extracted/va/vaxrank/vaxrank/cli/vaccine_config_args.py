@@ -29,6 +29,7 @@ from ..config.defaults import (
 
 if TYPE_CHECKING:
     from ..manufacturability_config import ManufacturabilityConfig
+    from ..safety_enforcement import SafetyPolicyConfig
     from ..vaccine_config import VaccineConfig
 
 
@@ -328,9 +329,78 @@ def manufacturability_config_from_args(
     peptide-synthesis difficulty thresholds + rules."""
     import msgspec
     from ..config.loader import extract_manufacturability_config_kwargs, load_vaxrank_config
+    from ..manufacturability import resolve_manufacturability_rules
     from ..manufacturability_config import ManufacturabilityConfig
+    from ..spps_manufacturability import (
+        apply_process_profile_overrides,
+        extract_cli_process_profile_overrides,
+    )
 
     if merged_config is None:
         merged_config = load_vaxrank_config(args)
     kwargs = extract_manufacturability_config_kwargs(merged_config)
+    cli_profile = getattr(args, "peptide_process_profile", None)
+    base_profile = cli_profile if cli_profile is not None else kwargs.get("process_profile")
+    cli_overrides = extract_cli_process_profile_overrides(args)
+    max_fail_override = cli_overrides.pop("max_failure_probability", None)
+    if max_fail_override is not None:
+        kwargs["max_failure_probability"] = max_fail_override
+    merged_profile = apply_process_profile_overrides(base_profile, **cli_overrides)
+    if merged_profile is not None:
+        kwargs["process_profile"] = merged_profile
+    cli_rules = getattr(args, "peptide_manufacturability_rules", None)
+    if cli_rules is not None:
+        kwargs["rules"] = resolve_manufacturability_rules(cli_rules)
     return msgspec.convert(kwargs, ManufacturabilityConfig)
+
+
+def safety_policy_config_from_args(
+    args: argparse.Namespace,
+    merged_config=None,
+) -> "SafetyPolicyConfig":
+    """Build a :class:`SafetyPolicyConfig` from YAML ``vaccine_peptides.safety`` + CLI overrides."""
+    from ..config.loader import extract_safety_policy_config_kwargs, load_vaxrank_config
+    from ..safety_enforcement import SafetyPolicyConfig
+
+    if merged_config is None:
+        merged_config = load_vaxrank_config(args)
+    kwargs = extract_safety_policy_config_kwargs(merged_config)
+
+    cli_scalar_map = (
+        ("safety_mode", "mode"),
+        ("safety_min_essential_ntpm", "min_essential_ntpm"),
+        ("safety_min_ms_observations", "min_ms_observations"),
+        ("safety_match_patient_alleles", "match_patient_alleles"),
+        ("safety_min_target_score_fraction", "min_target_score_fraction"),
+        ("safety_hitlist_release_path", "hitlist_release_path"),
+        ("safety_binding_percentile_max", "binding_percentile_max"),
+        ("safety_presentation_percentile_max", "presentation_percentile_max"),
+        ("safety_model_combination", "model_combination"),
+        ("safety_min_distance", "min_distance"),
+        ("safety_conservative_min_distance", "conservative_min_distance"),
+        ("safety_conservative_blosum62_min_score", "conservative_blosum62_min_score"),
+        ("safety_allow_shift", "allow_shift"),
+        ("safety_allow_trim", "allow_trim"),
+        ("safety_max_shift_aa", "max_shift_aa"),
+        ("safety_min_repaired_length_aa", "min_repaired_length_aa"),
+        ("safety_rescan_final_construct", "rescan_final_construct"),
+        ("safety_cta_set", "cta_set"),
+    )
+    for cli_attr, field_name in cli_scalar_map:
+        val = getattr(args, cli_attr, None)
+        if val is not None:
+            kwargs[field_name] = val
+
+    cli_list_map = (
+        ("safety_essential_tissue_tiers", "essential_tissue_tiers"),
+        ("safety_additional_conservative_pairs", "additional_conservative_pairs"),
+        ("safety_tissue_groups", "tissue_groups"),
+        ("safety_additional_tissues", "additional_tissues"),
+        ("safety_excluded_tissues", "excluded_tissues"),
+    )
+    for cli_attr, field_name in cli_list_map:
+        vals = getattr(args, cli_attr, None)
+        if vals:
+            kwargs[field_name] = tuple(vals)
+
+    return SafetyPolicyConfig.resolve(kwargs)

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from pathlib import Path
 
 from . import paths
 from .start import _is_runnable, runtime_python
@@ -18,27 +19,31 @@ _PIPX_CACHES = ("/pipx/.cache/", "/.cache/pipx/", "/Library/Caches/pipx/")
 
 def find_lasting_python() -> str | None:
     """The CLI's interpreter for a process that outlives the command starting it (an import's worker): the
-    recorded one (`runtime_python`, else this one), unless a launcher may delete it (`is_launcher_copy`),
-    then the machine's installed CLI's (its own runtime.json, else the uv tool env's); None when none is."""
-    candidates = (runtime_python() or sys.executable, _read_machine_python(), str(paths.fallback_python()))
+    recorded one (`runtime_python`, else this one), unless a launcher may delete it (`is_launcher_copy`) or it goes
+    with a private service's folder, then the machine's installed CLI's (its own runtime.json, else the uv tool env's); None when none is."""
+    candidates = (runtime_python() or sys.executable, read_machine_python(), str(paths.fallback_python()))
     for candidate in candidates:
-        if candidate and _is_runnable(candidate) and not is_launcher_copy(candidate):
+        if candidate and _is_runnable(candidate) and not is_launcher_copy(candidate) and not _is_private(candidate):
             return candidate
     return None
 
 
-def _read_machine_python() -> str | None:
+def _is_private(python: str) -> bool:
+    return any(paths.is_private_root(folder) for folder in Path(python).parents)
+
+
+def read_machine_python() -> str | None:
     """The machine's install's interpreter as the machine root's runtime.json records it, read from another
     copy's own root (`<machine root>/copies/<key>`, D13: a pipx install, a moved UV_TOOL_DIR); None elsewhere."""
     if not paths.is_copy_root():
         return None
     try:
-        data = json.loads((paths.root_dir().parent.parent / paths.RUNTIME_NAME).read_text(encoding="utf-8"))
+        data = json.loads((paths.get_machine_root() / paths.RUNTIME_NAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict) or data.get("machine") not in (None, paths.install_key()):
         return None
-    return data["python"] if isinstance(data.get("python"), str) else None
+    return paths.find_this_machines_python(data["python"]) if isinstance(data.get("python"), str) else None
 
 
 def is_launcher_copy(path: str | os.PathLike) -> bool:

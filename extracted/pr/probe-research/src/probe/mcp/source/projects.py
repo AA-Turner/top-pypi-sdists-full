@@ -5,6 +5,13 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from probe.generated.api_paths import (
+    INTENT_BY_ENTITY_TYPE_BY_ENTITY_ID,
+    PROJECT_README,
+    SHARED_FILES,
+    WORKSPACE_FILES,
+)
+
 from ...sdk import errors
 from ...sdk.artifact.anchors import Anchor
 from probe.mcp.source.people import PeopleFilters, read_owner_headers, read_query_note_header
@@ -122,7 +129,7 @@ class ProjectReadsMixin:
         intent. NOT A PURE READ, as `project_readme` is not: a miss is resolved
         on the server from the session's trajectory and cached."""
         try:
-            found = self.client.transport.get(f"/v1/intent/{kind}/{entity_id}")
+            found = self.client.transport.get(INTENT_BY_ENTITY_TYPE_BY_ENTITY_ID.format(entity_type=kind, entity_id=entity_id))
         except errors.NotFoundError:
             return None
         except Exception as exc:  # noqa: BLE001 -- a card never fails on this field
@@ -143,7 +150,7 @@ class ProjectReadsMixin:
         artifacts, and the snapshot row rewritten -- exactly as a dashboard view
         of the README panel does. It is a cache refresh of content the project
         already shows, never a write an agent chose."""
-        return self.client.transport.get(f"/v1/projects/{project_id}/readme")
+        return self.client.transport.get(PROJECT_README.format(project_id=project_id))
 
     # -- flat listings (browse modes other than `projects`) ------------------------
 
@@ -173,7 +180,7 @@ class ProjectReadsMixin:
             parameters["query"] = query
         if filters.is_set or query:
             # The body stays a bare list; who `owner` matched rides the response headers.
-            path = f"/v1/workspaces/{workspace_id}/files" if workspace_id is not None else "/v1/shared/files"
+            path = WORKSPACE_FILES.format(workspace_id=workspace_id) if workspace_id is not None else SHARED_FILES
             response = self.client.transport.request("GET", path, params=parameters, idempotent=True)
             return {
                 "items": response.json() or [],

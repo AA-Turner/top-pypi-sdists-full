@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 import os
+
+from probe.generated.units import BYTES_PER_KIB
 #: A preview sample: at most this many records, and at most this many bytes.
 PREVIEW_MAX_RECORDS = 100
-PREVIEW_MAX_BYTES = 256 * 1024
+PREVIEW_MAX_BYTES = 256 * BYTES_PER_KIB
 #: Line-record formats a preview (and a row count) reads as text.
 _LINE_SUFFIXES = (".jsonl", ".ndjson", ".csv", ".tsv", ".txt")
 _HEADER_SUFFIXES = (".csv", ".tsv")

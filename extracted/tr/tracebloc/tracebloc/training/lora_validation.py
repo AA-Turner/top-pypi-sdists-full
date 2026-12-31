@@ -14,7 +14,7 @@ sub-object" — so, like :class:`~tracebloc.training.submitter.ExperimentSubmitt
 and :class:`~tracebloc.training.loss.LossFunctionConfig`, it lands as a
 **coordinator**, not on the state-owning ``LoraConfig``. It holds only the
 facade reference and reads the ~12 privates live through the read-through
-:class:`~tracebloc.training.submitter._FacadePrivates` shim.
+:class:`~tracebloc.training.facade_coordinator._FacadePrivates` shim.
 
 The LoRA-validation failure is reported with
 ``self._f.print_error("set_lora_parameters", ...)``: the key is the facade's
@@ -30,7 +30,7 @@ from typing import Any
 
 from tracebloc.console.logger import say
 from tracebloc.exceptions import ModelValidationError
-from tracebloc.training.submitter import _FacadeCoordinator  # pyright: ignore[reportPrivateUsage]
+from tracebloc.training.facade_coordinator import _FacadeCoordinator  # pyright: ignore[reportPrivateUsage]
 from tracebloc.utils.errors import format_exception
 from tracebloc.utils.constants import (
     PYTORCH_FRAMEWORK,
@@ -50,7 +50,7 @@ class LoraValidator(_FacadeCoordinator):
     """LoRA link-time validation coordinator for :class:`LinkModelDataset`.
 
     Stateless: holds only the facade reference (via
-    :class:`~tracebloc.training.submitter._FacadeCoordinator`). Every read
+    :class:`~tracebloc.training.facade_coordinator._FacadeCoordinator`). Every read
     goes through the facade at call time, so the facade can construct it
     lazily (see ``LinkModelDataset.__lora_validator``). The LoRA
     hyperparameter *state* stays on the facade's ``LoraConfig`` (``__lora``);
@@ -225,6 +225,7 @@ class LoraValidator(_FacadeCoordinator):
             )
             return
 
+        before = self._f.lora.as_parameters_dict()
         # Store + validate inputs. Returns False if an AssertionError
         # was raised on any of the type/value checks.
         if not self._f.lora.set_lora_parameters(
@@ -245,11 +246,14 @@ class LoraValidator(_FacadeCoordinator):
             CAUSAL_LANGUAGE_MODELING,
             SEQ2SEQ,
             EMBEDDINGS,
-        ):
-            self._smoke_validate_lora()
+        ) and not self._smoke_validate_lora():
+            # Values that failed are not kept: enable_lora(False) clears the
+            # error, and turning LoRA on again must not start on them.
+            self._f.lora.restore(before)
 
-    def _smoke_validate_lora(self) -> None:
-        """Smoke-train a LoRA copy of the model, then its averaging round-trip."""
+    def _smoke_validate_lora(self) -> bool:
+        """Smoke-train a LoRA copy of the model, then its averaging round-trip.
+        False once it reported an error."""
         say("Validating LoRA configuration...")
 
         from tracebloc.utils.constants import TRAINED_WEIGHTS_FILENAME
@@ -310,7 +314,7 @@ class LoraValidator(_FacadeCoordinator):
                 say("LoRA configuration validated successfully!")
             except Exception as e:  # noqa: BLE001 - trains the user's model; its error is the answer
                 self._f.print_error("set_lora_parameters", f"LoRA validation failed: {format_exception(e)}")
-                return
+                return False
             finally:
                 del model_copy, task_instance
         else:
@@ -318,3 +322,4 @@ class LoraValidator(_FacadeCoordinator):
                 "Could not validate LoRA configuration - task class not found.",
                 level=logging.WARNING,
             )
+        return True

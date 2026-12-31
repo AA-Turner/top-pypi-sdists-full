@@ -93,7 +93,7 @@ def sync_detailed(
     minutes and e-mails the organisation once when the reading has stayed over the line for the whole
     window. Audit-logged. Requires `sites.restart`; `404` for a server that is not the caller's; `422`
     for a value out of range, a reading the server does not report (memory and disk need the in-server
-    reader), a duplicate rule, more than 10 rules, or a server that is not running.
+    reader), a duplicate rule, more than 10 rules of your own, or a server that is not running.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -133,7 +133,7 @@ def sync(
     minutes and e-mails the organisation once when the reading has stayed over the line for the whole
     window. Audit-logged. Requires `sites.restart`; `404` for a server that is not the caller's; `422`
     for a value out of range, a reading the server does not report (memory and disk need the in-server
-    reader), a duplicate rule, more than 10 rules, or a server that is not running.
+    reader), a duplicate rule, more than 10 rules of your own, or a server that is not running.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -168,7 +168,7 @@ async def asyncio_detailed(
     minutes and e-mails the organisation once when the reading has stayed over the line for the whole
     window. Audit-logged. Requires `sites.restart`; `404` for a server that is not the caller's; `422`
     for a value out of range, a reading the server does not report (memory and disk need the in-server
-    reader), a duplicate rule, more than 10 rules, or a server that is not running.
+    reader), a duplicate rule, more than 10 rules of your own, or a server that is not running.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -206,7 +206,7 @@ async def asyncio(
     minutes and e-mails the organisation once when the reading has stayed over the line for the whole
     window. Audit-logged. Requires `sites.restart`; `404` for a server that is not the caller's; `422`
     for a value out of range, a reading the server does not report (memory and disk need the in-server
-    reader), a duplicate rule, more than 10 rules, or a server that is not running.
+    reader), a duplicate rule, more than 10 rules of your own, or a server that is not running.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

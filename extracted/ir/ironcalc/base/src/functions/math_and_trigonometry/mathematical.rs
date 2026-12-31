@@ -3,6 +3,7 @@ use crate::cast::NumberOrArray;
 use crate::constants::EXCEL_PRECISION;
 use crate::expressions::parser::ArrayNode;
 use crate::expressions::types::CellReferenceIndex;
+use crate::functions::math_and_trigonometry::factorial::{binomial, double_factorial, factorial};
 use crate::number_format::{to_excel_precision, to_precision};
 use crate::single_number_fn;
 use crate::{
@@ -12,10 +13,16 @@ use std::f64::consts::PI;
 
 impl<'a> Model<'a> {
     pub(crate) fn fn_min(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
+        // A union of references, `(A1:A3,C1:C3)`, is taken area by area
+        let args = self.union_areas_as_arguments(args, cell);
+        let args: &[Node] = &args;
         self.min_or_max(args, cell, f64::min)
     }
 
     pub(crate) fn fn_max(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
+        // A union of references, `(A1:A3,C1:C3)`, is taken area by area
+        let args = self.union_areas_as_arguments(args, cell);
+        let args: &[Node] = &args;
         self.min_or_max(args, cell, f64::max)
     }
 
@@ -55,8 +62,19 @@ impl<'a> Model<'a> {
                             "Ranges are in different sheets".to_string(),
                         );
                     }
-                    for row in left.row..(right.row + 1) {
-                        for column in left.column..(right.column + 1) {
+                    // A whole column or row is walked only as far as the used area.
+                    let (last_row, last_column) = match self.clip_to_used_area(
+                        left.sheet,
+                        left.row,
+                        left.column,
+                        right.row,
+                        right.column,
+                    ) {
+                        Ok(corner) => corner,
+                        Err(message) => return CalcResult::new_error(Error::ERROR, cell, message),
+                    };
+                    for row in left.row..(last_row + 1) {
+                        for column in left.column..(last_column + 1) {
                             match self.evaluate_cell(CellReferenceIndex {
                                 sheet: left.sheet,
                                 row,
@@ -95,7 +113,7 @@ impl<'a> Model<'a> {
                 error @ CalcResult::Error { .. } => return error,
                 // An argument left out, as in `MAX(,-1)`, counts as 0
                 CalcResult::EmptyArg => result = pick(0.0, result),
-                CalcResult::EmptyCell | CalcResult::Lambda(_) => {}
+                CalcResult::EmptyCell | CalcResult::Lambda(_) | CalcResult::Union(_) => {}
             };
         }
         if result.is_nan() || result.is_infinite() {
@@ -111,8 +129,8 @@ impl<'a> Model<'a> {
         }
 
         // number to convert
-        let mut value = match self.get_number(&args[0], cell) {
-            Ok(f) => f.trunc() as i64,
+        let number = match self.get_number(&args[0], cell) {
+            Ok(f) => f,
             Err(s) => return s,
         };
         // radix
@@ -121,14 +139,26 @@ impl<'a> Model<'a> {
             Err(s) => return s,
         };
         // optional min_length
+        // A zero number gives "0" only when min_length is omitted; otherwise
+        // the result is just min_length zeros (so "" when min_length is 0)
+        let mut min_length_omitted = arg_count == 2;
         let min_length = if arg_count == 3 {
-            match self.get_number(&args[2], cell) {
+            let result = self.evaluate_node_in_context(&args[2], cell);
+            min_length_omitted = matches!(result, CalcResult::EmptyArg);
+            match self.cast_to_number(result, cell) {
                 Ok(f) => {
                     if f < 0.0 {
                         return CalcResult::Error {
                             error: Error::NUM,
                             origin: cell,
                             message: "Minimum length must be non-negative".to_string(),
+                        };
+                    }
+                    if f.trunc() > 255.0 {
+                        return CalcResult::Error {
+                            error: Error::NUM,
+                            origin: cell,
+                            message: "Minimum length must be at most 255".to_string(),
                         };
                     }
                     f.trunc() as usize
@@ -148,17 +178,28 @@ impl<'a> Model<'a> {
         }
 
         // number must be >= 0
-        if value < 0 {
+        if number < 0.0 {
             return CalcResult::Error {
                 error: Error::NUM,
                 origin: cell,
                 message: "Number must be non-negative".to_string(),
             };
         }
+        // Excel only converts numbers below 2^53
+        if number >= 9_007_199_254_740_992.0 {
+            return CalcResult::Error {
+                error: Error::NUM,
+                origin: cell,
+                message: "Number must be less than 2^53".to_string(),
+            };
+        }
+        let mut value = number.trunc() as i64;
 
         let mut buf = String::new();
         if value == 0 {
-            buf.push('0');
+            if min_length_omitted {
+                buf.push('0');
+            }
         } else {
             while value > 0 {
                 let digit = (value % radix) as u8;
@@ -206,14 +247,84 @@ impl<'a> Model<'a> {
                 message: "Radix must be between 2 and 36".to_string(),
             };
         }
-        match i64::from_str_radix(&text, radix as u32) {
+        // Excel treats empty text as 0 (see https://github.com/ironcalc/IronCalc/issues/1617)
+        if text.is_empty() {
+            return CalcResult::Number(0.0);
+        }
+        if text.chars().count() > 255 {
+            return CalcResult::Error {
+                error: Error::VALUE,
+                origin: cell,
+                message: "Text must be at most 255 characters".to_string(),
+            };
+        }
+        // Excel ignores leading spaces
+        let digits = text.trim_start_matches(' ');
+        // Excel rejects signed text, which from_str_radix would accept
+        if digits.starts_with(['+', '-']) {
+            return CalcResult::Error {
+                error: Error::NUM,
+                origin: cell,
+                message: format!("'{}' is not a valid number in base {}", text, radix),
+            };
+        }
+        match i64::from_str_radix(digits, radix as u32) {
             Ok(n) => CalcResult::Number(n as f64),
             Err(_) => CalcResult::Error {
-                error: Error::VALUE,
+                error: Error::NUM,
                 origin: cell,
                 message: format!("'{}' is not a valid number in base {}", text, radix),
             },
         }
+    }
+
+    /// The sum of the numbers in a range. Text and booleans are not counted.
+    fn sum_of_range(
+        &mut self,
+        left: CellReferenceIndex,
+        right: CellReferenceIndex,
+        cell: CellReferenceIndex,
+    ) -> Result<f64, CalcResult> {
+        let mut result = 0.0;
+        if left.sheet != right.sheet {
+            return Err(CalcResult::new_error(
+                Error::VALUE,
+                cell,
+                "Ranges are in different sheets".to_string(),
+            ));
+        }
+        // TODO: We should do this for all functions that run through ranges
+        // Running cargo test for the ironcalc takes around .8 seconds with this speedup
+        // and ~ 3.5 seconds without it. Note that once properly in place sheet.dimension should be almost a noop
+        let row1 = left.row;
+        let mut row2 = right.row;
+        let column1 = left.column;
+        let mut column2 = right.column;
+        match self.clip_to_used_area(left.sheet, row1, column1, row2, column2) {
+            Ok((r, c)) => {
+                row2 = r;
+                column2 = c;
+            }
+            Err(message) => return Err(CalcResult::new_error(Error::ERROR, cell, message)),
+        }
+        for row in row1..row2 + 1 {
+            for column in column1..(column2 + 1) {
+                match self.evaluate_cell(CellReferenceIndex {
+                    sheet: left.sheet,
+                    row,
+                    column,
+                }) {
+                    CalcResult::Number(value) => {
+                        result += value;
+                    }
+                    error @ CalcResult::Error { .. } => return Err(error),
+                    _ => {
+                        // We ignore booleans and strings
+                    }
+                }
+            }
+        }
+        Ok(result)
     }
 
     /// SUM(number1, [number2], ...)
@@ -225,7 +336,7 @@ impl<'a> Model<'a> {
     /// cases:
     /// - **Args evaluating to CalcResult::Range**: The sum of all the numbers in the range is calculated. No
     ///   conversions are performed, non-numeric values are ignored and errors are propagated.
-    /// - **Node::ReferenceKind args**: Similar to ranges, conversions are not performed on the evaulated value of the
+    /// - **Node::ReferenceKind args**: Similar to ranges, conversions are not performed on the evaluated value of the
     ///   referenced cell and errors are propagated.
     /// - **Args evaluating to CalcResult::Error**: Errors are propagated.
     pub(crate) fn fn_sum(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
@@ -259,44 +370,18 @@ impl<'a> Model<'a> {
                 _ => arg,
             };
 
-            match self.evaluate_node_in_context(arg, cell) {
-                CalcResult::Range { left, right } => {
-                    if left.sheet != right.sheet {
-                        return CalcResult::new_error(
-                            Error::VALUE,
-                            cell,
-                            "Ranges are in different sheets".to_string(),
-                        );
-                    }
-                    // TODO: We should do this for all functions that run through ranges
-                    // Running cargo test for the ironcalc takes around .8 seconds with this speedup
-                    // and ~ 3.5 seconds without it. Note that once properly in place sheet.dimension should be almost a noop
-                    let row1 = left.row;
-                    let mut row2 = right.row;
-                    let column1 = left.column;
-                    let mut column2 = right.column;
-                    match self.clip_to_used_area(left.sheet, row1, column1, row2, column2) {
-                        Ok((r, c)) => {
-                            row2 = r;
-                            column2 = c;
-                        }
-                        Err(message) => return CalcResult::new_error(Error::ERROR, cell, message),
-                    }
-                    for row in row1..row2 + 1 {
-                        for column in column1..(column2 + 1) {
-                            match self.evaluate_cell(CellReferenceIndex {
-                                sheet: left.sheet,
-                                row,
-                                column,
-                            }) {
-                                CalcResult::Number(value) => {
-                                    result += value;
-                                }
-                                error @ CalcResult::Error { .. } => return error,
-                                _ => {
-                                    // We ignore booleans and strings
-                                }
-                            }
+            // SUM takes a union of references, `SUM((A1:A3,C1:C3))`
+            match self.evaluate_node_or_union(arg, cell) {
+                CalcResult::Range { left, right } => match self.sum_of_range(left, right, cell) {
+                    Ok(value) => result += value,
+                    Err(error) => return error,
+                },
+                // each area is added, a cell that is in two of them twice
+                CalcResult::Union(areas) => {
+                    for area in areas {
+                        match self.sum_of_range(area.left, area.right, cell) {
+                            Ok(value) => result += value,
+                            Err(error) => return error,
                         }
                     }
                 }
@@ -423,10 +508,13 @@ impl<'a> Model<'a> {
     /// cases:
     /// - **Args evaluating to CalcResult::Range**: The product of all the numbers in the range is calculated. No
     ///   conversions are performed, non-numeric values are ignored and errors are propagated.
-    /// - **Node::ReferenceKind args**: Similar to ranges, conversions are not performed on the evaulated value of the
+    /// - **Node::ReferenceKind args**: Similar to ranges, conversions are not performed on the evaluated value of the
     ///   referenced cell and errors are propagated.
     /// - **Args evaluating to CalcResult::Error**: Errors are propagated.
     pub(crate) fn fn_product(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
+        // A union of references, `(A1:A3,C1:C3)`, is taken area by area
+        let args = self.union_areas_as_arguments(args, cell);
+        let args: &[Node] = &args;
         if args.is_empty() {
             return CalcResult::new_args_number_error(cell);
         }
@@ -730,6 +818,19 @@ impl<'a> Model<'a> {
         self.fn_ceiling(args, cell)
     }
 
+    /// The step of the CEILING and FLOOR functions that have a default for it. Excel uses 1 when it
+    /// is left out in any way, also in `CEILING.MATH(4.3,IF(TRUE,))`, but a blank cell is 0.
+    fn get_significance(
+        &mut self,
+        arg: Option<&Node>,
+        cell: CellReferenceIndex,
+    ) -> Result<f64, CalcResult> {
+        match arg.map(|node| self.evaluate_node_in_context(node, cell)) {
+            None | Some(CalcResult::EmptyArg) => Ok(1.0),
+            Some(result) => self.cast_to_number(result, cell).map(f64::abs),
+        }
+    }
+
     pub(crate) fn fn_ceiling_math(
         &mut self,
         args: &[Node],
@@ -743,13 +844,9 @@ impl<'a> Model<'a> {
             Ok(f) => f,
             Err(s) => return s,
         };
-        let significance = if arg_count > 1 {
-            match self.get_number(&args[1], cell) {
-                Ok(f) => f.abs(),
-                Err(s) => return s,
-            }
-        } else {
-            1.0
+        let significance = match self.get_significance(args.get(1), cell) {
+            Ok(f) => f,
+            Err(s) => return s,
         };
         let mode = if arg_count > 2 {
             match self.get_number(&args[2], cell) {
@@ -788,13 +885,9 @@ impl<'a> Model<'a> {
             Ok(f) => f,
             Err(s) => return s,
         };
-        let significance = if arg_count > 1 {
-            match self.get_number(&args[1], cell) {
-                Ok(f) => f.abs(),
-                Err(s) => return s,
-            }
-        } else {
-            1.0
+        let significance = match self.get_significance(args.get(1), cell) {
+            Ok(f) => f,
+            Err(s) => return s,
         };
         if significance == 0.0 {
             return CalcResult::Number(0.0);
@@ -819,13 +912,9 @@ impl<'a> Model<'a> {
             Ok(f) => f,
             Err(s) => return s,
         };
-        let significance = if arg_count > 1 {
-            match self.get_number(&args[1], cell) {
-                Ok(f) => f,
-                Err(s) => return s,
-            }
-        } else {
-            1.0
+        let significance = match self.get_significance(args.get(1), cell) {
+            Ok(f) => f,
+            Err(s) => return s,
         };
         let mode = if arg_count > 2 {
             match self.get_number(&args[2], cell) {
@@ -838,7 +927,6 @@ impl<'a> Model<'a> {
         if significance == 0.0 {
             return CalcResult::Number(0.0);
         }
-        let significance = significance.abs();
         if value < 0.0 && mode != 0.0 {
             // Apply Excel precision to handle floating-point rounding errors
             let ratio = to_excel_precision(value / significance, EXCEL_PRECISION);
@@ -865,13 +953,9 @@ impl<'a> Model<'a> {
             Ok(f) => f,
             Err(s) => return s,
         };
-        let significance = if arg_count > 1 {
-            match self.get_number(&args[1], cell) {
-                Ok(f) => f.abs(),
-                Err(s) => return s,
-            }
-        } else {
-            1.0
+        let significance = match self.get_significance(args.get(1), cell) {
+            Ok(f) => f,
+            Err(s) => return s,
         };
         if significance == 0.0 {
             return CalcResult::Number(0.0);
@@ -1038,13 +1122,11 @@ impl<'a> Model<'a> {
         if x < 0.0 {
             return Err(Error::NUM);
         }
-        let mut acc = 1.0;
-        let mut k = 2.0;
-        while k <= x {
-            acc *= k;
-            k += 1.0;
+        let result = factorial(x);
+        if result.is_infinite() {
+            return Err(Error::NUM);
         }
-        Ok(acc)
+        Ok(result)
     });
     single_number_fn!(fn_factdouble, |x: f64| {
         let x = x.floor();
@@ -1054,13 +1136,11 @@ impl<'a> Model<'a> {
         if x < 0.0 {
             return Ok(1.0);
         }
-        let mut acc = 1.0;
-        let mut k = if x % 2.0 == 0.0 { 2.0 } else { 1.0 };
-        while k <= x {
-            acc *= k;
-            k += 2.0;
+        let result = double_factorial(x);
+        if result.is_infinite() {
+            return Err(Error::NUM);
         }
-        Ok(acc)
+        Ok(result)
     });
     single_number_fn!(fn_sign, |f| {
         if f == 0.0 {
@@ -1208,13 +1288,7 @@ impl<'a> Model<'a> {
                 message: "k cannot be greater than n".to_string(),
             };
         }
-        let k = k as usize;
-        let mut result = 1.0;
-        for i in 0..k {
-            let t = i as f64;
-            result *= (n - t) / (t + 1.0);
-        }
-        CalcResult::Number(result)
+        CalcResult::Number(binomial(n, k))
     }
 
     // PERCENTOF(part, total) — returns SUM(part) / SUM(total) as a decimal fraction.
@@ -1255,13 +1329,11 @@ impl<'a> Model<'a> {
                 message: "Arguments must be non-negative integers".to_string(),
             };
         }
-        let k = k as usize;
-        let mut result = 1.0;
-        for i in 0..k {
-            let t = i as f64;
-            result *= (n + t) / (t + 1.0);
+        if k == 0.0 {
+            return CalcResult::Number(1.0);
         }
-        CalcResult::Number(result)
+        // Picking k out of n with repetitions is picking k out of n + k - 1
+        CalcResult::Number(binomial(n + k - 1.0, k))
     }
 }
 

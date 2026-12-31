@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::core::features::programmatic_tool_calling::{ProgramFunctionRecord, ProgrammaticName};
+use crate::core::features::programmatic_tool_calling::{ProgrammaticName, ToolFunction};
 use crate::core::tools::external::{ExternalTool, RuntimeBuiltinToolName};
 use crate::core::wire::message::UnknownFields;
 
@@ -228,25 +228,20 @@ pub(in crate::core::checkpoint::v1) struct CheckpointProgramFunction {
 }
 
 impl CheckpointProgramFunction {
-    pub(in crate::core::checkpoint::v1) fn capture(
-        function: &ProgramFunctionRecord,
-        kept: &UnknownFields,
-    ) -> Self {
+    pub(in crate::core::checkpoint::v1) fn capture(function: &ToolFunction) -> Self {
         Self {
             name: function.name.clone(),
             arguments: function.arguments.clone(),
-            unknown: kept.clone(),
+            unknown: function.unknown.clone(),
         }
     }
 
-    pub(in crate::core::checkpoint::v1) fn restore(self) -> (ProgramFunctionRecord, UnknownFields) {
-        (
-            ProgramFunctionRecord {
-                name: self.name,
-                arguments: self.arguments,
-            },
-            self.unknown,
-        )
+    pub(in crate::core::checkpoint::v1) fn restore(self) -> ToolFunction {
+        ToolFunction {
+            name: self.name,
+            arguments: self.arguments,
+            unknown: self.unknown,
+        }
     }
 }
 

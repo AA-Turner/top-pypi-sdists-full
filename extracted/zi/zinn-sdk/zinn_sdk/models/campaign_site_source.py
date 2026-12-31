@@ -26,6 +26,8 @@ class CampaignSiteSource:
         id (UUID):
         site_id (None | UUID):
         connection_id (None | UUID):
+        sheet_id (None | str): The Google sheet, for `google_sheet`.
+        sheet_title (str):
         kind (CampaignSiteSourceKind):
         table (str):
         mapping (CampaignSiteSourceMapping): Which table and columns of the site hold the people. `id` and either
@@ -50,6 +52,8 @@ class CampaignSiteSource:
     id: UUID
     site_id: None | UUID
     connection_id: None | UUID
+    sheet_id: None | str
+    sheet_title: str
     kind: CampaignSiteSourceKind
     table: str
     mapping: CampaignSiteSourceMapping
@@ -82,6 +86,11 @@ class CampaignSiteSource:
             connection_id = str(self.connection_id)
         else:
             connection_id = self.connection_id
+
+        sheet_id: None | str
+        sheet_id = self.sheet_id
+
+        sheet_title = self.sheet_title
 
         kind = self.kind.value
 
@@ -134,6 +143,8 @@ class CampaignSiteSource:
                 "id": id,
                 "site_id": site_id,
                 "connection_id": connection_id,
+                "sheet_id": sheet_id,
+                "sheet_title": sheet_title,
                 "kind": kind,
                 "table": table,
                 "mapping": mapping,
@@ -193,6 +204,15 @@ class CampaignSiteSource:
             return cast(None | UUID, data)
 
         connection_id = _parse_connection_id(d.pop("connection_id"))
+
+        def _parse_sheet_id(data: object) -> None | str:
+            if data is None:
+                return data
+            return cast(None | str, data)
+
+        sheet_id = _parse_sheet_id(d.pop("sheet_id"))
+
+        sheet_title = d.pop("sheet_title")
 
         kind = CampaignSiteSourceKind(d.pop("kind"))
 
@@ -263,6 +283,8 @@ class CampaignSiteSource:
             id=id,
             site_id=site_id,
             connection_id=connection_id,
+            sheet_id=sheet_id,
+            sheet_title=sheet_title,
             kind=kind,
             table=table,
             mapping=mapping,

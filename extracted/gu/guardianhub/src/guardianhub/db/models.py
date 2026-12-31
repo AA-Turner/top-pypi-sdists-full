@@ -8,7 +8,7 @@ from sqlalchemy.orm import synonym
 from pydantic import HttpUrl
 from sqlalchemy import (
     func, ForeignKey, String, Text, JSON, DateTime, Table,
-    Integer, Float, Boolean, TIMESTAMP, Column, UniqueConstraint, Enum as SQLEnum
+    BigInteger, Index, Integer, Float, Boolean, TIMESTAMP, Column, UniqueConstraint, Enum as SQLEnum
 )
 from sqlalchemy.dialects.postgresql import ARRAY, UUID as PG_UUID, JSONB
 from sqlalchemy.ext.declarative import as_declarative, declared_attr
@@ -2434,6 +2434,28 @@ class DpdpPurpose(Base, BaseMixin):
             "documents_node": self.documents_node,
             "masked_entities": self.masked_entities,
         }
+
+
+class AbilityRule(Base):
+    """
+    What missions may do (guardianhub.agents.abilities), set for the organization, a purpose, a lineage or a DNA, or
+    for one tool of one agent ({"use": "ask" | "never"}).
+    Append-only: a change is a new row and the newest of a (level, key) holds, so who changed what, and from what,
+    stays on record.
+    """
+    __tablename__ = "ability_rules"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    level: Mapped[str] = mapped_column(String(20), nullable=False, doc="organization | purpose | lineage | dna | tool")
+    key: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="",
+                                     doc="The purpose code (upper case), lineage key, DNA id or <agent>/<tool>; empty for the organization")
+    mode: Mapped[Optional[str]] = mapped_column(String(10), nullable=True, doc="shadow | enforce")
+    abilities: Mapped[Dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    note: Mapped[Optional[str]] = mapped_column(Text, nullable=True, doc="Why, in the words of who set it")
+    set_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    set_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (Index("ix_ability_rules_level_key", "level", "key", "id"),)
 
 
 class DpdpNotice(Base, BaseMixin):

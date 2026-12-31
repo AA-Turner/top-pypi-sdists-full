@@ -1325,6 +1325,19 @@ module top(input logic [6:0] data, input logic [1:0] count, offset,
 endmodule
 """)
 
+    def test_systemverilog_empty_task_calls(self):
+        self.check_determinism("sv", """
+module top(input logic clock, select, input logic [2:0] data, output logic [2:0] saved);
+  task automatic idle();
+    begin end
+  endtask
+  always_ff @(posedge clock) begin
+    if (select) idle();
+    saved <= data;
+  end
+endmodule
+""")
+
     def test_systemverilog_zero_iteration_sequential_loops(self):
         self.check_determinism("sv", """
 module top(input logic clk, reset, data, output logic sampled, output wire flag);
@@ -1348,6 +1361,24 @@ module top(input logic clk, input logic [4:0] d,
     flag = 1'b1;
   end
   always_ff @(posedge clk) begin q <= d; r <= q; flag <= ^r; end
+endmodule
+""")
+
+    def test_systemverilog_random_initialization(self):
+        self.check_determinism("sv", """
+module top(input logic clk, input logic [1:0] addr, input logic [5:0] data,
+           output logic [5:0] q, r);
+  logic [5:0] words [0:3];
+  initial begin
+    q = $urandom;
+    q[2:0] = 3'b101;
+    for (int i = 0; i < 4; i++) words[i] = $random();
+  end
+  always @(posedge clk) begin
+    q <= data;
+    words[addr] <= q;
+  end
+  assign r = words[addr];
 endmodule
 """)
 
@@ -2552,6 +2583,20 @@ begin
   end process;
   y <= lane;
 end;
+""")
+
+    def test_whole_array_memory_initialization(self):
+        self.check_determinism("sv", """
+module top(input clk, we, input [1:0] a, input [2:0] d, output [2:0] q);
+  logic [2:0] left [3:0] = '{default:3'd2, 1:3'd6};
+  logic [2:0] right [0:3];
+  initial right = '{3'd1, 3'd3, 3'd5, 3'd7};
+  always @(posedge clk) if (we) begin
+    left[a] <= d;
+    right[a] <= left[a];
+  end
+  assign q = right[a];
+endmodule
 """)
 
     def test_registered_memory(self):

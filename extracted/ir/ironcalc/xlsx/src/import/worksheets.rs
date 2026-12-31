@@ -12,14 +12,14 @@ use std::{
 use super::xml::XmlNode;
 use ironcalc_base::{
     expressions::{
-        parser::{stringify::to_rc_format, DefinedNameS},
+        parser::{stringify::to_stored_formula, DefinedNameS},
         token::{get_error_by_english_name, Error},
         types::CellReferenceRC,
         utils::{column_to_number, is_valid_column_number, is_valid_row, parse_reference_a1},
     },
     types::{
         ArrayKind, Cell, Col, Color, Comment, DefinedName, Dxf, FormulaValue, Link, MergedCell,
-        SheetState, SpillValue, Table, Theme, Worksheet,
+        SheetState, SpillValue, StoredFormula, Table, Theme, Worksheet,
     },
 };
 use thiserror::Error;
@@ -27,11 +27,13 @@ use thiserror::Error;
 use crate::error::XlsxError;
 
 use super::{
+    auto_filter::load_auto_filter,
     conditional_formatting::load_conditional_formatting,
     shared_strings::{decode_xlsx_escapes, SharedStringTable},
     sheet_data::{read_sheet_data, SheetDataXml},
     tables::load_table,
-    util::{get_attribute, get_bool_false, get_color, get_number},
+    util::{get_attribute, get_bool_false, get_color, resolve_target},
+    value_metadata::ValueMetadata,
 };
 
 pub(crate) struct Sheet {
@@ -44,6 +46,10 @@ pub(crate) struct Sheet {
 pub(crate) struct WorkbookXML {
     pub(crate) worksheets: Vec<Sheet>,
     pub(crate) defined_names: Vec<DefinedName>,
+    /// `workbookPr/@date1904`: the file uses the 1904 date system
+    pub(crate) date1904: bool,
+    /// `calcPr/@fullCalcOnLoad`: recalculate the workbook when it is opened
+    pub(crate) full_calc_on_load: bool,
 }
 
 pub(crate) struct Relationship {
@@ -352,9 +358,9 @@ fn load_comments<R: Read + std::io::Seek>(
             let text = comment
                 .descendants()
                 .filter(|n| n.has_tag_name("t"))
-                .map(|n| n.text().unwrap().to_string())
-                .collect::<Vec<String>>()
-                .join("");
+                // An empty `<t/>` has no text: it contributes nothing
+                .filter_map(|n| n.text())
+                .collect::<String>();
             let cell_ref = get_attribute(comment, "ref")?.to_string();
             // TODO: Read author_name from the list of authors
             let author_name = "".to_string();
@@ -432,7 +438,7 @@ pub(super) fn from_a1_to_rc(
     parser: &mut Parser,
     context: String,
     is_array_formula: bool,
-) -> Result<String, XlsxError> {
+) -> Result<StoredFormula, XlsxError> {
     let cell_reference =
         parse_reference(&context).map_err(|error| XlsxError::Xml(error.to_string()))?;
     let mut t = parser.parse(&formula, &cell_reference);
@@ -440,7 +446,8 @@ pub(super) fn from_a1_to_rc(
         add_implicit_intersection(&mut t, true);
     }
 
-    Ok(to_rc_format(&t))
+    // The formulas of an xlsx file are in English
+    Ok(to_stored_formula(&t, "en", "en"))
 }
 
 /// The index of a formula among the shared formulas of the sheet being read,
@@ -448,9 +455,9 @@ pub(super) fn from_a1_to_rc(
 /// that a sheet with many different formulas is not searched from the start
 /// for every one of them; placeholders are not in it.
 pub(super) fn find_or_add_formula(
-    formula: String,
-    shared_formulas: &mut Vec<String>,
-    lookup: &mut HashMap<String, i32>,
+    formula: StoredFormula,
+    shared_formulas: &mut Vec<StoredFormula>,
+    lookup: &mut HashMap<StoredFormula, i32>,
 ) -> i32 {
     if let Some(index) = lookup.get(&formula) {
         return *index;
@@ -471,7 +478,7 @@ pub(super) enum CellArrayKind {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn get_cell_from_excel(
     cell_value: Option<&str>,
-    value_metadata: Option<&str>,
+    metadata_error: Option<&str>,
     cell_type: &str,
     cell_style: i32,
     formula_index: i32,
@@ -523,14 +530,13 @@ pub(super) fn get_cell_from_excel(
                 }
             }
             "e" => {
-                // For compatibility reasons Excel does not put the value #SPILL! but adds it as a metadata
+                // For compatibility Excel writes errors like #SPILL! and #CALC! as #VALUE!,
+                // with the actual error in the value metadata (see `value_metadata.rs`).
                 // Older engines would just import #VALUE!
                 let mut error_name = cell_value.unwrap_or("#ERROR!");
-                if error_name == "#VALUE!" && value_metadata.is_some() {
-                    error_name = match value_metadata {
-                        Some("1") => "#CALC!",
-                        Some("2") => "#SPILL!",
-                        _ => error_name,
+                if error_name == "#VALUE!" {
+                    if let Some(name) = metadata_error {
+                        error_name = name;
                     }
                 }
                 if let Some(anchor) = anchor_cell {
@@ -616,14 +622,13 @@ pub(super) fn get_cell_from_excel(
             "b" => make_cell(FormulaValue::Boolean(cell_value == Some("1"))),
             "n" => make_cell(FormulaValue::Number(parse_cell_number(cell_value))),
             "e" => {
-                // For compatibility reasons Excel does not put the value #SPILL! but adds it as a metadata
+                // For compatibility Excel writes errors like #SPILL! and #CALC! as #VALUE!,
+                // with the actual error in the value metadata (see `value_metadata.rs`).
                 // Older engines would just import #VALUE!
                 let mut error_name = cell_value.unwrap_or("#ERROR!");
-                if error_name == "#VALUE!" && value_metadata.is_some() {
-                    error_name = match value_metadata {
-                        Some("1") => "#CALC!",
-                        Some("2") => "#SPILL!",
-                        _ => error_name,
+                if error_name == "#VALUE!" {
+                    if let Some(name) = metadata_error {
+                        error_name = name;
                     }
                 }
                 make_cell(FormulaValue::new_error(
@@ -685,12 +690,8 @@ fn load_sheet_rels<R: Read + std::io::Seek>(
     let mut comments = Vec::new();
     // relationship id ("rId4") -> target of the hyperlink
     let mut hyperlinks = HashMap::new();
-    let v: Vec<&str> = path.split("/worksheets/").collect();
-    let mut path = v[0].to_string();
-    path.push_str("/worksheets/_rels/");
-    path.push_str(v[1]);
-    path.push_str(".rels");
-    let file = archive.by_name(&path);
+    let (folder, file_name) = path.rsplit_once('/').unwrap_or(("", path));
+    let file = archive.by_name(&resolve_target(folder, &format!("_rels/{file_name}.rels")));
     if file.is_err() {
         return Ok((comments, hyperlinks));
     }
@@ -703,25 +704,15 @@ fn load_sheet_rels<R: Read + std::io::Seek>(
     for rel in rels {
         let t = get_attribute(rel, "Type")?.to_string();
         if t.ends_with("comments") {
-            let mut target = get_attribute(rel, "Target")?.to_string();
-            // Target="../comments1.xlsx"
-            target.replace_range(..2, v[0]);
-            comments = load_comments(archive, &target)?;
+            // Target="../comments1.xml" or, in openpyxl, "/xl/comments/comment1.xml"
+            let path = resolve_target(folder, get_attribute(rel, "Target")?);
+            comments = load_comments(archive, &path)?;
         } else if t.ends_with("hyperlink") {
             let id = get_attribute(rel, "Id")?.to_string();
             let target = get_attribute(rel, "Target")?.to_string();
             hyperlinks.insert(id, target);
         } else if t.ends_with("table") {
-            let mut target = get_attribute(rel, "Target")?.to_string();
-
-            let path = if let Some(p) = target.strip_prefix('/') {
-                p.to_string()
-            } else {
-                // Target="../table1.xlsx"
-                target.replace_range(..2, v[0]);
-                target
-            };
-
+            let path = resolve_target(folder, get_attribute(rel, "Target")?);
             let table = load_table(archive, &path, sheet_name)?;
             tables.insert(table.name.clone(), table);
         }
@@ -758,7 +749,7 @@ fn load_hyperlinks(
         // Although it is normally a single cell, the ref can be a range like "B2:C3"
         let (row_start, column_start, row_end, column_end) =
             parse_range(cell_ref).map_err(XlsxError::Xml)?;
-        let tooltip = node.attribute("tooltip").map(str::to_string);
+        let tooltip = node.attribute("tooltip").map(decode_xlsx_escapes);
         let rel_id = node.attribute_ns(
             "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
             "id",
@@ -879,12 +870,12 @@ fn get_sheet_view(ws: &XmlNode) -> SheetView {
     // 18.18.53 ST_PaneState (Pane State)
     // frozen, frozenSplit, split
     if pane.len() == 1 {
-        if let Some("frozen") = pane[0].attribute("state") {
+        if let Some("frozen" | "frozenSplit") = pane[0].attribute("state") {
             // TODO: Should we assert that topLeft is consistent?
             // let top_left_cell = pane[0].attribute("topLeftCell").unwrap_or("A1").to_string();
 
-            frozen_columns = get_number(pane[0], "xSplit");
-            frozen_rows = get_number(pane[0], "ySplit");
+            frozen_columns = get_split(pane[0], "xSplit");
+            frozen_rows = get_split(pane[0], "ySplit");
         }
     }
     SheetView {
@@ -892,6 +883,15 @@ fn get_sheet_view(ws: &XmlNode) -> SheetView {
         frozen_columns,
         show_grid_lines,
     }
+}
+
+/// The number of frozen columns (`xSplit`) or rows (`ySplit`) of a pane, 0 when
+/// absent. ECMA-376 types both as `xsd:double` (18.3.1.66 pane), and Google
+/// Sheets writes them that way: `ySplit="6.0"`.
+fn get_split(pane: &XmlNode, name: &str) -> i32 {
+    pane.attribute(name)
+        .and_then(|value| value.parse::<f64>().ok())
+        .map_or(0, |split| split.round() as i32)
 }
 
 pub(super) struct SheetSettings {
@@ -911,6 +911,7 @@ pub(super) fn load_sheet<R: Read + std::io::Seek>(
     worksheets: &[String],
     tables: &HashMap<String, Table>,
     shared_strings: &mut SharedStringTable,
+    value_metadata: &ValueMetadata,
     defined_names: Vec<DefinedNameS>,
     theme: &Theme,
     dxfs: &mut Vec<Dxf>,
@@ -935,6 +936,7 @@ pub(super) fn load_sheet<R: Read + std::io::Seek>(
         sheet_name,
         &mut parser,
         shared_strings,
+        value_metadata,
     )?;
     let ws = &worksheet;
 
@@ -969,6 +971,8 @@ pub(super) fn load_sheet<R: Read + std::io::Seek>(
     let links = load_hyperlinks(ws, &settings.hyperlink_rels)?;
 
     let conditional_formatting = load_conditional_formatting(ws, theme, dxfs)?;
+
+    let auto_filter = load_auto_filter(ws)?;
     // pageSetup
     // <pageSetup orientation="portrait" r:id="rId1"/>
 
@@ -989,29 +993,41 @@ pub(super) fn load_sheet<R: Read + std::io::Seek>(
         show_grid_lines: sheet_view.show_grid_lines,
         conditional_formatting,
         links,
+        auto_filter,
     })
 }
 
+/// The relationship a `<sheet>` points at through its `r:id`. The standard says it
+/// shall reference the worksheet part, so an empty or unknown id is an error.
+fn sheet_relationship<'a>(
+    rels: &'a HashMap<String, Relationship>,
+    sheet_name: &str,
+    rel_id: &str,
+) -> Result<&'a Relationship, XlsxError> {
+    rels.get(rel_id).ok_or_else(|| {
+        XlsxError::Xml(format!(
+            "Sheet \"{sheet_name}\" points at no relationship (r:id=\"{rel_id}\")"
+        ))
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn load_sheets<R: Read + std::io::Seek>(
     archive: &mut zip::read::ZipArchive<R>,
     rels: &HashMap<String, Relationship>,
     workbook: &WorkbookXML,
     tables: &mut HashMap<String, Table>,
     shared_strings: &mut SharedStringTable,
+    value_metadata: &ValueMetadata,
     theme: &Theme,
     dxfs: &mut Vec<Dxf>,
 ) -> Result<Vec<Worksheet>, XlsxError> {
     // load comments, tables and hyperlink relationships
     let mut sheet_rels = HashMap::new();
     for sheet in &workbook.worksheets {
-        let rel = &rels[&sheet.id];
+        let rel = sheet_relationship(rels, &sheet.name, &sheet.id)?;
         if rel.rel_type.ends_with("worksheet") {
-            let path = &rel.target;
-            let path = if let Some(p) = path.strip_prefix('/') {
-                p.to_string()
-            } else {
-                format!("xl/{path}")
-            };
+            let path = resolve_target("xl", &rel.target);
             sheet_rels.insert(
                 &sheet.id,
                 load_sheet_rels(archive, &path, tables, &sheet.name)?,
@@ -1029,14 +1045,9 @@ pub(super) fn load_sheets<R: Read + std::io::Seek>(
         let sheet_name = &sheet.name;
         let rel_id = &sheet.id;
         let state = &sheet.state;
-        let rel = &rels[rel_id];
+        let rel = sheet_relationship(rels, sheet_name, rel_id)?;
         if rel.rel_type.ends_with("worksheet") {
-            let path = &rel.target;
-            let path = if let Some(p) = path.strip_prefix('/') {
-                p.to_string()
-            } else {
-                format!("xl/{path}")
-            };
+            let path = resolve_target("xl", &rel.target);
             let (comments, hyperlink_rels) = sheet_rels
                 .get(rel_id)
                 .ok_or_else(|| XlsxError::Xml("Corrupt XML structure".to_string()))?;
@@ -1054,6 +1065,7 @@ pub(super) fn load_sheets<R: Read + std::io::Seek>(
                 worksheets,
                 tables,
                 shared_strings,
+                value_metadata,
                 defined_names.clone(),
                 theme,
                 dxfs,
@@ -1073,7 +1085,8 @@ mod tests {
     use crate::import::xml::XmlNode;
 
     use crate::import::worksheets::{
-        get_default_column_width, load_columns, load_hyperlinks, parse_cell_number, parse_reference,
+        get_default_column_width, get_sheet_view, load_columns, load_hyperlinks, parse_cell_number,
+        parse_reference,
     };
 
     #[test]
@@ -1176,5 +1189,53 @@ mod tests {
         assert_eq!(links.get(&(3, 2)), None);
         assert_eq!(links.get(&(4, 2)), None);
         assert_eq!(links.get(&(1, 6)), None);
+    }
+
+    #[test]
+    fn get_sheet_view_imports_frozen_and_frozen_split_panes() {
+        let parse_view = |pane_xml: &str| {
+            let xml = format!(
+                r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                    <sheetViews>
+                        <sheetView tabSelected="1" workbookViewId="0">
+                            {pane_xml}
+                        </sheetView>
+                    </sheetViews>
+                </worksheet>"#
+            );
+            let doc = XmlNode::parse_str(&xml).unwrap();
+            get_sheet_view(&doc)
+        };
+
+        // Regression for #1826: Excel writes state="frozenSplit" when panes were
+        // split before being frozen.
+        let frozen_split_rows = parse_view(
+            r#"<pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozenSplit"/>"#,
+        );
+        assert_eq!(frozen_split_rows.frozen_rows, 2);
+        assert_eq!(frozen_split_rows.frozen_columns, 0);
+
+        let frozen_split_both = parse_view(
+            r#"<pane xSplit="3.0" ySplit="2.0" topLeftCell="D3" activePane="bottomRight" state="frozenSplit"/>"#,
+        );
+        assert_eq!(frozen_split_both.frozen_rows, 2);
+        assert_eq!(frozen_split_both.frozen_columns, 3);
+
+        let frozen_both = parse_view(
+            r#"<pane xSplit="3" ySplit="2" topLeftCell="D3" activePane="bottomRight" state="frozen"/>"#,
+        );
+        assert_eq!(frozen_both.frozen_rows, 2);
+        assert_eq!(frozen_both.frozen_columns, 3);
+
+        let split_only = parse_view(
+            r#"<pane xSplit="3" ySplit="2" topLeftCell="D3" activePane="bottomRight" state="split"/>"#,
+        );
+        assert_eq!(split_only.frozen_rows, 0);
+        assert_eq!(split_only.frozen_columns, 0);
+
+        // ECMA-376 default for pane state when omitted is "split".
+        let default_state = parse_view(r#"<pane xSplit="3" ySplit="2"/>"#);
+        assert_eq!(default_state.frozen_rows, 0);
+        assert_eq!(default_state.frozen_columns, 0);
     }
 }

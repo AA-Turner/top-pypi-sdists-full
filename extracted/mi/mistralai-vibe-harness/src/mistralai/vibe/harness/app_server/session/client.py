@@ -18,7 +18,7 @@ from .file_upload import FileUploader
 from .models.base import SessionModel
 from .models.callbacks import CallbackKind, CallbackResult
 from .models.common import DEFAULT_INTERRUPT_REASON, EventId, OutputType, SessionId, TurnId
-from .models.configuration import AgentConfig
+from .models.configuration import AgentHarnessState
 from .models.content import ContentBlock, EmbeddedResourceContentBlock, ResourceLinkContentBlock
 from .models.events import (
     ClientEvent,
@@ -702,7 +702,7 @@ class SessionClient:
             ConfigReadResponse,
         )
 
-    async def write_config(self, config: AgentConfig) -> ConfigWriteResponse:
+    async def write_config(self, config: AgentHarnessState) -> ConfigWriteResponse:
         """Replace the Session's configuration.
 
         A refused write applies nothing: the configuration and history stay unchanged. Another

@@ -1,18 +1,18 @@
-use chrono::Datelike;
-
 use crate::{
     calc_result::CalcResult,
-    constants::{LAST_COLUMN, LAST_ROW, MAXIMUM_DATE_SERIAL_NUMBER, MINIMUM_DATE_SERIAL_NUMBER},
+    constants::{LAST_COLUMN, LAST_ROW},
     expressions::{
         parser::{ArrayNode, Node},
         token::Error,
         types::CellReferenceIndex,
     },
-    formatter::dates::from_excel_date,
+    formatter::dates::{maximum_serial, serial_to_ymd, DateError},
     model::Model,
+    types::DateSystem,
 };
 
 mod accrint;
+mod calendar;
 mod financial_bonds;
 mod financial_depreciation;
 mod financial_util;
@@ -22,22 +22,43 @@ use financial_util::{compute_irr, compute_npv, compute_rate, compute_xirr, compu
 // See:
 // https://github.com/apache/openoffice/blob/c014b5f2b55cff8d4b0c952d5c16d62ecde09ca1/main/scaddins/source/analysis/financial.cxx
 
-fn is_less_than_one_year(start_date: i64, end_date: i64) -> Result<bool, String> {
-    let end = from_excel_date(end_date)?;
-    let start = from_excel_date(start_date)?;
+impl Model<'_> {
+    /// Whether `serial` is a date the workbook's date system accepts. XNPV and
+    /// XIRR only need the serials, not the dates: the 1904 system is accepted
+    /// here too since the day differences are the same in every system.
+    fn is_valid_date_serial(&self, serial: f64) -> bool {
+        let system = self.date_system();
+        if serial > maximum_serial(system) as f64 {
+            return false;
+        }
+        match system {
+            DateSystem::IronCalc => true,
+            // Serial 0 is Excel's "0 January 1900", or 1904-01-01
+            DateSystem::Excel1900 | DateSystem::Excel1904 => serial >= 0.0,
+        }
+    }
+}
+
+fn is_less_than_one_year(
+    start_date: i64,
+    end_date: i64,
+    system: DateSystem,
+) -> Result<bool, DateError> {
+    let end = serial_to_ymd(end_date, system)?;
+    let start = serial_to_ymd(start_date, system)?;
     if end_date - start_date < 365 {
         return Ok(true);
     }
-    let end_year = end.year();
-    let start_year = start.year();
+    let end_year = end.year;
+    let start_year = start.year;
     if end_year == start_year {
         return Ok(true);
     }
     if end_year != start_year + 1 {
         return Ok(false);
     }
-    let start_month = start.month();
-    let end_month = end.month();
+    let start_month = start.month;
+    let end_month = end.month;
     if end_month < start_month {
         return Ok(true);
     }
@@ -45,10 +66,14 @@ fn is_less_than_one_year(start_date: i64, end_date: i64) -> Result<bool, String>
         return Ok(false);
     }
     // we are one year later same month
-    let start_day = start.day();
-    let end_day = end.day();
+    let start_day = start.day;
+    let end_day = end.day;
     Ok(end_day <= start_day)
 }
+
+/// Below this absolute rate, PMT computes `(1 + rate)^nper` from `ln_1p`
+/// and `exp_m1`, see `compute_payment`.
+const SMALL_RATE: f64 = 1e-6;
 
 fn compute_payment(
     rate: f64,
@@ -66,16 +91,32 @@ fn compute_payment(
     if rate <= -1.0 {
         return Err((Error::NUM, "Rate must be > -1".to_string()));
     };
-    let rate_nper = if nper == 0.0 {
-        1.0
+    let result = if rate.abs() < SMALL_RATE && nper != 0.0 {
+        // For a rate close to zero, `1 + rate` drops most of the rate's
+        // digits and `1 - (1 + rate)^nper` cancels, so `=PMT(1E-15,360,100000)`
+        // came out as -250.2 instead of -277.78. `ln_1p` and `exp_m1` keep
+        // the digits, as Excel does for PMT.
+        let log_growth = nper * rate.ln_1p();
+        let rate_nper = log_growth.exp();
+        let annuity = log_growth.exp_m1() / rate;
+        if period_start {
+            // type = 1
+            -(fv + pv * rate_nper) / ((1.0 + rate) * annuity)
+        } else {
+            -(fv + pv * rate_nper) / annuity
+        }
     } else {
-        (1.0 + rate).powf(nper)
-    };
-    let result = if period_start {
-        // type = 1
-        (fv + pv * rate_nper) * rate / ((1.0 + rate) * (1.0 - rate_nper))
-    } else {
-        (fv * rate + pv * rate * rate_nper) / (1.0 - rate_nper)
+        let rate_nper = if nper == 0.0 {
+            1.0
+        } else {
+            (1.0 + rate).powf(nper)
+        };
+        if period_start {
+            // type = 1
+            (fv + pv * rate_nper) * rate / ((1.0 + rate) * (1.0 - rate_nper))
+        } else {
+            (fv * rate + pv * rate * rate_nper) / (1.0 - rate_nper)
+        }
     };
     if result.is_nan() || result.is_infinite() {
         return Err((Error::NUM, "Invalid result".to_string()));
@@ -234,31 +275,15 @@ impl<'a> Model<'a> {
                 let mut column2 = right.column;
                 if row1 == 1 && row2 == LAST_ROW {
                     row2 = self
-                        .workbook
-                        .worksheet(sheet)
-                        .map_err(|_| {
-                            CalcResult::new_error(
-                                Error::ERROR,
-                                *cell,
-                                format!("Invalid worksheet index: '{sheet}'"),
-                            )
-                        })?
-                        .dimension()
-                        .max_row;
+                        .used_area(sheet)
+                        .map_err(|message| CalcResult::new_error(Error::ERROR, *cell, message))?
+                        .0;
                 }
                 if column1 == 1 && column2 == LAST_COLUMN {
                     column2 = self
-                        .workbook
-                        .worksheet(sheet)
-                        .map_err(|_| {
-                            CalcResult::new_error(
-                                Error::ERROR,
-                                *cell,
-                                format!("Invalid worksheet index: '{sheet}'"),
-                            )
-                        })?
-                        .dimension()
-                        .max_column;
+                        .used_area(sheet)
+                        .map_err(|message| CalcResult::new_error(Error::ERROR, *cell, message))?
+                        .1;
                 }
                 for row in row1..=row2 {
                     for column in column1..=column2 {
@@ -492,7 +517,7 @@ impl<'a> Model<'a> {
     // RATE(nper, pmt, pv, [fv], [type], [guess])
     pub(crate) fn fn_rate(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
         let arg_count = args.len();
-        if !(3..=5).contains(&arg_count) {
+        if !(3..=6).contains(&arg_count) {
             return CalcResult::new_args_number_error(cell);
         }
         let nper = match self.get_number(&args[0], cell) {
@@ -861,6 +886,10 @@ impl<'a> Model<'a> {
                 }
             };
         }
+        // Every discount factor is 1/(1+rate)^i
+        if rate == -1.0 {
+            return CalcResult::new_error(Error::DIV, cell, "Divide by zero".to_string());
+        }
         match compute_npv(rate, &values) {
             Ok(f) => CalcResult::Number(f),
             Err(error) => CalcResult::new_error(error.0, cell, error.1),
@@ -904,8 +933,7 @@ impl<'a> Model<'a> {
 
     // XNPV(rate, values, dates)
     pub(crate) fn fn_xnpv(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        let arg_count = args.len();
-        if !(2..=3).contains(&arg_count) {
+        if args.len() != 3 {
             return CalcResult::new_args_number_error(cell);
         }
         let rate = match self.get_number(&args[0], cell) {
@@ -936,9 +964,7 @@ impl<'a> Model<'a> {
         }
         let first_date = dates[0];
         for date in &dates {
-            if *date < MINIMUM_DATE_SERIAL_NUMBER as f64
-                || *date > MAXIMUM_DATE_SERIAL_NUMBER as f64
-            {
+            if !self.is_valid_date_serial(*date) {
                 // Excel docs claim that if any number in dates is not a valid date,
                 // XNPV returns the #VALUE! error value, but it seems to return #VALUE!
                 return CalcResult::new_error(
@@ -1004,9 +1030,7 @@ impl<'a> Model<'a> {
         }
         let first_date = dates[0];
         for date in &dates {
-            if *date < MINIMUM_DATE_SERIAL_NUMBER as f64
-                || *date > MAXIMUM_DATE_SERIAL_NUMBER as f64
-            {
+            if !self.is_valid_date_serial(*date) {
                 return CalcResult::new_error(
                     Error::NUM,
                     cell,
@@ -1186,7 +1210,7 @@ impl<'a> Model<'a> {
             return CalcResult::Number(0.0);
         }
         if pv == 0.0 {
-            // Note error is NUM not DIV/0 also bellow
+            // Note error is NUM not DIV/0 also below
             return CalcResult::new_error(Error::NUM, cell, "Division by 0".to_string());
         }
         let result = (fv / pv).powf(1.0 / nper) - 1.0;
@@ -1395,10 +1419,11 @@ impl<'a> Model<'a> {
             Ok(f) => f,
             Err(s) => return s,
         };
-        let less_than_one_year = match is_less_than_one_year(settlement as i64, maturity as i64) {
-            Ok(f) => f,
-            Err(_) => return CalcResult::new_error(Error::NUM, cell, "Invalid date".to_string()),
-        };
+        let less_than_one_year =
+            match is_less_than_one_year(settlement as i64, maturity as i64, self.date_system()) {
+                Ok(f) => f,
+                Err(e) => return Self::date_error(e, cell),
+            };
         if settlement > maturity {
             return CalcResult::new_error(
                 Error::NUM,
@@ -1460,10 +1485,11 @@ impl<'a> Model<'a> {
             Ok(f) => f,
             Err(s) => return s,
         };
-        let less_than_one_year = match is_less_than_one_year(settlement as i64, maturity as i64) {
-            Ok(f) => f,
-            Err(_) => return CalcResult::new_error(Error::NUM, cell, "Invalid date".to_string()),
-        };
+        let less_than_one_year =
+            match is_less_than_one_year(settlement as i64, maturity as i64, self.date_system()) {
+                Ok(f) => f,
+                Err(e) => return Self::date_error(e, cell),
+            };
         if settlement > maturity {
             return CalcResult::new_error(
                 Error::NUM,
@@ -1511,10 +1537,11 @@ impl<'a> Model<'a> {
             Ok(f) => f,
             Err(s) => return s,
         };
-        let less_than_one_year = match is_less_than_one_year(settlement as i64, maturity as i64) {
-            Ok(f) => f,
-            Err(_) => return CalcResult::new_error(Error::NUM, cell, "Invalid date".to_string()),
-        };
+        let less_than_one_year =
+            match is_less_than_one_year(settlement as i64, maturity as i64, self.date_system()) {
+                Ok(f) => f,
+                Err(e) => return Self::date_error(e, cell),
+            };
         if settlement > maturity {
             return CalcResult::new_error(
                 Error::NUM,

@@ -27,7 +27,12 @@ class CreateCampaignSiteSourceBody:
             of `site_id` or `connection_id`.
         kind (CreateCampaignSiteSourceBodyKind | Unset): `site_forms` (a hosted site only): the site's platform form
             handler. A submission whose visitor ticked the site's own `_subscribe` box joins the list as it arrives; nothing
-            is read on a schedule, `mapping` is not needed (it is required for every other kind).
+            is read on a schedule, `mapping` is not needed (it is required for every other kind). `google_sheet`: the answer
+            sheet of a Google Form, by `sheet_url` instead of a site.
+        sheet_url (str | Unset): The Google sheet's address, for `google_sheet` only. The sheet must belong to the
+            signed-in person.
+        tab_id (int | Unset): The sheet's tab, from `inspectCampaignSheet`; the tab in the link, else the first, when
+            absent.
         mapping (CampaignSiteSourceMapping | Unset): Which table and columns of the site hold the people. `id` and
             either `email` or `json` are required; `json_*` name keys inside the JSON column; `eav` joins a key/value table
             (Gravity Forms). Every identifier is checked against the site's real schema.
@@ -37,6 +42,8 @@ class CreateCampaignSiteSourceBody:
     site_id: UUID | Unset = UNSET
     connection_id: UUID | Unset = UNSET
     kind: CreateCampaignSiteSourceBodyKind | Unset = UNSET
+    sheet_url: str | Unset = UNSET
+    tab_id: int | Unset = UNSET
     mapping: CampaignSiteSourceMapping | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -55,6 +62,10 @@ class CreateCampaignSiteSourceBody:
         if not isinstance(self.kind, Unset):
             kind = self.kind.value
 
+        sheet_url = self.sheet_url
+
+        tab_id = self.tab_id
+
         mapping: dict[str, Any] | Unset = UNSET
         if not isinstance(self.mapping, Unset):
             mapping = self.mapping.to_dict()
@@ -72,6 +83,10 @@ class CreateCampaignSiteSourceBody:
             field_dict["connection_id"] = connection_id
         if kind is not UNSET:
             field_dict["kind"] = kind
+        if sheet_url is not UNSET:
+            field_dict["sheet_url"] = sheet_url
+        if tab_id is not UNSET:
+            field_dict["tab_id"] = tab_id
         if mapping is not UNSET:
             field_dict["mapping"] = mapping
 
@@ -105,6 +120,10 @@ class CreateCampaignSiteSourceBody:
         else:
             kind = CreateCampaignSiteSourceBodyKind(_kind)
 
+        sheet_url = d.pop("sheet_url", UNSET)
+
+        tab_id = d.pop("tab_id", UNSET)
+
         _mapping = d.pop("mapping", UNSET)
         mapping: CampaignSiteSourceMapping | Unset
         if isinstance(_mapping, Unset):
@@ -117,6 +136,8 @@ class CreateCampaignSiteSourceBody:
             site_id=site_id,
             connection_id=connection_id,
             kind=kind,
+            sheet_url=sheet_url,
+            tab_id=tab_id,
             mapping=mapping,
         )
 

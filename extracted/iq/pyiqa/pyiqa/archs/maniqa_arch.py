@@ -1,4 +1,4 @@
-r"""MANIQA proposed by
+r"""MANIQA no-reference image quality metric.
 
     MANIQA: Multi-dimension Attention Network for No-Reference Image Quality Assessment
     Sidi Yang, Tianhe Wu, Shuwei Shi, Shanshan Lao, Yuan Gong, Mingdeng Cao, Jiahao Wang and Yujiu Yang.
@@ -73,9 +73,7 @@ class SaveOutput:
     """Forward-hook collector for intermediate ViT block outputs."""
 
     def __init__(self):
-        """Initialize the save output and configure its layers, parameters, and optional pretrained state.
-
-        """
+        """Initialize an empty list of saved outputs."""
         self.outputs = []
 
     def __call__(self, module, module_in, module_out):
@@ -89,15 +87,15 @@ class SaveOutput:
         self.outputs.append(module_out)
 
     def clear(self):
-        """Clear saved activations and move the hook storage to the requested device.
-
-        """
+        """Reset the list of saved outputs."""
         self.outputs = []
 
 
 @ARCH_REGISTRY.register()
 class MANIQA(nn.Module):
     """MANIQA no-reference IQA model.
+
+    Evaluation processes crops in batches of five to reduce peak memory usage.
 
     Args:
         embed_dim (int): Embedding dimension.
@@ -246,23 +244,7 @@ class MANIQA(nn.Module):
         x = torch.cat((x6, x7, x8, x9), dim=2)
         return x
 
-    def forward(self, x):
-        """Predict image quality score.
-
-        Args:
-            x (torch.Tensor): Input tensor with shape ``(N, 3, H, W)``.
-
-        Returns:
-            torch.Tensor: Predicted score tensor with shape ``(N, 1)``.
-        """
-        x = (x - self.default_mean.to(x)) / self.default_std.to(x)
-        bsz = x.shape[0]
-
-        if self.training:
-            x = random_crop(x, crop_size=224, crop_num=1)
-        else:
-            x = uniform_crop(x, crop_size=224, crop_num=self.test_sample)
-
+    def _forward_patches(self, x):
         _x = self.vit(x)
         x = self.extract_feature(self.save_output)
         self.save_output.outputs.clear()
@@ -285,9 +267,30 @@ class MANIQA(nn.Module):
 
         x = rearrange(x, 'b c h w -> b (h w) c', h=self.input_size, w=self.input_size)
 
-        per_patch_score = self.fc_score(x)
+        return self.fc_score(x), self.fc_weight(x)
+
+    def forward(self, x):
+        """Predict image quality score.
+
+        Args:
+            x (torch.Tensor): Input tensor with shape ``(N, 3, H, W)``.
+
+        Returns:
+            torch.Tensor: Predicted score tensor with shape ``(N, 1)``.
+        """
+        x = (x - self.default_mean.to(x)) / self.default_std.to(x)
+        bsz = x.shape[0]
+
+        if self.training:
+            x = random_crop(x, crop_size=224, crop_num=1)
+            per_patch_score, per_patch_weight = self._forward_patches(x)
+        else:
+            x = uniform_crop(x, crop_size=224, crop_num=self.test_sample)
+            outputs = [self._forward_patches(chunk) for chunk in x.split(5)]
+            per_patch_score = torch.cat([output[0] for output in outputs], dim=0)
+            per_patch_weight = torch.cat([output[1] for output in outputs], dim=0)
+
         per_patch_score = per_patch_score.reshape(bsz, -1)
-        per_patch_weight = self.fc_weight(x)
         per_patch_weight = per_patch_weight.reshape(bsz, -1)
 
         score = (per_patch_weight * per_patch_score).sum(dim=-1) / (

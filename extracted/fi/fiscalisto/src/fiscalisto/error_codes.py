@@ -251,6 +251,9 @@ class ErrorCode:
     IDSE_UNAVAILABLE: Final = "idse_unavailable"
     """El portal IDSE del IMSS no contestó o cortó la sesión (502). Los timbres de movimientos que no llegaron a enviarse se devuelven al saldo."""
 
+    IMSS_AUTHORIZATION_REQUIRED: Final = "imss_authorization_required"
+    """El RFC es de una empresa de Fiscalisto y nadie ha autorizado consultar al IMSS con su e.firma. Un administrador lo autoriza en Cumplimiento SAT; la API no puede darlo."""
+
     INPC_ADJUSTMENT_DECIDED: Final = "inpc_adjustment_decided"
     """Ese ajuste por INPC ya se decidió (aceptado o con el precio mantenido) o ya no está por decidir. Vea los abiertos en GET /v1/inpc_adjustments."""
 
@@ -534,7 +537,7 @@ class ErrorCode:
     """Solo se marca como pagada una factura de ingreso recibida y vigente: una PPD que siga por pagar, o una PUE para anotar de dónde salió el dinero. El mensaje dice por qué esta no."""
 
     SAT_REFRESH_TOO_SOON: Final = "sat_refresh_too_soon"
-    """Lo que pidió de ese emisor se consultó en el SAT hace menos de 10 minutos, o su consulta anterior de CFDI cancelados sigue en proceso. No se usó ningún timbre. Retry-After dice en cuántos segundos reintentar; lo que ya trajo se lee sin timbres."""
+    """Lo que pidió de ese emisor se consultó en el SAT (o en el IMSS) hace menos de 10 minutos, o su consulta anterior de CFDI cancelados o de la opinión del IMSS sigue en proceso. No se usó ningún timbre. Retry-After dice en cuántos segundos reintentar; lo que ya trajo se lee sin timbres."""
 
     SAT_REQUEST_REJECTED: Final = "sat_request_rejected"
     """El SAT rechazó la solicitud de descarga. El mensaje trae su motivo, por ejemplo que ya se pidió el mismo periodo con los mismos filtros demasiadas veces (el SAT pone un límite de por vida)."""
@@ -714,6 +717,7 @@ ErrorCodeValue = Literal[
     "idse_send_disabled",
     "idse_too_soon",
     "idse_unavailable",
+    "imss_authorization_required",
     "inpc_adjustment_decided",
     "inpc_invalid",
     "insufficient_balance",

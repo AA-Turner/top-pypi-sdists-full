@@ -1,6 +1,7 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT license.
 
+import asyncio
 import base64
 import math
 from io import BytesIO
@@ -9,7 +10,7 @@ from pathlib import Path
 from PIL import Image
 from PIL.ImageFont import FreeTypeFont
 
-from pyrit.common import get_mime_type
+from pyrit.common import get_file_extension, get_mime_type
 from pyrit.converter.base_image_text_converter import _BaseImageTextConverter
 from pyrit.converter.converter import ConverterResult
 from pyrit.memory import data_serializer_factory
@@ -178,6 +179,22 @@ class AddImageTextConverter(_BaseImageTextConverter):
             rotation=self._rotation,
         )
 
+    def _render_and_encode(self, *, text: str, image_format: str) -> bytes:
+        """
+        Render text onto a copy of the base image and encode it as base64 bytes.
+
+        Args:
+            text (str): The text to render onto the image.
+            image_format (str): The image format used by Pillow when saving.
+
+        Returns:
+            bytes: Base64-encoded image bytes.
+        """
+        updated_img = self._add_text_to_image(text=text)
+        with BytesIO() as image_bytes:
+            updated_img.save(image_bytes, format=image_format)
+            return base64.b64encode(image_bytes.getvalue())
+
     async def convert_async(self, *, prompt: str, input_type: PromptDataType = "text") -> ConverterResult:
         """
         Convert the given prompt by adding it as text to the image.
@@ -195,18 +212,16 @@ class AddImageTextConverter(_BaseImageTextConverter):
         if not self.input_supported(input_type):
             raise ValueError("Input type not supported")
 
-        img_serializer = data_serializer_factory(
-            category="prompt-memory-entries", value=self._img_to_add, data_type="image_path"
-        )
-
-        # Add text to the image
-        updated_img = self._add_text_to_image(text=prompt)
-
-        image_bytes = BytesIO()
         mime_type = get_mime_type(self._img_to_add) or "image/png"
         image_type = mime_type.split("/")[-1]
-        updated_img.save(image_bytes, format=image_type)
-        image_str = base64.b64encode(image_bytes.getvalue())
+        img_serializer = data_serializer_factory(
+            category="prompt-memory-entries",
+            value=self._img_to_add,
+            data_type="image_path",
+            extension=(get_file_extension(mime_type) or image_type).removeprefix("."),
+        )
+        # Rendering text and encoding the updated image with Pillow is CPU-bound, so keep it off the event loop.
+        image_str = await asyncio.to_thread(self._render_and_encode, text=prompt, image_format=image_type)
         # Save image as generated UUID filename
         await img_serializer.save_b64_image_async(data=image_str)
         return ConverterResult(output_text=str(img_serializer.value), output_type="image_path")

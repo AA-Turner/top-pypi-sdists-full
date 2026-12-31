@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Iterator
 from typing import Any
+
+from probe.generated.enums import Origin
+from probe.generated.units import BYTES_PER_MIB
 from ....models import (
     DerivedProvenance,
     MetricBatch,
@@ -22,7 +25,7 @@ MAX_POINTS_PER_REQUEST: int = next(
 )
 #: JSON bytes of points one metrics POST carries at most: well under the server's 32 MiB body limit
 #: (`MAX_CONTENT_BYTES`, app/core/security/security.py), so long keys or labels never make a part it refuses whole.
-MAX_BODY_BYTES = 8 * 1024 * 1024
+MAX_BODY_BYTES = 8 * BYTES_PER_MIB
 
 
 def _metric_batch_body(
@@ -36,7 +39,7 @@ def _metric_batch_body(
     `provenance` are None-excluded, so nothing new rides on the hot path."""
     batch = MetricBatch(
         points=points,
-        origin="derived" if provenance is not None else None,
+        origin=Origin.derived if provenance is not None else None,
         provenance=provenance,
     )
     body = batch.model_dump(mode="json", exclude_none=True)

@@ -12,6 +12,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ...compat import StrEnum
+from ...units import BYTES_PER_KIB
 from ..field_facts import FieldFacts, ValueType
 from ..records import Record
 from ..run import RunStatus
@@ -25,12 +26,12 @@ MAX_COMMAND_REASON_CHARS = 1024
 #: An attempt key's cap (`records/samples/samples.py` MAX_KEY_CHARS).
 MAX_ATTEMPT_KEY_CHARS = 512
 #: An answer's `result`, as compact JSON: a few ids, never the data itself.
-MAX_RESULT_BYTES = 4 * 1024
+MAX_RESULT_BYTES = 4 * BYTES_PER_KIB
 #: A custom kind's name: the value of the script's own `StrEnum` member (`eval_now`).
 CUSTOM_NAME_PATTERN = r"^[a-z][a-z0-9_]{0,63}$"
 #: The custom kinds one writer may declare; a `config` or `custom` ask's arguments, as compact JSON.
 MAX_CUSTOM_KINDS = 64
-MAX_ARGS_BYTES = 4 * 1024
+MAX_ARGS_BYTES = 4 * BYTES_PER_KIB
 
 
 class CommandKind(StrEnum):

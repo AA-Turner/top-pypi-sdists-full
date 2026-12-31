@@ -23,6 +23,9 @@ class LaunchEligibility:
         domains (list[str]):
         open_launch_id (None | UUID):
         agreement_version (str):
+        agreement_text (str): What the customer agrees to, in agreement_language. Show it unchanged.
+        agreement_client_text (str): The line for a client's site.
+        agreement_language (str): Follows Accept-Language; en when we have no text in that language.
     """
 
     eligible: bool
@@ -32,6 +35,9 @@ class LaunchEligibility:
     domains: list[str]
     open_launch_id: None | UUID
     agreement_version: str
+    agreement_text: str
+    agreement_client_text: str
+    agreement_language: str
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -53,6 +59,12 @@ class LaunchEligibility:
 
         agreement_version = self.agreement_version
 
+        agreement_text = self.agreement_text
+
+        agreement_client_text = self.agreement_client_text
+
+        agreement_language = self.agreement_language
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -64,6 +76,9 @@ class LaunchEligibility:
                 "domains": domains,
                 "open_launch_id": open_launch_id,
                 "agreement_version": agreement_version,
+                "agreement_text": agreement_text,
+                "agreement_client_text": agreement_client_text,
+                "agreement_language": agreement_language,
             }
         )
 
@@ -99,6 +114,12 @@ class LaunchEligibility:
 
         agreement_version = d.pop("agreement_version")
 
+        agreement_text = d.pop("agreement_text")
+
+        agreement_client_text = d.pop("agreement_client_text")
+
+        agreement_language = d.pop("agreement_language")
+
         launch_eligibility = cls(
             eligible=eligible,
             visible=visible,
@@ -107,6 +128,9 @@ class LaunchEligibility:
             domains=domains,
             open_launch_id=open_launch_id,
             agreement_version=agreement_version,
+            agreement_text=agreement_text,
+            agreement_client_text=agreement_client_text,
+            agreement_language=agreement_language,
         )
 
         launch_eligibility.additional_properties = d

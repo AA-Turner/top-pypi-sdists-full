@@ -332,7 +332,7 @@ def get_daemon_fix(reason: "str | None", session_id: "str | None" = None) -> str
         return DAEMON_WINDOWS_HINT
     if session_id and can_probe_on_restart(session_id, reason):
         return PROBE_ON_RESTART_FIX
-    return DAEMON_REASON_FIXES.get(reason or "", "see probe doctor")
+    return rewrite_manual_flag(DAEMON_REASON_FIXES.get(reason or "", "see probe doctor"))
 
 
 def _get_notice_words(session_state: "str | None", *, is_manual: bool = False) -> str:

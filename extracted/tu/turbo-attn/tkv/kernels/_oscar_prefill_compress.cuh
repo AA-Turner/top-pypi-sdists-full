@@ -235,14 +235,14 @@ __device__ __forceinline__ void tkv_prc_compress_row(const TkvPrcArgs& p, int o,
     __nv_bfloat16 nrm;
     if constexpr (SIDE == 0) {
         warp_compress_regs_sc<K_BIT_WIDTH, K_PACKED_DIM, K_EPB, K_NUM_BOUNDARIES,
-                              (K_NORM_CORRECT != 0), (VQ_MODE_K != 0)>(
+                              (K_NORM_CORRECT != 0), (VQ_MODE_K != 0), false>(
             y, a.k_bounds, a.k_cents, sc, row + h * K_PACKED_DIM, &nrm, lane, rot, a.vq_k, s_vq,
             rq, rs);
         if (lane == 0)
             *reinterpret_cast<__nv_bfloat16*>(nrow + K_NORM_OFF + h * NORM_BYTES) = nrm;
     } else {
         warp_compress_regs_sc<V_BIT_WIDTH, V_PACKED_DIM, V_EPB, V_NUM_BOUNDARIES, false,
-                              (VQ_MODE_V != 0)>(
+                              (VQ_MODE_V != 0), false>(
             y, a.v_bounds, a.v_cents, sc, row + V_PACKED_OFF + h * V_PACKED_DIM, &nrm, lane, rot,
             a.vq_v, s_vq, rq, rs);
         if (lane == 0)

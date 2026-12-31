@@ -26983,7 +26983,9 @@ class State3(str, Enum):
 
 class WaitingFor(Enum):
     """
-    While `requested`: `enrollment` (the workspace's application is not approved yet), `funding` (add the amount in `message` to open the saved request), `capacity` (the network has no room for a new account yet) or `provisioning` (being created, usually minutes). Null otherwise.
+    While `requested`: `enrollment` (the workspace's application is not approved yet), `funding` (add the amount in `message` to open the saved request), `capacity` (queued, nothing needed now) or `provisioning` (being created, usually minutes). Null otherwise.
+
+    Without enough balance, `capacity` can change to `funding` when its turn comes.
     """
 
     ENROLLMENT = "enrollment"
@@ -27253,7 +27255,9 @@ class Conversions(BaseModel):
 
 class WaitingFor2(str, Enum):
     """
-    `enrollment`: the workspace's application is not approved yet. `funding`: the request is saved. Add the amount in `message` to open the account automatically. `capacity`: the network has no room for a new account yet. `provisioning`: being created, usually minutes.
+    `enrollment`: the workspace's application is not approved yet. `funding`: the request is saved. Add the amount in `message` to open the account automatically. `capacity`: queued, nothing needed now. `provisioning`: being created, usually minutes.
+
+    Without enough balance, `capacity` can change to `funding` when its turn comes.
     """
 
     ENROLLMENT = "enrollment"

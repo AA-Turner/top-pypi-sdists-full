@@ -39,6 +39,7 @@ from .composition import (
     SpeedCondition,
     SpeedCoordinateSystem,
     SpeedDirection,
+    RelativeHeadingCondition,
     StandstillCondition,
     TemporaryStopCondition,
     TimeHeadwayCondition,
@@ -66,6 +67,7 @@ from .map_area import AreaGround, MapArea, map_area_from_fields
 from .place_clear import PlaceClearCondition
 from .route_arrival_time import RouteArrivalTimeCondition
 from .route_progress import RouteProgressCondition
+from .ecu_value import EcuValueCondition
 from .trajectory_time import TrajectoryTimeCondition
 from .lane_change_settled import LaneChangeSettledCondition
 from .sticky import StickyCondition
@@ -114,6 +116,7 @@ __all__ = [
     "RequestedIndicator",
     "RouteArrivalTimeCondition",
     "RouteProgressCondition",
+    "EcuValueCondition",
     "ScalarComparisonRule",
     "SelectedEntity",
     "entity_filter_from_fields",
@@ -123,6 +126,7 @@ __all__ = [
     "SpeedCondition",
     "SpeedCoordinateSystem",
     "SpeedDirection",
+    "RelativeHeadingCondition",
     "StandstillCondition",
     "LaneChangeSettledCondition",
     "StickyCondition",

@@ -86,12 +86,14 @@ def sync_detailed(
      Invites an **email** (the person need not exist yet — users are Keycloak subjects) to join with a
     role. The role is validated to be one the inviter is themselves permitted to grant: a role holding
     any permission the inviter lacks in that organization is refused (422), so `members.invite` is not a
-    ladder to owner. A re-invite of the same email refreshes the pending invite. Emits `member.invited`
-    so the invitation email is sent. Requires `members.invite` in the target org. An address on a domain
-    that never receives mail — the RFC 2606 / RFC 6761 reserved `example.com`, `example.net`,
-    `example.org` (and their subdomains), any `.test`, `.invalid`, `.localhost` or `.example` name, or a
-    single-label domain — is refused with `400` `INVITE_EMAIL_UNDELIVERABLE` before anything is written:
-    no invitation, no invitation email and no sign-in identity are created for it.
+    ladder to owner. An API key gives a role only while the person who made it still holds every
+    permission in that role, and some roles are given only by a signed-in person (403). A re-invite of
+    the same email refreshes the pending invite. Emits `member.invited` so the invitation email is sent.
+    Requires `members.invite` in the target org. An address on a domain that never receives mail — the
+    RFC 2606 / RFC 6761 reserved `example.com`, `example.net`, `example.org` (and their subdomains), any
+    `.test`, `.invalid`, `.localhost` or `.example` name, or a single-label domain — is refused with
+    `400` `INVITE_EMAIL_UNDELIVERABLE` before anything is written: no invitation, no invitation email
+    and no sign-in identity are created for it.
 
     Args:
         body (InvitationCreate): Invite an email to a role. The role must be one the inviter may
@@ -126,12 +128,14 @@ def sync(
      Invites an **email** (the person need not exist yet — users are Keycloak subjects) to join with a
     role. The role is validated to be one the inviter is themselves permitted to grant: a role holding
     any permission the inviter lacks in that organization is refused (422), so `members.invite` is not a
-    ladder to owner. A re-invite of the same email refreshes the pending invite. Emits `member.invited`
-    so the invitation email is sent. Requires `members.invite` in the target org. An address on a domain
-    that never receives mail — the RFC 2606 / RFC 6761 reserved `example.com`, `example.net`,
-    `example.org` (and their subdomains), any `.test`, `.invalid`, `.localhost` or `.example` name, or a
-    single-label domain — is refused with `400` `INVITE_EMAIL_UNDELIVERABLE` before anything is written:
-    no invitation, no invitation email and no sign-in identity are created for it.
+    ladder to owner. An API key gives a role only while the person who made it still holds every
+    permission in that role, and some roles are given only by a signed-in person (403). A re-invite of
+    the same email refreshes the pending invite. Emits `member.invited` so the invitation email is sent.
+    Requires `members.invite` in the target org. An address on a domain that never receives mail — the
+    RFC 2606 / RFC 6761 reserved `example.com`, `example.net`, `example.org` (and their subdomains), any
+    `.test`, `.invalid`, `.localhost` or `.example` name, or a single-label domain — is refused with
+    `400` `INVITE_EMAIL_UNDELIVERABLE` before anything is written: no invitation, no invitation email
+    and no sign-in identity are created for it.
 
     Args:
         body (InvitationCreate): Invite an email to a role. The role must be one the inviter may
@@ -161,12 +165,14 @@ async def asyncio_detailed(
      Invites an **email** (the person need not exist yet — users are Keycloak subjects) to join with a
     role. The role is validated to be one the inviter is themselves permitted to grant: a role holding
     any permission the inviter lacks in that organization is refused (422), so `members.invite` is not a
-    ladder to owner. A re-invite of the same email refreshes the pending invite. Emits `member.invited`
-    so the invitation email is sent. Requires `members.invite` in the target org. An address on a domain
-    that never receives mail — the RFC 2606 / RFC 6761 reserved `example.com`, `example.net`,
-    `example.org` (and their subdomains), any `.test`, `.invalid`, `.localhost` or `.example` name, or a
-    single-label domain — is refused with `400` `INVITE_EMAIL_UNDELIVERABLE` before anything is written:
-    no invitation, no invitation email and no sign-in identity are created for it.
+    ladder to owner. An API key gives a role only while the person who made it still holds every
+    permission in that role, and some roles are given only by a signed-in person (403). A re-invite of
+    the same email refreshes the pending invite. Emits `member.invited` so the invitation email is sent.
+    Requires `members.invite` in the target org. An address on a domain that never receives mail — the
+    RFC 2606 / RFC 6761 reserved `example.com`, `example.net`, `example.org` (and their subdomains), any
+    `.test`, `.invalid`, `.localhost` or `.example` name, or a single-label domain — is refused with
+    `400` `INVITE_EMAIL_UNDELIVERABLE` before anything is written: no invitation, no invitation email
+    and no sign-in identity are created for it.
 
     Args:
         body (InvitationCreate): Invite an email to a role. The role must be one the inviter may
@@ -199,12 +205,14 @@ async def asyncio(
      Invites an **email** (the person need not exist yet — users are Keycloak subjects) to join with a
     role. The role is validated to be one the inviter is themselves permitted to grant: a role holding
     any permission the inviter lacks in that organization is refused (422), so `members.invite` is not a
-    ladder to owner. A re-invite of the same email refreshes the pending invite. Emits `member.invited`
-    so the invitation email is sent. Requires `members.invite` in the target org. An address on a domain
-    that never receives mail — the RFC 2606 / RFC 6761 reserved `example.com`, `example.net`,
-    `example.org` (and their subdomains), any `.test`, `.invalid`, `.localhost` or `.example` name, or a
-    single-label domain — is refused with `400` `INVITE_EMAIL_UNDELIVERABLE` before anything is written:
-    no invitation, no invitation email and no sign-in identity are created for it.
+    ladder to owner. An API key gives a role only while the person who made it still holds every
+    permission in that role, and some roles are given only by a signed-in person (403). A re-invite of
+    the same email refreshes the pending invite. Emits `member.invited` so the invitation email is sent.
+    Requires `members.invite` in the target org. An address on a domain that never receives mail — the
+    RFC 2606 / RFC 6761 reserved `example.com`, `example.net`, `example.org` (and their subdomains), any
+    `.test`, `.invalid`, `.localhost` or `.example` name, or a single-label domain — is refused with
+    `400` `INVITE_EMAIL_UNDELIVERABLE` before anything is written: no invitation, no invitation email
+    and no sign-in identity are created for it.
 
     Args:
         body (InvitationCreate): Invite an email to a role. The role must be one the inviter may

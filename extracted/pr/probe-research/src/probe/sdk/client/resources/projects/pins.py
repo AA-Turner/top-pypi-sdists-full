@@ -8,6 +8,8 @@ from typing import Any
 from urllib.parse import quote
 from uuid import UUID
 
+from probe.generated.api_paths import PROJECT_PIN, PROJECT_PINS
+
 from probe.generated.pins import MAX_METRIC_KIND_CHARS, PinAnchorKind, PinKind, PinMetricKind
 
 from .... import errors
@@ -273,9 +275,9 @@ class PinsMixin:
                 if found.project_id == UNPLACED_PROJECT:  # the drain places it (`routes.get_unplaced_pin_scope`)
                     answer = self.write("POST", f"/v1/projects/{UNPLACED_PROJECT}/pins?scope={found.anchor_id}", {"ref": ref})
                 else:
-                    answer = self.write("POST", f"/v1/projects/{found.project_id}/pins", {"ref": ref})
+                    answer = self.write("POST", PROJECT_PINS.format(project_id=found.project_id), {"ref": ref})
             return None if answer is None else Pin.from_answer(answer)
-        answer = self.transport.post(f"/v1/projects/{found.project_id}/pins", {"ref": ref}, idempotent=True)
+        answer = self.transport.post(PROJECT_PINS.format(project_id=found.project_id), {"ref": ref}, idempotent=True)
         return Pin.from_answer(answer)
 
     def list_pins(self, project: str) -> list[Pin]:
@@ -283,7 +285,7 @@ class PinsMixin:
         project's; a run its own page's, ``?run_id=``)."""
         self._require_pins()
         found = self._resolve_pin_scope(project)
-        answer = self.transport.get(f"/v1/projects/{found.project_id}/pins", params=found.to_page_query() or None)
+        answer = self.transport.get(PROJECT_PINS.format(project_id=found.project_id), params=found.to_page_query() or None)
         return [Pin.from_answer(row) for row in (answer or {}).get("pins") or []]
 
     def remove_pin(self, project: str, pin_id: str) -> None:
@@ -294,7 +296,7 @@ class PinsMixin:
             raise errors.ValidationError(f"a pin id is a uuid (`probe pin list` prints them), not {pin_id!r}")
         self._require_pins()
         project_id = self._resolve_pin_scope(project).project_id
-        self.transport.delete(f"/v1/projects/{project_id}/pins/{quote(bare, safe='')}")
+        self.transport.delete(PROJECT_PIN.format(project_id=project_id, pin_id=quote(bare, safe='')))
 
     def remove_item_pin(self, view: PinnedView) -> Pin:
         """Unpin a run or experiment (``view``: its ``RunPinView`` or ``ExperimentPinView``) from its project: read
@@ -302,14 +304,14 @@ class PinsMixin:
         self._require_pins()
         found = self._resolve_item_scope(view)
         ref = view.build_ref(self, found)  # an experiment's: only on a server that takes experiment pins (D17)
-        answer = self.transport.get(f"/v1/projects/{found.project_id}/pins")
+        answer = self.transport.get(PROJECT_PINS.format(project_id=found.project_id))
         pins = [Pin.from_answer(row) for row in (answer or {}).get("pins") or []]
         pinned = [pin for pin in pins if dict(pin.ref) == ref]
         if not pinned:
             kind, item_id = view.get_item()
             raise errors.NotFoundError(f"{kind.value} {item_id} is not pinned")
         try:
-            self.transport.delete(f"/v1/projects/{found.project_id}/pins/{quote(pinned[0].id, safe='')}")
+            self.transport.delete(PROJECT_PIN.format(project_id=found.project_id, pin_id=quote(pinned[0].id, safe='')))
         except errors.NotFoundError:
             pass  # gone already: a retried DELETE whose first answer was lost, or an unpin at the same moment
         return pinned[0]

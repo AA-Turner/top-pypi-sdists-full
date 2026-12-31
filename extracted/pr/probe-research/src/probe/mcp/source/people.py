@@ -6,6 +6,8 @@ import time
 from typing import Any
 from dataclasses import dataclass, fields
 
+from probe.generated.api_paths import PEOPLE
+
 from ...sdk import errors
 from ...sdk.client import PEOPLE_FILTERS_FEATURE, SEARCH_PEOPLE_FILTERS_FEATURE
 from ...sdk.delivery.transport.transport import get_query_note
@@ -73,7 +75,7 @@ class PeopleReadsMixin:
     def fetch_people(self, query: str | None = None) -> list[dict]:
         """``GET /v1/people``: every active teammate, `{user_id, name, email, role, joined_at}`; with `query`,
         the ones it names, best first. No feature switch: an older server ignores `query` and lists everyone."""
-        answer = self.client.transport.get("/v1/people", params={"query": query} if query else None)
+        answer = self.client.transport.get(PEOPLE, params={"query": query} if query else None)
         return [row for row in (answer or {}).get("people") or [] if isinstance(row, dict)]
 
     def has_feature(self, name: str) -> bool:

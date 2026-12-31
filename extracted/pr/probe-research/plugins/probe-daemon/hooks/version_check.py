@@ -1332,7 +1332,7 @@ MISSED_OFFER = (
     f"down, and it is back now). In your next reply, offer to bring them in: run `{_session_marker.AGENT_COMMAND} "
     "import review --sessions missed --json`, say its `say` line, and ask with your question tool "
     f"(preselect nothing). Only on a yes: show its consent lines, count it (`{_session_marker.AGENT_COMMAND} status "
-    f"--json --past-work-choice chats`), then run `{_session_marker.AGENT_COMMAND} import start <id> --directed "
+    f"--json --past-work-choice chats`), then run `{_session_marker.AGENT_COMMAND} import start <id> --manual "
     "--json`. Chats the person kept out are never in it."
 )
 MISSED_WHY = {
@@ -1346,7 +1346,8 @@ def _lowered_notices() -> "tuple[list[str], list[str]]":
     """What the agent turned down on this computer (fixes-1107b PR B): the person's line once per
     lowering still in effect (where a person sees one, `server_notices.is_person_watching`), and the
     agent's missed-chats offer once a stretch has ended (not with Probe `off` here: its agent does
-    no Probe work; nor in a `claude -p` run: the offer waits for a chat that does). None on PreCompact."""
+    no Probe work; nor in a `claude -p` run: the offer waits for a chat that does). None on PreCompact.
+    With them, what was sent to the Probe team and no chat told (`_sent_notices`)."""
     if os.environ.get(HOOK_EVENT_ENV) == PRECOMPACT:
         return [], []
     person: list = []
@@ -1359,13 +1360,27 @@ def _lowered_notices() -> "tuple[list[str], list[str]]":
         if _probe_state() != _session_marker.STATE_OFF and os.environ.get(server_notices.ATTENDED_ENV) != "0":
             offers = _session_marker.take_missed_offers()
             if offers:
-                agent = [MISSED_OFFER.format(
+                agent = [_rewrite_manual_flag(MISSED_OFFER).format(
                     since=_to_day(min(o["from"] for o in offers)), until=_to_day(max(o["to"] for o in offers)),
                     why="; ".join(dict.fromkeys(MISSED_WHY.get(o["scope"], "recording was off") for o in offers)),
                 )]
+        sent_person, sent_agent = _sent_notices()
+        person, agent = [*person, *sent_person], [*agent, *sent_agent]
     except Exception:  # noqa: BLE001 -- a session start never fails on a notice
         pass
     return person, agent
+
+
+def _sent_notices() -> "tuple[list[str], list[str]]":
+    """The line for product feedback and crash reports that no chat told (agent-feedback-setting D20): the person's,
+    or, where the harness shows no person-only line, for the agent to pass on (not with Probe `off` here). A
+    `claude -p` run takes none: nobody reads it."""
+    if server_notices.is_person_watching():
+        return _session_marker.take_left_sent_lines(), []
+    if os.environ.get(server_notices.ATTENDED_ENV) == "0" or _probe_state() == _session_marker.STATE_OFF:
+        return [], []
+    lines = _session_marker.take_left_sent_lines()
+    return [], ([_session_marker.SAY_SENT_LINES.format(lines="\n".join(lines))] if lines else [])
 
 
 def _to_day(at: float) -> str:
@@ -1485,9 +1500,9 @@ def _picked_up(manifest: dict, local: dict) -> "tuple[bool, str]":
         if harness.can(capabilities.CAPABILITY_SCOPED_INSTALLS) and not _user_scope_installs():
             return False, agent
         tap = local.get("tap")
-        latest = (manifest.get("tap") or {}).get("latest") if isinstance(manifest.get("tap"), dict) else None
+        latest = version_policy.get_target(manifest, "tap")
         if tap:
-            target = latest if latest and _remote_gt_local(str(tap), str(latest)) else tap
+            target = latest if latest and _remote_gt_local(str(tap), latest) else tap
             if _remote_gt_local(str(target), HANDBACK_TAP):
                 return False, agent
         return not _has_stuck_watchers(harness.capture.watcher_prefix), agent
@@ -1579,7 +1594,9 @@ def _get_command_line(pid: int) -> str:
 
 
 def _remote_gt_local(local: str, remote: str) -> bool:
-    """True iff remote is strictly newer than local."""
+    """True iff remote is strictly newer than local, or the pinned version (`PinnedVersion`) and not local."""
+    if isinstance(remote, version_policy.PinnedVersion):
+        return _remote_gt_local(local, str(remote)) or _remote_gt_local(str(remote), str(local))
     try:
         from packaging.version import Version  # type: ignore
 
@@ -1700,15 +1717,23 @@ def inline_bridge_ready() -> bool:
     return local is not None and needed is not None and local >= needed
 
 
+def _rewrite_manual_flag(text: str) -> str:
+    """`_session_marker.rewrite_manual_flag`: the flag as this machine's CLI takes it. A warm host's older
+    `_session_marker` does not read `--manual` yet: the old spelling."""
+    name = getattr(_session_marker, "rewrite_manual_flag", None)
+    return name(text) if name is not None else text.replace("--manual", "--directed")
+
+
 def daemon_context_for(cli_version: "str | None") -> str:
     """`DAEMON_CONTEXT` for a CLI of that version: without the experiment hide
     flags below `EXPERIMENT_HIDE_MIN_CLI`. An unknown version is below, as in
     `inline_bridge_ready`: naming a flag the CLI lacks sends the agent to
     `No such option`."""
+    said = _rewrite_manual_flag(DAEMON_CONTEXT)
     local, needed = _triplet(cli_version or ""), _triplet(EXPERIMENT_HIDE_MIN_CLI)
     if local is not None and needed is not None and local >= needed:
-        return DAEMON_CONTEXT
-    return DAEMON_CONTEXT.replace(EXPERIMENT_HIDE_PHRASE, "", 1)
+        return said
+    return said.replace(EXPERIMENT_HIDE_PHRASE, "", 1)
 
 
 def daemon_context_now() -> str:
@@ -1945,7 +1970,7 @@ def main() -> None:
     # in different tiers for different components -- a current CLI beside a plugin
     # that predates a breaking change is the ordinary case, not an edge one.
     #
-    #   nudges       cur < latest        something newer exists
+    #   nudges       cur < latest        something newer exists (or `cur` is not the pinned version)
     #   needs_update cur < recommended   something newer exists AND we know what
     #                                    breaks without it (the server flag)
     #   below_min    cur < min           past the floor the server supports
@@ -1964,7 +1989,7 @@ def main() -> None:
         info = manifest.get(key)
         if not isinstance(info, dict):  # a malformed field disables only that key
             continue
-        latest, minv, cur = info.get("latest"), info.get("min"), local.get(key)
+        latest, minv, cur = version_policy.get_target(manifest, key), info.get("min"), local.get(key)
         rec = info.get("recommended")
         if not cur or not latest:
             continue

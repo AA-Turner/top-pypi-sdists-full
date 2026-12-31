@@ -10,6 +10,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from probe.generated.units import BYTES_PER_KIB
+
 from .. import errors
 from ...foundation.compat.compat import StrEnum
 from ...foundation.safe_warn import safe_warn
@@ -21,6 +23,8 @@ _STAGE_KEY = re.compile(STAGE_KEY_PATTERN)
 PLAN_STAGES_FEATURE = "plan_stages"
 #: The server also stores and serves the plan's Markdown.
 PLAN_BODY_FEATURE = "plan_body"
+#: Older servers reject unknown fields on plan saves.
+PLAN_STAGE_TYPES_FEATURE = "plan_stage_types"
 #: What a refused key is told.
 STAGE_KEY_RULE = "2-40 lowercase letters, digits or '-', starting with a letter"
 
@@ -36,7 +40,7 @@ class PlanLimits:
     stages: int = 10
     evidence: int = 20
     note: int = 2000
-    body_bytes: int = 128 * 1024
+    body_bytes: int = 128 * BYTES_PER_KIB
 
 
 PLAN_LIMITS = PlanLimits()

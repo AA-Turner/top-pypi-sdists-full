@@ -18,6 +18,7 @@ REWRITES = {
     0: {
         "from ..records import Record\n": "from .record import Record\n",
         "from ..field_facts import ": "from probe.generated.field_facts import ",
+        "from ...units import ": "from probe.generated.units import ",
         "from ...compat import StrEnum\n": "from probe.foundation.compat.compat import StrEnum\n",
         "from ..command import CommandKind\n": "from probe.generated.records import CommandKind\n",
         "from ..file.wire import Artifact\n": "from probe.generated.records import Artifact\n",
@@ -28,8 +29,10 @@ REWRITES = {
     1: {
         "from ...records import Record\n": "from ..record import Record\n",
         "from ...field_facts import ": "from probe.generated.field_facts import ",
+        "from ....units import ": "from probe.generated.units import ",
         "from ....compat import StrEnum\n": "from probe.foundation.compat.compat import StrEnum\n",
         "from ...command import CommandKind\n": "from probe.generated.records import CommandKind\n",
+        "from ...metric.vocabulary import ": "from probe.generated.metric_vocabulary import ",
         "from ....text import keep_text_end\n": "from probe.generated.text import keep_text_end\n",
     },
 }

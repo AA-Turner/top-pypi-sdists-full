@@ -82,7 +82,7 @@ _HOMES = {
     "os": "probe.sdk.fluent.at_exit",
     "TYPE_CHECKING": "probe.sdk.fluent.at_exit",
     "Any": "probe.sdk.fluent.at_exit",
-    "_write_exit_span": "probe.sdk.fluent.at_exit",
+    "_write_exit_event": "probe.sdk.fluent.at_exit",
     "_finish_at_exit": "probe.sdk.fluent.at_exit",
     "_warn_not_closed_at_exit": "probe.sdk.fluent.at_exit",
     "_launcher_finalizes": "probe.sdk.fluent.at_exit",
@@ -128,7 +128,7 @@ _HOMES = {
     "update_config": "probe.sdk.fluent.fluent",
     "log_hw": "probe.sdk.fluent.fluent",
     "log_artifact": "probe.sdk.fluent.fluent",
-    "span": "probe.sdk.fluent.fluent",
+    "timeline_event": "probe.sdk.fluent.fluent",
     "context": "probe.sdk.fluent.fluent",
     # probe.sdk.fluent.run_openers.online
     "init_timeout_seconds": "probe.sdk.fluent.run_openers.online",

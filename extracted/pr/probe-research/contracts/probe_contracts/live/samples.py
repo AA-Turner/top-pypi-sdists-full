@@ -6,12 +6,13 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 
 from ..compat import StrEnum
+from ..units import BYTES_PER_KIB
 
 #: Free text a notice carries at most (a reason's message, an activity), in characters.
 MAX_NOTICE_TEXT = 300
 #: A turn notice's content at most, in UTF-8 bytes: the turn cut to fit the 4 KiB notice (`is_cut`); the whole turn
 #: is on `GET .../samples/live/{attempt}/turns`.
-MAX_TURN_CONTENT_BYTES = 3 * 1024
+MAX_TURN_CONTENT_BYTES = 3 * BYTES_PER_KIB
 
 
 class LiveSampleChange(StrEnum):

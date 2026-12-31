@@ -10,8 +10,8 @@ from openpyxl.worksheet.formula import ArrayFormula
 from openpyxl.worksheet.worksheet import Worksheet
 
 from excel_mcp.lazy_workbook import LazyCells
-from excel_mcp.package import vml
 from excel_mcp.package.model import CellMark, SheetPackage, canonical_sqref
+from excel_mcp.package.notes import capture as capture_notes
 from excel_mcp.package.opc import REL_BASE, Rel
 from excel_mcp.package.pivots import FIELD_KINDS
 from excel_mcp.package.pivots import fields as _fields_in
@@ -63,8 +63,8 @@ _VALUE = re.compile(r"<v>(.*?)</v>", re.S)
 _EXTENSION_LIST = re.compile(r"<extLst>.*</extLst>", re.S)
 
 
-def capture_sheet(reader: Reader, name: str, sheet: Worksheet, keep_vml: bool) -> SheetPackage:
-    """What openpyxl drops of a sheet. In a macro-enabled workbook it keeps the VML itself."""
+def capture_sheet(reader: Reader, name: str, sheet: Worksheet) -> SheetPackage:
+    """What openpyxl drops of a sheet."""
     cells = sheet._cells
     data = cells.source.data if isinstance(cells, LazyCells) else reader.xml(name)
     document = scan(data, "sheetData")
@@ -86,13 +86,16 @@ def capture_sheet(reader: Reader, name: str, sheet: Worksheet, keep_vml: bool) -
         *(relationship_ids(xml, document.namespaces) for xml in package.extensions.values()),
     )
     comments = relationship_ids(legacy, document.namespaces)
+    if not _is_drawing(sheet.legacy_drawing or ""):  # openpyxl writes this one back itself
+        sheet.legacy_drawing = None
     package.links = reader.links(name, lambda rel: _keeps(rel, referenced, comments))
     if b' cm="' in data or b' vm="' in data:
         package.marks = _marks(data, sheet)
+    parts = {rel.type: rel.target for rel in reader.rels(name)}
     for rel in reader.rels(name):
-        if rel.id in comments and rel.target in reader.names:
-            if keep_vml:
-                _vml(reader, rel.target, package)
+        if rel.id in comments:
+            if _is_drawing(rel.target) and rel.target in reader.names:
+                capture_notes(reader, sheet, parts.get(REL_BASE + "comments"), rel.target, package)
         elif rel.type == REL_BASE + "drawing" and rel.target in reader.names:
             _drawing(reader, rel.target, package, sheet)
         elif rel.type == REL_BASE + "pivotTable" and rel.target in reader.names:
@@ -100,6 +103,12 @@ def capture_sheet(reader: Reader, name: str, sheet: Worksheet, keep_vml: bool) -
         elif rel.type == REL_BASE + "table" and rel.target in reader.names:
             _table(reader, rel.target, package)
     return package
+
+
+def _is_drawing(part: str) -> bool:
+    """Whether a part is named as a legacy drawing. Uploads are checked by that name, and saving
+    declares the part as a drawing, so one that was not checked as such must not be kept."""
+    return part.casefold().endswith(".vml")
 
 
 def _keeps(rel: Rel, referenced: set[str], comments: set[str]) -> bool:
@@ -121,7 +130,7 @@ def _rule_extensions(block: str, namespaces: dict[str, str]) -> dict[tuple[str, 
     return found
 
 
-def _marks(data: bytes, sheet: Worksheet) -> list[CellMark]:
+def _marks(data: bytes | bytearray, sheet: Worksheet) -> list[CellMark]:
     marks = []
     for found in _MARKED_CELL.finditer(data):
         values = attributes(found.group(0).decode("utf-8"))
@@ -177,14 +186,6 @@ def _in_openpyxl_order(by_anchor: dict[str, list[str | None]]) -> list[str | Non
         for tag in ("absoluteAnchor", "oneCellAnchor", "twoCellAnchor")
         for n in by_anchor.get(tag, [])
     ]
-
-
-def _vml(reader: Reader, name: str, package: SheetPackage) -> None:
-    document = scan(reader.xml(name))
-    package.vml = vml.preserved_shapes(document)
-    package.vml_namespaces = document.namespaces
-    needed = {i for xml in package.vml for i in relationship_ids(xml, document.namespaces)}
-    package.vml_links = reader.links(name, lambda rel: rel.id in needed)
 
 
 def _is_chart(anchor: str, namespaces: dict[str, str]) -> bool:

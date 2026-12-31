@@ -11,6 +11,7 @@ helper takes that lock (the descriptor is not inherited); a reader takes a share
 gets only once no helper holds the record. So a lock a reader cannot get proves that the helper the
 record names still runs; a record whose lock is free is left by a helper that was killed, and its
 process may be another one by now, so nothing is signalled, and the next call removes the record.
+The helper here is the command's guard (`command_guard`), which outlives a killed helper.
 
 POSIX only: on Windows no record is written, and `stop` finds none.
 """
@@ -72,10 +73,10 @@ def recorded(call_key: str | None, group: int) -> Iterator[None]:
 def stop(call_key: str) -> StopOutcome:
     """Stop the recorded call `call_key` and its command, if it still runs.
 
-    Tells its helper to stop with SIGTERM, on which the helper stops the command's processes and
-    exits; a helper still running after `STOP_GRACE_SECONDS` is killed with the command's process
-    group. Never runs anything again. Raises `OSError` when the records cannot be read, and
-    `ValueError` or `KeyError` when the call's record is malformed.
+    Tells its helper to stop with SIGCONT and SIGTERM, on which the helper stops the command's
+    processes and exits; a helper still running after `STOP_GRACE_SECONDS` is killed with the
+    command's process group. Never runs anything again. Raises `OSError` when the records cannot
+    be read, and `ValueError` or `KeyError` when the call's record is malformed.
     """
 
     if os.name == "nt":
@@ -93,6 +94,7 @@ def stop(call_key: str) -> StopOutcome:
                 return "not_running"
             helper, group = _read_record(descriptor)
             with contextlib.suppress(ProcessLookupError):
+                os.kill(helper, signal.SIGCONT)
                 os.kill(helper, signal.SIGTERM)
             if _wait_helper_gone(descriptor, STOP_GRACE_SECONDS):
                 return "stopped"

@@ -13,9 +13,10 @@ from uuid import UUID
 from pydantic import AfterValidator, BaseModel, Field
 
 from ..compat import StrEnum
+from ..units import BYTES_PER_KIB
 
 #: An `entity.*` notice's summary: a few scalar facts of the audit row, never another entity's id or free text.
-MAX_SUMMARY_BYTES = 1024
+MAX_SUMMARY_BYTES = BYTES_PER_KIB
 MAX_EVENT_TYPE_CHARS = 64
 
 Scalar = str | int | float | bool | None

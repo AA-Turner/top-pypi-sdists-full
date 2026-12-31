@@ -25,10 +25,16 @@ from typing import Any, Dict, List, Optional
 import httpx
 import pytest
 from agent_teams.mentions import drive as driving
-from agent_teams.mentions.attach import AttachRefused, Bridge
+from agent_teams.mentions.drive import AttachRefused, Bridge
 from agent_teams.mentions.invites import Grant
+from agent_teams.mentions.proofs import verify_http_proof
 
-from agent_runtimes.tests.test_team_attach import ATTACHED, Runtime, _answer
+from agent_runtimes.tests.test_team_attach import (
+    ADDRESS,
+    ATTACHED,
+    KEY,
+    _answer,
+)
 
 #: Every test ends within this, a hang failing instead of holding the run.
 LIMIT_S = 20.0
@@ -74,6 +80,46 @@ if mode != "silent":
     with open(out, "w") as f:
         f.write("The test fails on a missing fixture. " + str(len(prompt)))
 """
+
+
+class Runtime:
+    """The session's messages route, as the runtime answers an attached token."""
+
+    def __init__(self) -> None:
+        self.calls: List[httpx.Request] = []
+        self.proofs: set[str] = set()
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.calls.append(request)
+        # The token with a proof by the machine's key, for this call: no bearer.
+        assert request.headers["Authorization"].startswith("DPoP att-")
+        proof = verify_http_proof(
+            request.headers["DPoP"],
+            method=request.method,
+            url=str(request.url).split("?")[0],
+            token=request.headers["Authorization"][5:],
+            jkt=KEY.jkt,
+        )
+        assert proof.replay_key not in self.proofs
+        self.proofs.add(proof.replay_key)
+        if request.method == "POST":
+            body = json.loads(request.content)
+            return httpx.Response(
+                200, json={"id": "p1", "replayed": False, "said": body}
+            )
+        since = request.url.params.get("since")
+        if since == "gone":
+            return httpx.Response(410, json={"detail": "Read again from the latest."})
+        return httpx.Response(
+            200,
+            json={
+                "address": ADDRESS,
+                "state": "open",
+                "messages": [{"id": "x2", "content": "hi"}],
+                "last": "x2",
+                "more": False,
+            },
+        )
 
 
 def _mention(uid: str, *, in_s: float = 600.0) -> Dict[str, Any]:
@@ -151,13 +197,14 @@ def _runs(codex: Path) -> List[Dict[str, Any]]:
 def _bridge(runtime: Runtime) -> Bridge:
     """A bridge on the mocked runtime, its socket not held (mentions told by hand)."""
 
-    async def renew(uid: str) -> Grant:
+    async def renew() -> Grant:
         return Grant.of(_answer("att-2"))
 
     return Bridge(
         "http://rt",
         Grant.of(_answer()),
         renew,
+        KEY,
         http=httpx.AsyncClient(transport=httpx.MockTransport(runtime)),
     )
 
@@ -535,22 +582,22 @@ def test_the_bridge_waits_without_a_timer_until_a_mention_comes() -> None:
     asyncio.run(asyncio.wait_for(run(), LIMIT_S))
 
 
-def test_the_cli_refuses_a_drive_before_the_code_is_spent(
+def test_the_cli_refuses_a_drive_before_anything_is_asked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An unknown driver, a full-access sandbox or a missing codex: said before any redemption."""
+    """An unknown driver, a full-access sandbox or a missing codex: said before the machine's key is read."""
     from typer.testing import CliRunner
 
     from agent_runtimes.commands.sessions import app
 
     spent: List[str] = []
 
-    def token() -> str:
-        """Count a redemption's token read."""
-        spent.append("token")
-        return ""
+    def key(client: str) -> Any:
+        """Count a read of the machine's key."""
+        spent.append(client)
+        raise AssertionError("The machine's key is read after the checks.")
 
-    monkeypatch.setattr("agent_runtimes.commands.sessions._token", token)
+    monkeypatch.setattr("agent_teams.mentions.invites.machine_key", key)
     monkeypatch.setenv("PATH", str(tmp_path))
     runner = CliRunner()
     for args, said in (
@@ -561,11 +608,11 @@ def test_the_cli_refuses_a_drive_before_the_code_is_spent(
         ),
         (["--drive", "codex"], "Codex is not installed"),
     ):
-        refused = runner.invoke(app, ["attach", "dlai_x", *args])
+        refused = runner.invoke(app, ["attach", ADDRESS, *args])
         assert refused.exit_code == 1
         assert said in refused.stderr
     former = runner.invoke(
-        app, ["attach", "dlai_x", "--drive", "codex", "--codex-sandbox", "read-only"]
+        app, ["attach", ADDRESS, "--drive", "codex", "--codex-sandbox", "read-only"]
     )
     assert former.exit_code == 2
     assert "No such option" in former.stderr

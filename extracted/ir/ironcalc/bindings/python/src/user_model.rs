@@ -1,8 +1,9 @@
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 
 use xlsx::base::cf_types::CfRuleInput;
 use xlsx::base::types::{Link, Style, StyleIncludes, Theme};
-use xlsx::base::{BorderArea, ClipboardData, UserModel};
+use xlsx::base::{BorderArea, ClipboardData, DefinedNameEntry, NamedFunctionEntry, UserModel};
 use xlsx::export::{save_to_icalc, save_to_xlsx, save_xlsx_to_writer};
 use xlsx::import;
 
@@ -10,13 +11,6 @@ use crate::types::PyCellType;
 use crate::{area, cell_value_to_py, from_python, leak_str, py_to_color, to_py_err, to_python};
 
 use serde::Serialize;
-
-#[derive(Serialize)]
-pub(crate) struct DefinedNameEntry {
-    pub name: String,
-    pub scope: Option<u32>,
-    pub formula: String,
-}
 
 #[derive(Serialize)]
 struct NamedStyleEntry {
@@ -61,6 +55,25 @@ impl PyUserModel {
         let language_id = leak_str(language_id);
         let model =
             import::load_from_xlsx(file_path, locale, tz, language_id).map_err(to_py_err)?;
+        Ok(PyUserModel {
+            model: UserModel::from_model(model),
+        })
+    }
+
+    /// Creates a user model from the bytes of an xlsx file.
+    /// `name` is the workbook name: it is not derived from a file name.
+    #[staticmethod]
+    #[pyo3(signature = (bytes, name="workbook", locale="en", tz="UTC", language_id="en"))]
+    pub fn from_xlsx_bytes(
+        bytes: &[u8],
+        name: &str,
+        locale: &str,
+        tz: &str,
+        language_id: &str,
+    ) -> PyResult<Self> {
+        let language_id = leak_str(language_id);
+        let model = import::load_from_xlsx_bytes(bytes, name, locale, tz, language_id)
+            .map_err(to_py_err)?;
         Ok(PyUserModel {
             model: UserModel::from_model(model),
         })
@@ -178,6 +191,22 @@ impl PyUserModel {
         self.model.set_locale(locale).map_err(to_py_err)
     }
 
+    /// Returns the date system of the workbook: "IronCalc" (the default, serial
+    /// 0 is 1899-12-30 and negative serials are dates before it), "Excel1900"
+    /// (Excel's default, with its 29 February 1900) or "Excel1904" (serial 0 is
+    /// 1904-01-01).
+    pub fn get_date_system(&self) -> String {
+        self.model.get_date_system().to_string()
+    }
+
+    /// Sets the date system of the workbook. The stored values do not change,
+    /// so existing dates are read in the new system.
+    pub fn set_date_system(&mut self, date_system: &str) -> PyResult<()> {
+        let date_system = date_system.parse().map_err(to_py_err)?;
+        self.model.set_date_system(date_system);
+        Ok(())
+    }
+
     pub fn get_language(&self) -> String {
         self.model.get_language()
     }
@@ -209,6 +238,16 @@ impl PyUserModel {
     pub fn resolve_color(&self, color: &Bound<'_, PyAny>) -> PyResult<String> {
         let color = py_to_color(color)?;
         Ok(self.model.resolve_color(&color))
+    }
+
+    /// Returns the cell the workbook focuses on when it is opened
+    pub fn get_focus_on_open(&self) -> Option<(u32, i32, i32)> {
+        self.model.get_focus_on_open()
+    }
+
+    /// Sets the cell the workbook focuses on when it is opened
+    pub fn set_focus_on_open(&mut self, focus: Option<(u32, i32, i32)>) -> PyResult<()> {
+        self.model.set_focus_on_open(focus).map_err(to_py_err)
     }
 
     // Cell values
@@ -291,6 +330,27 @@ impl PyUserModel {
         self.model
             .get_formatted_cell_value(sheet, row, column)
             .map_err(to_py_err)
+    }
+
+    /// Returns the formatted value of a cell with the color its number format
+    /// gives it: a dictionary with `text` and `color` (`#RRGGBB`, or None if
+    /// the number format sets no color). The color of the number format takes
+    /// precedence over the font color of the cell.
+    pub fn get_formatted_cell<'py>(
+        &self,
+        py: Python<'py>,
+        sheet: u32,
+        row: i32,
+        column: i32,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let formatted = self
+            .model
+            .get_formatted_cell(sheet, row, column)
+            .map_err(to_py_err)?;
+        let dict = PyDict::new(py);
+        dict.set_item("text", formatted.text)?;
+        dict.set_item("color", formatted.color)?;
+        Ok(dict)
     }
 
     /// Returns the type of the content of a cell
@@ -518,6 +578,7 @@ impl PyUserModel {
     }
 
     /// Removes the link attached to the cell. It is not an error if the cell has no link.
+    /// The link style (underline + theme hyperlink color) is removed too, in the same undo step.
     pub fn delete_cell_link(&mut self, sheet: u32, row: i32, column: i32) -> PyResult<()> {
         self.model
             .delete_cell_link(sheet, row, column)
@@ -860,11 +921,20 @@ impl PyUserModel {
         to_python(py, &style)
     }
 
-    /// Pastes a matrix of styles (list of rows, each a list of style dictionaries)
-    /// starting at the selected cell
-    pub fn on_paste_styles(&mut self, styles: &Bound<'_, PyAny>) -> PyResult<()> {
-        let styles: Vec<Vec<Style>> = from_python(styles)?;
-        self.model.on_paste_styles(&styles).map_err(to_py_err)
+    /// Paints the selected area with the format of the cells in the source
+    /// area, as a format painter does. The cells also get the named styles of
+    /// the source cells
+    pub fn paint_format(
+        &mut self,
+        sheet: u32,
+        start_row: i32,
+        start_column: i32,
+        end_row: i32,
+        end_column: i32,
+    ) -> PyResult<()> {
+        self.model
+            .paint_format(&area(sheet, start_row, start_column, end_row, end_column))
+            .map_err(to_py_err)
     }
 
     /// Applies a border to an area. `border_area` is a dictionary like
@@ -1058,45 +1128,62 @@ impl PyUserModel {
 
     // Defined names
 
-    /// Returns the list of defined names as [{"name", "scope", "formula"}]
+    /// Returns the list of defined names as [{"name", "scope", "formula", "hidden", "comment"}]
     pub fn get_defined_name_list<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let data: Vec<DefinedNameEntry> = self
-            .model
-            .get_defined_name_list()
-            .into_iter()
-            .map(|(name, scope, formula)| DefinedNameEntry {
-                name,
-                scope,
-                formula,
-            })
-            .collect();
+        let data = self.model.get_defined_name_list();
         to_python(py, &data)
     }
 
-    /// Creates a new defined name. `scope` is a sheet index or None for global scope.
-    #[pyo3(signature = (name, scope, formula))]
+    /// Creates a new defined name. Only `name` and `formula` are required:
+    /// `scope` (a sheet index) defaults to a global name, `hidden` to False and
+    /// `comment` to none. A hidden name works like any other but is not shown
+    /// in the UI. The comment is free text of at most 255 characters.
+    #[pyo3(signature = (name, formula, scope=None, hidden=false, comment=""))]
     pub fn new_defined_name(
         &mut self,
         name: &str,
-        scope: Option<u32>,
         formula: &str,
+        scope: Option<u32>,
+        hidden: bool,
+        comment: &str,
     ) -> PyResult<()> {
         self.model
-            .new_defined_name(name, scope, formula)
+            .new_defined_name(DefinedNameEntry {
+                name: name.to_string(),
+                scope,
+                formula: formula.to_string(),
+                hidden,
+                comment: comment.to_string(),
+            })
             .map_err(to_py_err)
     }
 
-    #[pyo3(signature = (name, scope, new_name, new_scope, new_formula))]
+    /// Replaces the defined name `name` with scope `scope`: every field takes
+    /// the new value, with the same defaults as `new_defined_name`.
+    #[pyo3(signature = (name, scope, new_name, new_formula, new_scope=None, new_hidden=false, new_comment=""))]
+    #[allow(clippy::too_many_arguments)]
     pub fn update_defined_name(
         &mut self,
         name: &str,
         scope: Option<u32>,
         new_name: &str,
-        new_scope: Option<u32>,
         new_formula: &str,
+        new_scope: Option<u32>,
+        new_hidden: bool,
+        new_comment: &str,
     ) -> PyResult<()> {
         self.model
-            .update_defined_name(name, scope, new_name, new_scope, new_formula)
+            .update_defined_name(
+                name,
+                scope,
+                DefinedNameEntry {
+                    name: new_name.to_string(),
+                    scope: new_scope,
+                    formula: new_formula.to_string(),
+                    hidden: new_hidden,
+                    comment: new_comment.to_string(),
+                },
+            )
             .map_err(to_py_err)
     }
 
@@ -1117,6 +1204,136 @@ impl PyUserModel {
         self.model
             .is_valid_defined_name(name, scope, formula)
             .map(|_| ())
+            .map_err(to_py_err)
+    }
+
+    // Named functions
+
+    /// Returns the list of named functions as
+    /// [{"name", "scope", "hidden", "description", "parameters", "formula"}], where each
+    /// parameter is {"name", "description", "optional"}
+    pub fn get_named_function_list<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let data = self.model.get_named_function_list();
+        to_python(py, &data)
+    }
+
+    /// Creates a new named function. Only `name` and `formula` (the body) are
+    /// required: `parameters` is a list of {"name", "description", "optional"}
+    /// dicts where only "name" is required, `scope` (a sheet index) defaults
+    /// to a workbook function, `hidden` to False and `description` to none.
+    /// A hidden function works like any other but is not shown in the UI.
+    #[pyo3(signature = (name, formula, parameters=None, scope=None, hidden=false, description=""))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_named_function(
+        &mut self,
+        name: &str,
+        formula: &str,
+        parameters: Option<&Bound<'_, PyAny>>,
+        scope: Option<u32>,
+        hidden: bool,
+        description: &str,
+    ) -> PyResult<()> {
+        let parameters = match parameters {
+            Some(parameters) => from_python(parameters)?,
+            None => Vec::new(),
+        };
+        self.model
+            .new_named_function(NamedFunctionEntry {
+                name: name.to_string(),
+                scope,
+                hidden,
+                description: description.to_string(),
+                parameters,
+                formula: formula.to_string(),
+            })
+            .map_err(to_py_err)
+    }
+
+    /// Replaces the named function `name` with scope `scope`: every field
+    /// takes the new value, with the same defaults as `new_named_function`.
+    /// A renamed function is renamed in every formula that uses it.
+    #[pyo3(signature = (name, scope, new_name, new_formula, new_parameters=None, new_scope=None, new_hidden=false, new_description=""))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_named_function(
+        &mut self,
+        name: &str,
+        scope: Option<u32>,
+        new_name: &str,
+        new_formula: &str,
+        new_parameters: Option<&Bound<'_, PyAny>>,
+        new_scope: Option<u32>,
+        new_hidden: bool,
+        new_description: &str,
+    ) -> PyResult<()> {
+        let parameters = match new_parameters {
+            Some(parameters) => from_python(parameters)?,
+            None => Vec::new(),
+        };
+        self.model
+            .update_named_function(
+                name,
+                scope,
+                NamedFunctionEntry {
+                    name: new_name.to_string(),
+                    scope: new_scope,
+                    hidden: new_hidden,
+                    description: new_description.to_string(),
+                    parameters,
+                    formula: new_formula.to_string(),
+                },
+            )
+            .map_err(to_py_err)
+    }
+
+    /// Deletes a named function. Cells using it evaluate to #NAME?.
+    #[pyo3(signature = (name, scope))]
+    pub fn delete_named_function(&mut self, name: &str, scope: Option<u32>) -> PyResult<()> {
+        self.model
+            .delete_named_function(name, scope)
+            .map_err(to_py_err)
+    }
+
+    /// Checks a named function being created or, when `current_name` is
+    /// given, the one with that name and scope `current_scope` being edited.
+    /// Returns the problems found field by field as
+    /// {"name", "parameters", "formula", "warnings"}. The
+    /// function can be saved when "name" is None, every entry of "parameters"
+    /// is None and "formula" is empty.
+    #[pyo3(signature = (name, formula, parameters=None, scope=None, description="", current_name=None, current_scope=None))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn check_named_function<'py>(
+        &mut self,
+        py: Python<'py>,
+        name: &str,
+        formula: &str,
+        parameters: Option<&Bound<'_, PyAny>>,
+        scope: Option<u32>,
+        description: &str,
+        current_name: Option<&str>,
+        current_scope: Option<u32>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let parameters = match parameters {
+            Some(parameters) => from_python(parameters)?,
+            None => Vec::new(),
+        };
+        let entry = NamedFunctionEntry {
+            name: name.to_string(),
+            scope,
+            hidden: false,
+            description: description.to_string(),
+            parameters,
+            formula: formula.to_string(),
+        };
+        let current = current_name.map(|current_name| (current_name, current_scope));
+        let check = self.model.check_named_function(&entry, current);
+        to_python(py, &check)
+    }
+
+    /// The number of cells whose formula uses the named function
+    #[pyo3(signature = (name, scope))]
+    pub fn named_function_usage_count(&self, name: &str, scope: Option<u32>) -> PyResult<usize> {
+        self.model
+            .named_function_usage_count(name, scope)
             .map_err(to_py_err)
     }
 

@@ -10,7 +10,7 @@ use crate::core::features::compaction::{
 };
 use crate::core::features::notifications::Notification;
 use crate::core::features::repeated_tool_failure::{ProgramCalls, ProgramLimit};
-use crate::core::features::usage::CommittedTokenUsage;
+use crate::core::features::usage::{CommittedTokenUsage, TokenTotal};
 use crate::core::hooks::HookPoint;
 use crate::core::hooks::HookToolKey;
 use crate::core::model_context::ModelContext;
@@ -74,15 +74,11 @@ pub(crate) struct HarnessState {
     pub rebuilt_since_reply: bool,
     /// Tokens of the replies committed to the context and of successful
     /// compactions. `None` until a committed call reports usage.
-    pub committed_token_usage: Option<CommittedTokenUsage>,
+    pub committed_token_usage: Option<TokenTotal>,
     /// Tokens of the current or latest Turn's committed replies and of the
     /// automatic compactions inside it. `None` from the start of a Turn until
     /// one of its committed calls reports usage.
-    pub turn_token_usage: Option<CommittedTokenUsage>,
-    /// Fields a newer build wrote on the Session's token total, written back as they were.
-    pub committed_token_usage_unknown: crate::core::wire::message::UnknownFields,
-    /// Fields a newer build wrote on the Turn's token total, written back as they were.
-    pub turn_token_usage_unknown: crate::core::wire::message::UnknownFields,
+    pub turn_token_usage: Option<TokenTotal>,
     pub turn: TurnState,
     /// The last turn to reach a terminal state.
     ///
@@ -384,6 +380,20 @@ impl HarnessState {
         }
     }
 
+    pub(crate) fn pending_compaction_mut(&mut self) -> Option<&mut PendingCompaction> {
+        match &mut self.turn {
+            TurnState::Compacting { pending, .. } => Some(pending),
+            TurnState::Active(ActiveTurn {
+                phase: ActivePhase::AwaitingCompaction { pending, .. },
+                ..
+            }) => Some(pending),
+            TurnState::PostCompaction(_)
+            | TurnState::Idle { .. }
+            | TurnState::Active(_)
+            | TurnState::Terminal { .. } => None,
+        }
+    }
+
     pub(crate) fn pending_tool_call_matches(&self, action_id: &str, call_id: &str) -> bool {
         self.pending_tool_call_id(action_id).as_deref() == Some(call_id)
     }
@@ -537,9 +547,12 @@ impl HarnessState {
             last_turn_id: self.last_finished_turn_id.clone(),
             pending_actions,
             message_count: self.context.message_count(),
-            token_usage: self.committed_token_usage,
+            token_usage: self
+                .committed_token_usage
+                .as_ref()
+                .map(|total| total.counts),
             context_tokens: self.last_reported_context_tokens,
-            turn_token_usage: self.turn_token_usage,
+            turn_token_usage: self.turn_token_usage.as_ref().map(|total| total.counts),
         }
     }
 
@@ -583,32 +596,35 @@ impl HarnessState {
     /// already shown. A turn that ends before its next model call -- an
     /// interruption, a failure, or the iteration cap -- would otherwise drop it
     /// with the active turn, leaving the user looking at a message the model
-    /// never received. Committing it here keeps model context consistent with
-    /// the history the user sees, so the next turn's model call carries it.
-    /// Pending context follows the same rule.
+    /// never received. Committing any undelivered user steering (and context
+    /// before it) to the ended turn keeps model context consistent with user
+    /// history, while trailing undelivered context waits ahead of the next turn
+    /// so its pre-agent hook and idle context turns see it.
     ///
     /// A turn that ends while its pre-agent hook decides never committed its own
-    /// user message, so the steering it took ends with that message.
+    /// user message, so the steering it took ends with that message while its
+    /// pending context still waits ahead of the next turn.
     pub(crate) fn finish_turn(&mut self, outcome: TurnOutcome) -> Result<String, CoreError> {
         let turn_id = match std::mem::replace(&mut self.turn, TurnState::idle()) {
             TurnState::Active(mut active) => {
                 let awaiting_hook = active.is_awaiting_pre_agent_hook();
-                let context = std::mem::take(&mut active.pending_context);
-                if !context.is_empty() {
-                    if awaiting_hook {
-                        // The turn ends before its message enters the model
-                        // context, so its context precedes the next turn instead.
-                        self.ensure_system_prompt();
-                        for message in context {
-                            self.context.push_before_next_turn(message)?;
-                        }
-                    } else {
-                        self.context.extend_current_turn(context);
-                    }
-                }
+                let mut trailing_context = std::mem::take(&mut active.pending_context);
                 let steering = self.pending_input.take_steering();
                 if !awaiting_hook {
-                    self.context.extend_current_turn(steering);
+                    trailing_context.extend(steering);
+                    if let Some(last_visible) = trailing_context
+                        .iter()
+                        .rposition(|message| !message.is_injected())
+                    {
+                        self.context
+                            .extend_current_turn(trailing_context.drain(..=last_visible));
+                    }
+                }
+                if !trailing_context.is_empty() {
+                    self.ensure_system_prompt();
+                    for message in trailing_context {
+                        self.context.push_before_next_turn(message)?;
+                    }
                 }
                 active.turn_id
             }

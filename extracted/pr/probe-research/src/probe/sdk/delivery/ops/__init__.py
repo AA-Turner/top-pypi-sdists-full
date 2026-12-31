@@ -23,6 +23,7 @@ _HOMES = {
     "make_page_checkout": "probe.sdk.delivery.ops.op_handlers.page_push",
     "is_page_checkout": "probe.sdk.delivery.ops.op_handlers.page_push",
     "get_tag_route": "probe.sdk.delivery.ops.op_handlers.tag_change",
+    "is_blank_comment": "probe.sdk.delivery.ops.thread_refs",
 }
 __all__ = list(_HOMES)
 

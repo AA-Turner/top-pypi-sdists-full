@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: rfdetr
-Version: 1.14.2
+Version: 1.14.3
 Summary: RF-DETR: real-time transformer for object detection, instance segmentation and keypoint detection
 Author-email: "Roboflow, Inc" <develop@roboflow.com>
 Maintainer-email: Jiri Borovec <jiri@roboflow.com>
@@ -47,7 +47,7 @@ Provides-Extra: train
 Requires-Dist: peft; extra == "train"
 Requires-Dist: pytorch_lightning!=2.6.2,!=2.6.3,<3,>=2.6; extra == "train"
 Requires-Dist: torchmetrics[detection]<1.10.0,>=1.8.2; extra == "train"
-Requires-Dist: hotcoco<1.7,>=1.2.1; extra == "train"
+Requires-Dist: hotcoco<1.9,>=1.2.1; extra == "train"
 Requires-Dist: faster-coco-eval>=1.7.2; extra == "train"
 Requires-Dist: ultrafast-pycocotools<0.2,>=0.1.13; extra == "train"
 Requires-Dist: vernier<0.7,>=0.6.0; extra == "train"
@@ -176,7 +176,7 @@ RF-DETR achieves state-of-the-art results in both object detection and instance 
 
 ### Detection
 
-<img alt="Object detection accuracy vs latency on COCO and RF100-VL: RF-DETR against YOLO11, YOLO26, LW-DETR and D-FINE" src="https://raw.githubusercontent.com/roboflow/rf-detr/9d1985dd4ba7d37bfd010e160f0da05562f7ec90/docs/assets/benchmark-detection.svg" />
+<img alt="Object detection accuracy vs latency on COCO and RF100-VL: RF-DETR against YOLO11, YOLO26, LW-DETR and D-FINE" src="https://raw.githubusercontent.com/roboflow/rf-detr/d6a8ef5795c74122a479916dceddc9c1ca127558/docs/assets/benchmark-detection.svg" />
 
 <details>
 <summary>See object detection benchmark numbers</summary>
@@ -222,7 +222,7 @@ RF-DETR achieves state-of-the-art results in both object detection and instance 
 
 ### Segmentation
 
-<img alt="Instance segmentation accuracy vs latency on COCO: RF-DETR-Seg against YOLOv8, YOLOv11 and YOLO26" src="https://raw.githubusercontent.com/roboflow/rf-detr/9d1985dd4ba7d37bfd010e160f0da05562f7ec90/docs/assets/benchmark-segmentation.svg" />
+<img alt="Instance segmentation accuracy vs latency on COCO: RF-DETR-Seg against YOLOv8, YOLOv11 and YOLO26" src="https://raw.githubusercontent.com/roboflow/rf-detr/d6a8ef5795c74122a479916dceddc9c1ca127558/docs/assets/benchmark-segmentation.svg" />
 
 <details>
 <summary>See instance segmentation benchmark numbers</summary>
@@ -257,7 +257,7 @@ RF-DETR achieves state-of-the-art results in both object detection and instance 
 
 ### Keypoints
 
-<img alt="RF-DETR Keypoint mAP vs latency chart comparing against YOLO26-pose and YOLO11-pose on MS COCO" src="https://raw.githubusercontent.com/roboflow/rf-detr/9d1985dd4ba7d37bfd010e160f0da05562f7ec90/docs/assets/benchmark-keypoints.svg" />
+<img alt="RF-DETR Keypoint mAP vs latency chart comparing against YOLO26-pose and YOLO11-pose on MS COCO" src="https://raw.githubusercontent.com/roboflow/rf-detr/d6a8ef5795c74122a479916dceddc9c1ca127558/docs/assets/benchmark-keypoints.svg" />
 
 <details>
 <summary>See keypoint detection benchmark numbers</summary>
@@ -436,7 +436,7 @@ RF-DETR is commercially usable. Licensing is split by component:
 
 | Component                                                                                | License                                                                                                 | What it means in practice                                                                                                                                                              |
 | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rfdetr` package (training, inference and export code)                                   | [Apache 2.0](https://github.com/roboflow/rf-detr/blob/9d1985dd4ba7d37bfd010e160f0da05562f7ec90/LICENSE)                                                                                   | Commercially usable out of the box: you can ship it in closed-source, commercial products, including self-hosted deployments, without paying a license fee or open-sourcing your code. |
+| `rfdetr` package (training, inference and export code)                                   | [Apache 2.0](https://github.com/roboflow/rf-detr/blob/d6a8ef5795c74122a479916dceddc9c1ca127558/LICENSE)                                                                                   | Commercially usable out of the box: you can ship it in closed-source, commercial products, including self-hosted deployments, without paying a license fee or open-sourcing your code. |
 | RF-DETR Nano, Small, Medium and Large detection                                          | Apache 2.0                                                                                              | Same as above.                                                                                                                                                                         |
 | RF-DETR-Seg, every size (Nano through 2XLarge)                                           | Apache 2.0                                                                                              | Same as above.                                                                                                                                                                         |
 | RF-DETR Keypoint (Preview)                                                               | Apache 2.0                                                                                              | Same as above.                                                                                                                                                                         |

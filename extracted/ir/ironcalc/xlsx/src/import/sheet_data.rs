@@ -11,18 +11,19 @@ use std::collections::HashMap;
 use std::io::BufRead;
 
 use ironcalc_base::expressions::parser::Parser;
-use ironcalc_base::types::{Cell, Row, SheetData};
+use ironcalc_base::types::{Cell, Row, SheetData, StoredFormula};
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 
 use crate::error::XlsxError;
 
 use super::shared_strings::SharedStringTable;
 use super::util::parse_bool_with_default;
+use super::value_metadata::ValueMetadata;
 use super::worksheets::{
     find_or_add_formula, from_a1_to_rc, get_cell_from_excel, parse_cell_reference, parse_range,
     CellArrayKind,
 };
-use super::xml::{attribute_value_of, reference_of, XmlNode, XmlTreeBuilder};
+use super::xml::{attribute_value_of, reference_of, string_text, XmlNode, XmlTreeBuilder};
 use quick_xml::XmlVersion;
 
 // sheetData
@@ -44,7 +45,7 @@ pub(super) struct SheetDataXml {
     pub(super) sheet_data: SheetData,
     /// The rows that carry a height, a style or a flag.
     pub(super) rows: Vec<Row>,
-    pub(super) shared_formulas: Vec<String>,
+    pub(super) shared_formulas: Vec<StoredFormula>,
 }
 
 /// The elements inside `sheetData` the reader cares about.
@@ -85,6 +86,8 @@ struct RowXml {
     index: Option<i32>,
     /// With their column, in the order the file gives them.
     cells: Vec<(i32, Cell)>,
+    /// `xml:space="preserve"` is in force on the row, its own or inherited.
+    preserve_space: bool,
 }
 
 /// An `<f>` element: the formula of a cell.
@@ -125,6 +128,9 @@ struct CellXml {
     ///   </is>
     /// </c>
     rich_text: Option<String>,
+    /// `xml:space="preserve"` is in force on the cell, its own or its row's;
+    /// its inline string inherits it.
+    preserve_space: bool,
     formula: Option<FormulaXml>,
 }
 
@@ -132,12 +138,13 @@ struct SheetDataReader<'a, 'p> {
     sheet_name: &'a str,
     parser: &'a mut Parser<'p>,
     shared_strings: &'a mut SharedStringTable,
+    value_metadata: &'a ValueMetadata,
 
     sheet_data: SheetData,
     rows: Vec<Row>,
-    shared_formulas: Vec<String>,
+    shared_formulas: Vec<StoredFormula>,
     /// Where each formula is among `shared_formulas`, see `find_or_add_formula`.
-    formula_lookup: HashMap<String, i32>,
+    formula_lookup: HashMap<StoredFormula, i32>,
     /// From the shared formula index in Excel (`si`) to the index in IronCalc.
     index_map: HashMap<i32, i32>,
     /// Cells covered by an array formula, with the anchor cell of the formula.
@@ -145,8 +152,17 @@ struct SheetDataReader<'a, 'p> {
 
     /// The open elements inside `sheetData`.
     stack: Vec<Tag>,
+    /// `xml:space="preserve"` is in force on `sheetData`, its own or the
+    /// worksheet's.
+    preserve_space: bool,
     row: Option<RowXml>,
     cell: Option<CellXml>,
+    /// For each element open inside an inline string, `<is>` included,
+    /// whether `xml:space="preserve"` is in force there.
+    inline_space: Vec<bool>,
+    /// Where the text of the open `<t>` of an inline string starts in the
+    /// cell's `rich_text`.
+    text_start: usize,
 
     /// What the last row and the last cell were read into, kept for the next
     /// ones: a sheet has millions of cells, and with these none of them
@@ -154,6 +170,18 @@ struct SheetDataReader<'a, 'p> {
     row_buffer: Vec<(i32, Cell)>,
     reference_buffer: String,
     value_buffer: String,
+}
+
+/// Whether the whitespace in the text of `element` is kept: its own
+/// `xml:space` if it has one, else `inherited`, its parent's.
+fn preserves_space(element: &BytesStart, inherited: bool) -> Result<bool, XlsxError> {
+    for attribute in element.attributes() {
+        let attribute = attribute?;
+        if let "xml:space" = attribute.key.as_ref() {
+            return Ok(attribute_value_of(&attribute)? == "preserve");
+        }
+    }
+    Ok(inherited)
 }
 
 /// The `t` attribute of a cell. The types there are need no string of their own.
@@ -207,6 +235,20 @@ impl SheetDataReader<'_, '_> {
                 formula.has_elements = true;
             }
         }
+        if tag == Tag::InlineString || !self.inline_space.is_empty() {
+            let inherited = match self.inline_space.last() {
+                Some(preserve_space) => *preserve_space,
+                None => self.cell.as_ref().is_some_and(|cell| cell.preserve_space),
+            };
+            self.inline_space.push(preserves_space(element, inherited)?);
+            if tag == Tag::Text {
+                self.text_start = self
+                    .cell
+                    .as_ref()
+                    .and_then(|cell| cell.rich_text.as_ref())
+                    .map_or(0, String::len);
+            }
+        }
         match tag {
             Tag::Row => self.start_row(element)?,
             Tag::Cell => self.start_cell(element)?,
@@ -245,6 +287,18 @@ impl SheetDataReader<'_, '_> {
     }
 
     fn close(&mut self, tag: Tag) -> Result<(), XlsxError> {
+        if let Some(preserve_space) = self.inline_space.pop() {
+            if tag == Tag::Text {
+                if let Some(rich_text) = self.cell.as_mut().and_then(|c| c.rich_text.as_mut()) {
+                    let kept = string_text(&rich_text[self.text_start..], preserve_space);
+                    if kept.len() < rich_text.len() - self.text_start {
+                        let kept = kept.to_string();
+                        rich_text.truncate(self.text_start);
+                        rich_text.push_str(&kept);
+                    }
+                }
+            }
+        }
         match tag {
             Tag::Row => self.end_row(),
             Tag::Cell => self.end_cell(),
@@ -289,6 +343,7 @@ impl SheetDataReader<'_, '_> {
         let mut style = 0;
         let mut custom_format = false;
         let mut hidden = false;
+        let mut preserve_space = self.preserve_space;
         for attribute in element.attributes() {
             let attribute = attribute?;
             let value = attribute_value_of(&attribute)?;
@@ -302,6 +357,7 @@ impl SheetDataReader<'_, '_> {
                 "s" => style = value.parse::<i32>().unwrap_or(0),
                 "customFormat" => custom_format = parse_bool_with_default(Some(&value), false),
                 "hidden" => hidden = parse_bool_with_default(Some(&value), false),
+                "xml:space" => preserve_space = &*value == "preserve",
                 _ => {}
             }
         }
@@ -323,6 +379,7 @@ impl SheetDataReader<'_, '_> {
         self.row = Some(RowXml {
             index,
             cells: std::mem::take(&mut self.row_buffer),
+            preserve_space,
         });
         Ok(())
     }
@@ -354,10 +411,14 @@ impl SheetDataReader<'_, '_> {
         // s: style index
         // t: cell type
         // cm: cell metadata (used for dynamic arrays)
-        // vm: value metadata (used for #SPILL! and #CALC! errors)
+        // vm: value metadata (errors like #SPILL! and #CALC!, see `value_metadata.rs`)
         // ph: Show Phonetic, unused
         let mut cell = CellXml {
             reference: std::mem::take(&mut self.reference_buffer),
+            preserve_space: self
+                .row
+                .as_ref()
+                .map_or(self.preserve_space, |row| row.preserve_space),
             ..Default::default()
         };
         cell.reference.clear();
@@ -375,6 +436,7 @@ impl SheetDataReader<'_, '_> {
                 "t" => cell.cell_type = Some(cell_type_of(&value)),
                 "cm" => cell.is_dynamic_array = &*value == "1",
                 "vm" => cell.value_metadata = Some(value.into_owned()),
+                "xml:space" => cell.preserve_space = &*value == "preserve",
                 _ => {}
             }
         }
@@ -523,7 +585,8 @@ impl SheetDataReader<'_, '_> {
                                     // Note that it is perfectly possible that the formula of the anchor cell
                                     // is already in the set of array formulas. This will lead to the above mention duplicity.
                                     // This is not a problem
-                                    self.shared_formulas.push(String::new());
+                                    self.shared_formulas
+                                        .push(StoredFormula::Valid(String::new()));
                                     formula_index = self.shared_formulas.len() as i32 - 1;
                                     self.index_map.insert(si, formula_index);
                                 }
@@ -593,9 +656,24 @@ impl SheetDataReader<'_, '_> {
             }
         }
         let anchor_cell = self.array_cell.get(&(r_index, column_index)).cloned();
+        // A cell with nothing in it is empty, whatever its type says. openpyxl
+        // writes a cell that only has a style like:
+        // <c r="B1" s="1" t="n"></c>
+        // The cells of an array formula get their value from the anchor cell.
+        let cell_type = if formula_index == -1
+            && anchor_cell.is_none()
+            && cell.value.is_none()
+            && cell.rich_text.is_none()
+        {
+            "empty"
+        } else {
+            cell_type
+        };
         let cell_read = get_cell_from_excel(
             cell.value.as_deref(),
-            cell.value_metadata.as_deref(),
+            cell.value_metadata
+                .as_deref()
+                .and_then(|vm| self.value_metadata.error_name(vm)),
             cell_type,
             cell.style,
             formula_index,
@@ -622,15 +700,19 @@ pub(super) fn read_sheet_data<R: BufRead>(
     sheet_name: &str,
     parser: &mut Parser,
     shared_strings: &mut SharedStringTable,
+    value_metadata: &ValueMetadata,
 ) -> Result<SheetDataXml, XlsxError> {
     let mut reader = quick_xml::Reader::from_reader(reader);
     let mut tree = XmlTreeBuilder::new();
     let mut buffer = Vec::new();
     let mut in_sheet_data = false;
+    // `xml:space` on the worksheet, which `sheetData` inherits
+    let mut worksheet_preserves_space = false;
     let mut state = SheetDataReader {
         sheet_name,
         parser,
         shared_strings,
+        value_metadata,
         sheet_data: SheetData::new(),
         rows: Vec::new(),
         shared_formulas: Vec::new(),
@@ -638,8 +720,11 @@ pub(super) fn read_sheet_data<R: BufRead>(
         index_map: HashMap::new(),
         array_cell: HashMap::new(),
         stack: Vec::new(),
+        preserve_space: false,
         row: None,
         cell: None,
+        inline_space: Vec::new(),
+        text_start: 0,
         row_buffer: Vec::new(),
         reference_buffer: String::new(),
         value_buffer: String::new(),
@@ -650,6 +735,13 @@ pub(super) fn read_sheet_data<R: BufRead>(
             Event::Eof => break,
             Event::Start(element) if !in_sheet_data && is_sheet_data(element) => {
                 in_sheet_data = true;
+                state.preserve_space = preserves_space(element, worksheet_preserves_space)?;
+            }
+            Event::Start(element)
+                if !in_sheet_data && element.local_name().as_ref() == "worksheet" =>
+            {
+                worksheet_preserves_space = preserves_space(element, false)?;
+                tree.push(&event)?;
             }
             Event::End(element)
                 if in_sheet_data && state.stack.is_empty() && is_sheet_data_end(element) =>

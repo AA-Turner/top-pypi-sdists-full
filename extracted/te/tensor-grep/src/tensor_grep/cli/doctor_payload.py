@@ -138,9 +138,11 @@ from tensor_grep.cli.doctor_report import (
 from tensor_grep.cli.doctor_report import (
     evaluate_lsp_warm_pool_proof as _evaluate_lsp_warm_pool_proof,
 )
+from tensor_grep.cli.managed_runtime_activation import failed_activation_warning
 from tensor_grep.cli.version_info import (
     native_embeddings_ready as _native_embeddings_ready,
 )
+from tensor_grep.io.trusted_paths import keep_distrusting
 
 
 def _normalize_managed_dir_key(path: Path) -> str:
@@ -284,9 +286,27 @@ def _doctor_tg_foreign_remediation(
     )
 
 
+def _exit_if_unreachable(path: str, config: str | None) -> None:
+    """Exit 2 with the reason when ``path`` or ``config`` is there but cannot be followed."""
+    names = [path]
+    if config:
+        named = os.path.join(path, config)
+        if config != "sgconfig.yml" or os.path.lexists(named):
+            names.append(named)
+    for name in names:
+        try:
+            os.stat(name)
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        except OSError as exc:
+            print(f"Error: cannot access {name}: {exc.strerror}", file=sys.stderr)
+            raise SystemExit(2) from exc
+
+
 def _build_doctor_payload(
     path: str, config: str | None = None, *, with_lsp: bool, fast: bool = False
 ) -> dict[str, Any]:
+    _exit_if_unreachable(path, config)
     root = Path(path).resolve()
     from tensor_grep.cli import runtime_paths
     from tensor_grep.cli.checkout_environment import diagnose_checkout_environment
@@ -307,7 +327,11 @@ def _build_doctor_payload(
     checkout_environment = diagnose_checkout_environment(root)
     if config:
         config_p = Path(config)
-        resolved_config = config_p if config_p.is_absolute() else (root / config_p).resolve()
+        named_config = config_p if config_p.is_absolute() else root / config_p
+        resolved_config = config_p if config_p.is_absolute() else named_config.resolve()
+        if os.path.lexists(named_config):  # the root moves to the config: keep both names
+            keep_distrusting(path)
+            keep_distrusting(named_config)
         root = resolved_config.parent
     else:
         resolved_config = root / "sgconfig.yml"
@@ -807,6 +831,7 @@ def _build_doctor_payload(
         stale_managed_bridges,
         installed_version=installed_version,
     )
+    payload["failed_activation_warning"] = failed_activation_warning(installed_version)
     payload["installation_health"] = _doctor_installation_health(
         shadow_launchers,
         installed_version=installed_version,
@@ -1035,6 +1060,8 @@ def _render_doctor_payload(payload: dict[str, Any]) -> str:
         )
     if stale_bridges_warning:
         lines.append(f"warning: {stale_bridges_warning}")
+    if activation_warning := payload.get("failed_activation_warning"):
+        lines.append(f"warning: {activation_warning}")
     native_tg_binary = payload.get("native_tg_binary")
     lines.append(f"native_tg_binary: {native_tg_binary or 'missing'}")
     if error := payload.get("native_tg_binary_error"):
@@ -1253,6 +1280,7 @@ def _render_doctor_payload(payload: dict[str, Any]) -> str:
         )
     else:
         state = "stale-metadata" if session_payload.get("stale_metadata") else "stopped"
+        state = "unknown" if session_payload.get("root_error") else state
         lines.append(f"session_daemon: {state}")
         if state == "stale-metadata":
             from tensor_grep.cli.doctor_launcher_probe import format_stale_daemon_cleanup_hint

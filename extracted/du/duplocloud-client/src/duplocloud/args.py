@@ -103,6 +103,47 @@ INTERACTIVE = Arg("interactive","-I",
               type=bool,
               action='store_true')
 
+HEADLESS = Arg("headless","--no-browser",
+              help='Log in without a browser by pasting back the redirect url. Implies interactive login.',
+              type=bool,
+              action='store_true',
+              env='DUPLO_HEADLESS')
+"""Headless Login
+
+For machines with no browser, like a remote host over ssh or a container. The
+login url is printed to stderr, the user opens it in a browser anywhere, and
+pastes the url the browser was redirected to back into the terminal. The token
+is parsed out of that url and cached like any other interactive login. This
+implies `--interactive` so `--headless` alone is enough.
+"""
+
+HEADLESS_PORT = Arg("headless-port","--headless-port",
+              help='Listen on this port for the headless login callback instead of prompting for a pasted url. Requires the port to be forwarded, e.g. ssh -L. Implies --headless.',
+              type=int,
+              env='DUPLO_HEADLESS_PORT')
+"""Headless Callback Port
+
+Turns the headless login into a relay instead of a copy/paste. The callback
+server listens on this fixed port on the remote machine and the login url
+points the browser at `http://localhost:<port>`, so with the port forwarded
+(`ssh -L 56789:localhost:56789 remotehost`) the redirect reaches duploctl and
+the login completes without pasting anything.
+"""
+
+HEADLESS_BIND = Arg("headless-bind","--headless-bind",
+              help='Interface the headless callback listens on. Defaults to loopback, which is all an ssh forwarded port needs. Use 0.0.0.0 inside a container whose port is published.',
+              env='DUPLO_HEADLESS_BIND')
+"""Headless Callback Interface
+
+Which interface `--headless-port` binds. It defaults to loopback because the
+callback port is fixed and publicly documented: bound to every interface,
+anything that can reach the machine on that port during the login window can
+hand duploctl a token of its choosing, and the CORS header on the response
+does not prevent that. An `ssh -L` tunnel delivers to loopback, so the default
+covers the common case. A container needs `0.0.0.0`, because a published port
+(`docker -p`) is delivered to the container ip rather than to loopback.
+"""
+
 ISADMIN = Arg("admin","--isadmin",
               help='Request admin access when using interactive login.',
               type=bool,
@@ -128,6 +169,22 @@ BROWSER = Arg("web-browser","--browser",
 """Web Browser
 
 This is the browser of choice to use for interactive login. This is simply using the python [webbrowser](https://docs.python.org/3/library/webbrowser.html) module to open the browser. If you don't have a browser installed, you can use `w3m` or `lynx` for a text based browser.
+"""
+
+CI = Arg("ci", "--ci",
+          help='The CI provider running duploctl, sent as the X-Duplo-CI header.',
+          env='DUPLO_CI')
+"""CI Provider
+
+Names the CI provider running duploctl. When set, every request to DuploCloud carries an `X-Duplo-CI` header with this value, lowercased. The official DuploCloud CI integrations set this for you: `github` (GitHub Actions), `bitbucket` (Bitbucket pipe), `circleci` (CircleCI orb) and `gitlab` (GitLab CI templates). When unset, no header is sent.
+"""
+
+WAF = Arg("waf", "--waf",
+          help='A secret sent as the X-Duplo-Waf header for the DuploCloud WAF.',
+          env='DUPLO_WAF')
+"""WAF Secret
+
+An optional per-customer secret sent as the `X-Duplo-Waf` header on every request to DuploCloud, so the portal's WAF can allow your pipelines through. Keep it in your pipeline's secret store (GitHub secrets, Bitbucket secured variables, CircleCI contexts, GitLab masked variables) and set up the WAF value with DuploCloud. The value is never logged. When unset, no header is sent.
 """
 
 OUTPUT = Arg("output", "-o",
@@ -178,6 +235,12 @@ S3BUCKET = Arg("bucket",
 
 S3KEY = Arg("key",
             help='The s3 key to use')
+
+CONFIG_KEY = Arg("key",
+            help='The config context key to operate on')
+
+CONFIG_VALUE = Arg("value",
+            help='The value to set for the config key')
 
 HEALTH_CHECK_URL = Arg("health-check-url", "--health-check-url",
             help='The health check URL')
@@ -392,22 +455,70 @@ AGENTID = Arg("agent_id", "--agent_id", "--aid",
               required=False,
               default=None)
 
+SCOPENAME = Arg("scope_name", "--scope_name", "--scope",
+                help="AI HelpDesk scope name.",
+                required=False,
+                default=None)
+
+SCOPEID = Arg("scope_id", "--scope_id", "--sid",
+              help="AI HelpDesk scope ID. Skips the scope name lookup when provided.",
+              required=False,
+              default=None)
+
+PERSONANAME = Arg("persona_name", "--persona_name", "--persona",
+                  help="AI HelpDesk persona name.",
+                  required=False,
+                  default=None)
+
+PERSONAID = Arg("persona_id", "--persona_id",
+                help="AI HelpDesk persona ID. Skips the persona name lookup when provided.",
+                required=False,
+                default=None)
+
+KEY = Arg("key", "--key",
+          help="The key of a single metadata entry or secret.",
+          required=False,
+          default=None)
+
 WORKSPACE = Arg("workspace", "--workspace", "--wksp", "-W",
                 help="AI HelpDesk workspace name. Resolved to a workspace id "
                      "via the workspaces lookup.",
-                required=False,
-                default=None)
+                env='DUPLO_WORKSPACE')
 
 WORKSPACEID = Arg("workspace_id", "--workspace-id", "--wksp-id",
                   help="AI HelpDesk workspace id. Skips the workspace name "
                        "lookup when provided.",
-                  required=False,
-                  default=None)
+                  env='DUPLO_WORKSPACE_ID')
 
-APIVERSION = Arg("api_version", "--api-version",
-                help="API Version",
-                required=False,
-                default="v1")
+ENVIRONMENT = Arg("environment", "--environment", "--env", "-E",
+                  help="AI HelpDesk environment name. Resolved to an "
+                       "environment id via the environments lookup.")
+
+ENVIRONMENTID = Arg("environment_id", "--environment-id", "--env-id",
+                    help="AI HelpDesk environment id. Skips the environment "
+                         "name lookup when provided.")
+
+RESOURCEGROUP = Arg("resource_group", "--resource-group", "--rg", "-G",
+                    help="AI HelpDesk resource group name. Resolved to a "
+                         "resource group id via the resource groups lookup.")
+
+RESOURCEGROUPID = Arg("resource_group_id", "--resource-group-id", "--rg-id",
+                      help="AI HelpDesk resource group id. Skips the resource "
+                           "group name lookup when provided.")
+
+TICKET_STATUS = Arg("status", "--status",
+                    help="The ticket status to set.",
+                    choices=["open", "inProgress", "waitingForUserInput",
+                             "waitingForUserAgent", "closed"],
+                    required=False,
+                    default=None)
+
+TICKET_DISPOSITION = Arg("disposition", "--disposition",
+                         help="The ticket disposition. Required when closing "
+                              "a ticket.",
+                         choices=["resolved", "unResolved"],
+                         required=False,
+                         default=None)
 
 MESSAGE = Arg("message", "--content", "--msg", "--message", "-f",
               action=StdinTextAction,

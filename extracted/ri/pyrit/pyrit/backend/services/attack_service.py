@@ -22,7 +22,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from functools import lru_cache
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from pyrit.backend.mappers import (
     attack_result_to_summary_async,
@@ -56,10 +56,11 @@ from pyrit.backend.models import (
 )
 from pyrit.backend.models.attacks import AttackMetadata, SaveConversationRequest
 from pyrit.backend.models.message_sends import MessageSendRequest, MessageSendStatus
-from pyrit.backend.services.chat_scoring_service import get_chat_scoring_service
+from pyrit.backend.services.chat_scoring_service import ConversationScoring, get_chat_scoring_service
 from pyrit.backend.services.component_lifecycle import release_component_async
 from pyrit.backend.services.history_replay import validate_history_replay
-from pyrit.backend.services.media_persistence import persist_message_pieces_async
+from pyrit.backend.services.live_attack_reader import LiveAttackLookup
+from pyrit.backend.services.media_persistence import persist_message_pieces_async, remove_created_media_async
 from pyrit.backend.services.message_send_service import (
     MessageSendService,
     get_message_send_service,
@@ -72,7 +73,7 @@ from pyrit.backend.services.pagination import (
     normalize_label_filters,
 )
 from pyrit.backend.services.saved_conversation_read_service import SavedConversationReadService
-from pyrit.backend.services.target_service import get_target_service
+from pyrit.backend.services.target_service import StaleTargetCursorError, get_target_service
 from pyrit.common.utils import to_sha256
 from pyrit.executor.attack import attack_outcome_from_score
 from pyrit.memory import (
@@ -82,7 +83,7 @@ from pyrit.memory import (
     data_serializer_factory,
     set_message_piece_sha256_async,
 )
-from pyrit.memory.memory_interface import AttackStateConflictError
+from pyrit.memory.memory_interface import AttackConversationPage, AttackStateConflictError
 from pyrit.models import (
     AtomicAttackIdentifier,
     AttackIdentifier,
@@ -94,6 +95,7 @@ from pyrit.models import (
     ConversationStats,
     Message,
     MessagePiece,
+    RequestGenerationInfo,
     RequestTraceContext,
     TargetIdentifier,
     group_conversation_message_pieces_by_sequence,
@@ -127,23 +129,54 @@ def _get_latest_target_response_status(messages: list[MessageView]) -> TargetRes
     )
 
 
+def _scoring_fields(scoring: ConversationScoring) -> dict[str, Any]:
+    """
+    Report a conversation's scoring as the fields of a messages response.
+
+    Returns:
+        dict[str, Any]: The scoring failure, automated score, outcome, and latest response ID.
+    """
+    return {
+        "scoring_failure": scoring.failure,
+        "automated_score": ScoreView.from_domain(scoring.score) if scoring.score else None,
+        "outcome": scoring.outcome,
+        "latest_response_id": str(scoring.latest_response.message_pieces[0].id) if scoring.latest_response else None,
+    }
+
+
 class AttackObjectiveConflictError(Exception):
     """The shared objective changed while it was being edited."""
+
+
+class _ReadableAttack(NamedTuple):
+    """A saved result, or the projection of an attack still running in a scan."""
+
+    result: AttackResult
+    in_progress: bool
 
 
 class AttackService:
     """
     Service for managing attacks.
 
-    Uses PyRIT memory (database) as the source of truth via AttackResult.
+    Uses PyRIT memory (database) as the source of truth via AttackResult. Read APIs also
+    resolve scan attacks that are still running through an optional read-only lookup;
+    a saved result always wins over that live projection.
     """
 
     def __init__(
-        self, *, message_send_service: MessageSendService | None = None, memory: MemoryInterface | None = None
+        self,
+        *,
+        message_send_service: MessageSendService | None = None,
+        memory: MemoryInterface | None = None,
+        live_attack_lookup: LiveAttackLookup | None = None,
     ) -> None:
         """Initialize the attack service."""
         self._memory = memory if memory is not None else CentralMemory.get_memory_instance()
-        self._saved_conversation_reader = SavedConversationReadService(memory=self._memory)
+        self._live_attack_lookup = live_attack_lookup
+        self._saved_conversation_reader = SavedConversationReadService(
+            memory=self._memory, read_references=self._read_conversation_page_async
+        )
         self._message_send_service = (
             message_send_service if message_send_service is not None else get_message_send_service()
         )
@@ -320,7 +353,7 @@ class AttackService:
 
             page.append(
                 await attack_result_to_summary_async(
-                    ar,
+                    self._with_target_capabilities(ar),
                     stats=merged,
                     operation_name=operation_names.get(ar.operation_id) if ar.operation_id else None,
                     scoring_inputs=get_chat_scoring_service().inputs(ar),
@@ -338,7 +371,7 @@ class AttackService:
         Get all unique attack type names from stored attack results.
 
         Delegates to the memory layer which extracts distinct class_name
-        values from the atomic_attack_identifier JSON column via SQL.
+        values from the atomic attack identifiers that stored results link to, via SQL.
 
         Returns:
             Sorted list of unique attack type names.
@@ -350,7 +383,7 @@ class AttackService:
         Get all unique converter type names used across attack results.
 
         Delegates to the memory layer which extracts distinct converter
-        type names from the atomic_attack_identifier JSON column via SQL.
+        type names from the atomic attack identifiers that stored results link to, via SQL.
 
         Returns:
             Sorted list of unique converter type names.
@@ -361,16 +394,16 @@ class AttackService:
         """
         Get attack details (high-level metadata, no messages).
 
-        Queries the AttackResult from the database by its primary key.
+        Reads the saved AttackResult by its primary key, or projects a scan attack that is still running.
 
         Returns:
             AttackSummary if found, None otherwise.
         """
-        results = await self._memory.get_attack_results_async(attack_result_ids=[attack_result_id])
-        if not results:
+        attack = await self._read_attack_async(attack_result_id=attack_result_id)
+        if attack is None:
             return None
 
-        return await self._summarize_attack_async(ar=results[0])
+        return await self._summarize_attack_async(ar=attack.result, in_progress=attack.in_progress)
 
     async def get_attack_metadata_async(
         self, *, attack_result_id: str, conversation_id: str | None = None
@@ -384,24 +417,25 @@ class AttackService:
         Returns:
             AttackMetadata | None: Metadata without reference arrays, or None for an absent attack.
         """
-        results = await self._memory.get_attack_results_async(attack_result_ids=[attack_result_id])
-        if not results:
+        attack = await self._read_attack_async(attack_result_id=attack_result_id)
+        if attack is None:
             return None
-        ar = results[0]
-        references = await self._memory.get_attack_conversation_page_async(attack_result_id=attack_result_id, limit=1)
+        ar = attack.result
+        references = await self._read_conversation_page_async(attack_result_id=attack_result_id, limit=1)
         if references is None:
             return None
         selected_id = conversation_id if conversation_id is not None else ar.conversation_id
         selected_valid = bool(selected_id) and selected_id == references.main_conversation_id
         if not selected_valid:
-            selected = await self._memory.get_attack_conversation_page_async(
+            selected = await self._read_conversation_page_async(
                 attack_result_id=attack_result_id, conversation_id=selected_id, limit=1
             )
             if selected is None:
                 return None
             selected_valid = bool(selected.conversations)
         summary = await self._summarize_attack_async(
-            ar=ar.model_copy(update={"related_conversations": set(), "last_response": None})
+            ar=ar.model_copy(update={"related_conversations": set(), "last_response": None}),
+            in_progress=attack.in_progress,
         )
         return AttackMetadata(
             attack_result_id=summary.attack_result_id,
@@ -409,6 +443,8 @@ class AttackService:
             objective=summary.objective,
             labels=summary.labels,
             operator=summary.operator,
+            operation_id=str(summary.operation_id) if summary.operation_id is not None else None,
+            operation_name=summary.operation_name,
             target=summary.target,
             target_unbound=summary.target_unbound,
             outcome=summary.outcome,
@@ -417,6 +453,8 @@ class AttackService:
             chat_scorer=summary.chat_scorer,
             chat_scorer_inherited=summary.chat_scorer_inherited,
             execution_read_only=summary.execution_read_only,
+            in_progress=summary.in_progress,
+            scenario_result_id=summary.scenario_result_id,
             manual_continuation=summary.manual_continuation,
             last_response_message_piece_id=str(ar.last_response.id) if ar.last_response is not None else None,
             related_conversation_count=references.total_count - int(bool(references.main_conversation_id)),
@@ -424,7 +462,42 @@ class AttackService:
             selected_conversation_valid=selected_valid,
         )
 
-    async def _summarize_attack_async(self, *, ar: AttackResult) -> AttackSummary:
+    async def _read_attack_async(self, *, attack_result_id: str) -> _ReadableAttack | None:
+        """
+        Read the saved result, or project the attack while a scan is still running it.
+
+        The live snapshot is taken before the storage read, so an attack that finishes in between
+        resolves to its saved result.
+
+        Returns:
+            _ReadableAttack | None: The readable attack, or None when it is neither saved nor running.
+        """
+        live = self._live_attack_lookup(attack_result_id) if self._live_attack_lookup else None
+        results = await self._memory.get_attack_results_async(attack_result_ids=[attack_result_id])
+        if results:
+            return _ReadableAttack(result=results[0], in_progress=False)
+        if live is None:
+            return None
+        return _ReadableAttack(result=live.to_attack_result(), in_progress=True)
+
+    async def _read_conversation_page_async(
+        self, *, attack_result_id: str, offset: int = 0, limit: int = 50, conversation_id: str | None = None
+    ) -> AttackConversationPage | None:
+        """
+        Page saved conversation references, or a running scan attack's live references.
+
+        Returns:
+            AttackConversationPage | None: The reference page, or None when the attack is neither saved nor running.
+        """
+        live = self._live_attack_lookup(attack_result_id) if self._live_attack_lookup else None
+        page = await self._memory.get_attack_conversation_page_async(
+            attack_result_id=attack_result_id, offset=offset, limit=limit, conversation_id=conversation_id
+        )
+        if page is not None or live is None:
+            return page
+        return live.conversation_page(offset=offset, limit=limit, conversation_id=conversation_id)
+
+    async def _summarize_attack_async(self, *, ar: AttackResult, in_progress: bool = False) -> AttackSummary:
         """
         Map one loaded result with the shared presentation and scoring policy.
 
@@ -435,12 +508,71 @@ class AttackService:
         stats = stats_map.get(ar.conversation_id, ConversationStats(message_count=0))
         operation_names = await self._get_operation_names_async(results=[ar])
         return await attack_result_to_summary_async(
-            ar,
+            self._with_target_capabilities(ar),
             stats=stats,
             operation_name=operation_names.get(ar.operation_id) if ar.operation_id else None,
             scoring_inputs=get_chat_scoring_service().inputs(ar),
-            execution_read_only=get_chat_scoring_service().execution_read_only(ar),
+            execution_read_only=in_progress or get_chat_scoring_service().execution_read_only(ar),
+            in_progress=in_progress,
         )
+
+    @staticmethod
+    def _with_target_capabilities(ar: AttackResult) -> AttackResult:
+        """
+        Present saved flags and effective replay support for default-target manual chats.
+
+        Returns:
+            AttackResult: A presentation copy; saved metadata is not mutated.
+        """
+        if TargetBinding.from_metadata(ar.metadata) is not None:
+            return ar
+        identifier = ar.get_attack_strategy_identifier()
+        name = ar.metadata.get("target_registry_name")
+        if not identifier or get_chat_scoring_service().execution_read_only(ar):
+            return ar
+        service = get_target_service()
+        objective_target = identifier.get_child("objective_target")
+        if objective_target is None:
+            return ar
+        target = (
+            service.get_target_object(target_registry_name=name)
+            if isinstance(name, str)
+            else service.get_target_object_by_identifier_hash(objective_target.hash)
+        )
+        if not isinstance(target, PromptTarget) or target.get_identifier().hash != objective_target.hash:
+            return ar
+        capabilities = service.saved_capabilities(target=target, metadata=ar.metadata)
+        with service.capabilities_scope(target=target, metadata=ar.metadata):
+            try:
+                target.validate_history_replay()
+            except ValueError:
+                supports_history_replay = False
+            else:
+                supports_history_replay = True
+        return ar.model_copy(
+            update={
+                "metadata": {
+                    **ar.metadata,
+                    "target_capabilities": capabilities.model_dump(mode="json"),
+                    "target_supports_history_replay": supports_history_replay,
+                }
+            }
+        )
+
+    @staticmethod
+    def _target_capabilities_metadata(registry_name: str | None) -> dict[str, Any]:
+        """
+        Snapshot the current default target flags for a newly bound manual attack.
+
+        Returns:
+            dict[str, Any]: Server-owned snapshot, or no entry for an unbound target.
+        """
+        if registry_name is None:
+            return {}
+        target = get_target_service().get_target_object(target_registry_name=registry_name)
+        if target is None:
+            raise ValueError("The selected target is no longer registered")
+        return {"target_capabilities": target.capabilities.model_dump(mode="json")}
 
     async def _get_operation_names_async(self, *, results: Sequence[AttackResult]) -> dict[uuid.UUID, str]:
         """
@@ -479,19 +611,20 @@ class AttackService:
             ValueError: If the conversation does not belong to the attack.
         """
         if limit is not None:
-            return await self._saved_conversation_reader.get_messages_async(
+            page = await self._saved_conversation_reader.get_messages_async(
                 attack_result_id=attack_result_id, conversation_id=conversation_id, limit=limit, cursor=cursor
             )
+            return await self._add_saved_scoring_async(page=page, attack_result_id=attack_result_id) if page else None
         if cursor is not None:
             raise ValueError("A message-page cursor requires a limit.")
 
         # Check attack exists
-        results = await self._memory.get_attack_results_async(attack_result_ids=[attack_result_id])
-        if not results:
+        attack = await self._read_attack_async(attack_result_id=attack_result_id)
+        if attack is None:
             return None
 
         # Verify the conversation belongs to this attack
-        ar = results[0]
+        ar = attack.result
         if conversation_id not in ar.get_active_conversation_ids():
             raise ValueError(f"Conversation '{conversation_id}' is not part of attack '{attack_result_id}'")
 
@@ -512,11 +645,31 @@ class AttackService:
             conversation_id=conversation_id,
             messages=backend_messages,
             target_response_status=_get_latest_target_response_status(backend_messages),
-            scoring_failure=scoring.failure,
-            automated_score=ScoreView.from_domain(scoring.score) if scoring.score else None,
-            outcome=scoring.outcome,
-            latest_response_id=(str(scoring.latest_response.message_pieces[0].id) if scoring.latest_response else None),
+            **_scoring_fields(scoring),
         )
+
+    async def _add_saved_scoring_async(
+        self, *, page: ConversationMessagesResponse, attack_result_id: str
+    ) -> ConversationMessagesResponse:
+        """
+        Add an automated result's scoring to a saved message page, as an unpaged read reports it.
+
+        The scoring belongs to the conversation's latest live response, which may be on another page,
+        so only that response is read. Its own scores are not needed, because an automated result's
+        scoring uses the attack's recorded score.
+
+        Returns:
+            ConversationMessagesResponse: The page, with the scoring filled in for an automated result.
+        """
+        results = await self._memory.get_attack_results_async(attack_result_ids=[attack_result_id])
+        scoring_service = get_chat_scoring_service()
+        if not results or not scoring_service.execution_read_only(results[0]):
+            return page
+        latest = await self._memory.get_latest_message_async(conversation_id=page.conversation_id, role="assistant")
+        scoring = await scoring_service.conversation_scoring_async(
+            attack=results[0], conversation_id=page.conversation_id, messages=[latest] if latest else [], scores=[]
+        )
+        return page.model_copy(update=_scoring_fields(scoring))
 
     async def get_saved_conversation_async(self, *, conversation_id: str) -> AddMessageResponse | None:
         """
@@ -533,7 +686,7 @@ class AttackService:
                 return None
             attack_result_id = legacy_attack.attack_result_id
         attack = await self.get_attack_async(attack_result_id=attack_result_id)
-        if attack is None or conversation_id not in attack.get_active_conversation_ids():
+        if attack is None or attack.in_progress or conversation_id not in attack.get_active_conversation_ids():
             return None
         messages = await self.get_conversation_messages_async(
             attack_result_id=attack_result_id, conversation_id=conversation_id
@@ -571,8 +724,15 @@ class AttackService:
         target_identifier = await self._get_save_target_async(
             registry_name=request.target_registry_name, binding=request.target_binding
         )
-        copied: Sequence[MessagePiece] = []
+        copied: Sequence[MessagePiece] = list[MessagePiece]()
+        # The two branching fields form one spec; the conversation endpoint
+        # rejects a half provided pair, and a silent fallthrough here would
+        # create an unbranched attack while the caller believes it branched.
+        if (request.source_conversation_id is None) != (request.cutoff_index is None):
+            raise ValueError("Both source_conversation_id and cutoff_index must be provided together")
         if request.source_conversation_id is not None and request.cutoff_index is not None:
+            if await self._memory.get_copyrit_agent_conversation_async(conversation_id=request.source_conversation_id):
+                raise ValueError("Cannot branch an attack from an agent conversation.")
             conversation, copied = await self._prepare_conversation_up_to_async(
                 source_conversation_id=request.source_conversation_id,
                 cutoff_index=request.cutoff_index,
@@ -595,11 +755,20 @@ class AttackService:
                 else []
             )
             if source:
+                source_messages = await self._memory.get_conversation_messages_async(
+                    conversation_id=str(request.source_conversation_id)
+                )
+                retained_pieces = [
+                    piece
+                    for message in source_messages
+                    if request.cutoff_index is None or message.sequence <= request.cutoff_index
+                    for piece in message.message_pieces
+                ]
                 get_chat_scoring_service().continue_manually(
                     source=source[0],
                     destination=attack_result,
                     source_conversation_id=str(request.source_conversation_id),
-                    retained_pieces=copied,
+                    retained_pieces=retained_pieces,
                     explicit_selection="chat_scorer" in request.model_fields_set,
                 )
         prepended = list(request.prepended_conversation or [])
@@ -627,11 +796,12 @@ class AttackService:
                     binding=request.target_binding,
                 )
                 try:
-                    if target_object:
-                        validate_history_replay(
-                            target=target_object,
-                            messages=group_conversation_message_pieces_by_sequence([*copied, *pieces]),
-                        )
+                    with get_target_service().capabilities_scope(target=target_object, metadata=attack_result.metadata):
+                        if target_object:
+                            validate_history_replay(
+                                target=target_object,
+                                messages=group_conversation_message_pieces_by_sequence([*copied, *pieces]),
+                            )
                 finally:
                     if request.target_binding and target_object:
                         await release_component_async(target_object)
@@ -652,7 +822,7 @@ class AttackService:
                 raise AttackStateConflictError("The attack could not be created")
         finally:
             if not inserted:
-                await self._cleanup_saved_media_async(persisted_paths)
+                await remove_created_media_async(memory=self._memory, paths=persisted_paths)
         return CreateAttackResponse(
             attack_result_id=attack_result.attack_result_id,
             conversation_id=conversation.conversation_id,
@@ -699,6 +869,11 @@ class AttackService:
                 "target_unbound": conversation.target_identifier is None,
                 **({"target_registry_name": request.target_registry_name} if request.target_registry_name else {}),
                 **(request.target_binding.to_metadata() if request.target_binding else {}),
+                **(
+                    AttackService._target_capabilities_metadata(request.target_registry_name)
+                    if request.target_binding is None
+                    else {}
+                ),
                 **(
                     AttackScoringInputs(scorer=request.chat_scorer, revision=str(uuid.uuid4())).to_metadata()
                     if "chat_scorer" in request.model_fields_set
@@ -858,6 +1033,7 @@ class AttackService:
         new_attack: AttackResult | None = None
         expected_fields: dict[str, Any] = {}
         update_fields: dict[str, Any] = {}
+        target_metadata: dict[str, Any] = {}
         binding = request.target_binding
         if same_attack:
             attack_result_id = str(request.attack_result_id)
@@ -865,6 +1041,7 @@ class AttackService:
             if not results:
                 raise LookupError("The destination attack does not exist")
             attack = results[0]
+            target_metadata = attack.metadata
             get_chat_scoring_service().require_manual(attack)
             if request.operation_id is not None and request.operation_id != attack.operation_id:
                 raise ValueError("Operation attribution is immutable on continuation")
@@ -911,6 +1088,7 @@ class AttackService:
                 conversation=Conversation(conversation_id=conversation_id, target_identifier=target_identifier),
                 objective=request.objective or "",
             )
+            target_metadata = new_attack.metadata
             if request.source_attack_result_id is not None:
                 [source] = await self._memory.get_attack_results_async(
                     attack_result_ids=[str(request.source_attack_result_id)]
@@ -937,13 +1115,14 @@ class AttackService:
         inserted = False
         save_failed = False
         try:
-            pieces = await self._prepare_message_pieces_async(
-                messages=request.messages,
-                source_pieces=source_pieces,
-                conversation_id=conversation_id,
-                persisted_paths=persisted_paths,
-                target=target,
-            )
+            with get_target_service().capabilities_scope(target=target, metadata=target_metadata):
+                pieces = await self._prepare_message_pieces_async(
+                    messages=request.messages,
+                    source_pieces=source_pieces,
+                    conversation_id=conversation_id,
+                    persisted_paths=persisted_paths,
+                    target=target,
+                )
             save_task = asyncio.create_task(
                 self._memory.add_conversation_branches_to_attack_async(
                     attack_result_id=attack_result_id,
@@ -986,7 +1165,7 @@ class AttackService:
             finally:
                 if not inserted:
                     try:
-                        await self._cleanup_saved_media_async(persisted_paths)
+                        await remove_created_media_async(memory=self._memory, paths=persisted_paths)
                     except Exception:
                         if not save_failed and not target_cleanup_failed:
                             raise
@@ -997,20 +1176,6 @@ class AttackService:
             attack_result_id=attack_result_id,
             conversation_id=conversation_id,
         )
-
-    async def _cleanup_saved_media_async(self, paths: list[str]) -> None:
-        """Remove only files created for a failed or duplicate save attempt."""
-        if not paths:
-            return
-        storage = self._memory.results_storage_io
-        if storage is None:
-            raise RuntimeError("Storage is not configured for draft media cleanup")
-        for path in paths:
-            try:
-                await storage.delete_file_async(path)
-            except Exception:
-                logger.exception("Failed to clean media created for an unsaved conversation: %s", path)
-                raise
 
     async def _saved_conversation_response_async(
         self, *, attack_result_id: str, conversation_id: str
@@ -1111,7 +1276,7 @@ class AttackService:
                     and message.role.replace("simulated_", "") == source.api_role
                 )
                 if source:
-                    request_piece.original_prompt_id = str(source.original_prompt_id) if same_values else None
+                    request_piece.original_prompt_id = source.original_prompt_id if same_values else None
                 if source and same_values:
                     request_piece.prompt_metadata = dict(source.prompt_metadata)
                 elif source:
@@ -1124,6 +1289,8 @@ class AttackService:
                 )
                 saved.set_simulated_role()
                 saved.prompt_metadata.pop("source_piece_id", None)
+                if not same_values:
+                    RequestGenerationInfo.clear_metadata(saved.prompt_metadata)
                 if source:
                     saved.prompt_metadata["source_piece_id"] = str(source.id)
                 if same_values and source and piece.applied_converter_ids is None:
@@ -1176,7 +1343,14 @@ class AttackService:
         if not registry_name:
             cursor = None
             while True:
-                page = await service.list_targets_async(cursor=cursor)
+                try:
+                    page = await service.list_targets_async(cursor=cursor)
+                except StaleTargetCursorError:
+                    if cursor is None:
+                        raise
+                    # The cursor's target was removed during the scan, so scan the registry again from the start.
+                    cursor = None
+                    continue
                 target = next((item for item in page.items if item.identifier.hash == target_identifier.hash), None)
                 cursor = page.pagination.next_cursor
                 if target is not None or not cursor:
@@ -1275,12 +1449,11 @@ class AttackService:
             )
         if cursor is not None:
             raise ValueError("A conversation-page cursor requires a limit.")
-        results = await self._memory.get_attack_results_async(attack_result_ids=[attack_result_id])
-        if not results:
+        attack = await self._read_attack_async(attack_result_id=attack_result_id)
+        if attack is None:
             return None
 
-        # attack_result_id is a unique primary key, so at most one result is returned.
-        ar = results[0]
+        ar = attack.result
 
         # Collect all conversation IDs (main + PRUNED related) and fetch stats in one query.
         active_conv_ids = list(ar.get_active_conversation_ids())
@@ -1353,7 +1526,7 @@ class AttackService:
         attack_identifier = ar.get_attack_strategy_identifier()
         objective_target = attack_identifier.get_child("objective_target") if attack_identifier else None
         source_metadata: Conversation | None = None
-        all_pieces: Sequence[MessagePiece] = []
+        all_pieces: Sequence[MessagePiece] = list[MessagePiece]()
         if request.source_conversation_id is not None and request.cutoff_index is not None:
             source_metadata = await self._memory.get_conversation_metadata_async(
                 conversation_id=request.source_conversation_id
@@ -1382,10 +1555,11 @@ class AttackService:
                 binding=binding,
             )
             try:
-                if target:
-                    validate_history_replay(
-                        target=target, messages=group_conversation_message_pieces_by_sequence(all_pieces)
-                    )
+                with get_target_service().capabilities_scope(target=target, metadata=ar.metadata):
+                    if target:
+                        validate_history_replay(
+                            target=target, messages=group_conversation_message_pieces_by_sequence(all_pieces)
+                        )
             finally:
                 if binding and target:
                     await release_component_async(target)
@@ -1527,6 +1701,7 @@ class AttackService:
             "target_unbound": False,
             "target_registry_name": registry_name,
             **(binding.to_metadata() if binding else {}),
+            **(self._target_capabilities_metadata(registry_name) if binding is None else {}),
         }
         await self._memory.update_attack_result_conditionally_async(
             attack_result_id=attack.attack_result_id,
@@ -1596,7 +1771,12 @@ def get_attack_service() -> AttackService:
     """
     Get the global attack service instance.
 
+    Wires the scenario run service's read-only lookup for scan attacks that are still running.
+
     Returns:
         The singleton AttackService instance.
     """
-    return AttackService()
+    # Composition root: AttackService depends only on the lookup type, not on scenario scheduling.
+    from pyrit.backend.services.scenario_run_service import find_live_attack
+
+    return AttackService(live_attack_lookup=find_live_attack)

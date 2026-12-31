@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "unittest-parallel"
-version = "1.9.1"
+version = "1.9.2"
 description = "Parallel unit test runner with coverage support"
 readme = "README.md"
 license = "MIT"
@@ -28,7 +28,7 @@ classifiers = [
     "Topic :: Utilities"
 ]
 dependencies = [
-    "coverage >= 5.1"
+    "coverage >= 7.0"
 ]
 
 [project.urls]

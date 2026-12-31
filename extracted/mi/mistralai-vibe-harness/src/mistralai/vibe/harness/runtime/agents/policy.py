@@ -8,7 +8,7 @@ from typing import Literal
 
 from ...app_server.session.models.configuration import (
     DEFAULT_MAX_SUBAGENT_DEPTH,
-    AgentConfig,
+    AgentHarnessState,
 )
 
 ROOT_AGENT_PATH = "/root"
@@ -50,7 +50,7 @@ class SubagentPolicy:
 
 
 def tree_subagent_policy(
-    root: AgentConfig, fallback: SubagentPolicy | None = None
+    root: AgentHarnessState, fallback: SubagentPolicy | None = None
 ) -> SubagentPolicy | None:
     """Return the root's declared tree policy, else the operator fallback.
 

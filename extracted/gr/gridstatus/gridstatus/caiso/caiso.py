@@ -1,5 +1,6 @@
 import copy
 import io
+import logging
 import re
 import time
 import warnings
@@ -16,6 +17,7 @@ from termcolor import colored
 
 from gridstatus import utils
 from gridstatus.base import (
+    LATEST_NOT_SUPPORTED,
     GridStatus,
     ISOBase,
     Markets,
@@ -34,10 +36,55 @@ from gridstatus.decorators import support_date_range
 from gridstatus.gs_logging import logger
 from gridstatus.lmp_config import lmp_config
 
+# pdfminer warns "CropBox missing from /Page" for every page of every curtailment
+# report, which is thousands of lines for a long date range
+logging.getLogger("pdfminer.pdfpage").setLevel(logging.ERROR)
+
 # The PRC_CORR_GRP summary lists every market/correction-method combination for a
 # trade date; combinations with no corrections carry this sentinel in the reason
 # column and are dropped during parsing.
 PRICE_CORRECTION_NO_RECORDS_REASON = "No records found for report."
+
+# A correction with several reasons puts an unquoted newline between them.
+PRICE_CORRECTION_REASON_BREAK = re.compile(rb"\r?\n(?!\d{4}-\d{2}-\d{2},|$)")
+
+# Length of one PRC_CORR_GRP interval for each market. INTERVAL counts these
+# within the hour ending (1 for hourly markets, 1-4 for RTPD, 1-12 for RTD).
+PRICE_CORRECTION_INTERVAL_LENGTHS = {
+    "DAM": pd.Timedelta(hours=1),
+    "RUC": pd.Timedelta(hours=1),
+    "HASP": pd.Timedelta(minutes=15),
+    "RTPD": pd.Timedelta(minutes=15),
+    "RTD": pd.Timedelta(minutes=5),
+}
+
+# OASIS numbers the repeated hour on the fall-back day as hour ending 25: it is
+# the second 01:00-02:00, after hour ending 2 and before hour ending 3.
+REPEATED_HOUR_ENDING = 25
+
+PRICE_CORRECTION_ATTEMPTS = 4
+
+# OASIS answers a request it can't serve with an XML document holding an error code
+# and description, such as 1000 (no data) or 1015 (the group file is still being
+# built).
+OASIS_ERROR = re.compile(
+    rb"<m:ERR_CODE>(.*?)</m:ERR_CODE>\s*<m:ERR_DESC>(.*?)</m:ERR_DESC>",
+    re.DOTALL,
+)
+
+
+def _read_price_corrections_csv(contents: bytes) -> pd.DataFrame:
+    return pd.read_csv(
+        io.BytesIO(PRICE_CORRECTION_REASON_BREAK.sub(b"; ", contents)),
+    )
+
+
+def _oasis_error_message(contents: bytes) -> str:
+    match = OASIS_ERROR.search(contents)
+    if match is None:
+        return f"unrecognized OASIS response: {contents[:300]!r}"
+    code, description = (group.decode() for group in match.groups())
+    return f"OASIS error {code}: {description}"
 
 
 def _determine_lmp_frequency(args: dict) -> str:
@@ -121,24 +168,24 @@ def _get_historical(
     # but has nulls for all other columns
     df = df.dropna(subset=df.columns[1:], how="all")
 
+    # Some files end with midnight of the next day. Drop it before reading the time of
+    # the latest value, because it looks like the first interval of the day.
+    if len(df) > 1 and df["Time"].iloc[-1] == "00:00":
+        df = df.iloc[:-1]
+
     # for the latest data, we want to check if the data is actually from the previous day and update the date accordingly
-    if latest:
+    if latest and df[column].notna().any():
         latest_file_time = caiso_utils.check_latest_value_time(df, column)
         current_caiso_time = pd.Timestamp.now(tz=CAISO.default_timezone)
 
         if latest_file_time > current_caiso_time:
-            date = date - pd.Timedelta(days=1)
+            date = date - pd.DateOffset(days=1)
 
     df["Time"] = df["Time"].apply(
         caiso_utils.make_timestamp,
         today=date,
         timezone=CAISO.default_timezone,
     )
-
-    # sometimes returns midnight, which is technically the next day
-    # to be careful, let's check if that is the case before dropping
-    if df.iloc[-1]["Time"].hour == 0:
-        df = df.iloc[:-1]
 
     # insert interval start/end columns
     df.insert(1, "Interval Start", df["Time"])
@@ -157,8 +204,10 @@ def _caiso_handle_start_end(
 
     if end:
         end = end.tz_convert("UTC")
+    elif date == date.normalize():
+        end = (date + pd.DateOffset(days=1)).tz_convert("UTC")
     else:
-        end = start + pd.DateOffset(1)
+        end = start + pd.Timedelta(days=1)
 
     start = start.strftime("%Y%m%dT%H:%M-0000")
     end = end.strftime("%Y%m%dT%H:%M-0000")
@@ -257,7 +306,7 @@ class CAISO(ISOBase):
 
     @support_date_range(frequency=_determine_oasis_frequency)
     def get_oasis_dataset(
-        self,
+        self: "CAISO",
         dataset: str,
         date: str | pd.Timestamp,
         end: str | pd.Timestamp | None = None,
@@ -265,6 +314,7 @@ class CAISO(ISOBase):
         raw_data: bool = True,
         sleep: int = 5,
         verbose: bool = False,
+        raise_on_oasis_error: bool = False,
     ) -> pd.DataFrame:
         """Return data from OASIS for a given dataset
 
@@ -280,6 +330,9 @@ class CAISO(ISOBase):
             sleep (int, optional): number of seconds to sleep between
                 requests. Defaults to 5.
             verbose (bool, optional): print out url being fetched. Defaults to False.
+            raise_on_oasis_error (bool): propagate HTTP and OASIS error responses.
+                OASIS code 1000 (empty selection) still yields an empty frame.
+                For date ranges, pass error="raise" to propagate chunk failures.
 
         Raises:
             ValueError: if parameter is not supported for dataset
@@ -335,6 +388,7 @@ class CAISO(ISOBase):
             raw_data=raw_data,
             verbose=verbose,
             sleep=sleep,
+            raise_on_oasis_error=raise_on_oasis_error,
         )
 
         if df is None:
@@ -347,7 +401,7 @@ class CAISO(ISOBase):
         return df
 
     def _get_oasis(
-        self,
+        self: "CAISO",
         config: dict,
         start: str | pd.Timestamp,
         end: str | pd.Timestamp | None = None,
@@ -355,6 +409,7 @@ class CAISO(ISOBase):
         verbose: bool = False,
         sleep: int = 5,
         max_retries: int = 3,
+        raise_on_oasis_error: bool = False,
     ) -> pd.DataFrame | None:
         start, end = _caiso_handle_start_end(start, end)
         config = copy.deepcopy(config)
@@ -384,12 +439,13 @@ class CAISO(ISOBase):
             time.sleep(sleep)
             sleep *= retry_num
 
-        if r.status_code == 429:
+        if raise_on_oasis_error:
+            # An unsuccessful window must not disappear from a historical range.
+            r.raise_for_status()
+        elif r.status_code == 429:
             logger.warning(f"CAISO rate limit exceeded. Tried {retry_num} times.")
             return None
-
-        # this is when no data is available
-        if (
+        elif (
             "Content-Disposition" not in r.headers
             or ".xml.zip;" in r.headers["Content-Disposition"]
             or b".xml" in r.content
@@ -405,6 +461,13 @@ class CAISO(ISOBase):
         logger.debug(f"Found {len(z.namelist())} files: {z.namelist()}")
         for f in z.namelist():
             logger.debug(f"Parsing file: {f}")
+            if raise_on_oasis_error and f.lower().endswith(".xml"):
+                contents = z.read(f)
+                error = OASIS_ERROR.search(contents)
+                if error and error.group(1) == b"1000":
+                    time.sleep(sleep)
+                    return None
+                raise RuntimeError(_oasis_error_message(contents))
             df = pd.read_csv(z.open(f))
             dfs.append(df)
 
@@ -479,7 +542,7 @@ class CAISO(ISOBase):
         """Get fuel mix in 5 minute intervals for a provided day.
 
         Args:
-            date: "latest", "today", or an object that can be parsed as a
+            date: "today" or an object that can be parsed as a
                 datetime for the day to return data.
             start: Start of date range to return. Alias for ``date`` parameter.
                 Only specify one of ``date`` or ``start``.
@@ -491,8 +554,7 @@ class CAISO(ISOBase):
             A DataFrame with columns for Time and each fuel type.
         """
         if date == "latest":
-            mix = self.get_fuel_mix("today", verbose=verbose)
-            return mix.tail(1).reset_index(drop=True)
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         return self._get_historical_fuel_mix(date, verbose=verbose)
 
@@ -531,7 +593,7 @@ class CAISO(ISOBase):
         """Return load at a previous date in 5 minute intervals"""
 
         if date == "latest":
-            return self.get_load("today", verbose=verbose)
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         return self._get_historical_load(date, verbose=verbose)
 
@@ -564,14 +626,16 @@ class CAISO(ISOBase):
         the URL path.
         """
         if date == "latest":
-            return self.get_seven_day_resource_adequacy_outlook(
-                "today",
-                end=end,
-                verbose=verbose,
-            )
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         publish_day = utils._handle_date(date, self.default_timezone).normalize()
         raw = self._fetch_rtm_forecast_7day_csv(publish_day, verbose=verbose)
+        # The current file is still the previous day's just after midnight
+        first_day = pd.to_datetime(raw["Time"].iloc[0], format="%m/%d/%Y %H:%M")
+        if first_day.date() < publish_day.date():
+            raise NoDataFoundException(
+                f"No seven-day resource adequacy outlook data found for {publish_day.date()}",
+            )
         df = self._parse_rtm_forecast_7day_csv(raw, publish_day)
         if df.empty:
             raise NoDataFoundException(
@@ -679,7 +743,10 @@ class CAISO(ISOBase):
         end: str | pd.Timestamp | None = None,
         verbose: bool = False,
     ) -> pd.DataFrame:
-        if date == "today" or date == "latest":
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
+        if date == "today":
             date = pd.Timestamp.now(tz=self.default_timezone).normalize()
         df = self.get_load_forecast_day_ahead(date, end=end)
         df["Time"] = df["Interval Start"]
@@ -1025,7 +1092,7 @@ class CAISO(ISOBase):
             pandas.DataFrame: A DataFrame of wind and solar hourly actuals
         """
         if date == "latest":
-            return self.get_renewables_hourly("today")
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         df = self.get_oasis_dataset(
             dataset="renewables",
@@ -1048,7 +1115,7 @@ class CAISO(ISOBase):
         DAM Renewable Forecast
         """
         if date == "latest":
-            return self.get_renewables_forecast_dam("today", verbose=verbose)
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         current_time = pd.Timestamp.now(tz=self.default_timezone)
 
@@ -1251,14 +1318,7 @@ class CAISO(ISOBase):
             pandas.DataFrame: A DataFrame of solar and wind generation HASP hourly data
         """
         if date == "latest":
-            try:
-                return self.get_renewables_forecast_hasp(
-                    pd.Timestamp.now(tz=self.default_timezone) + pd.Timedelta(hours=2),
-                )  # NB: This is a hack to get the latest forecast
-            except KeyError:
-                return self.get_renewables_forecast_hasp(
-                    pd.Timestamp.now(tz=self.default_timezone) + pd.Timedelta(hours=1),
-                )
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         df = self.get_oasis_dataset(
             dataset="renewables_forecast_hasp",
@@ -1289,9 +1349,7 @@ class CAISO(ISOBase):
             pandas.DataFrame: A DataFrame of RTD renewable forecast
         """
         if date == "latest":
-            return self.get_renewables_forecast_rtd(
-                pd.Timestamp.now(tz=self.default_timezone),
-            )
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         df = self.get_oasis_dataset(
             dataset="renewables_forecast_rtd",
@@ -1322,9 +1380,7 @@ class CAISO(ISOBase):
             pandas.DataFrame: A DataFrame of RTPD renewable forecast
         """
         if date == "latest":
-            return self.get_renewables_forecast_rtpd(
-                pd.Timestamp.now(tz=self.default_timezone),
-            )
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         df = self.get_oasis_dataset(
             dataset="renewables_forecast_rtpd",
@@ -1454,6 +1510,81 @@ class CAISO(ISOBase):
 
         return rows
 
+    def get_aggregated_pricing_nodes(
+        self: "CAISO",
+        date: str | pd.Timestamp | tuple[pd.Timestamp, pd.Timestamp],
+        end: str | pd.Timestamp | None = None,
+        verbose: bool = False,
+    ) -> pd.DataFrame:
+        """Aggregated pricing nodes effective during the requested OASIS window.
+
+        Effective dates are UTC. OASIS does not report when it published a row.
+        """
+        return self._get_pricing_node_report(
+            "aggregated_pricing_nodes",
+            date,
+            end,
+            verbose,
+        )
+
+    def get_pricing_nodes(
+        self: "CAISO",
+        date: str | pd.Timestamp | tuple[pd.Timestamp, pd.Timestamp],
+        end: str | pd.Timestamp | None = None,
+        verbose: bool = False,
+    ) -> pd.DataFrame:
+        """Pricing nodes effective during the requested OASIS window.
+
+        Effective dates are UTC. OASIS does not report when it published a row.
+        """
+        return self._get_pricing_node_report("pricing_nodes", date, end, verbose)
+
+    def _get_pricing_node_report(
+        self: "CAISO",
+        dataset: str,
+        date: str | pd.Timestamp | tuple[pd.Timestamp, pd.Timestamp],
+        end: str | pd.Timestamp | None,
+        verbose: bool,
+    ) -> pd.DataFrame:
+        if date == "latest":
+            raise NotSupported("Pass an effective date or a date range.")
+        if end is None and not isinstance(date, tuple):
+            date = utils._handle_date(date, self.default_timezone)
+            if date == date.normalize():
+                end = date + pd.DateOffset(days=1)
+        df = self.get_oasis_dataset(
+            dataset=dataset,
+            date=date,
+            end=end,
+            verbose=verbose,
+            raise_on_oasis_error=True,
+            error="raise",
+        )
+        if df.empty:
+            raise NoDataFoundException(f"No {dataset} data for {date}.")
+
+        if dataset == "pricing_nodes":
+            columns = {"PNODE_ID": "PNode ID"}
+        else:
+            columns = {
+                "APNODE_ID": "APNode ID",
+                "APNODE_TYPE": "APNode Type",
+                "DESCRIPTION": "Description",
+            }
+        columns.update(
+            {
+                "CB_NODE_FLAG": "CB Node Flag",
+                "EFF_START_DT_GMT": "Effective Start Date",
+                "EFF_END_DT_GMT": "Effective End Date",
+            },
+        )
+        # OASIS repeats effective records across consecutive 31-day query windows.
+        df = df[list(columns)].drop_duplicates(ignore_index=True)
+        for column in columns:
+            if not column.endswith("_GMT"):
+                df[column] = df[column].astype("string")
+        return df.rename(columns=columns)
+
     def get_pnodes(self, verbose: bool = False) -> pd.DataFrame:
         start = utils._handle_date("today")
 
@@ -1474,9 +1605,9 @@ class CAISO(ISOBase):
 
     @lmp_config(
         supports={
-            Markets.DAY_AHEAD_HOURLY: ["latest", "today", "historical"],
-            Markets.REAL_TIME_15_MIN: ["latest", "today", "historical"],
-            Markets.REAL_TIME_5_MIN: ["latest", "today", "historical"],
+            Markets.DAY_AHEAD_HOURLY: ["today", "historical"],
+            Markets.REAL_TIME_15_MIN: ["today", "historical"],
+            Markets.REAL_TIME_5_MIN: ["today", "historical"],
         },
     )
     @support_date_range(frequency=_determine_lmp_frequency)
@@ -1509,9 +1640,6 @@ class CAISO(ISOBase):
         Returns:
             pandas.DataFrame: A DataFrame of pricing data
         """
-        if date == "latest":
-            return self._latest_lmp_from_today(market=market, locations=locations)
-
         if locations is None:
             locations = self.trading_hub_locations
 
@@ -1590,6 +1718,11 @@ class CAISO(ISOBase):
             },
         )
 
+        # OASIS leaves the GHG component out of the day-ahead all-node file for older
+        # days. It stays missing, because the file does not say what it was.
+        if "GHG" not in df.columns:
+            df["GHG"] = np.nan
+
         df["Market"] = market.value
         df["Location Type"] = "Node"
 
@@ -1637,9 +1770,9 @@ class CAISO(ISOBase):
 
     @lmp_config(
         supports={
-            Markets.DAY_AHEAD_HOURLY: ["latest", "today", "historical"],
-            Markets.REAL_TIME_15_MIN: ["latest", "today", "historical"],
-            Markets.REAL_TIME_5_MIN: ["latest", "today", "historical"],
+            Markets.DAY_AHEAD_HOURLY: ["today", "historical"],
+            Markets.REAL_TIME_15_MIN: ["today", "historical"],
+            Markets.REAL_TIME_5_MIN: ["today", "historical"],
         },
     )
     def get_lmp(
@@ -1757,12 +1890,14 @@ class CAISO(ISOBase):
 
         Returns:
             pandas.DataFrame: one row per corrected interval with columns
+            ``Interval Start`` and ``Interval End`` (the corrected interval),
             ``Trade Date`` (the corrected operating day), ``Hour Ending``,
             ``Interval``, ``Market`` (e.g. ``DAM``, ``RTD``, ``RTPD``),
             ``Affected Area``, ``Correction Method``, ``Correction Count``,
             ``Energy Type``, ``Correction Reason`` and ``Report Generated``
-            (when the correction was issued). ``Trade Date`` and
-            ``Report Generated`` are Pacific-localized timestamps.
+            (when the correction was issued). All timestamps are
+            Pacific-localized. An interval corrected more than once has one
+            row per correction.
 
         Raises:
             NoDataFoundException: if no corrections were issued for the range.
@@ -1805,14 +1940,21 @@ class CAISO(ISOBase):
             print(f"Fetching URL: {url}")
         logger.info(f"Fetching URL: {url}")
 
-        for _ in range(4):
+        for attempt in range(1, PRICE_CORRECTION_ATTEMPTS + 1):
             response = requests.get(url, verify=True)
-            if response.status_code == 200:
+            if response.status_code != 200:
+                failure = f"HTTP {response.status_code}"
+            else:
                 archive = ZipFile(io.BytesIO(response.content))
                 contents = archive.read(archive.namelist()[0])
                 # A data response is a CSV; "no data" is an XML error document.
                 if b"ERR_CODE" not in contents[:600]:
-                    return pd.read_csv(io.BytesIO(contents))
+                    return _read_price_corrections_csv(contents)
+                failure = _oasis_error_message(contents)
+            logger.info(
+                f"PRC_CORR_GRP for {start} failed on attempt {attempt} of "
+                f"{PRICE_CORRECTION_ATTEMPTS}: {failure}",
+            )
             time.sleep(sleep)
 
         return pd.DataFrame()
@@ -1824,20 +1966,42 @@ class CAISO(ISOBase):
         if df.empty:
             return df
 
+        reason = df["CORRECTION_REASON"].fillna("").astype(str).str.strip()
+        df = df.assign(CORRECTION_REASON=reason.where(reason != ""))
         df = df[df["CORRECTION_REASON"] != PRICE_CORRECTION_NO_RECORDS_REASON]
         if df.empty:
             return df
 
-        def to_pacific(column: pd.Series) -> pd.Series:
-            return pd.to_datetime(column).dt.tz_localize(
-                self.default_timezone,
-                ambiguous=True,
-                nonexistent="shift_forward",
+        unknown_markets = set(df["MARKET"]) - set(PRICE_CORRECTION_INTERVAL_LENGTHS)
+        if unknown_markets:
+            raise ValueError(
+                f"Unknown CAISO price correction markets: {sorted(unknown_markets)}",
             )
+
+        trade_date = pd.to_datetime(df["TRADE_DATE"])
+        hour_ending = df["HOUR_ENDING"].astype(int)
+        is_repeated_hour = hour_ending == REPEATED_HOUR_ENDING
+        # Hour ending H starts at wall-clock H-1:00, except the repeated hour,
+        # which is the standard-time 01:00. Hour ending 2 on the fall-back day is
+        # the daylight-time 01:00, so only the repeated hour is not daylight time.
+        hour_start = trade_date + pd.to_timedelta(
+            hour_ending.where(~is_repeated_hour, 2) - 1,
+            unit="h",
+        )
+        interval_length = df["MARKET"].map(PRICE_CORRECTION_INTERVAL_LENGTHS)
+        interval_start = (
+            hour_start.dt.tz_localize(
+                self.default_timezone,
+                ambiguous=(~is_repeated_hour).to_numpy(),
+            )
+            + (df["INTERVAL"].astype(int) - 1) * interval_length
+        )
 
         result = pd.DataFrame(
             {
-                "Trade Date": to_pacific(df["TRADE_DATE"]),
+                "Interval Start": interval_start,
+                "Interval End": interval_start + interval_length,
+                "Trade Date": trade_date.dt.tz_localize(self.default_timezone),
                 "Hour Ending": df["HOUR_ENDING"].astype("Int64"),
                 "Interval": df["INTERVAL"].astype("Int64"),
                 "Market": df["MARKET"],
@@ -1846,12 +2010,29 @@ class CAISO(ISOBase):
                 "Correction Count": df["CORRECTION_COUNT"].astype("Int64"),
                 "Energy Type": df["ENERGY_TYPECODE"],
                 "Correction Reason": df["CORRECTION_REASON"],
-                "Report Generated": to_pacific(df["REPORT_GENERATED"]),
+                # REPORT_GENERATED is UTC, unlike the Pacific trade date.
+                "Report Generated": pd.to_datetime(df["REPORT_GENERATED"])
+                .dt.tz_localize("UTC")
+                .dt.tz_convert(self.default_timezone),
             },
         )
-        return result.sort_values(
-            ["Trade Date", "Market", "Hour Ending", "Interval"],
-        ).reset_index(drop=True)
+
+        # OASIS sometimes repeats a correction row with a blank reason; keep the
+        # row that has the reason.
+        correction_columns = [
+            "Interval Start",
+            "Market",
+            "Affected Area",
+            "Correction Method",
+            "Energy Type",
+            "Report Generated",
+        ]
+        return (
+            result.sort_values("Correction Reason", na_position="last", kind="stable")
+            .drop_duplicates(subset=correction_columns)
+            .sort_values(correction_columns)
+            .reset_index(drop=True)
+        )
 
     @support_date_range(frequency="DAY_START")
     def get_storage(
@@ -1867,7 +2048,7 @@ class CAISO(ISOBase):
             date (datetime.date, str): date to return data
         """
         if date == "latest":
-            return self._latest_from_today(self.get_storage)
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         df = _get_historical("storage", date, column="Total batteries", verbose=verbose)
 
@@ -2888,8 +3069,7 @@ class CAISO(ISOBase):
             pd.DataFrame: A DataFrame of real time tie flow data
         """
         if date == "latest":
-            date = pd.Timestamp.utcnow().round("5min")
-            end = date + pd.Timedelta(minutes=5)
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         df = self.get_oasis_dataset(
             dataset="tie_flows_real_time",
@@ -2908,8 +3088,7 @@ class CAISO(ISOBase):
         verbose: bool = False,
     ) -> pd.DataFrame:
         if date == "latest":
-            date = pd.Timestamp.utcnow().round("15min")
-            end = date + pd.Timedelta(minutes=15)
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         df = self.get_oasis_dataset(
             dataset="tie_flows_real_time_15_min",
@@ -3076,9 +3255,7 @@ class CAISO(ISOBase):
             pandas.DataFrame: A DataFrame of LMP scheduling point tie combination 5-min data
         """
         if date == "latest":
-            return self.get_lmp_scheduling_point_tie_real_time_5_min(
-                pd.Timestamp.now(tz=self.default_timezone),
-            )
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         df = self.get_oasis_dataset(
             dataset="lmp_scheduling_point_tie_combination_5_min",
@@ -3101,9 +3278,7 @@ class CAISO(ISOBase):
         verbose: bool = False,
     ) -> pd.DataFrame:
         if date == "latest":
-            return self.get_lmp_scheduling_point_tie_real_time_15_min(
-                pd.Timestamp.now(tz=self.default_timezone),
-            )
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         df = self.get_oasis_dataset(
             dataset="lmp_scheduling_point_tie_combination_15_min",
@@ -3126,17 +3301,7 @@ class CAISO(ISOBase):
         verbose: bool = False,
     ) -> pd.DataFrame:
         if date == "latest":
-            try:
-                df = self.get_lmp_scheduling_point_tie_day_ahead_hourly(
-                    pd.Timestamp.now(tz=self.default_timezone).normalize()
-                    + pd.Timedelta(days=1),
-                )
-            except KeyError:
-                df = self.get_lmp_scheduling_point_tie_day_ahead_hourly(
-                    "today",
-                )
-
-            return df
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         df = self.get_oasis_dataset(
             dataset="lmp_scheduling_point_tie_combination_hourly",
@@ -3234,9 +3399,7 @@ class CAISO(ISOBase):
             pandas.DataFrame: A DataFrame of LMP HASP 15-min data
         """
         if date == "latest":
-            return self.get_lmp_hasp_15_min(
-                pd.Timestamp.now(tz=self.default_timezone),
-            )
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         df = self.get_oasis_dataset(
             dataset="lmp_hasp_15_min",
@@ -3308,9 +3471,7 @@ class CAISO(ISOBase):
             pandas.DataFrame: A DataFrame with the shadow price forecast
         """
         if date == "latest":
-            return self.get_nomogram_branch_shadow_prices_day_ahead_hourly(
-                pd.Timestamp.now(tz=self.default_timezone),
-            )
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         df = self.get_oasis_dataset(
             dataset="nomogram_branch_shadow_prices",
@@ -3374,9 +3535,7 @@ class CAISO(ISOBase):
             pandas.DataFrame: A DataFrame with the shadow price HASP data
         """
         if date == "latest":
-            return self.get_nomogram_branch_shadow_prices_hasp_hourly(
-                pd.Timestamp.now(tz=self.default_timezone),
-            )
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         df = self.get_oasis_dataset(
             dataset="nomogram_branch_shadow_prices",
@@ -3440,9 +3599,7 @@ class CAISO(ISOBase):
             pandas.DataFrame: A DataFrame with the shadow price forecast
         """
         if date == "latest":
-            return self.get_nomogram_branch_shadow_price_forecast_15_min(
-                pd.Timestamp.now(tz=self.default_timezone),
-            )
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         df = self.get_oasis_dataset(
             dataset="nomogram_branch_shadow_prices",
@@ -3506,9 +3663,7 @@ class CAISO(ISOBase):
             pandas.DataFrame: A DataFrame with the shadow prices
         """
         if date == "latest":
-            return self.get_interval_nomogram_branch_shadow_prices_real_time_5_min(
-                pd.Timestamp.now(tz=self.default_timezone),
-            )
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         df = self.get_oasis_dataset(
             dataset="interval_nomogram_branch_shadow_prices",
@@ -3568,9 +3723,7 @@ class CAISO(ISOBase):
             pandas.DataFrame: A DataFrame with the intertie constraint shadow prices
         """
         if date == "latest":
-            return self.get_intertie_constraint_shadow_prices_real_time_5_min(
-                pd.Timestamp.now(tz=self.default_timezone),
-            )
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         df = self.get_oasis_dataset(
             dataset="interval_intertie_constraint_shadow_prices",
@@ -3636,11 +3789,7 @@ class CAISO(ISOBase):
             pandas.DataFrame: A DataFrame of curtailment data
         """
         if date == "latest":
-            # Latest available curtailment data is usually the previous day because
-            # data is released at 10 AM for the previous day.
-            return self.get_curtailment(
-                pd.Timestamp.now(tz=self.default_timezone) - pd.DateOffset(days=1),
-            )
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         dataframes = self.get_caiso_renewables_report(date)
 
@@ -3786,7 +3935,13 @@ class CAISO(ISOBase):
                     )
                 data[col_name] = values
 
-            dataframes[df_name] = pd.DataFrame(data)
+            # The 2 AM hour of a DST start day has slots in the report but does
+            # not exist
+            dataframes[df_name] = (
+                pd.DataFrame(data)
+                .dropna(subset=["Interval Start"])
+                .reset_index(drop=True)
+            )
 
         return dataframes
 
@@ -3933,16 +4088,7 @@ class CAISO(ISOBase):
     ) -> pd.DataFrame:
         """Get CAISO System Load and Resource Schedules Day-Ahead data from CAISO."""
         if date == "latest":
-            # DAM data should be available 1 day in the future after 13:00 PT
-            try:
-                return self.get_system_load_and_resource_schedules_day_ahead(
-                    self.local_now().normalize() + pd.DateOffset(days=1),
-                )
-            except KeyError:
-                # Fallback to today
-                return self.get_system_load_and_resource_schedules_day_ahead(
-                    self.local_now().normalize(),
-                )
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         return self._get_system_load_and_resource_schedules_for_market(
             date,
@@ -3959,9 +4105,7 @@ class CAISO(ISOBase):
     ) -> pd.DataFrame:
         """Get CAISO System Load and Resource Schedules HASP data from CAISO."""
         if date == "latest":
-            return self.get_system_load_and_resource_schedules_hasp(
-                "today",
-            )
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         return self._get_system_load_and_resource_schedules_for_market(
             date,
@@ -3978,9 +4122,7 @@ class CAISO(ISOBase):
     ) -> pd.DataFrame:
         """Get CAISO System Load and Resource Schedules Real Time data from CAISO."""
         if date == "latest":
-            return self.get_system_load_and_resource_schedules_real_time_5_min(
-                "today",
-            )
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         return self._get_system_load_and_resource_schedules_for_market(
             date,
@@ -3997,9 +4139,7 @@ class CAISO(ISOBase):
     ) -> pd.DataFrame:
         """Get CAISO System Load and Resource Schedules RUC data from CAISO."""
         if date == "latest":
-            return self.get_system_load_and_resource_schedules_ruc(
-                "today",
-            )
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         return self._get_system_load_and_resource_schedules_for_market(
             date,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 import yaml
@@ -56,7 +57,10 @@ def _split_document(content: str) -> tuple[str, str]:
     return "".join(lines[:end + 1]), "".join(lines[end + 1:])
 
 
-def refresh_summary(pptx_path: Path, *, metadata: dict | None = None, previous_deck: dict | None = None) -> Path:
+def refresh_summary(
+    pptx_path: Path, *, metadata: dict | None = None, previous_deck: dict | None = None,
+    create_companion: Callable[[str], Path] | None = None,
+) -> Path:
     """Read the saved PPTX, preserve metadata/annotations, and atomically replace.
 
     Unmarked legacy companions migrate only if their body exactly matches the
@@ -64,7 +68,7 @@ def refresh_summary(pptx_path: Path, *, metadata: dict | None = None, previous_d
     Metadata, including user-maintained title and ingestion state, is user-owned.
     """
     companion = pptx_path.with_suffix(".pptx.md")
-    original = companion.read_text(encoding="utf-8") if companion.exists() else None
+    original = companion.read_text(encoding="utf-8") if create_companion is None and companion.exists() else None
     deck = read_deck(pptx_path, limited=False)
     body = render_summary(deck)
     if START in body or END in body:
@@ -78,6 +82,9 @@ def refresh_summary(pptx_path: Path, *, metadata: dict | None = None, previous_d
             }
         header = dump_frontmatter_block(metadata)
         updated = header + "\n\n" + generated + "\n"
+        if create_companion is not None:
+            # A new deck cannot own an existing summary, even one that looks generated.
+            return create_companion(updated)
     else:
         header, old_body = _split_document(original)
         if old_body.count(START) == old_body.count(END) == 1 and old_body.index(START) < old_body.index(END):

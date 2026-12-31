@@ -12,8 +12,10 @@ import re
 import tokenize
 from collections.abc import Callable, Sequence
 
+from probe.generated.units import BYTES_PER_MIB
+
 #: A bigger file is not parsed.
-MAX_PYTHON_BYTES = 1024 * 1024
+MAX_PYTHON_BYTES = BYTES_PER_MIB
 #: A name, brackets or signs before it or not. The scanner cuts `token==gap_id` at its first `=`.
 _NAME = re.compile(r"[=(\[{~+\-]*(?<!\w)[^\W\d]")
 #: A longer number can be a key itself (`SIGNING_KEY = 0x9f86...`).

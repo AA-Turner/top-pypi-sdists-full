@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: river
-Version: 0.27.0
+Version: 0.28.0
 Classifier: Development Status :: 4 - Beta
 Classifier: Environment :: WebAssembly :: Emscripten
 Classifier: Intended Audience :: Information Technology
@@ -19,13 +19,16 @@ Requires-Dist: scipy>=1.14.1,<2
 Requires-Dist: numpy>=2.2.5,<3
 Requires-Dist: narwhals>=2.28.0
 Requires-Dist: pandas>=3.1,<4 ; extra == 'pandas'
+Requires-Dist: polars>=2,<3 ; extra == 'polars'
 Provides-Extra: pandas
+Provides-Extra: polars
 License-File: LICENSE
 Summary: Online machine learning in Python
 Author-email: Max Halford <maxhalford25@gmail.com>
 License-Expression: BSD-3-Clause
 Requires-Python: >=3.11
 Description-Content-Type: text/markdown; charset=UTF-8; variant=GFM
+Project-URL: Documentation, https://riverml.xyz/latest/
 Project-URL: Homepage, https://riverml.xyz/
 Project-URL: Repository, https://github.com/online-ml/river/
 
@@ -122,7 +125,7 @@ Accuracy: 89.28%
 
 ```
 
-Of course, this is just a contrived example. We welcome you to check the [introduction](https://riverml.xyz/dev/introduction/installation/) section of the documentation for a more thorough tutorial.
+Of course, this is just a contrived example. We welcome you to check the [introduction](https://riverml.xyz/latest/introduction/getting-started/) section of the documentation for a more thorough tutorial.
 
 ## 🛠 Installation
 
@@ -194,7 +197,8 @@ Some specificities of River are that:
 
 ## 🔗 Useful links
 
-- [Documentation](https://riverml.xyz)
+- [Documentation](https://riverml.xyz/latest/)
+- [Markdown documentation index](https://riverml.xyz/llms.txt)
 - [Package releases](https://pypi.org/project/river/#history)
 - [awesome-online-machine-learning](https://github.com/online-ml/awesome-online-machine-learning)
 - [2022 presentation at GAIA](https://www.youtube.com/watch?v=nzFTmJnIakk&list=PLIU25-FciwNaz5PqWPiHmPCMOFYoEsJ8c&index=5)

@@ -1,6 +1,6 @@
 """The compute timeline from Miles' dashboard collector (`--use-miles-dashboard`, RL plan §3.3c T5), read in
 the driver from the collector's append-only streams under `{dump_details}/dashboard/`
-(`dashboard/store.py:63-200`): phase intervals become `phase` spans, SGLang engine series metrics with an
+(`dashboard/store.py:63-200`): phase intervals become `phase` events, SGLang engine series metrics with an
 `engine` dimension, and the engine topology the run's config `miles_topology`."""
 
 from __future__ import annotations
@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from probe.generated.metric_names import ROLLOUT_STEP
+
 logger = logging.getLogger(__name__)
 
 #: Streams read, each a flat `<stream>.jsonl` or hourly `<stream>/<YYYYMMDD_HH>.jsonl` files.
@@ -21,7 +23,7 @@ STREAMS = ("metrics", "phases", "engine_series", "topology")
 #: An open interval's end (`PhaseEvent.OPEN_T1`): its closing event comes later.
 OPEN_T1 = -1.0
 #: A metric name ending here marks a rollout step in the collector's metrics stream.
-STEP_KEY = "rollout/step"
+STEP_KEY = ROLLOUT_STEP
 #: Engine metrics are sent under this prefix.
 ENGINE_PREFIX = "sglang/"
 

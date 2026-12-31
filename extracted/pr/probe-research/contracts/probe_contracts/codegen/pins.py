@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import textwrap
 
-from ..pins import Pins, PinTerm
+from ..pins import PinKind, Pins, PinTerm
 from ..probe_contracts import Contracts
 from .typescript import member_key
 
@@ -24,14 +24,16 @@ _TS_HEADER = (
 
 #: (class name, the list's field, the class doc), in the order every target writes them.
 _ENUMS = (
-    ("PinKind", "kinds", "What a pin shows: one view kind, the `kind` of its ref."),
+    ("PinKind", "kinds", PinKind.__doc__),
     ("PinAnchorKind", "anchor_kinds", "Where a view lives: the project, one of its experiments or one of its runs."),
     ("PinMetricKind", "metric_kinds", "The metric kinds Probe names; a chart pin takes any kind a run logs."),
     ("PinErrorCode", "error_codes", "A refused pin call's `detail.code`."),
 )
 
+#: The View record's own word: the server imports the contract's class, never a second copy.
+_RECORD_ENUM_IMPORT = f"from probe_contracts.pins import {PinKind.__name__} as {PinKind.__name__}\n"
 #: The server runs 3.12: the stdlib StrEnum.
-_SERVER_PRELUDE = "from enum import StrEnum\n"
+_SERVER_PRELUDE = f"from enum import StrEnum\n\n{_RECORD_ENUM_IMPORT}"
 #: The CLI runs on 3.10 too: 3.11's StrEnum spelled by hand.
 _AGENT_PRELUDE = '''from enum import Enum
 
@@ -68,7 +70,8 @@ def _render_python_enum(name: str, doc: str, members: tuple[PinTerm, ...]) -> st
 
 def _render_python(contracts: Contracts, prelude: str) -> str:
     pins = _load(contracts)
-    enums = "".join(_render_python_enum(name, doc, getattr(pins, field)) for name, field, doc in _ENUMS)
+    enums = "".join(_render_python_enum(name, doc, getattr(pins, field)) for name, field, doc in _ENUMS
+                    if name != PinKind.__name__ or _RECORD_ENUM_IMPORT not in prelude)
     caps = "".join(_wrap(c.doc, "#: ") + f"{c.name.upper()} = {c.value}\n" for c in pins.caps)
     names = sorted([*(name for name, _, _ in _ENUMS), *(c.name.upper() for c in pins.caps), "build_ref_key"])
     exports = "".join(f'    "{name}",\n' for name in names)

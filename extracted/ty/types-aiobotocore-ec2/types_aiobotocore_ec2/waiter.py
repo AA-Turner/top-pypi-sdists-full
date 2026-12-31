@@ -33,6 +33,10 @@ Usage::
         NatGatewayDeletedWaiter,
         NetworkInterfaceAvailableWaiter,
         PasswordDataAvailableWaiter,
+        SecondaryNetworkAclAssociationCreateCompleteWaiter,
+        SecondaryNetworkAclAssociationDeleteCompleteWaiter,
+        SecondaryNetworkAclCreateCompleteWaiter,
+        SecondaryNetworkAclDeleteCompleteWaiter,
         SecondaryNetworkCreateCompleteWaiter,
         SecondaryNetworkDeleteCompleteWaiter,
         SecondarySubnetCreateCompleteWaiter,
@@ -46,6 +50,14 @@ Usage::
         StoreImageTaskCompleteWaiter,
         SubnetAvailableWaiter,
         SystemStatusOkWaiter,
+        VirtualEdgeNetworkGatewayCreateCompleteWaiter,
+        VirtualEdgeNetworkGatewayDeleteCompleteWaiter,
+        VirtualEdgeNetworkGatewayRouteTableAssociationCreateCompleteWaiter,
+        VirtualEdgeNetworkGatewayRouteTableAssociationDeleteCompleteWaiter,
+        VirtualEdgeNetworkGatewayRouteTableCreateCompleteWaiter,
+        VirtualEdgeNetworkGatewayRouteTableDeleteCompleteWaiter,
+        VirtualEdgeNetworkRouteServerPeerCreateCompleteWaiter,
+        VirtualEdgeNetworkRouteServerPeerDeleteCompleteWaiter,
         VolumeAvailableWaiter,
         VolumeDeletedWaiter,
         VolumeInUseWaiter,
@@ -82,6 +94,10 @@ Usage::
         nat_gateway_deleted_waiter: NatGatewayDeletedWaiter = client.get_waiter("nat_gateway_deleted")
         network_interface_available_waiter: NetworkInterfaceAvailableWaiter = client.get_waiter("network_interface_available")
         password_data_available_waiter: PasswordDataAvailableWaiter = client.get_waiter("password_data_available")
+        secondary_network_acl_association_create_complete_waiter: SecondaryNetworkAclAssociationCreateCompleteWaiter = client.get_waiter("secondary_network_acl_association_create_complete")
+        secondary_network_acl_association_delete_complete_waiter: SecondaryNetworkAclAssociationDeleteCompleteWaiter = client.get_waiter("secondary_network_acl_association_delete_complete")
+        secondary_network_acl_create_complete_waiter: SecondaryNetworkAclCreateCompleteWaiter = client.get_waiter("secondary_network_acl_create_complete")
+        secondary_network_acl_delete_complete_waiter: SecondaryNetworkAclDeleteCompleteWaiter = client.get_waiter("secondary_network_acl_delete_complete")
         secondary_network_create_complete_waiter: SecondaryNetworkCreateCompleteWaiter = client.get_waiter("secondary_network_create_complete")
         secondary_network_delete_complete_waiter: SecondaryNetworkDeleteCompleteWaiter = client.get_waiter("secondary_network_delete_complete")
         secondary_subnet_create_complete_waiter: SecondarySubnetCreateCompleteWaiter = client.get_waiter("secondary_subnet_create_complete")
@@ -95,6 +111,14 @@ Usage::
         store_image_task_complete_waiter: StoreImageTaskCompleteWaiter = client.get_waiter("store_image_task_complete")
         subnet_available_waiter: SubnetAvailableWaiter = client.get_waiter("subnet_available")
         system_status_ok_waiter: SystemStatusOkWaiter = client.get_waiter("system_status_ok")
+        virtual_edge_network_gateway_create_complete_waiter: VirtualEdgeNetworkGatewayCreateCompleteWaiter = client.get_waiter("virtual_edge_network_gateway_create_complete")
+        virtual_edge_network_gateway_delete_complete_waiter: VirtualEdgeNetworkGatewayDeleteCompleteWaiter = client.get_waiter("virtual_edge_network_gateway_delete_complete")
+        virtual_edge_network_gateway_route_table_association_create_complete_waiter: VirtualEdgeNetworkGatewayRouteTableAssociationCreateCompleteWaiter = client.get_waiter("virtual_edge_network_gateway_route_table_association_create_complete")
+        virtual_edge_network_gateway_route_table_association_delete_complete_waiter: VirtualEdgeNetworkGatewayRouteTableAssociationDeleteCompleteWaiter = client.get_waiter("virtual_edge_network_gateway_route_table_association_delete_complete")
+        virtual_edge_network_gateway_route_table_create_complete_waiter: VirtualEdgeNetworkGatewayRouteTableCreateCompleteWaiter = client.get_waiter("virtual_edge_network_gateway_route_table_create_complete")
+        virtual_edge_network_gateway_route_table_delete_complete_waiter: VirtualEdgeNetworkGatewayRouteTableDeleteCompleteWaiter = client.get_waiter("virtual_edge_network_gateway_route_table_delete_complete")
+        virtual_edge_network_route_server_peer_create_complete_waiter: VirtualEdgeNetworkRouteServerPeerCreateCompleteWaiter = client.get_waiter("virtual_edge_network_route_server_peer_create_complete")
+        virtual_edge_network_route_server_peer_delete_complete_waiter: VirtualEdgeNetworkRouteServerPeerDeleteCompleteWaiter = client.get_waiter("virtual_edge_network_route_server_peer_delete_complete")
         volume_available_waiter: VolumeAvailableWaiter = client.get_waiter("volume_available")
         volume_deleted_waiter: VolumeDeletedWaiter = client.get_waiter("volume_deleted")
         volume_in_use_waiter: VolumeInUseWaiter = client.get_waiter("volume_in_use")
@@ -136,6 +160,10 @@ from .type_defs import (
     DescribeNatGatewaysRequestWaitExtraTypeDef,
     DescribeNatGatewaysRequestWaitTypeDef,
     DescribeNetworkInterfacesRequestWaitTypeDef,
+    DescribeSecondaryNetworkAclAssociationsRequestWaitExtraTypeDef,
+    DescribeSecondaryNetworkAclAssociationsRequestWaitTypeDef,
+    DescribeSecondaryNetworkAclsRequestWaitExtraTypeDef,
+    DescribeSecondaryNetworkAclsRequestWaitTypeDef,
     DescribeSecondaryNetworksRequestWaitExtraTypeDef,
     DescribeSecondaryNetworksRequestWaitTypeDef,
     DescribeSecondarySubnetsRequestWaitExtraTypeDef,
@@ -147,6 +175,14 @@ from .type_defs import (
     DescribeSpotInstanceRequestsRequestWaitTypeDef,
     DescribeStoreImageTasksRequestWaitTypeDef,
     DescribeSubnetsRequestWaitTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsRequestWaitExtraTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsRequestWaitTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRouteTablesRequestWaitExtraTypeDef,
+    DescribeVirtualEdgeNetworkGatewayRouteTablesRequestWaitTypeDef,
+    DescribeVirtualEdgeNetworkGatewaysRequestWaitExtraTypeDef,
+    DescribeVirtualEdgeNetworkGatewaysRequestWaitTypeDef,
+    DescribeVirtualEdgeNetworkRouteServerPeersRequestWaitExtraTypeDef,
+    DescribeVirtualEdgeNetworkRouteServerPeersRequestWaitTypeDef,
     DescribeVolumesRequestWaitExtraExtraTypeDef,
     DescribeVolumesRequestWaitExtraTypeDef,
     DescribeVolumesRequestWaitTypeDef,
@@ -187,6 +223,10 @@ __all__ = (
     "NatGatewayDeletedWaiter",
     "NetworkInterfaceAvailableWaiter",
     "PasswordDataAvailableWaiter",
+    "SecondaryNetworkAclAssociationCreateCompleteWaiter",
+    "SecondaryNetworkAclAssociationDeleteCompleteWaiter",
+    "SecondaryNetworkAclCreateCompleteWaiter",
+    "SecondaryNetworkAclDeleteCompleteWaiter",
     "SecondaryNetworkCreateCompleteWaiter",
     "SecondaryNetworkDeleteCompleteWaiter",
     "SecondarySubnetCreateCompleteWaiter",
@@ -200,6 +240,14 @@ __all__ = (
     "StoreImageTaskCompleteWaiter",
     "SubnetAvailableWaiter",
     "SystemStatusOkWaiter",
+    "VirtualEdgeNetworkGatewayCreateCompleteWaiter",
+    "VirtualEdgeNetworkGatewayDeleteCompleteWaiter",
+    "VirtualEdgeNetworkGatewayRouteTableAssociationCreateCompleteWaiter",
+    "VirtualEdgeNetworkGatewayRouteTableAssociationDeleteCompleteWaiter",
+    "VirtualEdgeNetworkGatewayRouteTableCreateCompleteWaiter",
+    "VirtualEdgeNetworkGatewayRouteTableDeleteCompleteWaiter",
+    "VirtualEdgeNetworkRouteServerPeerCreateCompleteWaiter",
+    "VirtualEdgeNetworkRouteServerPeerDeleteCompleteWaiter",
     "VolumeAvailableWaiter",
     "VolumeDeletedWaiter",
     "VolumeInUseWaiter",
@@ -527,6 +575,66 @@ class PasswordDataAvailableWaiter(AIOWaiter):
         """
 
 
+class SecondaryNetworkAclAssociationCreateCompleteWaiter(AIOWaiter):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/SecondaryNetworkAclAssociationCreateComplete.html#EC2.Waiter.SecondaryNetworkAclAssociationCreateComplete)
+    [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#secondarynetworkaclassociationcreatecompletewaiter)
+    """
+
+    async def wait(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeSecondaryNetworkAclAssociationsRequestWaitTypeDef]
+    ) -> None:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/SecondaryNetworkAclAssociationCreateComplete.html#EC2.Waiter.SecondaryNetworkAclAssociationCreateComplete.wait)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#secondarynetworkaclassociationcreatecompletewaiter)
+        """
+
+
+class SecondaryNetworkAclAssociationDeleteCompleteWaiter(AIOWaiter):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/SecondaryNetworkAclAssociationDeleteComplete.html#EC2.Waiter.SecondaryNetworkAclAssociationDeleteComplete)
+    [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#secondarynetworkaclassociationdeletecompletewaiter)
+    """
+
+    async def wait(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeSecondaryNetworkAclAssociationsRequestWaitExtraTypeDef]
+    ) -> None:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/SecondaryNetworkAclAssociationDeleteComplete.html#EC2.Waiter.SecondaryNetworkAclAssociationDeleteComplete.wait)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#secondarynetworkaclassociationdeletecompletewaiter)
+        """
+
+
+class SecondaryNetworkAclCreateCompleteWaiter(AIOWaiter):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/SecondaryNetworkAclCreateComplete.html#EC2.Waiter.SecondaryNetworkAclCreateComplete)
+    [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#secondarynetworkaclcreatecompletewaiter)
+    """
+
+    async def wait(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeSecondaryNetworkAclsRequestWaitTypeDef]
+    ) -> None:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/SecondaryNetworkAclCreateComplete.html#EC2.Waiter.SecondaryNetworkAclCreateComplete.wait)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#secondarynetworkaclcreatecompletewaiter)
+        """
+
+
+class SecondaryNetworkAclDeleteCompleteWaiter(AIOWaiter):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/SecondaryNetworkAclDeleteComplete.html#EC2.Waiter.SecondaryNetworkAclDeleteComplete)
+    [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#secondarynetworkacldeletecompletewaiter)
+    """
+
+    async def wait(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeSecondaryNetworkAclsRequestWaitExtraTypeDef]
+    ) -> None:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/SecondaryNetworkAclDeleteComplete.html#EC2.Waiter.SecondaryNetworkAclDeleteComplete.wait)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#secondarynetworkacldeletecompletewaiter)
+        """
+
+
 class SecondaryNetworkCreateCompleteWaiter(AIOWaiter):
     """
     [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/SecondaryNetworkCreateComplete.html#EC2.Waiter.SecondaryNetworkCreateComplete)
@@ -719,6 +827,130 @@ class SystemStatusOkWaiter(AIOWaiter):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/SystemStatusOk.html#EC2.Waiter.SystemStatusOk.wait)
         [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#systemstatusokwaiter)
+        """
+
+
+class VirtualEdgeNetworkGatewayCreateCompleteWaiter(AIOWaiter):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/VirtualEdgeNetworkGatewayCreateComplete.html#EC2.Waiter.VirtualEdgeNetworkGatewayCreateComplete)
+    [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#virtualedgenetworkgatewaycreatecompletewaiter)
+    """
+
+    async def wait(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeVirtualEdgeNetworkGatewaysRequestWaitTypeDef]
+    ) -> None:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/VirtualEdgeNetworkGatewayCreateComplete.html#EC2.Waiter.VirtualEdgeNetworkGatewayCreateComplete.wait)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#virtualedgenetworkgatewaycreatecompletewaiter)
+        """
+
+
+class VirtualEdgeNetworkGatewayDeleteCompleteWaiter(AIOWaiter):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/VirtualEdgeNetworkGatewayDeleteComplete.html#EC2.Waiter.VirtualEdgeNetworkGatewayDeleteComplete)
+    [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#virtualedgenetworkgatewaydeletecompletewaiter)
+    """
+
+    async def wait(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeVirtualEdgeNetworkGatewaysRequestWaitExtraTypeDef]
+    ) -> None:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/VirtualEdgeNetworkGatewayDeleteComplete.html#EC2.Waiter.VirtualEdgeNetworkGatewayDeleteComplete.wait)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#virtualedgenetworkgatewaydeletecompletewaiter)
+        """
+
+
+class VirtualEdgeNetworkGatewayRouteTableAssociationCreateCompleteWaiter(AIOWaiter):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/VirtualEdgeNetworkGatewayRouteTableAssociationCreateComplete.html#EC2.Waiter.VirtualEdgeNetworkGatewayRouteTableAssociationCreateComplete)
+    [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#virtualedgenetworkgatewayroutetableassociationcreatecompletewaiter)
+    """
+
+    async def wait(  # type: ignore[override]
+        self,
+        **kwargs: Unpack[DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsRequestWaitTypeDef],
+    ) -> None:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/VirtualEdgeNetworkGatewayRouteTableAssociationCreateComplete.html#EC2.Waiter.VirtualEdgeNetworkGatewayRouteTableAssociationCreateComplete.wait)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#virtualedgenetworkgatewayroutetableassociationcreatecompletewaiter)
+        """
+
+
+class VirtualEdgeNetworkGatewayRouteTableAssociationDeleteCompleteWaiter(AIOWaiter):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/VirtualEdgeNetworkGatewayRouteTableAssociationDeleteComplete.html#EC2.Waiter.VirtualEdgeNetworkGatewayRouteTableAssociationDeleteComplete)
+    [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#virtualedgenetworkgatewayroutetableassociationdeletecompletewaiter)
+    """
+
+    async def wait(  # type: ignore[override]
+        self,
+        **kwargs: Unpack[
+            DescribeVirtualEdgeNetworkGatewayRouteTableAssociationsRequestWaitExtraTypeDef
+        ],
+    ) -> None:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/VirtualEdgeNetworkGatewayRouteTableAssociationDeleteComplete.html#EC2.Waiter.VirtualEdgeNetworkGatewayRouteTableAssociationDeleteComplete.wait)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#virtualedgenetworkgatewayroutetableassociationdeletecompletewaiter)
+        """
+
+
+class VirtualEdgeNetworkGatewayRouteTableCreateCompleteWaiter(AIOWaiter):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/VirtualEdgeNetworkGatewayRouteTableCreateComplete.html#EC2.Waiter.VirtualEdgeNetworkGatewayRouteTableCreateComplete)
+    [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#virtualedgenetworkgatewayroutetablecreatecompletewaiter)
+    """
+
+    async def wait(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeVirtualEdgeNetworkGatewayRouteTablesRequestWaitTypeDef]
+    ) -> None:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/VirtualEdgeNetworkGatewayRouteTableCreateComplete.html#EC2.Waiter.VirtualEdgeNetworkGatewayRouteTableCreateComplete.wait)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#virtualedgenetworkgatewayroutetablecreatecompletewaiter)
+        """
+
+
+class VirtualEdgeNetworkGatewayRouteTableDeleteCompleteWaiter(AIOWaiter):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/VirtualEdgeNetworkGatewayRouteTableDeleteComplete.html#EC2.Waiter.VirtualEdgeNetworkGatewayRouteTableDeleteComplete)
+    [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#virtualedgenetworkgatewayroutetabledeletecompletewaiter)
+    """
+
+    async def wait(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeVirtualEdgeNetworkGatewayRouteTablesRequestWaitExtraTypeDef]
+    ) -> None:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/VirtualEdgeNetworkGatewayRouteTableDeleteComplete.html#EC2.Waiter.VirtualEdgeNetworkGatewayRouteTableDeleteComplete.wait)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#virtualedgenetworkgatewayroutetabledeletecompletewaiter)
+        """
+
+
+class VirtualEdgeNetworkRouteServerPeerCreateCompleteWaiter(AIOWaiter):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/VirtualEdgeNetworkRouteServerPeerCreateComplete.html#EC2.Waiter.VirtualEdgeNetworkRouteServerPeerCreateComplete)
+    [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#virtualedgenetworkrouteserverpeercreatecompletewaiter)
+    """
+
+    async def wait(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeVirtualEdgeNetworkRouteServerPeersRequestWaitTypeDef]
+    ) -> None:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/VirtualEdgeNetworkRouteServerPeerCreateComplete.html#EC2.Waiter.VirtualEdgeNetworkRouteServerPeerCreateComplete.wait)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#virtualedgenetworkrouteserverpeercreatecompletewaiter)
+        """
+
+
+class VirtualEdgeNetworkRouteServerPeerDeleteCompleteWaiter(AIOWaiter):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/VirtualEdgeNetworkRouteServerPeerDeleteComplete.html#EC2.Waiter.VirtualEdgeNetworkRouteServerPeerDeleteComplete)
+    [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#virtualedgenetworkrouteserverpeerdeletecompletewaiter)
+    """
+
+    async def wait(  # type: ignore[override]
+        self, **kwargs: Unpack[DescribeVirtualEdgeNetworkRouteServerPeersRequestWaitExtraTypeDef]
+    ) -> None:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/ec2/waiter/VirtualEdgeNetworkRouteServerPeerDeleteComplete.html#EC2.Waiter.VirtualEdgeNetworkRouteServerPeerDeleteComplete.wait)
+        [Show types-aiobotocore documentation](https://youtype.github.io/types_aiobotocore_docs/types_aiobotocore_ec2/waiters/#virtualedgenetworkrouteserverpeerdeletecompletewaiter)
         """
 
 

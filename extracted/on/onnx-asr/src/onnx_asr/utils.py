@@ -1,8 +1,9 @@
 """Utils for ASR."""
 
+import codecs
 import sys
 import wave
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from itertools import groupby, islice
 from operator import itemgetter
 from pathlib import Path
@@ -13,6 +14,29 @@ import numpy.typing as npt
 
 SampleRates = Literal[8_000, 11_025, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000]
 """Supported sample rates."""
+
+
+def read_vocab(path: Path) -> Iterator[tuple[int, str]]:
+    """Yield token IDs and raw token strings from vocab.txt."""
+    with path.open("rt", encoding="utf-8") as f:
+        for line in f:
+            token, index = line.rstrip("\n").split(" ")
+            yield int(index), token
+
+
+def decode_byte_vocab(vocab: Iterable[tuple[int, str]]) -> dict[int, bytes]:
+    """Convert GPT-2 byte-level BPE tokens to their original bytes."""
+    codes = [*range(33, 127), *range(161, 173), *range(174, 256)]
+    decoder = {chr(i): i for i in codes}
+    missing = (i for i in range(256) if chr(i) not in decoder)
+    decoder.update((chr(i), b) for i, b in enumerate(missing, 256))
+    return {i: bytes(decoder[c] for c in token) for i, token in vocab}
+
+
+def decode_utf8(pieces: Sequence[bytes]) -> list[str]:
+    """Decode split UTF-8 characters while keeping one output entry per token."""
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    return [decoder.decode(piece, final=i == len(pieces) - 1) for i, piece in enumerate(pieces)]
 
 
 def is_supported_sample_rate(sample_rate: int) -> TypeGuard[SampleRates]:
@@ -102,6 +126,25 @@ class LanguageNotSupportedError(ValueError):
         if languages is not None:
             message += f" Supported codes: {', '.join(languages)}."
         super().__init__(message)
+
+
+class AudioTooShortError(ValueError):
+    """An audio segment is shorter than the minimum ASR input duration."""
+
+    def __init__(self, length: int, minimum: int, sample_rate: int) -> None:
+        """Create error."""
+        super().__init__(f"Audio duration ({length / sample_rate} s) is below the minimum ({minimum / sample_rate} s).")
+
+
+class AudioTooLongError(ValueError):
+    """An audio segment exceeds the model's input limit."""
+
+    def __init__(self, length: int, limit: int, sample_rate: int) -> None:
+        """Create error."""
+        super().__init__(
+            f"Audio duration ({length / sample_rate} s) exceeds the model limit ({limit / sample_rate} s). "
+            "Use with_vad() to split the recording or provide shorter segments."
+        )
 
 
 class AudioLoadingError(ValueError):
@@ -241,6 +284,6 @@ def pad_list(arrays: list[npt.NDArray[np.float32]]) -> tuple[npt.NDArray[np.floa
 
 def log_softmax(logits: npt.NDArray[np.float32], axis: int | None = None) -> npt.NDArray[np.float32]:
     """Calculate logarithm of softmax."""
-    tmp = logits - np.max(logits, axis=axis)
-    tmp -= np.log(np.sum(np.exp(tmp), axis=axis))
+    tmp = logits - np.max(logits, axis=axis, keepdims=True)
+    tmp -= np.log(np.sum(np.exp(tmp), axis=axis, keepdims=True))
     return cast(npt.NDArray[np.float32], tmp)

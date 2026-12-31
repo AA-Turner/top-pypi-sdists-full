@@ -51,6 +51,9 @@ class GuestPayment:
         renewal_choice (bool | Unset): Whether the page asks how this order renews. `false` for an order on a plan the
             customer already has (its bill, time paid ahead, an outstanding balance): paying it never changes how that plan
             renews.
+        card_check (bool | Unset): `true` for a free order that waits until its account confirms a card (a network
+            linked to abuse before). `POST /v1/public/checkout/pay` then opens the card form; the card is saved, nothing is
+            charged and the order starts.
         paypal_subscription (bool | Unset): Whether "Renew automatically" + PayPal can be ONE PayPal subscription for
             this order (PayPal offered, the market lets PayPal renew, exactly one plain recurring line, and that line
             creates the plan PayPal will renew). When true, `POST /v1/public/checkout/pay` with `{rail: "paypal",
@@ -85,6 +88,7 @@ class GuestPayment:
     card_reuse: GuestPaymentCardReuse
     paypal_currency: str | Unset = UNSET
     renewal_choice: bool | Unset = UNSET
+    card_check: bool | Unset = UNSET
     paypal_subscription: bool | Unset = UNSET
     local_methods: list[GuestPaymentLocalMethodsItem] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -134,6 +138,8 @@ class GuestPayment:
 
         renewal_choice = self.renewal_choice
 
+        card_check = self.card_check
+
         paypal_subscription = self.paypal_subscription
 
         local_methods: list[str] | Unset = UNSET
@@ -170,6 +176,8 @@ class GuestPayment:
             field_dict["paypal_currency"] = paypal_currency
         if renewal_choice is not UNSET:
             field_dict["renewal_choice"] = renewal_choice
+        if card_check is not UNSET:
+            field_dict["card_check"] = card_check
         if paypal_subscription is not UNSET:
             field_dict["paypal_subscription"] = paypal_subscription
         if local_methods is not UNSET:
@@ -232,6 +240,8 @@ class GuestPayment:
 
         renewal_choice = d.pop("renewal_choice", UNSET)
 
+        card_check = d.pop("card_check", UNSET)
+
         paypal_subscription = d.pop("paypal_subscription", UNSET)
 
         _local_methods = d.pop("local_methods", UNSET)
@@ -263,6 +273,7 @@ class GuestPayment:
             card_reuse=card_reuse,
             paypal_currency=paypal_currency,
             renewal_choice=renewal_choice,
+            card_check=card_check,
             paypal_subscription=paypal_subscription,
             local_methods=local_methods,
         )

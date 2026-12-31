@@ -179,11 +179,19 @@ def load_customer_id(settings: Settings) -> str | None:
     return cached_identity(settings).get("customer_id")
 
 
-def load_session_home(settings: Settings, env: Mapping[str, str] | None = None) -> dict | None:
+def is_same_team(settings: Settings, base_url: object, customer_id: object) -> bool:
+    """Are these this credential's server and team? A team nobody recorded, on either side, is not."""
+    return bool(customer_id) and is_same_service(base_url, settings.base_url) and (
+        load_customer_id(settings) == str(customer_id))
+
+
+def load_session_home(settings: Settings, env: Mapping[str, str] | None = None, *,
+                      session_id: str | None = None) -> dict | None:
     """This session's run home, when it was decided on this credential's server and team
     (Codex O2); else None. A team this machine never looked up is not a mismatch: a home
-    from another team names ids this one does not have, so its create fails loudly."""
-    session_id = get_session_id(env)
+    from another team names ids this one does not have, so its create fails loudly.
+    `session_id`: another chat's than `env`'s."""
+    session_id = session_id or get_session_id(env)
     record = session_marker.read_run_home(session_id) if session_id else None
     if record is None or not is_same_service(record["base_url"], settings.base_url):
         return None

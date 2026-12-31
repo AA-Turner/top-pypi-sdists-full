@@ -32,6 +32,22 @@ def test_each_failed_status_gets_a_line_with_serves_cause():
     ]
 
 
+def test_a_failure_serve_marks_resolved_has_no_line():
+    answer = {
+        "lm_calls": [
+            {
+                "binding": "reflection-lm",
+                "model": "openai/gpt",
+                "calls": 5,
+                "failed": [{"provider_status": 401, "calls": 1, "resolved": True}, {"calls": 1}],
+            }
+        ]
+    }
+    assert provider_failures.failed_call_lines(answer) == [
+        "1 of 5 calls to openai/gpt (reflection-lm) failed. The provider did not answer."
+    ]
+
+
 @pytest.mark.parametrize("answer", [None, {}, {"lm_calls": "bad"}, {"lm_calls": [{"calls": 1}]}])
 def test_an_answer_with_no_failed_calls_has_no_lines(answer):
     assert provider_failures.failed_call_lines(answer) == []

@@ -45,9 +45,8 @@ MMA_FLAG_SPECS: dict[str, FlagSpec] = {
         "build on the SIMT body. A build it cannot run declines by name to "
         "the SIMT body: GQA above 16, head_dim outside 64/128/256/512, "
         "TKV_ACCEPT_INVARIANT / TKV_TILE_WIDTH_INVARIANT unless verify runs "
-        "the tensor-core body too. '0' keeps decode on the SIMT body, which "
-        "is being retired, and is scheduled for removal (#1904): it still "
-        "works this release, and the next minor release refuses it.",
+        "the tensor-core body too. The SIMT body is faster for many shapes at "
+        "short contexts, so '1' and '0' are for comparing the two.",
         _parse_str_stripped,
         choices=("", "0", "1"),
     ),
@@ -61,9 +60,7 @@ MMA_FLAG_SPECS: dict[str, FlagSpec] = {
         "the same builds TKV_DECODE_MMA describes. '1' (default) on, '0' the "
         "SIMT per-row loops. Under TKV_ACCEPT_INVARIANT the single-token "
         "decode follows this choice, so a verify row and the decode of its "
-        "token run the same body and stay bit-identical. '0' (the SIMT body, "
-        "being retired) is scheduled for removal (#1904): it still "
-        "works this release, and the next minor release refuses it.",
+        "token run the same body and stay bit-identical.",
         _parse_str_stripped,
         choices=("0", "1"),
     ),

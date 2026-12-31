@@ -8,6 +8,7 @@ from uuid import UUID
 
 from ..field_facts import Column, FieldFacts, ValueType
 from ..records import Record
+from .vocabulary import TeamRole
 
 
 class Member(Record):
@@ -17,7 +18,7 @@ class Member(Record):
 
     user_id: Annotated[UUID, FieldFacts("ID", ValueType.TEXT)]
     customer_id: Annotated[str, FieldFacts("Team", ValueType.LINK)]
-    role: Annotated[str, FieldFacts("Role", ValueType.CHOICE)]
+    role: Annotated[TeamRole, FieldFacts("Role", ValueType.CHOICE)]
     name: Annotated[str | None, FieldFacts("Name", ValueType.NAME, home=Column("name", table="users"))] = None
     email: Annotated[str | None, FieldFacts("Email", ValueType.TEXT, home=Column("email", table="users"))] = None
     picture: Annotated[str | None, FieldFacts("Picture", ValueType.LINK, home=Column("picture", table="users"))] = None

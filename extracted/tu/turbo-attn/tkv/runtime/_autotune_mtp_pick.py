@@ -20,6 +20,7 @@ from tkv.runtime._autotune_dispatch import (
     mtp_verify_most_splits,
     window_split_cap,
 )
+from tkv.runtime._autotune_first_use import first_use_refused, shape_name
 from tkv.runtime._autotune_mtp_cache import (
     _load_cached_mtp_table,
     _mtp_autotune_fingerprint,
@@ -121,7 +122,7 @@ def _shared_tile_tokens(wrapper, kv_cache, max_seq_len: int) -> int | None:
 
         fp = _autotune_fingerprint(wrapper, kv_cache)
         table = _AUTOTUNE_TABLES.get(fp)
-        if not table:
+        if not table and tkv_flags().first_use_tuning:
             table = _load_cached_table(fp)
             if table:
                 _AUTOTUNE_TABLES[fp] = table
@@ -205,7 +206,7 @@ def _resolve_mtp_pick(
     if autotune_on:
         fp = _mtp_autotune_fingerprint(wrapper, kv_cache, mtp_block_m)
         table = _MTP_AUTOTUNE_TABLES.get(fp)
-        if not table:
+        if not table and not first_use_refused(shape_name(wrapper, kv_cache, mtp_block_m)):
             # Read in production too. The key names the device, the shape,
             # the codec, the compiled kernel AND every dispatch flag by
             # NAME (``_MTP_DISPATCH_FLAGS``); a record that does not carry

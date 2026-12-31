@@ -5,7 +5,7 @@ from .sdk.capture.capture import (
     CaptureState,
     SCHEMA_VERSION,
     stable_external_key,
-    stable_span_id,
+    stable_timeline_event_id,
 )
 
 __all__ = [
@@ -13,5 +13,5 @@ __all__ = [
     "CaptureState",
     "SCHEMA_VERSION",
     "stable_external_key",
-    "stable_span_id",
+    "stable_timeline_event_id",
 ]

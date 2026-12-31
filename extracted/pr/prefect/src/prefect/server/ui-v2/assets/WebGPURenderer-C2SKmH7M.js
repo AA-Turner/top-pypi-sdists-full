@@ -1,0 +1,1 @@
+export{l as WebGPURenderer}from"./vendor-pixi-CJ-Og8Gm.js";

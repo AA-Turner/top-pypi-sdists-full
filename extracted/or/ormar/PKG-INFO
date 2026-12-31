@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ormar
-Version: 0.32.1
+Version: 0.33.0
 Summary: An async ORM with fastapi in mind and pydantic validation.
 License: MIT
 License-File: LICENSE.md
@@ -243,7 +243,7 @@ class Book(ormar.Model):
     id: int = ormar.Integer(primary_key=True)
     author: Optional[Author] = ormar.ForeignKey(Author)
     title: str = ormar.String(max_length=100)
-    year: int = ormar.Integer(nullable=True)
+    year: Optional[int] = ormar.Integer(nullable=True)
 
 
 # note - normally import should be at the beginning of the file

@@ -46,9 +46,10 @@ class PaymentOptions:
                 switched to USD (crypto stays offered; the screen shows `message`).
             pay_refusal (None | PaymentOptionsPayRefusalType0 | Unset): `getOrderPaymentOptions` only. Why `payOrder` would
                 refuse this order BEFORE any gateway is chosen, so the pay screen says so up front instead of collecting a card
-                first: today `refusal.commerce.orderDomainAlreadyHosted` (the order would host a domain the organization already
-                hosts on a live plan; `payOrder` answers `409` with the same key). `null` when nothing known refuses it. The key
-                and params render in the reader's language; `message` is the English sentence.
+                first: `refusal.commerce.orderDomainAlreadyHosted` (the order would host a domain the organization already hosts
+                on a live plan) or `refusal.commerce.periodAlreadyPaid` (another order already paid the plan period this order
+                sells). `payOrder` answers `409` with the same key. `null` when nothing known refuses it. The key and params
+                render in the reader's language; `message` is the English sentence.
     """
 
     gateways: list[str]

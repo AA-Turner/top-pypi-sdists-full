@@ -1,7 +1,7 @@
 import io
 import json
 import re
-import urllib
+import urllib.request
 import warnings
 import zipfile
 from typing import Any, BinaryIO
@@ -10,10 +10,21 @@ import pandas as pd
 import requests
 
 from gridstatus import utils
-from gridstatus.base import ISOBase, Markets, NoDataFoundException, NotSupported
+from gridstatus.base import (
+    LATEST_NOT_SUPPORTED,
+    ISOBase,
+    Markets,
+    NoDataFoundException,
+    NotSupported,
+)
 from gridstatus.decorators import support_date_range
 from gridstatus.gs_logging import logger
 from gridstatus.lmp_config import lmp_config
+
+DAY_AHEAD_LMP_MARKET_REPORT_FILE_NAMES = {
+    Markets.DAY_AHEAD_HOURLY_EX_ANTE: "da_exante_lmp",
+    Markets.DAY_AHEAD_HOURLY_EX_POST: "da_expost_lmp",
+}
 
 
 def add_interval_end(df: pd.DataFrame, duration_min: int) -> pd.DataFrame:
@@ -91,7 +102,7 @@ class MISO(ISOBase):
         """Get the fuel mix for a given day for a provided MISO.
 
         Arguments:
-            date (datetime.date, str): "latest", "today", "yesterday", or an object
+            date (datetime.date, str): "today", "yesterday", or an object
                 that can be parsed as a datetime for the day to return data.
 
             verbose (bool, optional): print verbose output. Defaults to False.
@@ -100,18 +111,32 @@ class MISO(ISOBase):
             pandas.DataFrame: DataFrame with columns "Time", "Load", "Fuel Mix"
         """
         if date == "latest":
-            url = "https://public-api.misoenergy.org/api/FuelMix"
-        elif utils.is_today(date, tz=self.default_timezone):
-            url = "https://public-api.misoenergy.org/api/FuelMix/Today"
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
+        today_url = "https://public-api.misoenergy.org/api/FuelMix/Today"
+        if utils.is_today(date, tz=self.default_timezone):
+            url = today_url
         elif utils.is_yesterday(date, tz=self.default_timezone):
             url = "https://public-api.misoenergy.org/api/FuelMix/Yesterday"
         else:
             raise NotSupported(
-                "Only 'latest', 'today', and yesterday's date are supported",
+                "Only 'today' and yesterday's date are supported",
             )
 
-        response_json = self._get_json(url, verbose=verbose)
-        return self._parse_fuel_mix(response_json)
+        df = self._parse_fuel_mix(self._get_json(url, verbose=verbose))
+
+        if url.endswith("/Yesterday"):
+            # The Yesterday endpoint also returns today's intervals, and MISO moves the
+            # endpoints to the new day some minutes after midnight. Until then Today
+            # can still hold yesterday.
+            day = utils._handle_date(date, self.default_timezone).normalize()
+            if not (df["Interval Start"].dt.normalize() == day).any():
+                df = self._parse_fuel_mix(self._get_json(today_url, verbose=verbose))
+            df = df[df["Interval Start"].dt.normalize() == day].reset_index(drop=True)
+            if df.empty:
+                raise NoDataFoundException(f"No fuel mix data found for {day.date()}")
+
+        return df
 
     def _parse_fuel_mix(self, raw_json: dict[str, dict]) -> pd.DataFrame:
         df = pd.json_normalize(raw_json["Fuel"]["Type"])
@@ -143,14 +168,18 @@ class MISO(ISOBase):
 
     def get_load(self, date: str | pd.Timestamp, verbose: bool = False) -> pd.DataFrame:
         if date == "latest":
-            return self.get_load(date="today", verbose=verbose)
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
-        elif utils.is_today(date, tz=self.default_timezone):
+        if utils.is_today(date, tz=self.default_timezone):
             r = self._get_load_data(verbose=verbose)
 
+            # The source holds yesterday until some minutes after midnight
             date = pd.to_datetime(r["LoadInfo"]["RefId"].split(" ")[0])
 
             df = pd.DataFrame([x["Load"] for x in r["LoadInfo"]["FiveMinTotalLoad"]])
+            if df.empty:
+                # From the move to the new day until its first interval
+                raise NoDataFoundException(f"No load data found for {date.date()}")
 
             df["Interval Start"] = df["Time"].apply(
                 lambda x, date=date: (
@@ -185,7 +214,7 @@ class MISO(ISOBase):
         https://docs.misoenergy.org/marketreports/YYYYMMDD_df_al.xls
         """
         if date == "latest":
-            return self.get_load_forecast(date="today", verbose=verbose)
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         df = self._get_load_forecast_file(date)
         df = df.loc[
@@ -209,8 +238,7 @@ class MISO(ISOBase):
         https://docs.misoenergy.org/marketreports/YYYYMMDD_df_al.xls
         """
         if date == "latest":
-            yesterday = pd.Timestamp.today() - pd.Timedelta(days=1)
-            return self.get_zonal_load_hourly(date=yesterday, verbose=verbose)
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         if date.year < 2023:
             logger.info(
@@ -277,7 +305,14 @@ class MISO(ISOBase):
         # Locate the header row dynamically: MISO changed the file layout on
         # 2026-04-27 so the headers moved from row 4 to row 6, with extra blank
         # columns inserted from merged-cell artifacts.
-        raw = pd.read_excel(url, sheet_name="Sheet1", header=None)
+        try:
+            raw = pd.read_excel(url, sheet_name="Sheet1", header=None)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                raise NoDataFoundException(
+                    f"No load forecast file found for {date.date()} at {url}",
+                ) from error
+            raise
         header_row = raw.index[raw.iloc[:, 0].astype(str).str.strip() == "Market Day"][
             0
         ]
@@ -417,7 +452,7 @@ class MISO(ISOBase):
         verbose: bool = False,
     ) -> pd.DataFrame:
         if date == "latest":
-            return self.get_solar_forecast(date="today", verbose=verbose)
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         return self._get_solar_and_wind_forecast_data(
             date,
@@ -432,7 +467,7 @@ class MISO(ISOBase):
         verbose: bool = False,
     ) -> pd.DataFrame:
         if date == "latest":
-            return self.get_wind_forecast(date="today", verbose=verbose)
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         return self._get_solar_and_wind_forecast_data(
             date,
@@ -450,15 +485,16 @@ class MISO(ISOBase):
 
         logger.info(f"Downloading mom forecast data from {url}")
 
-        try:
-            # Ignore the UserWarning from openpyxl about styles
-            warnings.filterwarnings("ignore", category=UserWarning, module="openpyxl")
-            excel_file = pd.ExcelFile(url, engine="openpyxl")
-        except urllib.error.HTTPError as e:
-            if e.status == 404:
-                raise NoDataFoundException(
-                    f"No solar or wind forecast found for {date}",
-                )
+        response = requests.get(url, timeout=60)
+        if response.status_code == 404:
+            raise NoDataFoundException(
+                f"No solar or wind forecast found for {date}",
+            )
+        response.raise_for_status()
+
+        # Ignore the UserWarning from openpyxl about styles
+        warnings.filterwarnings("ignore", category=UserWarning, module="openpyxl")
+        excel_file = pd.ExcelFile(io.BytesIO(response.content), engine="openpyxl")
 
         return excel_file
 
@@ -528,7 +564,10 @@ class MISO(ISOBase):
 
         Data from: https://www.misoenergy.org/markets-and-operations/real-time--market-data/market-reports/#nt=%2FMarketReportType%3AHistorical%20LMP%2FMarketReportName%3AWeekly%20Real-Time%205-Min%20LMP%20(zip)&t=10&p=0&s=MarketReportPublished&sd=desc
         """
-        if date == "latest" or utils.is_today(date, tz=self.default_timezone):
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
+        if utils.is_today(date, tz=self.default_timezone):
             raise NotSupported("Only historical data is available for final LMPs")
 
         if date.weekday() != 0:
@@ -544,16 +583,18 @@ class MISO(ISOBase):
         download_url = f"https://docs.misoenergy.org/marketreports/{date.strftime('%Y%m%d')}_5MIN_LMP.zip"
 
         try:
-            df = pd.read_csv(
-                download_url,
-                compression="zip",
-                skiprows=4,
-                skipfooter=1,
-                # The c parser does not support skipfooter
-                engine="python",
-            )
+            with urllib.request.urlopen(download_url) as response:
+                content = response.read()
         except urllib.error.HTTPError:
             raise NoDataFoundException(f"No LMP data found for {date}")
+
+        with zipfile.ZipFile(io.BytesIO(content)) as zip_file:
+            csv_bytes = zip_file.read(zip_file.namelist()[0]).rstrip(b"\r\n")
+
+        # Drop the one line disclaimer footer here: pandas' skipfooter needs the
+        # python parser, which is about 10x slower on these 5 million row files
+        csv_bytes = csv_bytes[: csv_bytes.rfind(b"\n") + 1]
+        df = pd.read_csv(io.BytesIO(csv_bytes), skiprows=4)
 
         return self._handle_lmp_real_time_5_min_final(df, verbose)
 
@@ -603,6 +644,23 @@ class MISO(ISOBase):
 
         return df.sort_values("Interval Start").reset_index(drop=True)
 
+    def _get_lmp_real_time_5_min_feed(
+        self,
+        url: str,
+        verbose: bool = False,
+    ) -> pd.DataFrame:
+        logger.info(f"Downloading LMP data from {url}")
+        response_json = self._get_json(url, verbose=verbose)
+
+        # Convert JSON format to DataFrame
+        data = pd.DataFrame(response_json["data"], columns=response_json["headers"])
+
+        # MISO's public feed labels INTERVAL by the interval-ending time.
+        data["Interval End"] = pd.to_datetime(data["INTERVAL"]).dt.tz_localize(
+            self.default_timezone,
+        )
+        return data
+
     @lmp_config(
         supports={
             Markets.REAL_TIME_5_MIN: ["latest", "today", "historical"],
@@ -644,16 +702,15 @@ class MISO(ISOBase):
                     "Only today, yesterday, and latest are supported for 5 min LMPs",
                 )
 
-            logger.info(f"Downloading LMP data from {url}")
-            response_json = self._get_json(url, verbose=verbose)
+            data = self._get_lmp_real_time_5_min_feed(url, verbose=verbose)
 
-            # Convert JSON format to DataFrame
-            data = pd.DataFrame(response_json["data"], columns=response_json["headers"])
+            if url == yesterday_url:
+                # MISO moves the feeds to the new day some minutes after midnight. Until
+                # then Rolling can still hold yesterday. Empty if neither feed does.
+                if not (data["Interval End"].dt.date == date.date()).any():
+                    data = self._get_lmp_real_time_5_min_feed(today_url, verbose)
+                data = data[data["Interval End"].dt.date == date.date()].copy()
 
-            # MISO's public feed labels INTERVAL by the interval-ending time.
-            data["Interval End"] = pd.to_datetime(data["INTERVAL"]).dt.tz_localize(
-                self.default_timezone,
-            )
             data["Interval Start"] = data["Interval End"] - pd.Timedelta(minutes=5)
 
             node_to_type_mapping = (
@@ -795,6 +852,155 @@ class MISO(ISOBase):
             locations="ALL",
             verbose=verbose,
         )
+
+    def get_lmp_day_ahead_hourly_ex_ante(
+        self,
+        date: str | pd.Timestamp | tuple[pd.Timestamp, pd.Timestamp],
+        end: str | pd.Timestamp | None = None,
+        verbose: bool = False,
+        **kwargs: Any,
+    ) -> pd.DataFrame:
+        """Get ExAnte day-ahead hourly LMPs for all nodes from MISO's public
+        daily market report files.
+
+        Returns the same columns, types, and row order as
+        :meth:`gridstatus.miso_api.MISOAPI.get_lmp_day_ahead_hourly_ex_ante`
+        without needing an API key. A single date returns the whole market day
+        and a date range returns the hours from date up to but not including
+        end. Raises :class:`NoDataFoundException` when MISO does not serve the
+        file for a market day.
+
+        Data from: https://www.misoenergy.org/markets-and-operations/real-time--market-data/market-reports/#nt=%2FMarketReportType%3AHistorical%20LMP%2FMarketReportName%3ADay-Ahead%20Market%20ExAnte%20LMPs%20(csv)&t=10&p=0&s=MarketReportPublished&sd=desc
+        """
+        return self._get_lmp_day_ahead_hourly_from_market_reports(
+            date,
+            end=end,
+            market=Markets.DAY_AHEAD_HOURLY_EX_ANTE,
+            verbose=verbose,
+            **kwargs,
+        )
+
+    def get_lmp_day_ahead_hourly_ex_post(
+        self,
+        date: str | pd.Timestamp | tuple[pd.Timestamp, pd.Timestamp],
+        end: str | pd.Timestamp | None = None,
+        verbose: bool = False,
+        **kwargs: Any,
+    ) -> pd.DataFrame:
+        """Get ExPost day-ahead hourly LMPs for all nodes from MISO's public
+        daily market report files.
+
+        Returns the same columns, types, and row order as
+        :meth:`gridstatus.miso_api.MISOAPI.get_lmp_day_ahead_hourly_ex_post`
+        without needing an API key. A single date returns the whole market day
+        and a date range returns the hours from date up to but not including
+        end. Raises :class:`NoDataFoundException` when MISO does not serve the
+        file for a market day.
+
+        Data from: https://www.misoenergy.org/markets-and-operations/real-time--market-data/market-reports/#nt=%2FMarketReportType%3AHistorical%20LMP%2FMarketReportName%3ADay-Ahead%20Market%20ExPost%20LMPs%20(csv)&t=10&p=0&s=MarketReportPublished&sd=desc
+        """
+        return self._get_lmp_day_ahead_hourly_from_market_reports(
+            date,
+            end=end,
+            market=Markets.DAY_AHEAD_HOURLY_EX_POST,
+            verbose=verbose,
+            **kwargs,
+        )
+
+    def _get_lmp_day_ahead_hourly_from_market_reports(
+        self,
+        date: str | pd.Timestamp | tuple[pd.Timestamp, pd.Timestamp],
+        end: str | pd.Timestamp | None,
+        market: Markets,
+        verbose: bool = False,
+        **kwargs: Any,
+    ) -> pd.DataFrame:
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
+        data = self._get_lmp_day_ahead_hourly_market_report(
+            date,
+            end=end,
+            market=market,
+            verbose=verbose,
+            **kwargs,
+        )
+
+        if isinstance(date, tuple):
+            date, end = date
+        if end is None:
+            return data
+
+        # The files hold whole market days, so keep only the requested hours.
+        if isinstance(end, str) and end.lower() == "today":
+            end = pd.Timestamp.now(tz=self.default_timezone).normalize() + (
+                pd.DateOffset(days=1)
+            )
+        range_start = utils._handle_date(date, self.default_timezone).floor("h")
+        range_end = utils._handle_date(end, self.default_timezone)
+
+        return data[
+            (data["Interval Start"] >= range_start)
+            & (data["Interval Start"] < range_end)
+        ].reset_index(drop=True)
+
+    @support_date_range(frequency="DAY_START")
+    def _get_lmp_day_ahead_hourly_market_report(
+        self,
+        date: str | pd.Timestamp,
+        end: str | pd.Timestamp | None = None,
+        market: Markets = Markets.DAY_AHEAD_HOURLY_EX_POST,
+        verbose: bool = False,
+    ) -> pd.DataFrame:
+        """Read one market day of day-ahead LMPs from a public market report file."""
+        file_name = DAY_AHEAD_LMP_MARKET_REPORT_FILE_NAMES[market]
+        url = f"https://docs.misoenergy.org/marketreports/{date.strftime('%Y%m%d')}_{file_name}.csv"
+
+        logger.info(f"Downloading LMP data from {url}")
+        try:
+            raw_data = pd.read_csv(url, skiprows=4)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                raise NoDataFoundException(
+                    f"No {market.value} LMP file found for {date.strftime('%Y-%m-%d')} at {url}",
+                ) from error
+            raise
+
+        # A range can start partway through an hour, and the parser keeps the
+        # minutes of the date it is given.
+        data = self._handle_hourly_lmp(date.normalize(), raw_data)
+        data.columns.name = None
+        data["Interval End"] = data["Interval Start"] + pd.Timedelta(hours=1)
+        data["Market"] = market.value
+
+        data = data.rename(
+            columns={
+                "Node": "Location",
+                "Type": "Location Type",
+                "MCC": "Congestion",
+                "MLC": "Loss",
+            },
+        )
+
+        # The files have no energy component. They publish prices to the cent, so
+        # round away floating point error from the subtraction.
+        data["Energy"] = (data["LMP"] - data["Congestion"] - data["Loss"]).round(2)
+
+        data = data[
+            [
+                "Interval Start",
+                "Interval End",
+                "Market",
+                "Location",
+                "Location Type",
+                "LMP",
+                "Energy",
+                "Congestion",
+                "Loss",
+            ]
+        ]
+
+        return data.sort_values(["Interval Start", "Location"]).reset_index(drop=True)
 
     def get_lmp_real_time_hourly_prelim(
         self,
@@ -967,6 +1173,9 @@ class MISO(ISOBase):
     ) -> pd.DataFrame:
         """Get the forecasted generation outages published on the date for the next
         seven days."""
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         return self._get_generation_outages_data(date, type="forecast", verbose=verbose)
 
     @support_date_range(frequency="DAY_START")
@@ -979,6 +1188,9 @@ class MISO(ISOBase):
         """Get the estimated generation outages published on the date for the past 30
         days. NOTE: since these are estimates, they change with each file published.
         """
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         return self._get_generation_outages_data(date, type="actual", verbose=verbose)
 
     def _get_generation_outages_data(
@@ -987,12 +1199,6 @@ class MISO(ISOBase):
         type: str = "forecast",
         verbose: bool = False,
     ) -> pd.DataFrame:
-        if date == "latest":
-            # Latest available file is for yesterday
-            date = pd.Timestamp.now(
-                tz=self.default_timezone,
-            ).normalize() - pd.DateOffset(days=1)
-
         url = f"https://docs.misoenergy.org/marketreports/{date.strftime('%Y%m%d')}_mom.xlsx"
 
         logger.info(f"Downloading outages {type} data from {url}")
@@ -1813,14 +2019,21 @@ class MISO(ISOBase):
         verbose: bool = False,
     ) -> pd.DataFrame:
         if date == "latest":
-            return self.get_look_ahead_hourly(date="today", verbose=verbose)
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         url = f"https://docs.misoenergy.org/marketreports/{date.strftime('%Y%m%d')}_sr_la_rg.csv"
         logger.info(f"Downloading look-ahead hourly data from {url}")
 
         publish_time = date.normalize()
 
-        df = pd.read_csv(url, skiprows=3, skipfooter=15, engine="python")
+        try:
+            df = pd.read_csv(url, skiprows=3, skipfooter=15, engine="python")
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                raise NoDataFoundException(
+                    f"No look-ahead file found for {date.date()} at {url}",
+                ) from error
+            raise
         id_cols = ["Hourend_EST", "Region"]
         value_cols = [col for col in df.columns if col not in id_cols]
 
@@ -1950,7 +2163,7 @@ class MISO(ISOBase):
         data["Interval Start"] = data["Interval End"] - pd.Timedelta(minutes=5)
 
         # The actual data does not go as far back as the scheduled data so it has NAs.
-        # The scheduled data lags the actual by 1 interval so it has NAs as well.
+        # The scheduled data lags the actual by 1 or 2 intervals so it has NAs as well.
         # We must use Pandas nullable integer type to avoid issues with NAs.
         # https://pandas.pydata.org/docs/user_guide/integer_na.html
         for col in data:

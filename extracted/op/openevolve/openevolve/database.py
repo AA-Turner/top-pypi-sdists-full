@@ -2,6 +2,7 @@
 Program database for OpenEvolve
 """
 
+import asyncio
 import base64
 import copy
 import json
@@ -10,15 +11,18 @@ import math
 import os
 import random
 import shutil
+import threading
 import time
 import uuid
+from collections.abc import Hashable
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from numbers import Integral
 from types import MappingProxyType
 
 # FileLock removed - no longer needed with threaded parallel processing
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
+from typing import Any, Coroutine, Dict, List, Optional, Sequence, Set, Tuple, Union
+from urllib.parse import quote, unquote
 
 import numpy as np
 
@@ -32,7 +36,11 @@ from openevolve.population import (
     ProgramState,
 )
 from openevolve.utils.code_utils import calculate_edit_distance
-from openevolve.utils.metrics_utils import get_fitness_score, safe_numeric_average
+from openevolve.utils.metrics_utils import (
+    fits_in_float,
+    get_fitness_score,
+    safe_numeric_average,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -70,11 +78,6 @@ def _safe_avg_metrics(metrics: Dict[str, Any]) -> float:
             if not math.isnan(fval):
                 numeric_values.append(fval)
     return sum(numeric_values) / max(1, len(numeric_values)) if numeric_values else 0.0
-
-
-def _is_number(value: Any) -> bool:
-    """True for an int or float; a bool flag, None or a string is not a score"""
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def _copy_field_value(value: Any) -> Any:
@@ -206,6 +209,26 @@ def _cosine_similarity_vectors(vec1: List[float], vec2: List[float]) -> float:
     return float(np.dot(arr1, arr2) / (norm_a * norm_b))
 
 
+_novelty_loop: Optional[asyncio.AbstractEventLoop] = None
+_novelty_loop_lock = threading.Lock()
+
+
+def _run_on_novelty_loop(coroutine: Coroutine[Any, Any, Any]) -> Any:
+    """Run a coroutine from sync or async code, always on the same background event loop.
+
+    The novelty LLM keeps its async client between checks, and the client keeps connections
+    that work only on the loop that opened them. asyncio.run() closes its loop every time.
+    """
+    global _novelty_loop
+    with _novelty_loop_lock:
+        if _novelty_loop is None:
+            _novelty_loop = asyncio.new_event_loop()
+            threading.Thread(
+                target=_novelty_loop.run_forever, name="openevolve-novelty", daemon=True
+            ).start()
+    return asyncio.run_coroutine_threadsafe(coroutine, _novelty_loop).result()
+
+
 def llm_judge_novelty(program: Program, similar_program: Program, novelty_llm: Any) -> bool:
     """Ask the novelty LLM whether ``program`` is novel relative to ``similar_program``.
 
@@ -213,8 +236,6 @@ def llm_judge_novelty(program: Program, similar_program: Program, novelty_llm: A
     inside a live event loop). Returns True when the judge is unavailable or its
     answer cannot be parsed, so callers err on the side of admitting a candidate.
     """
-    import asyncio
-
     from openevolve.novelty_judge import NOVELTY_SYSTEM_MSG, NOVELTY_USER_MSG
 
     if novelty_llm is None:
@@ -227,29 +248,12 @@ def llm_judge_novelty(program: Program, similar_program: Program, novelty_llm: A
     )
 
     try:
-        # Check if we're already in an event loop
-        try:
-            asyncio.get_running_loop()
-            # We're in an async context, need to run in a new thread
-            import concurrent.futures
-
-            with concurrent.futures.ThreadPoolExecutor() as executor:
-                future = executor.submit(
-                    asyncio.run,
-                    novelty_llm.generate_with_context(
-                        system_message=NOVELTY_SYSTEM_MSG,
-                        messages=[{"role": "user", "content": user_msg}],
-                    ),
-                )
-                content: str = future.result()
-        except RuntimeError:
-            # No event loop running, safe to use asyncio.run()
-            content: str = asyncio.run(
-                novelty_llm.generate_with_context(
-                    system_message=NOVELTY_SYSTEM_MSG,
-                    messages=[{"role": "user", "content": user_msg}],
-                )
+        content: str = _run_on_novelty_loop(
+            novelty_llm.generate_with_context(
+                system_message=NOVELTY_SYSTEM_MSG,
+                messages=[{"role": "user", "content": user_msg}],
             )
+        )
 
         if content is None:
             logger.warning("Novelty LLM returned empty response")
@@ -870,7 +874,9 @@ class ProgramDatabase:
         Get the best program based on a metric
 
         Args:
-            metric: Metric to use for ranking (uses combined_score or average if None)
+            metric: Defaults to fitness. An explicit metric excludes programs missing
+                that key. "combined_score" still prioritizes valid, finite evaluations.
+                Other metrics are ranked by their raw values.
 
         Returns:
             Best program or None if database is empty
@@ -893,7 +899,7 @@ class ProgramDatabase:
             # Sort by specific metric
             sorted_programs = sorted(
                 [p for p in self.programs.values() if metric in p.metrics],
-                key=lambda p: p.metrics[metric],
+                key=lambda p: self._metric_rank_key(p, metric),
                 reverse=True,
             )
             if sorted_programs:
@@ -942,7 +948,9 @@ class ProgramDatabase:
 
         Args:
             n: Number of programs to return
-            metric: Metric to use for ranking (uses average if None)
+            metric: Defaults to fitness. An explicit metric excludes programs missing
+                that key. "combined_score" still prioritizes valid, finite evaluations.
+                Other metrics are ranked by their raw values.
             island_idx: If specified, only return programs from this island
 
         Returns:
@@ -973,7 +981,7 @@ class ProgramDatabase:
             # Sort by specific metric
             sorted_programs = sorted(
                 [p for p in candidates if metric in p.metrics],
-                key=lambda p: p.metrics[metric],
+                key=lambda p: self._metric_rank_key(p, metric),
                 reverse=True,
             )
         else:
@@ -1203,7 +1211,10 @@ class ProgramDatabase:
         self._cleanup_stale_island_bests()
 
         # Check best program
-        if self.best_program_id and self.best_program_id not in self.programs:
+        if self.best_program_id is not None and (
+            not isinstance(self.best_program_id, Hashable)
+            or self.best_program_id not in self.programs
+        ):
             logger.warning(f"Best program {self.best_program_id} not found, will recalculate")
             self.best_program_id = None
 
@@ -1233,6 +1244,15 @@ class ProgramDatabase:
         if self.programs and sum(len(island) for island in self.islands) == 0:
             logger.info("No island assignments found, distributing programs across islands")
             self._distribute_programs_to_islands()
+
+        # Without saved best IDs, the next add would treat its candidate as the
+        # first program. Rebuild missing IDs after island membership is known.
+        if self.programs and self.best_program_id is None:
+            self.best_program_id = max(self.programs.values(), key=self._program_rank_key).id
+        for i, island in enumerate(self.islands):
+            if island and self.island_best_programs[i] is None:
+                members = (self.programs[pid] for pid in island)
+                self.island_best_programs[i] = max(members, key=self._program_rank_key).id
 
     def _distribute_programs_to_islands(self) -> None:
         """
@@ -1451,6 +1471,18 @@ class ProgramDatabase:
             program.embedding = embd
         return is_novel
 
+    def _metric_rank_key(self, program: Program, metric: str) -> Any:
+        """Apply the usual failure ranking when combined_score is requested explicitly."""
+        value = program.metrics[metric]
+        if metric != "combined_score":
+            return value
+
+        valid, fitness = self._program_rank_key(program)
+        # Explicit queries compare integers exactly, even beyond float precision.
+        if isinstance(value, Integral) and not isinstance(value, bool):
+            return valid, int(value)
+        return valid, fitness
+
     def _program_rank_key(self, program: Program) -> Tuple[int, float]:
         """
         Compute a transitive sort key `(is_valid_finite, fitness)` for ranking programs.
@@ -1605,7 +1637,7 @@ class ProgramDatabase:
             # Log the change
             old_score = current_best.metrics.get("combined_score")
             new_score = program.metrics.get("combined_score")
-            if _is_number(old_score) and _is_number(new_score):
+            if fits_in_float(old_score) and fits_in_float(new_score):
                 score_diff = new_score - old_score
                 logger.info(
                     f"New best program {program.id} replaces {old_id} (combined_score: {old_score:.4f} → {new_score:.4f}, +{score_diff:.4f})"
@@ -1651,7 +1683,7 @@ class ProgramDatabase:
             # Log the change
             old_score = current_island_best.metrics.get("combined_score")
             new_score = program.metrics.get("combined_score")
-            if _is_number(old_score) and _is_number(new_score):
+            if fits_in_float(old_score) and fits_in_float(new_score):
                 score_diff = new_score - old_score
                 logger.debug(
                     f"Island {island_idx}: New best program {program.id} replaces {old_id} "
@@ -1896,6 +1928,10 @@ class ProgramDatabase:
                 weights = []
                 for prog in island_program_objects:
                     fitness = get_fitness_score(prog.metrics, self.config.feature_dimensions)
+                    # An infinite weight would make random.choices raise, so a
+                    # non-finite score gets the minimum weight
+                    if not math.isfinite(fitness):
+                        fitness = 0.0
                     # Add small epsilon to avoid zero weights
                     weights.append(max(fitness, 0.001))
 
@@ -2339,6 +2375,9 @@ class ProgramDatabase:
 
         logger.info("Performing migration between islands")
 
+        # Hold on to each source program because an earlier move can displace
+        # it from its cell and remove it from self.programs.
+        planned_moves: List[Tuple[Program, int]] = []
         if self.population_strategy and self.population_strategy.migrate:
             snapshot = self._population_snapshot()
             with _strategy_boundary():
@@ -2362,8 +2401,9 @@ class ProgramDatabase:
                         )
                     if move.program_id in self.islands[int(move.target_island)]:
                         raise ValueError("migration target must differ from source island")
-            for move in moves:
-                self._migrate_one(move.program_id, int(move.target_island))
+                    planned_moves.append((self.programs[move.program_id], int(move.target_island)))
+            for migrant, target_island in planned_moves:
+                self._migrate_one(migrant, target_island)
             self.last_migration_generation = max(self.island_generations)
             self._validate_migration_results()
             return
@@ -2372,7 +2412,6 @@ class ProgramDatabase:
         # while migrating lets an island's top slots go to copies it has just received (which
         # _migrate_one skips), and lets those copies displace its own programs from their cells
         # before they get the chance to migrate.
-        planned_moves = []
         for i, island in enumerate(self.islands):
             # Migrant copies are never migrated again, so they must not take migration slots
             island_programs = [
@@ -2395,10 +2434,10 @@ class ProgramDatabase:
 
             for migrant in migrants:
                 for target_island in target_islands:
-                    planned_moves.append((migrant.id, target_island))
+                    planned_moves.append((migrant, target_island))
 
-        for program_id, target_island in planned_moves:
-            self._migrate_one(program_id, target_island)
+        for migrant, target_island in planned_moves:
+            self._migrate_one(migrant, target_island)
 
         # Update last migration generation
         self.last_migration_generation = max(self.island_generations)
@@ -2407,32 +2446,43 @@ class ProgramDatabase:
         # Validate migration results
         self._validate_migration_results()
 
-    def _migrate_one(self, program_id: str, target_island: int) -> None:
-        migrant = self.programs.get(program_id)
-        if migrant is None or migrant.metadata.get("migrant", False):
+    def _migrate_one(self, migrant: Program, target_island: int) -> None:
+        if migrant.metadata.get("migrant", False):
             return
+        program_id = migrant.id
         target_island_programs = [
             self.programs[pid] for pid in self.islands[target_island] if pid in self.programs
         ]
         has_duplicate_code = any(p.code == migrant.code for p in target_island_programs)
         if has_duplicate_code:
             logger.debug(
-                f"Skipping migration of program {migrant.id[:8]} to island {target_island} "
+                f"Skipping migration of program {program_id[:8]} to island {target_island} "
                 f"(duplicate code already exists)"
             )
             return
 
+        # Adding the copy can evict the source. Read its feedback before admission,
+        # then store it under the new ID so re-evaluation can't overwrite either copy.
+        feedback = self.get_artifacts(program_id)
+        metadata = {**migrant.metadata, "island": target_island, "migrant": True}
+        # A worker's novelty pre-check only compared the program with its own island, so
+        # add() still has to check the copy against this one (and store its embedding).
+        metadata.pop("_novelty_prechecked", None)
         migrant_copy = Program(
             id=str(uuid.uuid4()),
             code=migrant.code,
             changes_description=migrant.changes_description,
             language=migrant.language,
-            parent_id=migrant.id,
+            parent_id=program_id,
             generation=migrant.generation,
             metrics=migrant.metrics.copy(),
-            metadata={**migrant.metadata, "island": target_island, "migrant": True},
+            metadata=metadata,
         )
         if self.add(migrant_copy, target_island=target_island) is not None:
+            if feedback:
+                self.store_artifacts(migrant_copy.id, feedback)
+                if self.config.db_path:
+                    self._save_program(migrant_copy)
             logger.info("Program %s migrated to island %d", migrant_copy.id[:8], target_island)
 
     def _validate_migration_results(self) -> None:
@@ -2972,6 +3022,9 @@ class ProgramDatabase:
         size_threshold = getattr(self.config, "artifact_size_threshold", 32 * 1024)  # 32KB default
 
         for key, value in artifacts.items():
+            # Evaluators also return numpy payloads (residuals, per-case scores), which
+            # json.dumps() below rejects. Convert them as to_dict() does for metrics.
+            value = _copy_field_value(value)
             size = self._get_artifact_size(value)
             if size <= size_threshold:
                 small_artifacts[key] = value
@@ -3101,19 +3154,28 @@ class ProgramDatabase:
 
     def _write_artifact_file(self, artifact_dir: str, key: str, value: Union[str, bytes]) -> None:
         """Write an artifact to a file"""
-        # Sanitize filename
-        safe_key = "".join(c for c in key if c.isalnum() or c in "._-")
+        # Percent-encode what a filename can't hold; _load_artifact_dir() decodes it
+        safe_key = "".join(
+            c if c.isalnum() or c in "._-" else quote(c, safe="", errors="replace") for c in key
+        )
+        if len(safe_key.encode("utf-8")) > 255:
+            # Too long for a filename once encoded: drop those characters instead
+            safe_key = "".join(c for c in key if c.isalnum() or c in "._-")
         if not safe_key:
             safe_key = "artifact"
+        if safe_key in (".", ".."):
+            # These name a directory, not a file: encode the dots (decoded on load)
+            safe_key = safe_key.replace(".", "%2E")
 
+        # safe_key is one path component: separators are percent-encoded above
         file_path = os.path.join(artifact_dir, safe_key)
 
         try:
             if isinstance(value, str):
-                with open(file_path, "w", encoding="utf-8") as f:
+                with open(file_path, "w", encoding="utf-8") as f:  # frame: ignore[CWE-22]
                     f.write(value)
             elif isinstance(value, bytes):
-                with open(file_path, "wb") as f:
+                with open(file_path, "wb") as f:  # frame: ignore[CWE-22]
                     f.write(value)
             else:
                 # Convert to string and write
@@ -3128,18 +3190,19 @@ class ProgramDatabase:
 
         try:
             for filename in os.listdir(artifact_dir):
+                key = unquote(filename)
                 file_path = os.path.join(artifact_dir, filename)
                 if os.path.isfile(file_path):
                     try:
                         # Try to read as text first
                         with open(file_path, "r", encoding="utf-8") as f:
                             content = f.read()
-                        artifacts[filename] = content
+                        artifacts[key] = content
                     except UnicodeDecodeError:
                         # If text fails, read as binary
                         with open(file_path, "rb") as f:
                             content = f.read()
-                        artifacts[filename] = content
+                        artifacts[key] = content
                     except Exception as e:
                         logger.warning(f"Failed to read artifact file {file_path}: {e}")
         except Exception as e:

@@ -152,6 +152,13 @@ def _listed_id(internal: str, rows) -> str:
     return internal
 
 
+def listed_model(model: str, *, list_models=None) -> dict | None:
+    """This organization's row for a model (its internal id) in GET /v1/models, else None. A
+    lookup failure raises: signed out or offline is not "no such model"."""
+    rows = (list_models or _list_models)()
+    return next((row for row in rows if model in (row.get("internal_id"), row.get("id"))), None)
+
+
 def _list_models() -> list[dict]:
     import asyncio
 

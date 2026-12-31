@@ -1,13 +1,13 @@
 [project]
 name = "gridstatus"
-version = "0.37.0"
+version = "0.38.0"
 readme = "README.md"
 description = "Access electricity grid data (load, fuel mix, prices, forecasts) from North American ISOs through one consistent Python API"
-requires-python = ">=3.10,<3.15"
+requires-python = ">=3.11,<3.15"
 authors = [
     { name = "Max Kanter", email = "kmax12@gmail.com" },
-    { name = "Will Koehrsen", email = "will@gridstatus.com"},
-    { name = "Ryan Kladar", email = "ryan@gridstatus.com"},
+    { name = "Will Koehrsen", email = "will@gridstatus.io"},
+    { name = "Ryan Kladar", email = "ryan@gridstatus.io"},
 ]
 
 keywords = [
@@ -38,11 +38,15 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "Intended Audience :: Financial and Insurance Industry",
     "Topic :: Scientific/Engineering :: Information Analysis",
-    "License :: OSI Approved :: BSD License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
 ]
-license = { file = "LICENSE" }
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
 dependencies = [
     "requests>=2.34.2,<3",
     "pandas ~=2.2",
@@ -51,8 +55,10 @@ dependencies = [
     "pytz >=2026.3",
     "beautifulsoup4 ~=4.13",
     "tabulate ~=0.9",
+    "tzfpy >=1.0,<3",
     "tqdm ~=4.67",
     "openpyxl ~=3.1",
+    "python-calamine ~=0.9",
     "pdfplumber ~=0.11",
     "lxml >=6.1.0,<7",
     "plotly ~=6.0",
@@ -60,7 +66,7 @@ dependencies = [
     "xlrd ~=2.0",
     "xmltodict ~=0.14",
     "certifi >=2025.1",
-    "cryptography>=50.0.0,<51",
+    "cryptography>=50.0.0,<52",
     "urllib3 >=2.7.0,<3",
     "idna >=3.15,<4",
     "frozendict ~=2.4",
@@ -97,7 +103,7 @@ dev = [
     "time-machine ~=2.16",
     "tornado>=6.5.8,<7",
     "jinja2 ~=3.1",
-    "pillow>=12.3.0,<13",
+    "pillow>=13.0.0,<14",
     "nbconvert >=7.17.1,<8",
     "bleach >=6.4.0,<7",
     "mistune >=3.2.1,<4",
@@ -117,6 +123,10 @@ dev = [
 "Changes" = "https://github.com/gridstatus/gridstatus/blob/main/CHANGELOG.md"
 "Issue Tracker" = "https://github.com/gridstatus/gridstatus/issues"
 
+[tool.uv]
+# soupsieve releases with security fixes need Python 3.11.5+; resolving the lock for older 3.11 patch releases keeps a vulnerable version.
+environments = ["python_full_version >= '3.11.5'"]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
@@ -125,10 +135,7 @@ build-backend = "hatchling.build"
 [tool.pytest.ini_options]
 testpaths = ["gridstatus/tests/*"]
 markers = [
-    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "integration: marks tests as integration tests that pull from an external API (deselect with '-m \"not integration\"')",
-    "real_sleep: do not mock time.sleep for retries/throttling (use when re-recording VCR cassettes against rate-limited APIs)",
-    "caiso_oasis: CAISO OASIS tests that share a rate limit; adds cooldown between tests when VCR_RECORD_MODE=all (use with real_sleep)",
 ]
 
 [tool.ruff]

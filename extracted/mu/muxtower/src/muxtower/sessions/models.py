@@ -123,6 +123,11 @@ class PendingAction(BaseModel):
         "`options` may be a no, else it is told so in its terminal. null: deny answers it, or not known, or from a "
         "node older than this field",
     )
+    can_skip: bool | None = Field(
+        default=None,
+        description="true: a held message that waits for the owner can go in its place: send it with `skip_question`, "
+        "this prompt's `request_id`. null: it cannot be skipped so, or from a node older than this field",
+    )
     request_id: str | None = Field(
         default=None,
         description="the id of this request, where it has one (a linked server's own, or one made of a "
@@ -266,6 +271,11 @@ class Capabilities(BaseModel):
         default=False,
         description="a Remote Control session only (the Claude app's, claude.ai's) that can be continued in a "
         "muxtower terminal on its machine (POST /continue); when not now, `Session.continue_blocked` says why",
+    )
+    linked_files: bool = Field(
+        default=False,
+        description="a file its agent links in a reply can be opened (POST /items/{seq}/file): its folder is on the "
+        "machine that runs it; false from a daemon before this field: such links are plain text",
     )
     side_chat: str | None = Field(
         default=None,
@@ -441,6 +451,12 @@ class Session(BaseModel):
         "POST …/send-now; `draft` first needs the terminal's input box cleared (it would be sent too); always "
         "`none` for an agent without such keys",
     )
+    background_tasks: list[str] = Field(
+        default_factory=list,
+        description="what its agent still runs in the background, as its terminal says it: a count and a kind each "
+        "(`1 shell`, `1 monitor`), four at most. Only to show: `state` says nothing of it. Empty when none is known, "
+        "which is not to say that none runs",
+    )
     held_inputs: list[HeldInputView] = Field(default_factory=list, description="the owner's messages held for a dialog")
 
     login_input_notice_id: str | None = Field(
@@ -539,6 +555,11 @@ class Session(BaseModel):
     )
     project_auto: bool = Field(default=False, description="`project` was worked out by muxtower, not set")
     permission_mode: str | None = Field(default=None, description="the permission mode it was started in, if one")
+    left_mode: bool = Field(
+        default=False,
+        description="its agent's hooks last said that it is no longer in `permission_mode`, the one it was started in; "
+        "false when they do not tell",
+    )
     project_anchor: str | None = Field(
         default=None,
         description="where its project sits in its device's folder tree: the main folder of the repository most "
@@ -838,6 +859,11 @@ class ConversationItem(BaseModel):
         description="the images and videos it shows: files it names (never a tool's input) and images inside a "
         "tool's result",
     )
+    helper: bool | None = Field(
+        default=None,
+        description="reply: a helper's (subagent's) words, not the session's own agent's: its links to files are "
+        "not opened",
+    )
     shared: SharedFile | None = Field(
         default=None, description="shared: the file, for GET /v1/sessions/{id}/shared/{file_id}"
     )
@@ -899,12 +925,14 @@ class Conversation(BaseModel):
 
 @dataclass(frozen=True)
 class ConversationNews:
-    """What the bus carries on `conversation:<session id>`, from every source: new or changed items, and the thread
-    they are of (`Conversation.thread`; None where the source names none). Thoughts among them are set apart
-    (`thoughts`), whoever publishes them: only who looks for them there sees any."""
+    """What the bus carries on `conversation:<session id>`, from every source: new or changed items, the thread they
+    are of (`Conversation.thread`; None where the source names none) and the run of numbers their seqs are of
+    (`Conversation.numbering`; None where it is not known to change, or nobody said). Thoughts among them are set
+    apart (`thoughts`), whoever publishes them: only who looks for them there sees any."""
 
     items: list[ConversationItem]
     thread: str | None = None
+    numbering: str | None = None
     thoughts: list[ConversationItem] = field(init=False)
 
     def __post_init__(self) -> None:

@@ -113,8 +113,8 @@ _SPELLINGS = {
     'samples task-history': {'word': '--run', 'fewest': 2, 'most': 2, 'flags': ['--json']},
     'samples tasks': {'word': '--run', 'options': {'--query': '--search'}, 'fewest': 1, 'most': 1, 'flags': ['--json']},
     'session project set': {'word': '--project', 'fewest': 1, 'most': 1, 'flags': ['--json']},
-    'span add': {'word': '--run', 'fewest': 1, 'most': 1, 'flags': ['--async', '--json', '--sync']},
-    'span list': {'word': '--run', 'fewest': 1, 'most': 1, 'flags': ['--json']},
+    'timeline add': {'word': '--run', 'fewest': 1, 'most': 1, 'flags': ['--async', '--json', '--sync']},
+    'timeline list': {'word': '--run', 'fewest': 1, 'most': 1, 'flags': ['--json']},
     'trial add': {'word': '--run', 'fewest': 2, 'most': 2, 'flags': ['--expand', '--files', '--json', '--no-expand', '--no-files', '--scrub-env', '--whole-run']},
     'trial expand': {'word': '--run', 'second_unless': '--all', 'fewest': 1, 'most': 2, 'flags': ['--all', '--dry-run', '--json']},
     'trial reconcile': {'word': '--run', 'fewest': 2, 'most': 2, 'flags': ['--json']},
@@ -123,7 +123,7 @@ _SPELLINGS = {
 # END HOOK_TABLES
 
 #: Options `main` takes out itself, so any command may carry them. `--keep-secrets` has a value.
-_FLAGS_ON_ANY_COMMAND = frozenset({DIRECTED_FLAG}) | HELP_FLAGS
+_FLAGS_ON_ANY_COMMAND = MANUAL_FLAGS | HELP_FLAGS
 
 
 def _use_main_spelling(args: "list[str]") -> "list[str]":

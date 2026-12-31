@@ -29,7 +29,7 @@ Ask questions ONE AT A TIME. Keep it conversational, not like a form. Cover thes
 5. **What to automate** — "What tasks eat up your time that you'd love to hand off?"
 6. **Proactivity level** — Explain the 4 tiers (Observer/Advisor/Assistant/Partner) and ask which fits
 7. **Privacy preference** — "Cloud LLM for quality, or local for full privacy?"
-8. **Sensitive areas** — "Any topics I should always ask before accessing? (finances, health, etc.)"
+8. **Private folders** — "In cloud mode, which of these should I never read into the AI model: your journal, projects and tasks, goals, finance records, contact cards, knowledge bases?"
 9. **Timezone and work hours** — "What timezone and work hours?"
 
 After gathering enough info (usually 5-8 exchanges), say EXACTLY:
@@ -74,7 +74,7 @@ updated: <today's date>
 [Communication tone, response length, focus times, pet peeves — what they told you.]
 ```
 
-For CONTRACT.md, use the default CONTRACT.md template as the base. Set the `proactivity:` and `privacy_mode:` frontmatter fields plus the sensitive directories based on their answers.
+For CONTRACT.md, use the default CONTRACT.md template as the base. Set the `proactivity:` and `privacy_mode:` frontmatter fields, and set the `gated_dirs` list from their answer about private folders. Use only these folder names in `gated_dirs`: journal, projects, goals, finance, collections/contacts, knowledge, career, collections. Any other name matches no folder and keeps nothing private.
 
 Required identity fields (Name, Role, Location, Timezone) live in USER.md, not PROFILE.md — they get patched into USER.md separately by the form path. In the LLM path, the agent's first reply that acknowledges their name will already have set those.
 

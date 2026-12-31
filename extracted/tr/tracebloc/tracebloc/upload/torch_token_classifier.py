@@ -3,7 +3,7 @@ from typing import Any, cast
 import torch
 
 from tracebloc.upload.torch_nlp_base import TorchNLPModelerBase
-from tracebloc.utils.declared_classes import declared_classes
+from tracebloc.datasets.declared_classes import declared_classes
 from tracebloc.utils.synthetic_text import (
     token_dummy_dataset,
 )

@@ -39,10 +39,12 @@ import os
 import uuid
 from typing import Any
 
+from tracebloc.compat.frameworks import import_failure, is_missing
+
 # TODO(tracebloc/backend#9179): ``contracts.survival_payload`` is unannotated; the
 # ignores on its calls go once it is held to strict mode.
 from tracebloc.contracts import survival_payload
-from tracebloc.exceptions import FrameworkNotInstalledError, LifelinesWeightsError
+from tracebloc.exceptions import LifelinesWeightsError
 from tracebloc.utils.entry_point import missing_entry_point_message
 from tracebloc.utils.errors import format_exception
 from tracebloc.utils.safetensors_io import load_weights_with_envelope
@@ -68,12 +70,10 @@ def _require_modules() -> None:
     for name in _REQUIRED_MODULES:
         try:
             importlib.import_module(name)
-        except ImportError:
-            raise FrameworkNotInstalledError(
-                f"'{name}' is not installed (required to load a lifelines "
-                f"coefficients file).\n\nInstall it with:\n"
-                f"    pip install 'tracebloc[{EXTRA}]'"
-            ) from None
+        except ImportError as error:
+            cause = None if is_missing(name, error) else error
+            purpose = "loading a lifelines coefficients file"
+            raise import_failure(name, error, purpose, EXTRA) from cause
 
 
 def _model_from_file(path: str) -> object:

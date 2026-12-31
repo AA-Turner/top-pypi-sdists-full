@@ -1,5 +1,5 @@
-"""The upload's averaging round-trip (RFC-0348 D.4), moved unchanged from
-``upload/model_upload.py``; ``Model`` inherits it.
+"""The upload's averaging round-trip (RFC-0348 D.4).
+``Model`` inherits it.
 
 ``run_training_step`` stages a pretrained-weights file, averages it with
 the just-trained weights, and loads the average back, the same way a

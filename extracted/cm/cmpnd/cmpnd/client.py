@@ -282,7 +282,7 @@ class Client:
 
         import dspy
 
-        from . import _reanchor_patch, _side_questions_patch, named_programs
+        from . import _proact_tracking, _reanchor_patch, _side_questions_patch, named_programs
 
         whole = named_programs.runs_itself(named)
         module = program if whole else named.module
@@ -311,6 +311,16 @@ class Client:
                 elif _side_questions_patch.is_side_questions(optimizer):
                     result = self._run_owned_optimization(
                         _side_questions_patch._run_tracked_compile,
+                        optimizer,
+                        module,
+                        trainset=trainset,
+                        valset=valset,
+                        kwargs=kwargs,
+                        declared_name=named.name,
+                    )
+                elif _proact_tracking.is_proact(optimizer):
+                    result = self._run_owned_optimization(
+                        _proact_tracking.run_tracked_compile,
                         optimizer,
                         module,
                         trainset=trainset,

@@ -16,6 +16,7 @@ from muxtower.folders.lister import FolderLister
 from muxtower.infra.audit import AuditLog
 from muxtower.nodes.attachments import NodeUploads
 from muxtower.nodes.direct import TOKEN_PREFIX
+from muxtower.nodes.linked_file import linked_file_step
 from muxtower.nodes.media import media_step
 from muxtower.nodes.processes import report
 from muxtower.nodes.protocol import CreateRequest
@@ -155,8 +156,10 @@ class NodeApi:
                 type_now, unseen_ok = params.get("type_now") is True, params.get("box_unseen_ok") is True
                 d.resolve_held(sid, str(params.get("input_id", "")), type_now=type_now, box_unseen_ok=unseen_ok)
             case "send_held_input":  # protocol 10
-                unseen_ok = params.get("box_unseen_ok") is True
-                d.send_held(sid, str(params.get("input_id", "")), box_unseen_ok=unseen_ok)
+                unseen_ok, skip = params.get("box_unseen_ok") is True, params.get("skip_question")
+                if skip is not None and not isinstance(skip, str):
+                    raise Invalid("skip_question is a request's id")
+                d.send_held(sid, str(params.get("input_id", "")), box_unseen_ok=unseen_ok, skip_question=skip)
             case "approve" | "restricted_approve":
                 option, answers, expected = params.get("option"), params.get("answers"), params.get("expected")
                 restricted = method == "restricted_approve" or params.get("owner") is not True
@@ -182,6 +185,8 @@ class NodeApi:
                 return shared_step(d, sid, params)
             case "media":
                 return media_step(d, sid, params)
+            case "linked_file":  # protocol 14
+                return linked_file_step(d, sid, params)
             case "accept_suggestion":
                 d.accept_suggestion(sid, str(params.get("text", "")))
             case "send_now":

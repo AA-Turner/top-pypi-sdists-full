@@ -1389,8 +1389,9 @@ class Orchestrator:
                         # Evaluate both absolute refusals before consuming approval.
                         # One existing gate covers this attempt: contract first,
                         # trust next, otherwise untrusted-content escalation.
-                        # The shared gate intentionally authorizes an action for
-                        # a conversation turn; it is not an exact-argument token.
+                        # The same reviewed arguments must reach the gate and
+                        # the dispatcher, even if an attachment changes on disk.
+                        dispatch_input = tc.input
                         if contract_action:
                             _reason = ""
                             _reason_text = ""
@@ -1401,11 +1402,20 @@ class Orchestrator:
                                 _reason = "trust_escalation"
                                 _reason_text = _orch_trust_result.reason
                             _gated = None
-                            if _reason:
+                            if contract_action == "send_email" and tc.input.get("attachments"):
+                                from agntspace.integrations.email_outbound import (
+                                    prepare_attachment_review,
+                                )
+
+                                dispatch_input = dict(tc.input)
+                                _gated = await asyncio.to_thread(
+                                    prepare_attachment_review, self._tool_executor, dispatch_input,
+                                )
+                            if _gated is None and _reason:
                                 _gate_fn = self._confirmation_gate_fn
                                 if callable(_gate_fn):
                                     _gated = _gate_fn(
-                                        contract_action, tc.name, tc.input,
+                                        contract_action, tc.name, dispatch_input,
                                         _reason, _reason_text,
                                     )
                                 else:
@@ -1419,10 +1429,10 @@ class Orchestrator:
                                         "needs_confirmation": True,
                                         "reason": _reason,
                                     }
-                            else:
+                            elif _gated is None:
                                 _esc_fn = self._untrusted_escalation_fn
                                 if callable(_esc_fn):
-                                    _gated = _esc_fn(contract_action, tc.name, tc.input)
+                                    _gated = _esc_fn(contract_action, tc.name, dispatch_input)
                             if _gated is not None:
                                 if _orch_trust_result:
                                     _gated = {
@@ -1472,7 +1482,7 @@ class Orchestrator:
                             _orch_log_tool_crash(self, agent_name, name, inp, exc, branch)
 
                         result = await run_tool(
-                            tc.name, tc.input,
+                            tc.name, dispatch_input,
                             registry=self._registry,
                             tool_executor=self._tool_executor,
                             on_crash=_on_crash,

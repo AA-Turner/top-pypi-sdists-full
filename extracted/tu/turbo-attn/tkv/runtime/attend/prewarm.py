@@ -234,6 +234,23 @@ def prewarm_prefill_kernels(
         k_centroids = k_centroids.to(device).contiguous().float()
         v_centroids = v_centroids.to(device).contiguous().float()
 
+    if include_codec:
+        warm_served_int8_builds(
+            report,
+            device=device,
+            dtype=dtype,
+            head_dim=codec_head_dim,
+            k_bit_width=k_bit_width,
+            v_bit_width=v_bit_width,
+            vq_mode_k=vq_mode_k,
+            vq_mode_v=vq_mode_v,
+            ring=ring is not None,
+            verify=bool(mtp_block_m and int(mtp_block_m) > 1),
+            softcap=bool(softcap),
+            alibi=alibi,
+            relbias=bool(rel_bias_extent),
+        )
+
     for window in sliding_windows:
         wsl = (int(window) - 1) if window else None
         wsr = 0 if window else None
@@ -483,6 +500,74 @@ def prewarm_served_widths(
             **kwargs,
         )
     return reports
+
+
+def warm_served_int8_builds(
+    report: PrewarmReport,
+    *,
+    device: torch.device,
+    dtype: torch.dtype,
+    head_dim: int,
+    k_bit_width: int,
+    v_bit_width: int,
+    vq_mode_k: bool,
+    vq_mode_v: bool,
+    ring: bool,
+    verify: bool,
+    softcap: bool = False,
+    alibi: bool = False,
+    relbias: bool = False,
+) -> None:
+    """Load every int8 prefill build a launch at these widths can select.
+
+    Probe launches sample the choice of build and leave the shapes they do not present cold, so the
+    set is taken from the choosers a launch itself asks (``launch_builds``), at any served width.
+    """
+    from tkv.kernels.cuda.prefill import turbo_attn_int8 as ti8
+
+    if not ti8.launch_flags().prefill_int8:
+        return
+    why = ti8.turbo_attn_int8_unsupported_reason(
+        head_dim=head_dim,
+        k_packed_dim=head_dim * k_bit_width // 8,
+        v_packed_dim=head_dim * v_bit_width // 8,
+        k_bit_width=k_bit_width,
+        v_bit_width=v_bit_width,
+        causal=True,
+        window_size_left=None,
+        window_size_right=None,
+        learnable_sink=None,
+        ancestor_mask=None,
+        num_splits=1,
+        hybrid=False,
+        q_dtype=dtype,
+        device=device,
+        vq_mode_k=vq_mode_k,
+        vq_mode_v=vq_mode_v,
+    )
+    if why is not None:
+        return
+    for tile, k_dec, v_dec in ti8.launch_builds(
+        k_bit_width,
+        v_bit_width,
+        vq_mode_k,
+        vq_mode_v,
+        head_dim=head_dim,
+        ring=ring,
+        verify=verify,
+        softcap=softcap,
+        alibi=alibi,
+        relbias=relbias,
+    ):
+        kind = "+".join(k for k in ("vref", "predec", "wide", "ring") if tile.get(k)) or "default"
+        label = f"codec/int8-build/{kind}/g{tile['seqgrid']}/dec{k_dec}{v_dec}"
+        t0 = time.perf_counter()
+        try:
+            ti8._module(head_dim, k_bit_width, v_bit_width, tile, k_dec=k_dec, v_dec=v_dec)
+        except Exception as e:  # noqa: BLE001 - a warmup must never break boot
+            report.skipped.append((label, repr(e)))
+            continue
+        report.variants.append((label, time.perf_counter() - t0))
 
 
 def cute_prefill_split_counts(

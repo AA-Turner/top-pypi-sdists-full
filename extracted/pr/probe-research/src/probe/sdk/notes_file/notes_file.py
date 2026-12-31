@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from probe.foundation.durable.durable import write_text_atomic
+from probe.generated.units import BYTES_PER_MIB
 from probe.sdk.merge3 import merge3
 
 
@@ -87,7 +88,7 @@ KEPT_META = ("refs", "note")
 #: The most bytes `read_plain` reads: Probe takes no write body over 32 MiB (`MAX_CONTENT_BYTES`), so no base, meta
 #: or landing written from its answers is near this, and a file a jailed child grew past it is never read whole
 #: (review of #6886 R4-4).
-MAX_PLAIN_BYTES = 64 * 1024 * 1024
+MAX_PLAIN_BYTES = 64 * BYTES_PER_MIB
 
 
 def read_plain(path: Path) -> bytes | None:

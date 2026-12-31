@@ -3,6 +3,8 @@ team flag) before relying on it."""
 
 from __future__ import annotations
 
+from probe.generated.api_paths import SERVER_FEATURES, TEAMS_FEATURES
+
 from .. import errors
 
 
@@ -32,7 +34,7 @@ class ServerFeaturesMixin:
         feats = getattr(self, "_server_features_cache", None)
         if feats is None:
             try:
-                data = self.transport.get("/v1/server/features")
+                data = self.transport.get(SERVER_FEATURES)
                 feats = frozenset((data or {}).get("features") or ())
             except errors.NotFoundError:
                 feats = frozenset()
@@ -72,7 +74,7 @@ class ServerFeaturesMixin:
         feats = getattr(self, "_team_features_cache", None)
         if feats is None:
             try:
-                data = self.transport.get("/v1/teams/features")
+                data = self.transport.get(TEAMS_FEATURES)
             except errors.NotFoundError:
                 data = {"features": []}  # an older server: none on
             listed = data.get("features") if isinstance(data, dict) else None

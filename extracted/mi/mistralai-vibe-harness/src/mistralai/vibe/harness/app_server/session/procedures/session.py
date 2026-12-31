@@ -34,11 +34,11 @@ from ..models.common import (
     TurnId,
 )
 from ..models.configuration import (
-    AgentConfig,
+    AgentHarnessState,
     InstructionsContent,
     InstructionsKey,
     KeyedInstructions,
-    PartialAgentConfig,
+    PartialAgentHarnessState,
 )
 from ..models.content import ContentBlock, TextContentBlock, refuse_unsupported_blocks
 from ..models.events import EventBatch
@@ -403,7 +403,7 @@ class InitialTurn(UserMessageInput):
 
 class SessionStartParams(SessionModel):
     idempotency_key: str | None = None
-    agent_config: AgentConfig
+    agent_config: AgentHarnessState
     history: list[HistoryImportEntry] = Field(
         default_factory=list,
         description=(
@@ -512,7 +512,7 @@ class SessionForkParams(SessionModel):
         ),
     )
     source_session_id: SessionId = Field(description="The Session to fork.")
-    agent_config: PartialAgentConfig | None = Field(
+    agent_config: PartialAgentHarnessState | None = Field(
         default=None,
         json_schema_extra=EXPERIMENTAL,
         description=(
@@ -945,16 +945,16 @@ class ConfigReadParams(SessionModel):
 
 
 class ConfigReadResponse(SessionModel):
-    config: AgentConfig
+    config: AgentHarnessState
 
 
 class ConfigWriteParams(SessionModel):
     session_id: SessionId
-    config: AgentConfig
+    config: AgentHarnessState
 
 
 class ConfigWriteResponse(SessionModel):
-    config: AgentConfig
+    config: AgentHarnessState
     last_event_id: EventId
 
 

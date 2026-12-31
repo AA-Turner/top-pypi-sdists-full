@@ -8,13 +8,15 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from probe.generated.api_paths import EXECUTION_RECORDS
+
 from ... import routes
 from ...artifact.kinds import ArtifactKind
 
 #: What `/v1/server/features` declares on a server with the route (review of #6875, B1).
 FEATURE = "run_execution_record"
 #: The record's own door on every server: content-addressed, names no run.
-OLD_RECORD_PATH = "/v1/execution-records"
+OLD_RECORD_PATH = EXECUTION_RECORDS
 #: Above this many queued ops, the run's lane is not scanned: delivery is behind, so the record queues (D2).
 _MAX_SCANNED_OPS = 1000
 

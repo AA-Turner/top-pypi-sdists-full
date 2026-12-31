@@ -14,6 +14,7 @@ from typing import Any
 
 from probe.foundation.credential_http.credential_http import open_request
 from probe.foundation.tls.tls import ssl_context
+from probe.generated.api_paths import PROJECT_RUNS, RUN_QUEUE_JOBS, RUN_TOKENS, SCOPE
 
 from .settings import Settings
 
@@ -45,7 +46,7 @@ class ProbeApi:
         unknown id. A later task's own run opens there when the job names no PROBE_PROJECT (D1)."""
         if not _is_uuid(run_id):
             return None
-        found = self._send("GET", f"/v1/scopes/{run_id}")
+        found = self._send("GET", SCOPE.format(scope_id=run_id))
         if found is None or found.get("kind") != "run":
             return None
         home = found.get("experiment_id") or found.get("project_id")
@@ -54,7 +55,7 @@ class ProbeApi:
     def find_project(self, ref: str) -> str | None:
         """The id of the project (or experiment) `ref` names, by id or slug; None when there is none."""
         if _is_uuid(ref):
-            found = self._send("GET", f"/v1/scopes/{ref}")
+            found = self._send("GET", SCOPE.format(scope_id=ref))
         else:
             found = self._send("GET", "/v1/scopes?" + urllib.parse.urlencode({"slug": ref}))
         if found is None or found.get("kind") not in _PROJECT_KINDS:
@@ -66,13 +67,13 @@ class ProbeApi:
     ) -> dict[str, Any]:
         """`headers`: the agent session that launched the job (`skypilot.build_session_headers`), so the run is
         that session's like the one `probe exec` opened (`runs.origin_session_id`)."""
-        created = self._send("POST", f"/v1/projects/{project_id}/runs", body, headers)
+        created = self._send("POST", PROJECT_RUNS.format(project_id=project_id), body, headers)
         if created is None:
             raise ProbeApiError("the project is gone")
         return created
 
     def mint_token(self, run_id: str) -> str:
-        minted = self._send("POST", f"/v1/runs/{run_id}/tokens", {})
+        minted = self._send("POST", RUN_TOKENS.format(run_ref=run_id), {})
         if minted is None or not minted.get("token"):
             raise ProbeApiError("no run token")
         return str(minted["token"])
@@ -82,7 +83,7 @@ class ProbeApi:
         own token, which the job carries: it records a run this key did not open (`probe exec`'s, A10), and only
         that run. None sends this server's key."""
         body = {"scheduler": "skypilot", "job_id": job_id, "task_id": task_id}
-        if self._send("POST", f"/v1/runs/{run_id}/queue-jobs", body, bearer=run_token) is None:
+        if self._send("POST", RUN_QUEUE_JOBS.format(run_ref=run_id), body, bearer=run_token) is None:
             raise ProbeApiError(f"POST /v1/runs/{run_id}/queue-jobs: HTTP 404 (not this credential's run)", 404)
 
     def _send(

@@ -3,20 +3,16 @@
 import hashlib
 import json
 import math
+import os
+import shlex
 from dataclasses import dataclass
 from typing import Literal, cast
 
-# 2: `process_start` takes `stdio`, and pipes processes report a stderr tail. A version 1
-# server would ignore `stdio` and start a terminal without an error.
-# 3: `process_start` takes `envBase` and `owner`, and `process_list`, `process_output`,
-# `process_write` and `process_stop` take the caller's `owner`. A version 2 server would
-# ignore them: give a clean child the server's environment, and show the model the stdio
-# MCP servers' processes.
-# 4: `process_start` takes optional `baseEnv` for `inherit` starts and shell resolution.
-PROTOCOL_VERSION = 4
-# A sandbox keeps its process server for as long as it lives, so a newer Runtime meets the
-# server an older one started. Version 4 speaks versions 2 and 3 both ways: a request whose
-# newer fields are absent or at their defaults means the same thing in the older version.
+# Protocol versions: 2 adds `stdio` + pipes stderr tail; 3 adds `envBase` + `owner`;
+# 4 adds optional `baseEnv` for `inherit` starts and shell resolution;
+# 5 adds `direct` command environment (runs argv with no shell; older servers get `unix`).
+PROTOCOL_VERSION = 5
+# Newer runtimes speak v2..v5 to surviving sandbox servers when newer fields stay at defaults.
 OLDEST_PROTOCOL_VERSION = 2
 _VERSION_3_FIELD_DEFAULTS: dict[str, str] = {"envBase": "inherit", "owner": "model"}
 MAX_FRAME_BYTES = 1_000_000
@@ -24,10 +20,17 @@ DEFAULT_OUTPUT_PAGE_BYTES = 16_000
 MAX_OUTPUT_PAGE_BYTES = 64_000
 PROCESS_SERVER_HOST = "127.0.0.1"
 PROCESS_SERVER_TOKEN_ENV = "MISTRAL_HARNESS_PROCESS_SERVER_TOKEN"
+PROCESS_SERVER_STARTUP_PROGRESS_ENV = "MISTRAL_HARNESS_PROCESS_SERVER_STARTUP_PROGRESS_PATH"
 # One whole argument of every server command line: another project's process census matches it.
 PROCESS_SERVER_MARKER = "--mistral-harness-process-server"
+# A frozen host's bootstrap markers. The `bootstrap` ones take a shell and a command, and the
+# `exec` ones a program and its JSON argv. A server keeps running from an older build while an
+# update replaces the binary it starts its bootstraps from, so the binary keeps every marker an
+# older server sends, with that marker's arguments.
 POSIX_PTY_BOOTSTRAP_MARKER = "--mistral-harness-posix-pty-bootstrap"
 POSIX_PIPES_BOOTSTRAP_MARKER = "--mistral-harness-posix-pipes-bootstrap"
+POSIX_PTY_EXEC_MARKER = "--mistral-harness-posix-pty-exec"
+POSIX_PIPES_EXEC_MARKER = "--mistral-harness-posix-pipes-exec"
 PROCESS_STOP_GRACE_SECONDS = 2.0
 PROCESS_FINALIZE_SECONDS = 1.0
 # How long past the server's own bound for an operation the client waits for the answer: the
@@ -50,24 +53,37 @@ type BackgroundProcessOperation = Literal[
     "process_wait",
     "process_dispose",
 ]
-type ProcessCommandEnvironment = Literal["unix", "git_bash", "powershell"]
-# `terminal` gives a command an interactive terminal. `pipes` connects stdin and stdout
-# without one, for line protocols such as stdio MCP: a terminal in canonical mode cuts
-# input lines at its line limit (4,095 bytes on Linux), echoes input into the output,
-# and interleaves stderr with stdout. With `pipes`, the server keeps only the last
-# `STDERR_TAIL_BYTES` of stderr, apart from the output.
+# `direct` runs no shell: `command` is `shlex.join(argv)`, and the server runs
+# `shlex.split(command)`, its first item looked up on the child's PATH, or from `cwd` when it
+# names a directory.
+type ProcessCommandEnvironment = Literal["unix", "git_bash", "powershell", "direct"]
+# `terminal` gives an interactive PTY; `pipes` avoids canonical line limits/echo (e.g. stdio MCP)
+# and keeps only the last `STDERR_TAIL_BYTES` of stderr separately.
 type ProcessStdio = Literal["terminal", "pipes"]
-# `inherit` starts a child from the server's environment plus its `env`; on POSIX, the
-# backend's `PROCESS_ENV_DEFAULTS` fill the terminal and pager variables neither sets.
-# `clean` starts it from `CLEAN_ENV_PATH`, `LANG`, `HOME`, `TMPDIR` and the server's
-# `CLEAN_ENV_NETWORK_NAMES` (CA bundle and proxy) plus its `env`, so a stdio MCP server gets
-# no other sandbox variable. `clean` is not `filtered`: the request's `env` goes
-# in as given, LD_PRELOAD or NODE_OPTIONS included. The source's configuration is checked
-# before it reaches here: the plugin server rules of the Agents SDK allow only
-# known variables.
+# `inherit` uses the server's env; `clean` uses minimal env (POSIX defaults or
+# `WINDOWS_CLEAN_ENV_NAMES`) + `CLEAN_ENV_NETWORK_NAMES` plus request `env` verbatim
+# (callers validate request `env` upstream).
 type ProcessEnvBase = Literal["inherit", "clean"]
 CLEAN_ENV_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 CLEAN_ENV_LANG = "C.UTF-8"
+# What the `mcp` library's `stdio_client` passes a server on Windows (its
+# `DEFAULT_INHERITED_ENV_VARS`), with TMP and COMSPEC.
+WINDOWS_CLEAN_ENV_NAMES = (
+    "APPDATA",
+    "COMSPEC",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "LOCALAPPDATA",
+    "PATH",
+    "PATHEXT",
+    "PROCESSOR_ARCHITECTURE",
+    "SYSTEMDRIVE",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "USERNAME",
+    "USERPROFILE",
+)
 _NETWORK_NAMES = (
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
@@ -83,11 +99,7 @@ CLEAN_ENV_NETWORK_NAMES: tuple[str, ...] = (
     *_NETWORK_NAMES,
     *(name.lower() for name in _NETWORK_NAMES),
 )
-# Who started a process. Each caller sees, stops, writes to and reads only its own: the
-# model's `process.*` tools never reach the processes of the stdio MCP host. The owner is
-# what the caller says, so the Runtime enforces this boundary: the model's tools accept no
-# `owner` argument and always ask as `model`. The sandbox does not: code running in it can
-# still see every process through /proc, or reach this server with its token.
+# Enforced by the Runtime (model tools always pass `model`), not as a sandbox security boundary.
 type ProcessOwner = Literal["model", "mcp_host"]
 DEFAULT_PROCESS_OWNER: ProcessOwner = "model"
 
@@ -263,8 +275,9 @@ def operation_for_server(
     """The protocol version and payload that tell ``server_version`` what ``payload`` means.
 
     An older server gets the request without newer fields that are absent or hold their
-    defaults, and a refusal when they don't: it would ignore them. A server outside the
-    versions this client speaks gets the request as is, and refuses it.
+    defaults, and a refusal when they don't: it would ignore them. It gets a `direct` start as
+    `unix`. A server outside the versions this client speaks gets the request as is, and
+    refuses it.
     """
     if server_version == PROTOCOL_VERSION or not speaks_protocol_version(server_version):
         return PROTOCOL_VERSION, payload
@@ -273,10 +286,14 @@ def operation_for_server(
         for field, default in _VERSION_3_FIELD_DEFAULTS.items()
         if server_version < 3 and payload.get(field, default) != default
     }
-    if "baseEnv" in payload:
+    if server_version < 4 and "baseEnv" in payload:
         needed["baseEnv"] = "<redacted>"
+    if server_version < 5 and payload.get("commandEnvironment") == "direct":
+        direct_argv(require_str(payload, "command"))
+        if os.name == "nt":
+            needed["commandEnvironment"] = "direct"
     if needed:
-        required = 4 if "baseEnv" in needed else 3
+        required = 5 if "commandEnvironment" in needed else (4 if "baseEnv" in needed else 3)
         raise ProcessProtocolError(
             "incompatible_process_server",
             f"{operation} needs process-server protocol {required}, and this "
@@ -288,6 +305,10 @@ def operation_for_server(
                 "fields": needed,
             },
         )
+    # TODO: remove the v2-v4 `direct` -> `unix` rolling-upgrade fallback once protocol v5 is
+    # deployed across all sandboxes.
+    if server_version < 5 and payload.get("commandEnvironment") == "direct":
+        payload = {**payload, "commandEnvironment": "unix"}
     if server_version >= 3:
         return server_version, payload
     return server_version, {
@@ -299,8 +320,13 @@ def require_version_payload(protocol_version: int, payload: JsonObject) -> None:
     """Refuse a frame carrying fields introduced in a newer protocol version."""
     if protocol_version >= PROTOCOL_VERSION:
         return
-    forbidden = ("baseEnv", *(_VERSION_3_FIELD_DEFAULTS if protocol_version < 3 else ()))
+    forbidden = (
+        *(("baseEnv",) if protocol_version < 4 else ()),
+        *(_VERSION_3_FIELD_DEFAULTS if protocol_version < 3 else ()),
+    )
     present = sorted(field for field in forbidden if field in payload)
+    if protocol_version < 5 and payload.get("commandEnvironment") == "direct":
+        present.append("commandEnvironment direct")
     if present:
         raise ProcessProtocolError(
             "invalid_request",
@@ -382,12 +408,24 @@ def require_bool(value: JsonObject, key: str) -> bool:
 
 def require_command_environment(value: JsonObject, key: str) -> ProcessCommandEnvironment:
     item = require_str(value, key)
-    if item not in {"unix", "git_bash", "powershell"}:
+    if item not in {"unix", "git_bash", "powershell", "direct"}:
         raise ProcessProtocolError(
             "invalid_request",
-            f"{key} must be unix, git_bash, or powershell",
+            f"{key} must be unix, git_bash, powershell, or direct",
         )
     return cast(ProcessCommandEnvironment, item)
+
+
+def direct_argv(command: str) -> list[str]:
+    try:
+        argv = shlex.split(command)
+    except ValueError as error:
+        raise ProcessProtocolError(
+            "invalid_request", f"a direct command must be shlex.join(argv): {error}"
+        ) from error
+    if not argv or not argv[0]:
+        raise ProcessProtocolError("invalid_request", "a direct command must name a program")
+    return argv
 
 
 def optional_process_stdio(value: JsonObject, key: str) -> ProcessStdio:

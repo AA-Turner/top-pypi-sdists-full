@@ -173,7 +173,10 @@ def _parser() -> argparse.ArgumentParser:
         help="also the cases that ran and failed",
     )
     resubmit.add_argument(
-        "--cases", default=None, help="these cases instead (labels or indices, a,b)"
+        "--cases",
+        default=None,
+        help="these cases instead, a,b (labels, or positions in the batch "
+        "counted from 0; labels count per scenario, from 1)",
     )
     resubmit.add_argument(
         "--array-parallelism",
@@ -278,8 +281,8 @@ def _main(argv: list[str] | None) -> int:
     if args.command != "collect" and _local_batch(args.batch_dir, args.own_files):
         print(  # noqa: T201
             f"Error: {args.batch_dir} holds a launcher=local batch, which ran "
-            "where it was started and has no SLURM job: run its command again to "
-            "run its cases again",
+            "where it was started and has no SLURM job: run its command again, "
+            "into a new output directory, to run its cases again",
             file=sys.stderr,
         )
         return 1

@@ -11,13 +11,15 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
+
+from probe.generated.api_paths import ME, WELL_KNOWN_OAUTH_PROTECTED_RESOURCE
 from ...sdk.settings.settings import resolve
 from ...foundation.request_identity.request_identity import DEVICE_HEADER, get_forwarded_device
 from ...foundation.tls.tls import ssl_context
 from probe.mcp.server.pool import _client_headers_var, _env
 
 
-_PROTECTED_RESOURCE_PATH = "/.well-known/oauth-protected-resource"
+_PROTECTED_RESOURCE_PATH = WELL_KNOWN_OAUTH_PROTECTED_RESOURCE
 
 
 def _oauth_discovery() -> dict | None:
@@ -230,7 +232,7 @@ async def _upstream_rejects(token: str) -> bool:
     try:
         headers = {"Authorization": f"Bearer {token}", **device}
         headers.update(_client_headers_var.get() or {})
-        response = await _verify_http_client().get("/v1/me", headers=headers)
+        response = await _verify_http_client().get(ME, headers=headers)
     except httpx.HTTPError:
         # Transient: neither accept nor reject is cached, so the next request asks
         # again rather than inheriting a verdict we never actually got.

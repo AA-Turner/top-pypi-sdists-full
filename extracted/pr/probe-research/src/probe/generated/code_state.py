@@ -23,7 +23,7 @@ this (an older one replaces the whole record and files a diff as `other`). Then,
    - `diff_sha256`: the sha256 of the stored file (the gzip, not the text); left out when nothing changed or the diff
      is not sent.
    - `changed_files`: `[{path, status, old_path, size_bytes, not_saved}]`. `status` is `added`, `modified`, `deleted`
-     or `renamed`; `old_path` only on a rename; `not_saved` says why the diff does not hold the file (`over 1 MB`;
+     or `renamed`; `old_path` only on a rename; `not_saved` says why the diff does not hold the file (`over 1 MiB`;
      `not compared with the commit`: of the same size, so it may be unchanged, and too large to read in time), and
      then the state is `changes_not_saved`, unless the entry has `is_optional`: a new key file, code a tool generated, or
      what is new outside the launch folder and is no code (a config or a notebook there warns when the command names it).
@@ -201,9 +201,11 @@ _ADD_FILES = (
     + _IF_ELSEWHERE + "{named}"
 )
 #: In a `CHANGES_NOT_SAVED` reason: a file git never had, so often data nobody wants in it.
-NEW_FILE_OVER_1_MB = "new file over 1 MB"
+NEW_FILE_OVER_1_MIB = "new file over 1 MiB"
 #: Why such a file, and any other of that size, is not saved, as a changed file's `not_saved`.
-OVER_1_MB = "over 1 MB"
+OVER_1_MIB = "over 1 MiB"
+#: What clients wrote until 2026-12; stored runs and installed clients still say it (`update_stored_reason`).
+_OLD_OVER_1_MB = "over 1 MB"
 #: The largest file a diff holds (D62); of a text file git tracks, the largest patch.
 MAX_FILE_BYTES = 1024 * 1024
 #: Why a changed Git LFS file is not saved, as a changed file's `not_saved`.
@@ -271,7 +273,7 @@ CODE_SUFFIXES = (
     ".ts", ".tsx", ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".cu", ".cuh", ".metal", ".rs", ".go", ".java", ".kt",
     ".scala", ".swift", ".rb", ".pl", ".lua", ".jl", ".r", ".cs", ".f90", ".proto", ".sql",
 )  # fmt: skip
-#: No `.json`: a small one is config, one over 1 MB is data.
+#: No `.json`: a small one is config, one over 1 MiB is data.
 CONFIG_SUFFIXES = (".yaml", ".yml", ".toml", ".jsonc", ".json5", ".jsonnet", ".libsonnet", ".ini", ".cfg", ".conf", ".gin")
 #: What a rebuild installs from (captured as files from the root); `requirements*.txt` and `constraints*.txt` are too.
 LOCKFILE_NAMES = ("uv.lock", "poetry.lock", "pyproject.toml", "environment.yml", "package-lock.json", "Cargo.lock")
@@ -288,7 +290,7 @@ DATA_SUFFIXES = frozenset((
     ".tar", ".tgz", *_COMPRESSED_SUFFIXES,
 ))  # fmt: skip
 #: The `not_saved` of a file left out for its size. A Git LFS file can be small.
-_SIZE_REASONS = (OVER_1_MB, NOT_COMPARED, LFS_FILE)
+_SIZE_REASONS = (OVER_1_MIB, _OLD_OVER_1_MB, NOT_COMPARED, LFS_FILE)
 #: The jsonpath that finds them in a record's `code`; Postgres hands over few files for Python to judge. No brace in it.
 SIZE_REASONS_PATH = "$.changed_files[*] ? (" + " || ".join(f'@.not_saved == "{why}"' for why in _SIZE_REASONS) + ")"
 
@@ -367,6 +369,11 @@ def _has_dropped_remote(code: Mapping[str, Any]) -> bool:
     return any(isinstance(part, dict) and part.get(DROPPED_REMOTE_KEY) is True for part in found)
 
 
+def update_stored_reason(reason: str) -> str:
+    """A stored reason, or a changed file's `not_saved`, in today's words: clients wrote `over 1 MB` until 2026-12."""
+    return reason.replace(_OLD_OVER_1_MB, OVER_1_MIB)
+
+
 def read_code_state(meta: Any) -> dict[str, Any] | None:
     """`{state, reason, checked}` of a snapshot row's meta, and `set_by_hand` when it says so; None when it has none or a
     state no client stores (an older or newer client). `checked` is False when the remote did not answer, None when nothing says."""
@@ -376,7 +383,7 @@ def read_code_state(meta: Any) -> dict[str, Any] | None:
     if found["state"] not in STATE_WORDS or found["state"] == CHANGES_UPLOADING:
         return None
     reason, checked = found.get("reason"), found.get("checked")
-    reason = _clean_text(reason, REASON_MAX_CHARS) if isinstance(reason, str) else None
+    reason = _clean_text(update_stored_reason(reason), REASON_MAX_CHARS) if isinstance(reason, str) else None
     state = {
         "state": found["state"], "reason": reason or None, "checked": checked if isinstance(checked, bool) else None,
         **({SET_BY_HAND_KEY: True} if found.get(SET_BY_HAND_KEY) is True else {}),
@@ -549,13 +556,16 @@ def describe_files_left_out(files: list[dict[str, Any]]) -> str:
 
 
 def _describe_left_out(file: Mapping[str, Any]) -> str:
-    """`train.py: over 1 MB`; the reason alone for what is said of no single file."""
+    """`train.py: over 1 MiB`; the reason alone for what is said of no single file."""
     reason = _describe_reason(file)
     return str(reason) if file.get("path") == NO_SINGLE_FILE else f"{file.get('path')}: {reason}"
 
 
 def _describe_reason(file: Mapping[str, Any]) -> Any:
-    return NEW_FILE_OVER_1_MB if (file.get("status"), file["not_saved"]) == ("added", OVER_1_MB) else file["not_saved"]
+    why = file["not_saved"]
+    if why not in (OVER_1_MIB, _OLD_OVER_1_MB):
+        return why
+    return NEW_FILE_OVER_1_MIB if file.get("status") == "added" else OVER_1_MIB
 
 
 def is_code_warning(state: str) -> bool:
@@ -640,7 +650,7 @@ def _choose_file_fix(reason: str, code: Mapping[str, Any] | None) -> str:
         return _FIX_CHANGED_AFTER_START
     if reason.startswith(NOT_COMPARED) or CHANGES_NOT_READ in reason or has_unread_changes(code):
         return _FIX_NOT_COMPARED
-    return _FIX_NEW_LARGE_FILE if NEW_FILE_OVER_1_MB in reason else _FIXES[CHANGES_NOT_SAVED]
+    return _FIX_NEW_LARGE_FILE if NEW_FILE_OVER_1_MIB in reason else _FIXES[CHANGES_NOT_SAVED]
 
 
 def _build_held_fix(run_ref: str, reason: str | None, code: Mapping[str, Any] | None) -> str | None:
@@ -654,7 +664,7 @@ def _build_held_fix(run_ref: str, reason: str | None, code: Mapping[str, Any] | 
     is_all = len(held) == len(files) and said == _clean_text(describe_files_left_out(files), REASON_MAX_CHARS)
     path = _quote_path(held[0].get("path")) if len(held) == 1 else None
     fix = _FIX_HELD if is_all else _FIX_HELD_AND_OTHERS
-    if NEW_FILE_OVER_1_MB in said:
+    if NEW_FILE_OVER_1_MIB in said:
         fix = fix.replace("the other changes,", f"the other changes{_OR_IGNORE},")
     if _has_late_file(code):
         fix = _PUT_BACK + fix

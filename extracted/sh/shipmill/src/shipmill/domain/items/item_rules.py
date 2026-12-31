@@ -36,6 +36,7 @@ from shipmill.domain.items.item_text import (
     Parent,
     Person,
     Ref,
+    author_of,
     by_agent,
     by_trusted,
     covers_part,
@@ -64,7 +65,7 @@ from shipmill.domain.items.kind import Kind
 from shipmill.domain.items.label import LabelName, Labels
 from shipmill.domain.items.repo_reads import DECIDED_WINDOW, Answer, RepoReads, TagDiff, no_checkout
 from shipmill.domain.items.source import ItemSource, Known, Unread
-from shipmill.domain.items.state import PLAN_ROW, UNREAD, Derivation, PullRow, Triaged
+from shipmill.domain.items.state import PLAN_ROW, UNREAD, Derivation, PullRow, Triaged, relays_done
 from shipmill.domain.marks import codec, config_marks, plan_marks, question_family, thread_marks
 from shipmill.domain.marks import verdicts as verdict_marks
 from shipmill.domain.marks.codec import FILED_KIND, READINGS_KIND, CommentRef, Marker, Token
@@ -1669,14 +1670,21 @@ def remark_recorder(remark: Remark, bot_login: str | None) -> bool:
     return bot_login in (None, ANY_APP) and remark.author.bot
 
 
-def done_report(comment: dict[str, Any], people: Sequence[str], bot_login: str | None, read: Marker | None) -> bool:
-    """A comment whose reading, ``read``, records `done=yes` (spec 017, spec 160 section 3), by
-    one of the item's assignees or a trusted author: the person says their part is finished. A
-    typed "done" no reading covers reports nothing"""
-    if not readings.says(read, "done"):
-        return False
+def done_report(
+    comment: dict[str, Any], people: Sequence[str], bot_login: str | None, read: Marker | None
+) -> str | None:
+    """Who reported the step done in a comment, None for no done report: its author, when its reading,
+    ``read``, records `done=yes` (spec 017, spec 160 section 3) and it is one of the item's assignees or
+    a trusted author, the person saying their part is finished; or the person a relayed `done` pair
+    names (#3876), when `item_text.relays_done` counts its author, the App alone (D-62). A typed "done"
+    no reading covers reports nothing"""
+    relayed = thread_marks.done_by(comment["body"])
+    if relayed is not None:
+        return relayed if relays_done(author_of(comment), bot_login) else None
     author = login(comment.get("author"))
-    return any(same_login(author, p) for p in people) or by_trusted(comment, bot_login)
+    if not readings.says(read, "done"):
+        return None
+    return author if any(same_login(author, p) for p in people) or by_trusted(comment, bot_login) else None
 
 
 def no_assignee_note(issue: dict[str, Any]) -> str:
@@ -1751,9 +1759,9 @@ def person_text(issue: dict[str, Any], repo: tuple[str, str], bot_login: str | N
             if thread_marks.opens(c["body"], thread_marks.HANDOFF) and by_trusted(c, bot_login)
         ),
         tuple(
-            (i, login(c.get("author")))
+            (i, by)
             for i, (c, r) in enumerate(zip(comments, read, strict=True))
-            if done_report(c, people, bot_login, r)
+            if (by := done_report(c, people, bot_login, r)) is not None
         ),
         tuple(
             timestamp(c["createdAt"]).astimezone(UTC)
@@ -2838,7 +2846,7 @@ def held_by(row: Mapping[str, Any], roles: Roles | None) -> str:
     held by people (WITH_PERSON) whose assignees or teams include one of the --role maintainer=
     fillers, a login or a team compared case-blind, which is held by the maintainer. Without
     --role flags no maintainer is resolved, so it stays people. S-173-32: a self-found issue that
-    nothing else blocks is held by the maintainer, whose +1 it waits for"""
+    nothing else blocks is held by the maintainer, whose acceptance it waits for"""
     if row["state"] == "BLOCKED" and row.get("note") == SELF_FOUND_NOTE:
         return MAINTAINER
     found = str(STATE_ROWS[row["state"]].holder)
@@ -3071,13 +3079,19 @@ def filed_origin(body: TextFacts) -> str | None:
 
 
 def accepted(facts: ItemFacts, setup: Setup) -> bool:
-    """S-165-5: a `+1` on the body by a login the maintainer role resolves (its users, --role
-    maintainer=), never the --bot-login's; a comment, a reading or a note counts for nothing"""
-    maintainers = setup.maintainers()
+    """S-165-5: the newest decision note the --bot-login wrote on the issue accepts it, in the name of
+    a login the maintainer role resolves (its users, --role maintainer=), never the --bot-login's. A
+    later note without `accept` takes it back; a reaction or any other comment counts for nothing"""
     bot = setup.bot_login
-    return any(
-        login.casefold() in maintainers and not (bot is not None and same_login(login, bot))
-        for login in facts.accepted_by
+    if bot is None:
+        return False
+    written = (question_family.note_of(r.opening) for r in facts.comments if same_login(r.author.login, bot))
+    newest = next(reversed([note for note in written if note is not None]), None)
+    return (
+        newest is not None
+        and newest.accept
+        and newest.by.casefold() in setup.maintainers()
+        and not same_login(newest.by, bot)
     )
 
 

@@ -156,6 +156,9 @@ class VllmAdapter:
         phases=frozenset({Phase.CONFIG, Phase.MODEL_LOADED, Phase.KV_READY}),
         budget_model=BudgetModel.BYTES,
         ring_layouts=frozenset({"lanes"}),
+        # stage_for_forward runs inside graph capture. It cannot seed the
+        # importance pool from Q/K with a host pass over the prompt lengths.
+        ring_slots_only=True,
         sliding_window=True,
         kv_sharing=True,
         tree_speculation=True,

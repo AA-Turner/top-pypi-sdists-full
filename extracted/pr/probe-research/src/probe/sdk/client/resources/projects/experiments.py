@@ -4,7 +4,7 @@ create, fork, resolve, ensure and read experiments and their documents
 
 from __future__ import annotations
 import builtins
-from .....generated.models import (
+from .....generated.sdk_models import (
     ArtifactOut,
     ExperimentGroupOut,
     ExperimentInheritedOut,
@@ -22,6 +22,16 @@ from ....delivery.transport.transport import Page
 from ...resource import Resource
 import shlex
 from typing import Any
+
+from probe.generated.api_paths import (
+    PROJECT_EXPERIMENT,
+    PROJECT_EXPERIMENTS,
+    PROJECT_EXPERIMENT_FORK,
+    PROJECT_EXPERIMENT_INHERITED,
+    PROJECT_EXPERIMENT_OVERVIEW,
+    PROJECT_EXPERIMENT_OVERVIEW_STATUS,
+    PROJECT_EXPERIMENT_SESSIONS,
+)
 from .....models import ProjectKind as _ProjectKind
 
 from .... import errors
@@ -187,7 +197,7 @@ class ExperimentsMixin:
             body["hidden"] = bool(is_hidden)
         _put_authorship(body, authored_by)
         if can_queue:
-            written = self.write("POST", f"/v1/projects/{project_id}/experiments", body)
+            written = self.write("POST", PROJECT_EXPERIMENTS.format(project_ref=project_id), body)
             if written is None:
                 if document is not None:
                     self._queue_experiment_document(slug, document, authored_by)
@@ -195,9 +205,9 @@ class ExperimentsMixin:
         else:
             written = post_keyed(
                 self,
-                f"/v1/projects/{project_id}/experiments",
+                PROJECT_EXPERIMENTS.format(project_ref=project_id),
                 lambda idempotent: self.transport.post(
-                    f"/v1/projects/{project_id}/experiments", body, idempotent=idempotent
+                    PROJECT_EXPERIMENTS.format(project_ref=project_id), body, idempotent=idempotent
                 ),
             )
         row = _from_experiment_api(written)
@@ -229,7 +239,7 @@ class ExperimentsMixin:
             return
         body: dict[str, Any] = {"document": document}
         _put_authorship(body, authored_by)
-        self.write("PATCH", f"/v1/projects/{UNPLACED_PROJECT}/experiments/{slug}", body)
+        self.write("PATCH", PROJECT_EXPERIMENT.format(project_ref=UNPLACED_PROJECT, experiment_ref=slug), body)
 
     def fork_experiment(
         self,
@@ -266,14 +276,14 @@ class ExperimentsMixin:
         try:
             if can_queue:
                 written = self._on_experiment(
-                    lambda p, e: self.write("POST", f"/v1/projects/{p}/experiments/{e}/fork", body),
+                    lambda p, e: self.write("POST", PROJECT_EXPERIMENT_FORK.format(project_ref=p, experiment_ref=e), body),
                     source, project_id, can_queue=True,
                 )
                 return None if written is None else _from_experiment_api(written)
             return _from_experiment_api(
                 self._on_experiment(
                     lambda p, e: self.transport.post(
-                        f"/v1/projects/{p}/experiments/{e}/fork", body
+                        PROJECT_EXPERIMENT_FORK.format(project_ref=p, experiment_ref=e), body
                     ),
                     source,
                     project_id,
@@ -304,7 +314,7 @@ class ExperimentsMixin:
         try:
             return self._on_experiment(
                 lambda p, e: self.transport.get(
-                    f"/v1/projects/{p}/experiments/{e}/inherited", params=params
+                    PROJECT_EXPERIMENT_INHERITED.format(project_ref=p, experiment_ref=e), params=params
                 ),
                 experiment_id,
                 project_id,
@@ -329,7 +339,7 @@ class ExperimentsMixin:
         body: dict[str, Any] = {"document": document}
         _put_authorship(body, authored_by)
         written = self._on_experiment(
-            lambda p, e: self.transport.patch(f"/v1/projects/{p}/experiments/{e}", body),
+            lambda p, e: self.transport.patch(PROJECT_EXPERIMENT.format(project_ref=p, experiment_ref=e), body),
             experiment_id,
             project_id,
         )
@@ -359,7 +369,7 @@ class ExperimentsMixin:
         refuse_held_slug(self, slug, EXPERIMENT)
         if project_id:
             try:
-                row = self.transport.get(f"/v1/projects/{project_id}/experiments/{slug}")
+                row = self.transport.get(PROJECT_EXPERIMENT.format(project_ref=project_id, experiment_ref=slug))
             except errors.NotFoundError:
                 return None
             except errors.RosError as exc:
@@ -439,7 +449,7 @@ class ExperimentsMixin:
         callers of the project address, as ``parent_project_id``)."""
         project, experiment = self._locate_experiment(experiment_id, project_id)
         return _from_experiment_api(
-            self.transport.get(f"/v1/projects/{project}/experiments/{experiment}")
+            self.transport.get(PROJECT_EXPERIMENT.format(project_ref=project, experiment_ref=experiment))
         )
 
     def get_experiment_document(
@@ -477,9 +487,9 @@ class ExperimentsMixin:
         project, experiment = self._locate_experiment(experiment_id, project_id)
         if status_only:
             return self.transport.get(
-                f"/v1/projects/{project}/experiments/{experiment}/overview/status"
+                PROJECT_EXPERIMENT_OVERVIEW_STATUS.format(project_ref=project, experiment_ref=experiment)
             )
-        return self.transport.get(f"/v1/projects/{project}/experiments/{experiment}/overview")
+        return self.transport.get(PROJECT_EXPERIMENT_OVERVIEW.format(project_ref=project, experiment_ref=experiment))
 
     def list_experiment_sessions(
         self,
@@ -496,7 +506,7 @@ class ExperimentsMixin:
         parameters as :meth:`list_project_sessions`."""
         project, experiment = self._locate_experiment(experiment_id, project_id)
         return self.transport.get(
-            f"/v1/projects/{project}/experiments/{experiment}/sessions",
+            PROJECT_EXPERIMENT_SESSIONS.format(project_ref=project, experiment_ref=experiment),
             params=_session_page_params(order, after, limit),
         )
 

@@ -674,6 +674,11 @@ _DIRECTIONS: tuple[SelectOption, ...] = (
     SelectOption("left", "Left"),
     SelectOption("right", "Right"),
 )
+#: A lane change's choices: a side, or the lane the vehicle is on.
+_LANE_CHOICES: tuple[SelectOption, ...] = (
+    *_DIRECTIONS,
+    SelectOption("keep", "Keep lane"),
+)
 
 #: How the editor labels each of ``route.model.PLACEMENT_SIDES``.
 _SIDE_LABELS: dict[str, str] = {
@@ -763,6 +768,21 @@ def _rule_field(default: str = "less_than") -> FieldSpec:
 #: The runtime conditions' own ``tolerance`` default, which a card left without
 #: one keeps: a document written before the field existed means what it meant.
 EQUAL_TO_DEFAULT_TOLERANCE = 1e-6
+
+
+def _ecu_device_field() -> FieldSpec:
+    """The HILS configuration's device a card talks to an ECU on."""
+    return FieldSpec(
+        name="device",
+        label="Device",
+        kind="text",
+        default=None,
+        required=False,
+        help=(
+            "The HILS configuration's device. Leave empty for the one that has "
+            "the virtual ECU."
+        ),
+    )
 
 
 def _tolerance_field(unit: str, example: str) -> FieldSpec:
@@ -1262,7 +1282,24 @@ register_action_spec(
                 label="Direction",
                 kind="select",
                 default="left",
-                options=_DIRECTIONS,
+                options=_LANE_CHOICES,
+                help=(
+                    "Keep lane: no lane change; overriding, one under way is "
+                    "dropped."
+                ),
+            ),
+            FieldSpec(
+                name="lanelets_ahead",
+                label="Lanelets ahead",
+                kind="int",
+                minimum=0,
+                default=0,
+                required=False,
+                help=(
+                    "Cross beside the lanelet this many on from the one it is "
+                    "on, straight on at forks; Start after counts from there. "
+                    "0: beside the one it is on."
+                ),
             ),
             FieldSpec(
                 name="start_after_m",
@@ -1520,6 +1557,45 @@ register_action_spec(
             "(ego.entity=hils) while the card runs, as a break in the "
             "communication path would: a CAN frame, a LiDAR's or a camera's "
             "packets.  No effect on any other ego."
+        ),
+    )
+)
+
+register_action_spec(
+    ActionSpec(
+        type_id="ecu_send",
+        title="Send to ECU",
+        category="Vehicle / HILS",
+        builder="build_ecu_send_action",
+        target="..actions:EcuSendAction",
+        actor_kinds=("ego",),
+        visual_kind="instant",
+        fields=(
+            FieldSpec(
+                name="message",
+                label="ECU / message",
+                kind="text",
+                default="",
+                help=(
+                    "The virtual ECU whose inputs are set, or, with a device, "
+                    "the message sent to it, by the name its codec gives it."
+                ),
+            ),
+            FieldSpec(
+                name="fields",
+                label="Fields",
+                kind="text",
+                default="",
+                help=(
+                    "Comma-separated name=value: ignition=true, set_speed=40. "
+                    "A virtual ECU keeps them until they are set again."
+                ),
+            ),
+            _ecu_device_field(),
+        ),
+        description=(
+            "Set the inputs of a virtual ECU of the ego (ego.entity=hils), or "
+            "send an ECU under test one message.  No effect on any other ego."
         ),
     )
 )
@@ -2022,6 +2098,74 @@ register_action_spec(
             "Goal card's Action state "
             "(Complete) to have a road user leave where its route ends, "
             "rather than drive on wherever its traffic takes it."
+        ),
+    )
+)
+
+register_action_spec(
+    ActionSpec(
+        type_id="teleport",
+        title="Teleport",
+        category="Vehicle / Motion",
+        builder="build_teleport_action",
+        target="..actions:TeleportAction",
+        actor_kinds=("vehicle", "pedestrian", "prop"),
+        visual_kind="instant",
+        builds=(
+            BuiltArgument(
+                kwarg="position",
+                target="..coordinate:Lanelet2Pose",
+                parts=(
+                    BuiltPart(
+                        args=(
+                            ("lanelet_id", "lanelet_id"),
+                            ("s", "s"),
+                            ("t", "t"),
+                            ("heading", "heading"),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        fields=(
+            FieldSpec(
+                name="lanelet_id",
+                label="Lanelet",
+                kind="lanelet",
+                default=0,
+                help="The lanelet the entity is put on.",
+            ),
+            FieldSpec(name="s", label="s", kind="number", default=0.0, unit="m"),
+            FieldSpec(
+                name="t",
+                label="t",
+                kind="number",
+                default=0.0,
+                unit="m",
+                required=False,
+            ),
+            FieldSpec(
+                name="heading",
+                label="Heading",
+                kind="number",
+                default=0.0,
+                unit="rad",
+                required=False,
+                help="Turned from the lane's direction.",
+            ),
+            FieldSpec(
+                name="keep_speed",
+                label="Keep speed",
+                kind="bool",
+                default=True,
+                required=False,
+                help="A road user keeps its speed along its new heading.",
+            ),
+        ),
+        description=(
+            "Move a vehicle, pedestrian or prop in the scene to another place "
+            "at once: OpenSCENARIO's TeleportAction during a run.  Whatever "
+            "drives it drives it on from there."
         ),
     )
 )
@@ -3504,6 +3648,55 @@ register_action_spec(
 
 register_action_spec(
     ActionSpec(
+        type_id="speed_cap",
+        title="Speed Cap",
+        category="Vehicle / Motion",
+        builder="build_speed_cap_action",
+        target="..actions:SpeedCapAction",
+        visual_kind="continuous",
+        fields=(
+            FieldSpec(
+                name="relative_to",
+                label="Relative to",
+                kind="entity",
+                default=None,
+                help=(
+                    "The entity whose speed caps the vehicle's: a selector "
+                    "follows whichever it picks each tick."
+                ),
+            ),
+            FieldSpec(
+                name="delta_kmh",
+                label="Delta",
+                kind="number",
+                default=0.0,
+                required=False,
+                unit="km/h",
+                help="Added to its speed (times the factor); the cap.",
+            ),
+            FieldSpec(
+                name="factor",
+                label="Factor",
+                kind="number",
+                minimum=0.0,
+                default=1.0,
+                required=False,
+                help="Its speed is multiplied by this before the delta is added.",
+            ),
+        ),
+        description=(
+            "Keep a vehicle no faster than another entity's speed, times a "
+            "factor, plus a delta, from when the card fires until the end: "
+            "it caps whatever speed the speed cards command, and takes no "
+            "control of its own.  With a selector of the vehicle ahead, the "
+            "vehicle closes on it at the delta more and keeps its own speed "
+            "with none ahead."
+        ),
+    )
+)
+
+register_action_spec(
+    ActionSpec(
         type_id="set_relative_speed",
         title="Set Relative Speed",
         category="Vehicle / Motion",
@@ -3547,13 +3740,38 @@ register_action_spec(
                     "never completes); off reads it once, when the card starts."
                 ),
             ),
+            FieldSpec(
+                name="max_kmh",
+                label="At most",
+                kind="number",
+                minimum=0.0,
+                default=None,
+                required=False,
+                unit="km/h",
+                help="The target is never faster than this; empty for no cap.",
+            ),
+            FieldSpec(
+                name="otherwise_kmh",
+                label="Without it",
+                kind="number",
+                minimum=0.0,
+                default=None,
+                required=False,
+                unit="km/h",
+                help=(
+                    "The target while the entity is not in the scene (or a "
+                    "selector picks none); empty commands nothing meanwhile."
+                ),
+            ),
             _SPEED_RATE_FIELD,
         ),
         description=(
             "Command a vehicle to drive at another entity's speed, times a "
             "factor, plus a delta (OpenSCENARIO's RelativeTargetSpeed).  Read "
             "once when the card starts -- given a rate, it stays running until "
-            "the vehicle has reached that speed -- or followed every tick."
+            "the vehicle has reached that speed -- or followed every tick.  "
+            "The entity may be a selector: followed continuously, whichever "
+            "entity it picks each tick."
         ),
     )
 )
@@ -5318,6 +5536,120 @@ register_condition_spec(
             _tolerance_field("m/s", "0.1 m/s"),
         ),
         description="Speed of a single entity.",
+    )
+)
+
+register_condition_spec(
+    ConditionSpec(
+        type_id="ecu_value",
+        title="ECU value",
+        category="Entity",
+        builder="build_ecu_value_condition",
+        target="..conditions:EcuValueCondition",
+        visual=ConditionVisual(
+            metric="ECU value",
+            target="message",
+            target_prefix="ECU",
+            rule="rule",
+            value="value",
+            details=("field",),
+        ),
+        fields=(
+            FieldSpec(
+                name="message",
+                label="ECU / message",
+                kind="text",
+                default="",
+                help=(
+                    "The virtual ECU read, or, with a device, the message the "
+                    "ECU under test sends, by the name its codec gives it."
+                ),
+            ),
+            FieldSpec(
+                name="field",
+                label="Variable",
+                kind="text",
+                default="state",
+                help=(
+                    "A variable of the virtual ECU (state is its active state), "
+                    "or a field of the message."
+                ),
+            ),
+            _rule_field("equal_to"),
+            FieldSpec(
+                name="value",
+                label="Value",
+                kind="text",
+                default="",
+                help='A number, true, false, or text (a state), which only "=" compares.',
+            ),
+            _ecu_device_field(),
+            FieldSpec(
+                name="tolerance",
+                label="Tolerance (=)",
+                kind="number",
+                default=EQUAL_TO_DEFAULT_TOLERANCE,
+                required=False,
+                help='Only read by the "=" predicate, comparing numbers.',
+            ),
+        ),
+        description=(
+            "Holds while a variable of a virtual ECU of the ego "
+            "(ego.entity=hils), or a field an ECU under test sends, meets the "
+            "rule.  Never holds on any other ego."
+        ),
+    )
+)
+
+
+register_condition_spec(
+    ConditionSpec(
+        type_id="relative_heading",
+        title="Relative Heading",
+        category="Entity",
+        builder="build_relative_heading_condition",
+        target="..conditions:RelativeHeadingCondition",
+        argmap=(("entity", "entity_name"),),
+        visual=ConditionVisual(
+            metric="Heading off lane",
+            subject="entity",
+            rule="rule",
+            value="value",
+            unit="rad",
+        ),
+        fields=(
+            _entity_field("entity", "Subject"),
+            _rule_field("less_than"),
+            FieldSpec(
+                name="value", label="Angle", kind="number", default=0.1, unit="rad"
+            ),
+            FieldSpec(
+                name="lanelet_id",
+                label="Lanelet",
+                kind="lanelet",
+                default=None,
+                required=False,
+                help=(
+                    "The lanelet whose direction the entity's heading is "
+                    "compared with.  Blank: the lane the entity is on."
+                ),
+            ),
+            FieldSpec(
+                name="s",
+                label="s",
+                kind="number",
+                default=0.0,
+                unit="m",
+                required=False,
+                help="Where along the lanelet its direction is read.",
+            ),
+            _tolerance_field("rad", "0.01 rad"),
+        ),
+        description=(
+            "How far the entity points away from a lane's direction, from 0 "
+            "(along it) to pi (against it), either side alike: "
+            "scenario_simulator_v2's RelativeHeadingCondition."
+        ),
     )
 )
 

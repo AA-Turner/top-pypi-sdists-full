@@ -166,6 +166,7 @@ reachable_label = "Also reachable from the Claude apps"
 # row. These three come first, each told by words of its own: a question may ask "Do you want to …?" over "1. Yes", and
 # what a plan quotes is no permission.
 name = "question"
+skippable = true # one Escape leaves all of it, from any of its steps, and ends the turn (seen in 2.1.358)
 replaces_prompt = true
 state = "needs_answer"
 pattern = '\n[ \t]*❯[ \t]*(?:\d+\.|\[)[^\n]*\n(?s:.*)(?i:Enter\s+to\s+(?:select|submit))\b'
@@ -483,6 +484,15 @@ shown = '(?m)^❯[^\n]*\n(?:[ \t][^\n]*\n)*?[ \t]+(?:⎿\s+Queued\s+·\s+)?ctrl\
 box_empty = '─{8,}[^\n]*\n❯[\s\u00a0]*(?:Press\s+up\s+to\s+edit\s+queued\s+messages\s*)?\n─{8,}'
 keys = [{ key = "C-x" }, { key = "C-s" }]
 
+[background_tasks]
+# What it still runs in the background, as the bar under its box says it: "⏵⏵ auto mode on · 1 shell · ↓ to manage"
+# (2.1.358; "1 shell, 1 monitor" is told of, not captured). Only a count and one of these words, and only with the hint
+# after it on the same line: the owner's own status line stands under the box too, and may say "3 agents". A narrow pane
+# cuts the hint short ("↓ to ma…"): nothing is told then.
+lines = [
+  '(?i)(?:^|[·,])[ \t]*([1-9][0-9]{0,3}[ \t]+(?:(?:background|local|remote)[ \t]+)?(?:tasks?|(?:sub)?agents?|shells?|bash(?:es)?|monitors?|cron(?:[ \t]+jobs?)?)(?:[ \t]+running)?)[ \t]*(?=[·,][^\n]*↓[ \t]+to[ \t]+manage\b)',
+]
+
 [submit]
 # Characters that reach it in one read take it for a paste past about 64 (CJK or not), and an Enter in that read
 # becomes a new line: the message stays in the box (2.1.341; it happens when it reads late, a busy moment). So a
@@ -615,6 +625,7 @@ id = "bypassPermissions"
 label = "Bypass permissions"
 args = ["--permission-mode", "bypassPermissions"]
 dangerous = true
+unrestricted = true
 
 [[models]]
 id = "opus"

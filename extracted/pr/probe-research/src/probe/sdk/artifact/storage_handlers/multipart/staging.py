@@ -8,11 +8,13 @@ import time
 from pathlib import Path
 from typing import Any
 
+from probe.generated.units import BYTES_PER_MIB, SECONDS_PER_HOUR
+
 from .... import errors
 from .....foundation.durable.durable import file_lock, fsync_directory, try_clone
 from probe.sdk.artifact.storage_handlers.multipart.queue import _live_op_ids, list_letters, list_letters_waiting_for_run
 #: An orphaned staged copy (its op gone) is kept this long before gc.
-_ORPHAN_GRACE_SECONDS = 3600
+_ORPHAN_GRACE_SECONDS = SECONDS_PER_HOUR
 
 
 def staged_dir(journal: Any) -> Path:
@@ -95,7 +97,7 @@ def stage(journal: Any, src: str, op_id: str, *, allow_copy: bool = True, can_li
     free = _free_bytes(directory)
     pinned, waiting = _pinned(journal, directory)
     if free - floor < pinned + size:
-        mib = 1 << 20
+        mib = BYTES_PER_MIB
         raise StageRefused(
             f"it could not be staged for a later upload: {free // mib} MiB free on the outbox's "
             f"disk, less its {floor // mib} MiB floor, does not cover its {size // mib} MiB"

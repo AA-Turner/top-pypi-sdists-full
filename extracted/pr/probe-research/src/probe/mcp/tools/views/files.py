@@ -3,6 +3,8 @@
 from __future__ import annotations
 import hashlib
 from typing import Any
+
+from probe.generated.units import BYTES_PER_MIB
 from ....sdk import errors
 from ....shared.reads.search_contract import EntityType
 from ....shared.reads.status_labels import add_status_labels
@@ -12,7 +14,7 @@ from probe.mcp.tools.view import _Req, _ViewData
 
 # Rows fetched past the caller's offset — far more than any sane token_budget
 # emits, so a page costs one backend call. The slice is client-side because the
-# spans/artifacts/events routes take no offset (only `limit`).
+# timeline events/artifacts/events routes take no offset (only `limit`).
 _PAGE_FETCH = 200
 
 # Transcript sectioning. GET /v1/sessions/{id}/transcript returns ONE complete
@@ -22,7 +24,7 @@ _PAGE_FETCH = 200
 # meaningful context, small enough that the cursor lands with usable granularity.
 _TRANSCRIPT_SECTION_LINES = 40
 #: Artifact `content` view: text files up to this size; larger ones download.
-_ARTIFACT_CONTENT_MAX_BYTES = 2 * 1024 * 1024
+_ARTIFACT_CONTENT_MAX_BYTES = 2 * BYTES_PER_MIB
 _TRANSCRIPT_CONTEXT_DEFAULT = 3
 _TRANSCRIPT_CONTEXT_MAX = 20
 #: A paper card's cap per text leaf. Twin of the search index's abstract cap,
@@ -287,26 +289,31 @@ class FileViewsMixin:
             rows=self.source.experiment_versions(str(entity["id"])), rows_key="versions"
         )
 
+    def _get_start_line(self, lines: list[str], filters: dict[str, Any]) -> int:
+        """The first line to read: `start_line`, or the first of the `last_lines`."""
+        if "last_lines" not in filters:
+            return self._transcript_int(filters, "start_line", default=1, floor=1)
+        if "start_line" in filters:
+            raise errors.ValidationError(
+                "last_lines and start_line are two places to start; pass one", status=422
+            )
+        count = self._transcript_int(filters, "last_lines", default=1, floor=1)
+        # A text ending in a newline has one more, empty line: it is read but not counted here.
+        end = len(lines) - 1 if len(lines) > 1 and not lines[-1] else len(lines)
+        return max(1, end - count + 1)
+
     def _line_sections(
-        self, lines: list[str], request: _Req, payload: dict[str, Any], *, noun: str
+        self, lines: list[str], request: _Req, payload: dict[str, Any], *, noun: str,
+        shown: list[str | None] | None = None,
     ) -> _ViewData:
         """One text document as bounded line sections: a plain read pages from
         `start_line` (or over the `last_lines`), `grep` returns the matching lines of that part with
         `context_lines` around each (`shaping/line_search.py`). Shared by session transcripts and artifact
-        content, so both read and page the same way."""
-        total = len(lines)
+        content, so both read and page the same way. `shown` is what a plain read prints for each line, None
+        for one folded into a line above (`views/sessions/conversation.py`); `grep` always searches `lines`."""
         window = request.offset + _PAGE_FETCH
         grep = request.filters.get("grep")
-        start = self._transcript_int(request.filters, "start_line", default=1, floor=1)
-        if "last_lines" in request.filters:
-            if "start_line" in request.filters:
-                raise errors.ValidationError(
-                    "last_lines and start_line are two places to start; pass one", status=422
-                )
-            count = self._transcript_int(request.filters, "last_lines", default=1, floor=1)
-            # A text ending in a newline has one more, empty line: it is read but not counted here.
-            end = total - 1 if total > 1 and not lines[-1] else total
-            start = max(1, end - count + 1)
+        start = self._get_start_line(lines, request.filters)
         if grep is None:
             if "context_lines" in request.filters:
                 # Accepted-but-inert is the lie the filter table guards against,
@@ -314,14 +321,18 @@ class FileViewsMixin:
                 raise errors.ValidationError(
                     "context_lines only applies together with grep", status=422
                 )
-            starts = range(start, total + 1, _TRANSCRIPT_SECTION_LINES)
+            printed = lines if shown is None else shown
+            numbers = [n for n in range(start, len(lines) + 1) if printed[n - 1] is not None]
+            starts = numbers[::_TRANSCRIPT_SECTION_LINES]
+            # A section runs up to the next one, so lines folded at its end are counted in it.
+            ends = [*(first - 1 for first in starts[1:]), len(lines)]
             rows = [
                 {
-                    "line_start": a,
-                    "line_end": min(total, a + _TRANSCRIPT_SECTION_LINES - 1),
-                    "text": "\n".join(lines[a - 1 : a + _TRANSCRIPT_SECTION_LINES - 1]),
+                    "line_start": first,
+                    "line_end": last,
+                    "text": "\n".join(text for text in printed[first - 1 : last] if text is not None),
                 }
-                for a in starts[:window]
+                for first, last in list(zip(starts, ends))[:window]
             ]
             return _ViewData(
                 payload=payload,

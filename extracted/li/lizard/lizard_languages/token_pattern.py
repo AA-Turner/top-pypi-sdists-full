@@ -6,7 +6,9 @@ into spans reuses that pattern instead of compiling it for every span.
 
 import re
 from functools import reduce
-from operator import or_
+from operator import itemgetter, or_
+
+from lizard_core.combining_marks import reading_marks
 
 
 _COMPILED_PATTERNS = {}
@@ -63,7 +65,7 @@ _FLAG_VALUES = {
 
 def is_grouped_type_argument_token(token):
     return (token.startswith("<") and token.endswith(">")
-            and _WILDCARD_ARGUMENT_TOKEN.fullmatch(token) is not None)
+            and reading_marks(_WILDCARD_ARGUMENT_TOKEN, token).fullmatch(token) is not None)
 
 
 def _addition_key(addition):
@@ -72,13 +74,13 @@ def _addition_key(addition):
     return _FLAG_PATTERN.sub('', addition), flags
 
 
-def compiled_token_pattern(addition=''):
+def compiled_token_pattern(addition='', source=''):
     key = _addition_key(addition)
     pattern = _COMPILED_PATTERNS.get(key)
     if pattern is None:
         pattern = _compile_token_pattern(*key)
         _COMPILED_PATTERNS[key] = pattern
-    return pattern
+    return reading_marks(pattern, source)
 
 
 def _compile_token_pattern(addition, flags):
@@ -111,8 +113,8 @@ def _compile_token_pattern(addition, flags):
         r"|.)", re.M | re.S | flags)
 
 
-def _token_text(match):
-    return match.group(0)
+# Called for every token, so avoid a Python function.
+_token_text = itemgetter(0)
 
 
 def tokens_in_span(pattern, source, start, end, token_class=None,

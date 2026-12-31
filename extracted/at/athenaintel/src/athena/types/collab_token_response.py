@@ -15,7 +15,7 @@ class CollabTokenResponse(UniversalBaseModel):
 
     branch: typing.Optional[str] = pydantic.Field(default=None)
     """
-    Document branch.
+    The branch the token opens, and the only one: `main` is the live version. Pass it on as the `branch` query parameter.
     """
 
     doc_id: str = pydantic.Field()
@@ -36,6 +36,11 @@ class CollabTokenResponse(UniversalBaseModel):
     rest_url: str = pydantic.Field()
     """
     REST base URL. Endpoints follow {rest_url}/{name}/v1/{org}/{doc_id} (ydoc, activity, changeset).
+    """
+
+    sheet_engine_license_key: typing.Optional[str] = pydantic.Field(default=None)
+    """
+    Only on a spreadsheet's token, and null on every other: the license key the spreadsheet engine in the app opens with. It is the same for everyone and opens no data; it comes with the token so that no published package holds it.
     """
 
     token: str = pydantic.Field()

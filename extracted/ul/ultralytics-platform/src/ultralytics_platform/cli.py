@@ -399,8 +399,8 @@ def dataset_files(dataset: Path, task: str | None) -> tuple[str, Path | None, di
     )
     yaml_data = None
     if task == "classify":
-        root, directories = source, [source / split for split in ("train", "val", "test")]
-        if not (source / "train").is_dir() or not any((source / split).is_dir() for split in ("val", "test")):
+        root, directories = source, [source / split for split in ("train", "val", "validation", "valid", "test")]
+        if not (source / "train").is_dir() or not any(directory.is_dir() for directory in directories[1:]):
             raise ValueError("Classification data requires train/ and val/ or test/ class directories")
     else:
         yaml_file = find_dataset_yaml(source) if source.is_dir() else source
@@ -652,8 +652,12 @@ def cloud_train(client: Platform, tokens: list[str]) -> int:
                 raise ValueError(mismatch)
             print(f"Dataset: {uri} ({'reused; Platform edits since its upload are kept' if existing else 'uploading'})")
             if not existing:
-                dataset = client.datasets.create(  # Platform infers the task from the labels during ingest
-                    owner=owner, dataset=slug, name=ds_name, visibility="private"
+                dataset = client.datasets.create(  # Platform infers the task from labels, but class folders hold none
+                    owner=owner,
+                    dataset=slug,
+                    name=ds_name,
+                    visibility="private",
+                    task="classify" if yaml_data is None and not archive else NOT_GIVEN,
                 )
                 session = upload_file(client, archive or target_zip, "datasets", dataset["id"])
                 if target_zip:
@@ -758,7 +762,7 @@ def prediction_result(image, path: str, prediction: dict, names: dict, task: str
 
 def save_predictions(source: Path, response: dict, args: dict) -> None:
     """Reuse YOLO's image/video, label, crop, and display writers without running local inference."""
-    from ultralytics.cfg import DEFAULT_CFG_DICT
+    from ultralytics.cfg import DEFAULT_CFG_DICT, get_save_dir
     from ultralytics.data.build import load_inference_source
     from ultralytics.engine.predictor import BasePredictor
     from ultralytics.nn.autobackend import default_class_names
@@ -767,7 +771,8 @@ def save_predictions(source: Path, response: dict, args: dict) -> None:
     if (task := response["metadata"].get("task")) is None:  # optional in the contract
         raise ValueError("Platform did not report the model task, so predictions cannot be converted")
     writer = BasePredictor(cfg=DEFAULT_CFG_DICT | args | {"task": task, "mode": "predict"})
-    options, directory = writer.args, writer.save_dir
+    options = writer.args
+    directory = writer.save_dir = get_save_dir(options)
     writer.dataset = dataset = load_inference_source(str(source), batch=1, vid_stride=options.vid_stride)
     writer.source_type = dataset.source_type  # setup_source() state that save_predicted_images() reads
     if options.save or options.save_txt or options.save_crop:

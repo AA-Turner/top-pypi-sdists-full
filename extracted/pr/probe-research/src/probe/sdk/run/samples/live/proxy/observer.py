@@ -11,6 +11,8 @@ import threading
 import zlib
 from dataclasses import dataclass
 
+from probe.generated.units import BYTES_PER_MIB
+
 from ......generated.samples import AttemptOutcome, AttemptPhase
 from .dialect import Dialect, Reply, ToolCall
 from .routes import Route
@@ -20,7 +22,7 @@ log = logging.getLogger("probe.samples.proxy")
 
 #: Events waiting at most, and their bodies' bytes; past either the forward path drops them (counted on `dropped`).
 QUEUE_MAX = 4096
-QUEUE_MAX_BYTES = 256 * 1024 * 1024
+QUEUE_MAX_BYTES = 256 * BYTES_PER_MIB
 #: Why a rollout ended `error` when the proxy it went through stopped under it.
 PROXY_ERROR_REASON = "probe_proxy"
 _TOOL_ARGUMENTS_CHARS = 400

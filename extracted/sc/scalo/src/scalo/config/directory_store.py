@@ -46,11 +46,12 @@ Usage:
 
 import copy
 import hashlib
+import io
 import os
 import tempfile
 import threading
 from collections.abc import Generator, Mapping
-from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, Callable
 
@@ -128,12 +129,13 @@ class DirectoryConfigStore:
 
         # table -> (data, SHA-256 of the file's bytes). An mtime key misses a same-size rewrite inside one timestamp tick.
         self._cache: dict[str, tuple[dict, bytes]] = {}
+        # Set by the first full read, after which a table not in the cache is a new one.
+        self._read_once = False
         self._lock = threading.RLock()
-        # Writes per table, so a refresh that read a file before a write does not store what it read.
-        self._writes: dict[str, int] = {}
-        self._repo_lock: AbstractContextManager[Any] = (
-            _repo_locks.setdefault(self._directory, threading.RLock()) if self._is_git else nullcontext()
-        )
+        # Held by each write and each refresh, so a refresh never stores a file it read before a write.
+        self._repo_lock = threading.RLock()
+        if self._is_git:
+            self._repo_lock = _repo_locks.setdefault(self._directory, self._repo_lock)
 
         # Change watchers: table_name -> list of callbacks
         self._watchers: dict[str, list[Callable[[str, dict], None]]] = {}
@@ -237,7 +239,7 @@ class DirectoryConfigStore:
     def refresh(self) -> None:
         """Re-read every table now, without waiting for the next poll.
 
-        A table changed on disk notifies its watchers, and a table whose file is gone leaves the cache.
+        A table changed or added on disk notifies its watchers, and a table whose file is gone leaves the cache.
         """
         self._refresh_all()
 
@@ -411,7 +413,6 @@ class DirectoryConfigStore:
     ) -> None:
         """Cache the written table (None drops it) and commit it where the store is a git repo."""
         with self._lock:
-            self._writes[table] = self._writes.get(table, 0) + 1
             if entry is None:
                 self._cache.pop(table, None)
             else:
@@ -499,16 +500,15 @@ class DirectoryConfigStore:
                     # A new branch starts at HEAD, so the working tree already matches it.
                     self._repo.refs[ref_name] = self._repo.head()
                     self._repo.refs.set_symbolic_ref(HEADREF, ref_name)
+            changes = self._read_changes()
 
         logger.info(f"Switched to branch: {branch}")
-
-        # Refresh cache after branch switch (files may differ)
-        self._refresh_all()
+        self._notify_changes(changes)
 
     # -- Watch ----------------------------------------------------------
 
     def on_change(self, table: str, callback: Callable[[str, dict], None]) -> None:
-        """Register a callback for when a table's config changes.
+        """Register a callback for when a table's config changes, or its file appears or goes.
 
         The callback receives (table_name, new_data_dict) and is invoked
         from the background refresh thread. The dict is the callback's own
@@ -544,18 +544,20 @@ class DirectoryConfigStore:
 
     def _refresh_all(self) -> None:
         """Re-read all YAML files (including subdirectories), detect changes, notify watchers."""
+        with self._repo_lock:
+            changes = self._read_changes()
+        self._notify_changes(changes)
+
+    def _read_changes(self) -> list[tuple[str, dict]]:
+        """Read every table into the cache and return the ones that changed, ``{}`` for one whose file is gone."""
         files = self._table_files()
         with self._lock:
             # A table written since the glob has its file now, so it stays.
             gone = [t for t in self._cache if t not in files and not self._table_path(t).exists()]
-            for table in gone:
-                del self._cache[table]
-        for table in gone:
-            self._notify_watchers(table, {})
+            held = {table: self._cache.pop(table)[0] for table in gone}
+        changes: list[tuple[str, dict]] = [(table, {}) for table, data in held.items() if data]
 
         for table, path in files.items():
-            with self._lock:
-                writes = self._writes.get(table, 0)
             try:
                 raw = path.read_bytes()
             except FileNotFoundError:
@@ -576,25 +578,40 @@ class DirectoryConfigStore:
                 continue
 
             with self._lock:
-                if self._writes.get(table, 0) != writes:
-                    continue
-                old_entry = self._cache.get(table)
                 self._cache[table] = (data, digest)
 
-            # Notify watchers if data actually changed
-            if old_entry is not None:
-                old_data, _ = old_entry
-                if old_data != data:
-                    self._notify_watchers(table, data)
+            # A new file that is still empty says nothing yet, and {} would read as a table that is gone.
+            old = cached[0] if cached else {}
+            if old != data and (cached or self._read_once):
+                changes.append((table, data))
+        self._read_once = True
+        return changes
+
+    def _notify_changes(self, changes: list[tuple[str, dict]]) -> None:
+        for table, data in changes:
+            self._notify_watchers(table, data)
 
     def _notify_watchers(self, table: str, data: dict) -> None:
-        """Invoke registered change callbacks for a table."""
-        callbacks = self._watchers.get(table, [])
-        for cb in callbacks:
-            try:
-                cb(table, copy.deepcopy(data))
-            except Exception as e:
-                logger.error(f"Config change callback error for '{table}': {e}")
+        """Invoke registered change callbacks for a table, so that each one's last call has the newest data."""
+        for callback in list(self._watchers.get(table, [])):
+            # What replaced it has calls of its own, which may already have come.
+            if self._held(table) != data:
+                return
+            told: dict | None = data
+            while told is not None:
+                try:
+                    callback(table, copy.deepcopy(told))
+                except Exception as e:
+                    logger.error(f"Config change callback error for '{table}': {e}")
+                # Data that came during the call may have been told first, and this call would be the last.
+                newest = self._held(table)
+                told = newest if newest != told else None
+
+    def _held(self, table: str) -> dict:
+        """Return a table's cached data, ``{}`` for a table with none."""
+        with self._lock:
+            entry = self._cache.get(table)
+        return entry[0] if entry else {}
 
     # -- Internal: Table Name Handling ---------------------------------
 
@@ -869,7 +886,14 @@ class DirectoryConfigStore:
 
         try:
             refspec = f"refs/heads/{branch}".encode()
-            git.push(self._repo, remote_location="origin", refspecs=[refspec])
+            # dulwich reports to stdout and stderr, and its success line has the remote's URL, credentials included.
+            quiet = io.BytesIO()
+            pushed = git.push(
+                self._repo, remote_location="origin", refspecs=[refspec], outstream=quiet, errstream=quiet
+            )
+            if refused := [error for error in (pushed.ref_status or {}).values() if error]:
+                logger.error(f"Git push to origin/{branch} was refused: {', '.join(refused)}")
+                return
             logger.debug(f"Git pushed to origin/{branch}")
         except Exception as e:
             logger.error(f"Git push failed: {e}")

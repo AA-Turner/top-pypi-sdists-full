@@ -9,7 +9,7 @@ Like :class:`~tracebloc.training.submitter.ExperimentSubmitter` and
 :class:`~tracebloc.training.loss.LossFunctionConfig`, this is a
 **coordinator**, not a state-owning sub-object (see docs/ARCHITECTURE.md):
 it holds only the facade reference and reads plan state live through the
-read-through :class:`~tracebloc.training.submitter._FacadePrivates` shim at
+read-through :class:`~tracebloc.training.facade_coordinator._FacadePrivates` shim at
 call time. Both methods are pure reads — they never write facade state and
 never call the error accumulator.
 """
@@ -27,7 +27,7 @@ from tracebloc.training.shape import (  # training/'s shared category lists
     _TABULAR_CATEGORIES,  # pyright: ignore[reportPrivateUsage]
     _TEXT_SEQUENCE_CATEGORIES,  # pyright: ignore[reportPrivateUsage]
 )
-from tracebloc.training.submitter import _FacadeCoordinator  # pyright: ignore[reportPrivateUsage]
+from tracebloc.training.facade_coordinator import _FacadeCoordinator  # pyright: ignore[reportPrivateUsage]
 from tracebloc.utils.class_order import class_order_text
 from tracebloc.utils.constants import (
     CLASSLESS_CATEGORIES,
@@ -37,7 +37,7 @@ from tracebloc.utils.constants import (
 )
 
 # ``_IMAGE_CATEGORIES`` are the categories whose plan carries image fields
-# (``dataType`` and the image augmentations). Every other category trains on
+# (``data_type`` and the image augmentations). Every other category trains on
 # text, tables or sequences, where those fields do nothing, so the plan does
 # not show them. The category groups are
 # read from ``shape.py``, which owns the shape fields, so the plan cannot
@@ -48,7 +48,7 @@ class TrainingSummary(_FacadeCoordinator):
     """Plan-rendering coordinator for :class:`LinkModelDataset`.
 
     Stateless: holds only the facade reference (via
-    :class:`~tracebloc.training.submitter._FacadeCoordinator`). Every read
+    :class:`~tracebloc.training.facade_coordinator._FacadeCoordinator`). Every read
     goes through the facade at call time, so the facade can construct it
     lazily (see ``LinkModelDataset.__summary``).
     """
@@ -73,7 +73,8 @@ class TrainingSummary(_FacadeCoordinator):
             return "sequence_length", shape._data_shape
         if cat in (TIME_SERIES_FORECASTING, TIME_SERIES_CLASSIFICATION):
             return "sequence_length", shape._time_series_sequence_length
-        return "data_shape", shape._data_shape
+        # Tabular regression: its width is the feature count, though not settable.
+        return "feature_points", shape._data_shape
 
     def _augmentation_lines(self) -> list[str]:
         """The augmentation block: every image field for an image category,
@@ -129,11 +130,27 @@ class TrainingSummary(_FacadeCoordinator):
             return None
         return {"outcome": sizing.outcome, "lora": sizing.lora, "note": sizing.note()}
 
+    def _preprocessing_rows(self) -> list[tuple[str, object]]:
+        """The preprocessing settings the category sends, for both plan surfaces.
+
+        Named by ``PreprocessingConfig.get_available_methods()``, so a setting
+        added there is shown here. ``feature_interaction`` is always listed for
+        tabular classification, the task that offers it, and elsewhere once set.
+        """
+        cfg = self._f.preprocess_cfg
+        rows: list[tuple[str, object]] = [
+            (method, getattr(cfg, f"_{method}")) for method in cfg.get_available_methods()
+        ]
+        interaction = self._f.features._feature_interaction
+        if interaction or self._f.category == TABULAR_CLASSIFICATION:
+            rows.append(("feature_interaction", interaction))
+        return rows
+
     def get_training_plan(self) -> None:
         if self._f.eligibility_passed:
             shape_label, shape_value = self._shape_field()
             data_type_line = (
-                [f"dataType: {self._f.data_type}\n"]
+                [f"data_type: {self._f.data_type}\n"]
                 if self._is_image_category()
                 else []
             )
@@ -157,13 +174,13 @@ class TrainingSummary(_FacadeCoordinator):
                     [f"allClasses: {self._f.class_names}\n\n"] if has_classes else []
                 )
             training_classes_line = (
-                [f"trainingClasses: {self._f.training_classes}\n"]
+                [f"training_classes: {self._f.training_classes}\n"]
                 if has_classes
                 else []
             )
             say(
                 f" \033[1mTraining Description\033[0m\n\n",
-                f"experimentName: {self._f.plan._name}\n",
+                f"experiment_name: {self._f.plan._name}\n",
                 f"modelName: {self._f.model_name}\n",
                 f"objective: {self._f.plan._objective}\n",
                 f"\n \033[1mDataset Parameters\033[0m\n\n",
@@ -178,17 +195,17 @@ class TrainingSummary(_FacadeCoordinator):
                 "\n \033[1mTraining Parameters\033[0m\n\n",
                 f"epochs: {self._f.plan._epochs}\n",
                 f"cycles: {self._f.plan._cycles}\n",
-                f"batchSize: {self._f.batch_size}{self._sizing_note('batch')}\n",
+                f"batch_size: {self._f.batch_size}{self._sizing_note('batch')}\n",
                 f"validation_split: {self._f.plan._validation_split}\n",
                 "\n \033[1mHyperparameters\033[0m\n\n",
                 f"optimizer: {self._f.plan._optimizer}\n",
                 f"loss_function: {self._loss_text()}\n",
                 f"learning_rate: {self._f.plan._learning_rate}\n",
                 f"layers_freeze: {self._f.layers_non_trainable}\n",
-                f"earlystopCallback: {self._f.callbacks_cfg._early_stop_callback}\n",
-                f"reducelrCallback: {self._f.callbacks_cfg._reduce_lr_callback}\n",
-                f"modelCheckpointCallback: {self._f.callbacks_cfg._model_checkpoint_callback}\n",
-                f"terminateOnNaNCallback: {self._f.callbacks_cfg._terminate_on_nan_callback}\n",
+                f"early_stop_callback: {self._f.callbacks_cfg._early_stop_callback}\n",
+                f"reduce_lr_callback: {self._f.callbacks_cfg._reduce_lr_callback}\n",
+                f"model_checkpoint_callback: {self._f.callbacks_cfg._model_checkpoint_callback}\n",
+                f"terminate_on_nan_callback: {self._f.callbacks_cfg._terminate_on_nan_callback}\n",
                 *self._augmentation_lines(),
             )
             self._print_category_parameters()
@@ -205,9 +222,13 @@ class TrainingSummary(_FacadeCoordinator):
         return f.loss_function
 
     def _print_category_parameters(self) -> None:
-        """Print the feature, time-series and LLM/LoRA parameters the category has."""
-        if self._f.category == TABULAR_CLASSIFICATION:
-            say(f"feature_interaction: {self._f.features._feature_interaction}\n")
+        """Print the preprocessing, time-series and LLM/LoRA parameters the category has."""
+        rows = self._preprocessing_rows()
+        if rows:
+            say(
+                "\n \033[1mPreprocessing Parameters\033[0m\n\n",
+                *[f"{name}: {value}\n" for name, value in rows],
+            )
         if self._f.category == TIME_SERIES_FORECASTING:
             say(
                 "\n \033[1mTime Series Parameters\033[0m\n\n",
@@ -288,7 +309,7 @@ class TrainingSummary(_FacadeCoordinator):
             _html_section(
                 "Training Description",
                 [
-                    ("experimentName", self._f.plan._name),
+                    ("experiment_name", self._f.plan._name),
                     ("modelName", self._f.model_name),
                     ("objective", self._f.plan._objective),
                 ],
@@ -303,7 +324,7 @@ class TrainingSummary(_FacadeCoordinator):
                     ("trainingDatasetSize", self._f.training_dataset_size),
                     (shape_label, shape_value),
                     *(
-                        [("dataType", self._f.data_type)]
+                        [("data_type", self._f.data_type)]
                         if self._is_image_category()
                         else []
                     ),
@@ -317,7 +338,7 @@ class TrainingSummary(_FacadeCoordinator):
                 [
                     ("epochs", self._f.plan._epochs),
                     ("cycles", self._f.plan._cycles),
-                    ("batchSize", f"{self._f.batch_size}{self._sizing_note('batch')}"),
+                    ("batch_size", f"{self._f.batch_size}{self._sizing_note('batch')}"),
                     ("validation_split", self._f.plan._validation_split),
                 ],
             )
@@ -336,7 +357,10 @@ class TrainingSummary(_FacadeCoordinator):
         return sections
 
     def _category_html(self, sections: list[str]) -> None:
-        """Append the time-series and LLM/LoRA sections the category has."""
+        """Append the preprocessing, time-series and LLM/LoRA sections the category has."""
+        rows = self._preprocessing_rows()
+        if rows:
+            sections.append(_html_section("Preprocessing", rows))
         if self._f.category == TIME_SERIES_FORECASTING:
             sections.append(
                 _html_section(

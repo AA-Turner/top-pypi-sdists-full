@@ -14,12 +14,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from probe.foundation.compat.compat import StrEnum
+from probe.generated.units import BYTES_PER_MIB
 
 #: Where release.yml puts the built recorders, one per arch: ``recorder-<arch>.so``.
 _LIB_DIR = Path(__file__).resolve().parent / "lib"
 _ARCHES = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}
 #: The most of a sender's environment read for its session: environments are a few KB.
-_ENVIRON_CAP_BYTES = 1 << 20
+_ENVIRON_CAP_BYTES = BYTES_PER_MIB
 #: The most of a sender's name read: the kernel keeps 15 bytes and a newline.
 _COMM_CAP_BYTES = 64
 #: The most of a sender's command line read: its name is in the first few arguments.

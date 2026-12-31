@@ -1,12 +1,12 @@
 Metadata-Version: 2.5
 Name: uipath-langchain-client
-Version: 1.24.4
+Version: 1.24.5
 Summary: LangChain-compatible chat models and embeddings for UiPath's LLM services
 License-Expression: MIT
 License-File: LICENSE
 Requires-Python: >=3.11
 Requires-Dist: langchain<2.0.0,>=1.2.15
-Requires-Dist: uipath-llm-client<2.0.0,>=1.24.3
+Requires-Dist: uipath-llm-client<2.0.0,>=1.24.5
 Provides-Extra: all
 Requires-Dist: anthropic[bedrock,vertex]<1.0.0,>=0.96.0; extra == 'all'
 Requires-Dist: anthropic[bedrock]<1.0.0,>=0.96.0; extra == 'all'
@@ -16,7 +16,7 @@ Requires-Dist: langchain-azure-ai<2.0.0,>=1.2.2; extra == 'all'
 Requires-Dist: langchain-fireworks<2.0.0,>=1.1.0; extra == 'all'
 Requires-Dist: langchain-google-genai<5.0.0,>=4.2.2; extra == 'all'
 Requires-Dist: langchain-google-vertexai<4.0.0,>=3.2.2; extra == 'all'
-Requires-Dist: langchain-litellm==0.6.4; extra == 'all'
+Requires-Dist: langchain-litellm==0.7.1; extra == 'all'
 Requires-Dist: langchain-openai<2.0.0,>=1.2.0; extra == 'all'
 Provides-Extra: anthropic
 Requires-Dist: anthropic[bedrock,vertex]<1.0.0,>=0.96.0; extra == 'anthropic'
@@ -32,7 +32,7 @@ Requires-Dist: langchain-fireworks<2.0.0,>=1.1.0; extra == 'fireworks'
 Provides-Extra: google
 Requires-Dist: langchain-google-genai<5.0.0,>=4.2.2; extra == 'google'
 Provides-Extra: litellm
-Requires-Dist: langchain-litellm==0.6.4; extra == 'litellm'
+Requires-Dist: langchain-litellm==0.7.1; extra == 'litellm'
 Provides-Extra: openai
 Requires-Dist: langchain-openai<2.0.0,>=1.2.0; extra == 'openai'
 Provides-Extra: vertexai

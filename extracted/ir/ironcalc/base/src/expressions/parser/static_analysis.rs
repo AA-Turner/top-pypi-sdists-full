@@ -61,15 +61,51 @@ fn is_range_reference(s: &str) -> bool {
 ///  * A:A => @A:A
 ///  * SIN(A1:D1) => SIN(@A1:D1)
 ///
+/// A value that is known to be an array of more than one element, in a place
+/// that expects a scalar, is collapsed too: a legacy formula shows the top left
+/// element of an array.
+///  * CHAR({65,66,67}) => @CHAR({65,66,67})
+///  * {1,2}+1 => @{1,2}+1
+///
+/// Arrays in the scalar arguments of a function are left alone: legacy Excel
+/// evaluates the function element by element (`SUM(ABS({-1,-2}))` is 3).
+///
 /// Assumes formula return a scalar
 pub fn add_implicit_intersection(node: &mut Node, add: bool) {
+    // Ranges inside are intersected first, so that `A1:A3+{1,2}` intersects
+    // `A1:A3` with the row, as legacy Excel does.
+    add_implicit_intersection_to_ranges(node, add);
+    if !add || matches!(node, Node::ImplicitIntersection { .. }) {
+        return;
+    }
+    // Like ranges, LET and LAMBDA never get an automatic intersection.
+    if matches!(
+        node,
+        Node::FunctionKind {
+            kind: Function::Let | Function::Lambda,
+            ..
+        }
+    ) {
+        return;
+    }
+    if let StaticResult::Array(rows, columns) = run_static_analysis_on_node(node) {
+        if rows * columns > 1 {
+            *node = Node::ImplicitIntersection {
+                automatic: true,
+                child: Box::new(node.clone()),
+            };
+        }
+    }
+}
+
+fn add_implicit_intersection_to_ranges(node: &mut Node, add: bool) {
     match node {
         Node::BooleanKind(_)
         | Node::NumberKind(_)
         | Node::StringKind(_)
         | Node::ErrorKind(_)
         | Node::EmptyArgKind
-        | Node::ParseErrorKind { .. }
+        | Node::ParseErrorKind(_)
         | Node::WrongReferenceKind { .. }
         | Node::WrongRangeKind { .. }
         | Node::NamedFunctionKind { .. }
@@ -78,15 +114,22 @@ pub fn add_implicit_intersection(node: &mut Node, add: bool) {
         | Node::LambdaDefKind { .. }
         | Node::LambdaCallKind { .. } => {}
         Node::ImplicitIntersection { child, .. } => {
-            // We need to check wether the II can be automatic or not
+            // We need to check whether the II can be automatic or not
             let mut new_node = child.as_ref().clone();
             add_implicit_intersection(&mut new_node, add);
             if matches!(&new_node, Node::ImplicitIntersection { .. }) {
                 *node = new_node
             }
         }
-        Node::SpillRangeOperator { child } => {
-            add_implicit_intersection(child, add);
+        // A spill reference (A1#) is a range: in a scalar context it is
+        // intersected with the formula's row/column, like A1:A3.
+        Node::SpillRangeOperator { .. } => {
+            if add {
+                *node = Node::ImplicitIntersection {
+                    automatic: true,
+                    child: Box::new(node.clone()),
+                };
+            }
         }
         Node::RangeKind {
             row1,
@@ -129,6 +172,18 @@ pub fn add_implicit_intersection(node: &mut Node, add: bool) {
                 }
             }
         }
+        // What two references share is a range like any other
+        Node::OpIntersectKind { .. } => {
+            if add {
+                *node = Node::ImplicitIntersection {
+                    automatic: true,
+                    child: Box::new(node.clone()),
+                }
+            }
+        }
+        // A union is not a range: it has no cell to intersect with. It only
+        // means something to the function it is an argument of.
+        Node::OpUnionKind(_) => {}
 
         // operations
         Node::UnaryKind { right, .. } => add_implicit_intersection(right, add),
@@ -141,15 +196,13 @@ pub fn add_implicit_intersection(node: &mut Node, add: bool) {
             add_implicit_intersection(right, add);
         }
 
-        Node::DefinedNameKind(v) => {
-            if add {
-                // Not all defined names deserve the II operator
-                // For instance =Sheet1!A1 doesn't need to be intersected
-                if is_range_reference(&v.2) {
-                    *node = Node::ImplicitIntersection {
-                        automatic: true,
-                        child: Box::new(Node::DefinedNameKind(v.to_owned())),
-                    }
+        Node::DefinedNameKind { formula, .. } => {
+            // Not all defined names deserve the II operator
+            // For instance =Sheet1!A1 doesn't need to be intersected
+            if add && is_range_reference(formula) {
+                *node = Node::ImplicitIntersection {
+                    automatic: true,
+                    child: Box::new(node.clone()),
                 }
             }
         }
@@ -171,16 +224,15 @@ pub fn add_implicit_intersection(node: &mut Node, add: bool) {
             let arg_count = args.len();
             let signature = get_function_args_signature(kind, arg_count);
             for index in 0..arg_count {
-                if matches!(signature[index], Signature::Scalar)
-                    && matches!(
+                let intersect = match signature[index] {
+                    Signature::Scalar => matches!(
                         run_static_analysis_on_node(&args[index]),
                         StaticResult::Range(_, _) | StaticResult::Unknown
-                    )
-                {
-                    add_implicit_intersection(&mut args[index], true);
-                } else {
-                    add_implicit_intersection(&mut args[index], false);
-                }
+                    ),
+                    Signature::ScalarReference => is_reference(&args[index]),
+                    Signature::Vector | Signature::Error => false,
+                };
+                add_implicit_intersection(&mut args[index], intersect);
             }
             // There are some function that will never add an automatic II:
             let new_function = matches!(kind, Function::Let | Function::Lambda);
@@ -226,7 +278,7 @@ pub fn remove_redundant_implicit_intersection(node: &mut Node, add: bool) {
         | Node::StringKind(_)
         | Node::ErrorKind(_)
         | Node::EmptyArgKind
-        | Node::ParseErrorKind { .. }
+        | Node::ParseErrorKind(_)
         | Node::WrongReferenceKind { .. }
         | Node::WrongRangeKind { .. }
         | Node::NamedFunctionKind { .. }
@@ -234,7 +286,9 @@ pub fn remove_redundant_implicit_intersection(node: &mut Node, add: bool) {
         | Node::ReferenceKind { .. }
         | Node::RangeKind { .. }
         | Node::OpRangeKind { .. }
-        | Node::DefinedNameKind(_)
+        | Node::OpIntersectKind { .. }
+        | Node::OpUnionKind(_)
+        | Node::DefinedNameKind { .. }
         | Node::NamedVariableKind { .. }
         | Node::TableNameKind(_)
         | Node::LambdaDefKind { .. }
@@ -275,8 +329,16 @@ pub fn remove_redundant_implicit_intersection(node: &mut Node, add: bool) {
             let signature = get_function_args_signature(kind, arg_count);
             for index in 0..arg_count {
                 // Scalar arguments are an intersecting context; vector arguments
-                // (ranges/arrays) are not.
-                let child_add = matches!(signature[index], Signature::Scalar);
+                // (ranges/arrays) are not. An argument that only intersects
+                // references is one if what is intersected is a reference.
+                let child_add = match signature[index] {
+                    Signature::Scalar => true,
+                    Signature::ScalarReference => matches!(
+                        &args[index],
+                        Node::ImplicitIntersection { child, .. } if is_reference(child)
+                    ),
+                    Signature::Vector | Signature::Error => false,
+                };
                 remove_redundant_implicit_intersection(&mut args[index], child_add);
             }
         }
@@ -332,7 +394,7 @@ pub(crate) fn run_static_analysis_on_node(node: &Node) -> StaticResult {
         | Node::ErrorKind(_)
         | Node::EmptyArgKind => StaticResult::Scalar,
         Node::UnaryKind { right, .. } => run_static_analysis_on_node(right),
-        Node::ParseErrorKind { .. } => {
+        Node::ParseErrorKind(_) => {
             // StaticResult::Unknown is also valid
             StaticResult::Scalar
         }
@@ -360,9 +422,22 @@ pub(crate) fn run_static_analysis_on_node(node: &Node) -> StaticResult {
             column1,
             row2,
             column2,
+            absolute_row1,
+            absolute_column1,
+            absolute_row2,
+            absolute_column2,
             ..
-        } => StaticResult::Range(row2 - row1, column2 - column1),
-        Node::OpRangeKind { .. } => {
+        } => {
+            // A relative end is stored as an offset from the formula's cell and an
+            // absolute end as a position, so when the two ends differ the size of
+            // `$B$1:B3` depends on the cell the formula is in.
+            if absolute_row1 != absolute_row2 || absolute_column1 != absolute_column2 {
+                StaticResult::Unknown
+            } else {
+                StaticResult::Range(row2 - row1 + 1, column2 - column1 + 1)
+            }
+        }
+        Node::OpRangeKind { .. } | Node::OpIntersectKind { .. } | Node::OpUnionKind(_) => {
             // TODO: We could do a bit better here
             StaticResult::Unknown
         }
@@ -376,7 +451,7 @@ pub(crate) fn run_static_analysis_on_node(node: &Node) -> StaticResult {
         | Node::CompareKind { left, right, .. } => static_analysis_op_nodes(left, right),
 
         // defined names
-        Node::DefinedNameKind(_) => {
+        Node::DefinedNameKind { .. } => {
             // TODO: We could do better if we tracked the defined names
             StaticResult::Unknown
         }
@@ -522,8 +597,17 @@ fn static_analysis_indirect(_args: &[Node]) -> StaticResult {
     StaticResult::Unknown
 }
 
-fn static_analysis_index(_args: &[Node]) -> StaticResult {
-    // INDEX has two forms, but they are indistinguishable at parse time.
+fn static_analysis_index(args: &[Node]) -> StaticResult {
+    // With a row and a column that are both written as numbers, and neither
+    // is 0 (the whole column or row), INDEX gives a single cell:
+    // `INDEX(A1:C5,3,1)` or `INDEX((A1:A5,C1:C5),3,1,2)`
+    let is_position = |node: &Node| matches!(node, Node::NumberKind(f) if *f >= 1.0);
+    if let (Some(row), Some(column)) = (args.get(1), args.get(2)) {
+        if is_position(row) && is_position(column) {
+            return StaticResult::Scalar;
+        }
+    }
+    // Otherwise INDEX has two forms that are indistinguishable at parse time.
     StaticResult::Unknown
 }
 
@@ -531,7 +615,20 @@ fn static_analysis_index(_args: &[Node]) -> StaticResult {
 enum Signature {
     Scalar,
     Vector,
+    // A reference is intersected, like in a `Scalar`. Any other array is left
+    // alone, like in a `Vector`: the function works it out element by element.
+    ScalarReference,
     Error,
+}
+
+/// True if the node is a reference to a range of cells, as opposed to an array
+/// that is the result of a calculation.
+fn is_reference(node: &Node) -> bool {
+    match node {
+        Node::RangeKind { .. } | Node::OpRangeKind { .. } | Node::OpIntersectKind { .. } => true,
+        Node::DefinedNameKind { formula, .. } => is_range_reference(formula),
+        _ => matches!(run_static_analysis_on_node(node), StaticResult::Range(_, _)),
+    }
 }
 
 fn args_signature_no_args(arg_count: usize) -> Vec<Signature> {
@@ -611,15 +708,21 @@ fn args_signature_sumif(arg_count: usize) -> Vec<Signature> {
     }
 }
 
-/// SUMIF signature with the criteria argument as a `Vector` instead of a
-/// `Scalar`. This stops a range/array criteria from being collapsed by implicit
-/// intersection, so SUMIF can spill one sum per criterion. (COUNTIF/AVERAGEIF
-/// keep the classic [`args_signature_sumif`], intersecting range criteria.)
+/// SUMIF signature with the criteria argument as a `ScalarReference` instead
+/// of a `Scalar`. A formula that is not an array formula intersects a range
+/// given as criteria, `SUMIF(A1:A9,C1:D1)` is `SUMIF(A1:A9,@C1:D1)`, but an
+/// array that is calculated is not collapsed: `SUMIF(A1:A9,UNIQUE(A1:A9))`
+/// gives one sum per criterion. (COUNTIF/AVERAGEIF keep the classic
+/// [`args_signature_sumif`], intersecting any criteria.)
 fn args_signature_sumif_spill(arg_count: usize) -> Vec<Signature> {
     if arg_count == 2 {
-        vec![Signature::Vector, Signature::Vector]
+        vec![Signature::Vector, Signature::ScalarReference]
     } else if arg_count == 3 {
-        vec![Signature::Vector, Signature::Vector, Signature::Vector]
+        vec![
+            Signature::Vector,
+            Signature::ScalarReference,
+            Signature::Vector,
+        ]
     } else {
         vec![Signature::Error; arg_count]
     }
@@ -636,15 +739,17 @@ fn args_signature_sheet(arg_count: usize) -> Vec<Signature> {
     }
 }
 
+// The value looked up by HLOOKUP, VLOOKUP, LOOKUP and MATCH is a scalar: a legacy formula
+// intersects a range given there with its own row or column, as in `MATCH(@A1:A3,B1:B3,0)`.
 fn args_signature_hlookup(arg_count: usize) -> Vec<Signature> {
     if arg_count == 3 {
-        vec![Signature::Vector, Signature::Vector, Signature::Scalar]
+        vec![Signature::Scalar, Signature::Vector, Signature::Scalar]
     } else if arg_count == 4 {
         vec![
-            Signature::Vector,
-            Signature::Vector,
             Signature::Scalar,
             Signature::Vector,
+            Signature::Scalar,
+            Signature::Scalar,
         ]
     } else {
         vec![Signature::Error; arg_count]
@@ -670,9 +775,9 @@ fn args_signature_index(arg_count: usize) -> Vec<Signature> {
 
 fn args_signature_lookup(arg_count: usize) -> Vec<Signature> {
     if arg_count == 2 {
-        vec![Signature::Vector, Signature::Vector]
+        vec![Signature::Scalar, Signature::Vector]
     } else if arg_count == 3 {
-        vec![Signature::Vector, Signature::Vector, Signature::Vector]
+        vec![Signature::Scalar, Signature::Vector, Signature::Vector]
     } else {
         vec![Signature::Error; arg_count]
     }
@@ -680,9 +785,9 @@ fn args_signature_lookup(arg_count: usize) -> Vec<Signature> {
 
 fn args_signature_match(arg_count: usize) -> Vec<Signature> {
     if arg_count == 2 {
-        vec![Signature::Vector, Signature::Vector]
+        vec![Signature::Scalar, Signature::Vector]
     } else if arg_count == 3 {
-        vec![Signature::Vector, Signature::Vector, Signature::Scalar]
+        vec![Signature::Scalar, Signature::Vector, Signature::Scalar]
     } else {
         vec![Signature::Error; arg_count]
     }
@@ -874,13 +979,27 @@ fn args_signature_textafter(arg_count: usize) -> Vec<Signature> {
 
 fn args_signature_textjoin(arg_count: usize) -> Vec<Signature> {
     if arg_count >= 3 {
+        // The delimiter can be a range too, its values are used in turn
         let mut result = vec![Signature::Vector; arg_count];
-        result[0] = Signature::Scalar;
         result[1] = Signature::Scalar;
         result
     } else {
         vec![Signature::Error; arg_count]
     }
+}
+
+// AGGREGATE(function_num, options, ref1, [ref2], ...) or
+// AGGREGATE(function_num, options, array, k)
+// The fourth argument is a reference in the first form and a number in the
+// second, so it is not intersected
+fn args_signature_aggregate(arg_count: usize) -> Vec<Signature> {
+    if arg_count < 3 {
+        return vec![Signature::Error; arg_count];
+    }
+    let mut result = vec![Signature::Vector; arg_count];
+    result[0] = Signature::Scalar;
+    result[1] = Signature::Scalar;
+    result
 }
 
 fn args_signature_npv(arg_count: usize) -> Vec<Signature> {
@@ -1035,6 +1154,15 @@ fn args_signature_wrapcols(arg_count: usize) -> Vec<Signature> {
 // are expected to be scalars or vectors (array/ranges).
 // Sets signature::Error to all arguments if the number of arguments is incorrect.
 fn get_function_args_signature(kind: &Function, arg_count: usize) -> Vec<Signature> {
+    let signature = function_signature(kind, arg_count);
+    // Some functions give the signature of their parameters whatever `arg_count` is
+    if signature.len() < arg_count {
+        return vec![Signature::Error; arg_count];
+    }
+    signature
+}
+
+fn function_signature(kind: &Function, arg_count: usize) -> Vec<Signature> {
     match kind {
         Function::And => vec![Signature::Vector; arg_count],
         Function::False => args_signature_no_args(arg_count),
@@ -1201,8 +1329,6 @@ fn get_function_args_signature(kind: &Function, arg_count: usize) -> Vec<Signatu
         Function::Days360 => args_signature_scalars(arg_count, 2, 1),
         Function::Weekday => args_signature_scalars(arg_count, 1, 1),
         Function::Weeknum => args_signature_scalars(arg_count, 1, 1),
-        Function::Workday => args_signature_scalars(arg_count, 2, 1),
-        Function::WorkdayIntl => args_signature_scalars(arg_count, 2, 2),
         Function::Yearfrac => args_signature_scalars(arg_count, 2, 1),
         Function::Isoweeknum => args_signature_scalars(arg_count, 1, 0),
         Function::Accrint => args_signature_scalars(arg_count, 6, 2),
@@ -1315,6 +1441,7 @@ fn get_function_args_signature(kind: &Function, arg_count: usize) -> Vec<Signatu
         Function::Delta => args_signature_scalars(arg_count, 1, 1),
         Function::Gestep => args_signature_scalars(arg_count, 1, 1),
         Function::Subtotal => args_signature_npv(arg_count),
+        Function::Aggregate => args_signature_aggregate(arg_count),
         Function::Rand => args_signature_no_args(arg_count),
         Function::Randbetween => args_signature_scalars(arg_count, 2, 0),
         Function::Formulatext => args_signature_scalars(arg_count, 1, 0),
@@ -1340,8 +1467,10 @@ fn get_function_args_signature(kind: &Function, arg_count: usize) -> Vec<Signatu
         Function::Rightb => args_signature_scalars(arg_count, 1, 1),
         Function::Searchb => args_signature_scalars(arg_count, 2, 1),
         Function::Geomean => vec![Signature::Vector; arg_count],
-        Function::Networkdays => args_signature_networkdays(arg_count),
-        Function::NetworkdaysIntl => args_signature_networkdays_intl(arg_count),
+        Function::Workday | Function::Networkdays => args_signature_networkdays(arg_count),
+        Function::WorkdayIntl | Function::NetworkdaysIntl => {
+            args_signature_networkdays_intl(arg_count)
+        }
         Function::Acot => args_signature_scalars(arg_count, 1, 0),
         Function::Acoth => args_signature_scalars(arg_count, 1, 0),
         Function::Cot => args_signature_scalars(arg_count, 1, 0),
@@ -1697,7 +1826,7 @@ fn static_analysis_on_function(kind: &Function, args: &[Node]) -> StaticResult {
         Function::Ifs => not_implemented(args),
         Function::Lambda => StaticResult::Unknown,
         Function::Let => StaticResult::Unknown,
-        Function::Not => StaticResult::Scalar,
+        Function::Not => scalar_arguments(args),
         Function::Or => StaticResult::Scalar,
         Function::Switch => not_implemented(args),
         Function::True => StaticResult::Scalar,
@@ -1742,19 +1871,19 @@ fn static_analysis_on_function(kind: &Function, args: &[Node]) -> StaticResult {
         Function::Tan => scalar_arguments(args),
         Function::Tanh => scalar_arguments(args),
         Function::ErrorType => not_implemented(args),
-        Function::Isblank => not_implemented(args),
-        Function::Iserr => not_implemented(args),
-        Function::Iserror => not_implemented(args),
+        Function::Isblank => scalar_arguments(args),
+        Function::Iserr => scalar_arguments(args),
+        Function::Iserror => scalar_arguments(args),
         Function::Iseven => not_implemented(args),
-        Function::Isformula => not_implemented(args),
-        Function::Islogical => not_implemented(args),
-        Function::Isna => not_implemented(args),
-        Function::Isnontext => not_implemented(args),
-        Function::Isnumber => not_implemented(args),
+        Function::Isformula => scalar_arguments(args),
+        Function::Islogical => scalar_arguments(args),
+        Function::Isna => scalar_arguments(args),
+        Function::Isnontext => scalar_arguments(args),
+        Function::Isnumber => scalar_arguments(args),
         Function::Isodd => not_implemented(args),
         Function::Isomitted => not_implemented(args),
         Function::Isref => not_implemented(args),
-        Function::Istext => not_implemented(args),
+        Function::Istext => scalar_arguments(args),
         Function::Na => StaticResult::Scalar,
         Function::Sheet => StaticResult::Scalar,
         Function::Type => not_implemented(args),
@@ -1828,15 +1957,19 @@ fn static_analysis_on_function(kind: &Function, args: &[Node]) -> StaticResult {
         Function::Textbefore => not_implemented(args),
         Function::Textjoin => not_implemented(args),
         Function::Trim => scalar_arguments(args),
-        Function::Unicode => not_implemented(args),
-        Function::Unichar => not_implemented(args),
-        Function::Char => not_implemented(args),
+        // UNICODE broadcasts element-wise: an array/range argument yields an array.
+        Function::Unicode => scalar_arguments(args),
+        // UNICHAR broadcasts element-wise: an array/range argument yields an array.
+        Function::Unichar => scalar_arguments(args),
+        // CHAR broadcasts element-wise: an array/range argument yields an array.
+        Function::Char => scalar_arguments(args),
         Function::Clean => scalar_arguments(args),
-        Function::Code => not_implemented(args),
+        // CODE broadcasts element-wise: an array/range argument yields an array.
+        Function::Code => scalar_arguments(args),
         Function::Asc => not_implemented(args),
         Function::Arraytotext => not_implemented(args),
         Function::Dollar => not_implemented(args),
-        Function::Encodeurl => not_implemented(args),
+        Function::Encodeurl => scalar_arguments(args),
         Function::EcmaCeiling => scalar_arguments(args),
         Function::Findb => not_implemented(args),
         Function::Fixed => not_implemented(args),
@@ -1997,10 +2130,11 @@ fn static_analysis_on_function(kind: &Function, args: &[Node]) -> StaticResult {
         Function::Delta => not_implemented(args),
         Function::Gestep => not_implemented(args),
         Function::Subtotal => not_implemented(args),
+        Function::Aggregate => StaticResult::Scalar,
         Function::Rand => not_implemented(args),
         Function::Randbetween => scalar_arguments(args),
         Function::Eomonth => scalar_arguments(args),
-        Function::Formulatext => not_implemented(args),
+        Function::Formulatext => scalar_arguments(args),
         Function::Geomean => not_implemented(args),
         Function::Networkdays => not_implemented(args),
         Function::NetworkdaysIntl => not_implemented(args),

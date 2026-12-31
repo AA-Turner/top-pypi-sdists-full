@@ -11,7 +11,6 @@ from ._optionals import (
     get_jsonschema_exceptions,
     import_jsonnet,
     import_jsonschema,
-    pyyaml_available,
 )
 from ._subcommands import find_action
 from ._typehints import ActionTypeHint
@@ -21,7 +20,7 @@ __all__ = ["ActionJsonnet"]
 
 
 class ActionJsonnet(Action):
-    """Action to parse a Jsonnet, optionally validating against a JSON Schema."""
+    """Action to parse Jsonnet, optionally validating against a JSON Schema."""
 
     def __init__(
         self,
@@ -32,14 +31,16 @@ class ActionJsonnet(Action):
         """Initializer for ActionJsonnet instance.
 
         Args:
-            ext_vars: Key where to find the external variables required to parse the Jsonnet.
-            schema: Schema to validate values against.
+            ext_vars: Key of the argument with the external variables required to parse the Jsonnet.
+            schema: Schema to validate values against, as a dict or a JSON/YAML string.
 
         Raises:
-            ValueError: If a parameter is invalid.
+            ValueError: If ``ext_vars`` is not a string or the schema fails to load.
             jsonschema.exceptions.SchemaError: If the schema is invalid.
         """
         if "_validator" not in kwargs:
+            if kwargs:
+                raise ValueError(f"ActionJsonnet does not accept the following parameters: {set(kwargs)}")
             import_jsonnet("ActionJsonnet")
             if not isinstance(ext_vars, (str, NoneType)):
                 raise ValueError("ext_vars has to be either None or a string.")
@@ -47,11 +48,10 @@ class ActionJsonnet(Action):
             if schema is not None:
                 jsonvalidator = import_jsonschema("ActionJsonnet")[1]
                 if isinstance(schema, str):
-                    mode = "yaml" if pyyaml_available else "json"
-                    with parser_context(load_value_mode=mode):
+                    with parser_context(load_value_mode="json_or_yaml"):
                         try:
                             schema = load_value(schema)
-                        except get_loader_exceptions(mode) as ex:
+                        except get_loader_exceptions("json_or_yaml") as ex:
                             raise ValueError(f"Problems parsing schema: {ex}") from ex
                 jsonvalidator.check_schema(schema)
                 self._validator = ActionJsonSchema._extend_jsonvalidator_with_default(jsonvalidator)(schema)
@@ -120,10 +120,13 @@ class ActionJsonnet(Action):
 
     @staticmethod
     def split_ext_vars(ext_vars: dict[str, Any] | None) -> tuple[dict[str, Any], dict[str, Any]]:
-        """Splits an ``ext_vars`` dict into the ``ext_codes`` and ``ext_vars`` required by Jsonnet.
+        """Splits an ``ext_vars`` dict into the ``ext_vars`` and ``ext_codes`` required by Jsonnet.
 
         Args:
             ext_vars: External variables. Values can be strings or any other basic type.
+
+        Returns:
+            The string values, and the other values JSON encoded.
         """
         if ext_vars is None:
             ext_vars = {}
@@ -139,18 +142,19 @@ class ActionJsonnet(Action):
         ext_vars: dict[str, Any] | None = None,
         with_meta: bool = False,
     ) -> dict:
-        """Method that can be used to parse Jsonnet independent from an :class:`.ArgumentParser`.
+        """Parses Jsonnet independently of an :class:`.ArgumentParser`.
 
         Args:
             jsonnet: Either a path to a Jsonnet file or the Jsonnet content.
             ext_vars: External variables. Values can be strings or any other basic type.
-            with_meta: Whether to include metadata in config object.
+            with_meta: Whether to include the ``__path__`` and ``__orig__`` metadata keys.
 
         Returns:
             The parsed Jsonnet object.
 
         Raises:
-            TypeError: If the input is neither a path to an existent file nor a Jsonnet.
+            ArgumentError: If the Jsonnet fails to evaluate.
+            jsonschema.exceptions.ValidationError: If the value is invalid according to the schema.
         """
         _jsonnet = import_jsonnet("ActionJsonnet")
         ext_vars, ext_codes = self.split_ext_vars(ext_vars)
@@ -162,10 +166,10 @@ class ActionJsonnet(Action):
         except TypeError:
             pass
         else:
-            fname = jsonnet(absolute=False) if isinstance(jsonnet, Path) else jsonnet
+            fname = jsonnet.relative if isinstance(jsonnet, Path) else jsonnet
             snippet = fpath.read_text()
         try:
-            with parser_context(load_value_mode="yaml" if pyyaml_available else "json"):
+            with parser_context(load_value_mode="json_or_yaml"):
                 values = load_value(_jsonnet.evaluate_snippet(fname, snippet, ext_vars=ext_vars, ext_codes=ext_codes))
         except RuntimeError as ex:
             raise argument_error(f"Problems evaluating Jsonnet '{fname}': {ex}") from ex

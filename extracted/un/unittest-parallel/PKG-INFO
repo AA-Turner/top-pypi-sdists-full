@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: unittest-parallel
-Version: 1.9.1
+Version: 1.9.2
 Summary: Parallel unit test runner with coverage support
 Author-email: "Craig A. Hobbs" <craigahobbs@gmail.com>
 License-Expression: MIT
@@ -21,7 +21,7 @@ Classifier: Topic :: Software Development :: Testing :: Unit
 Classifier: Topic :: Utilities
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: coverage>=5.1
+Requires-Dist: coverage>=7.0
 Dynamic: license-file
 
 # unittest-parallel

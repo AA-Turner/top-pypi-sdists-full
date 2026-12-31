@@ -57,12 +57,14 @@ class ProcessWatcherPolicy:
     Fixed per Runtime instance. An internal Harness setting for now: the Agents SDK does
     not export it, and the Session API does not carry it.
 
-    A wait on the process server that fails in a way a quick retry does not fix, such as a
-    bug in the process host, waits `retry_delay_seconds` before the next wait, and twice as
-    long after each later such failure, up to `retry_delay_cap_seconds`, unless a state commit
-    comes first. An idle Session so still learns of a process exit. With the defaults, the
-    delays go 1 s, 2 s, 4 s and so on up to 256 s, then stay at 5 minutes: about 20 waits in
-    the first hour of failures, then at most 12 an hour.
+    A failed or cancelled wait on the process server (other than an invalid cursor or a lost or
+    unavailable sandbox, which reconcile immediately) waits `retry_delay_seconds` before the
+    next wait, and twice as long after each consecutive failure, up to
+    `retry_delay_cap_seconds`, unless a state commit comes first. Brief blips still retry
+    quickly while sustained outages slow down, and an idle Session still learns of a process
+    exit once the sandbox recovers. With the defaults, the delays go 1 s, 2 s, 4 s and so on
+    up to 256 s, then stay at 5 minutes: about 20 waits in the first hour of failures, then at
+    most 12 an hour.
     """
 
     retry_delay_seconds: float = 1.0
@@ -163,6 +165,11 @@ class BackgroundProcessSupervisor:
             for record in records.values()
             if record.status == "running"
         }
+        descriptions = {
+            record.process_id: record.description
+            for record in records.values()
+            if record.status == "running"
+        }
         targets: dict[str, ProcessDisposalTarget] = dict.fromkeys(commands, "running_record")
         for marker in abandoned_starts.values():
             if marker.process_id in targets:
@@ -171,6 +178,7 @@ class BackgroundProcessSupervisor:
                     "and an abandoned start"
                 )
             commands[marker.process_id] = marker.request.command
+            descriptions[marker.process_id] = marker.description
             targets[marker.process_id] = "abandoned_start"
         targets = dict(sorted(targets.items()))
         try:
@@ -199,6 +207,7 @@ class BackgroundProcessSupervisor:
                     command=commands[projection.process_id],
                     status=projection.status,
                     exit_code=projection.exit_code,
+                    description=descriptions[projection.process_id],
                 )
                 if record.status == "running":
                     record = record.model_copy(
@@ -236,6 +245,7 @@ class BackgroundProcessSupervisor:
                 process_id=marker.process_id,
                 command=marker.request.command,
                 status="orphaned",
+                description=marker.description,
             )
             for marker in abandoned_starts.values()
             if marker.process_id not in known_ids

@@ -276,7 +276,7 @@ def _many_item(journal, op: dict, client: Any):
             "content_hash": digest,
             "size_bytes": size,
             "content_type": sent.get("content_type"),
-            "span_id": sent.get("span_id"),
+            "timeline_event_id": sent.get("timeline_event_id"),
             "step_index": sent.get("step_index"),
             "kind": sent.get("kind"),
             "meta": sent.get("meta") or None,

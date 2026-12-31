@@ -1,3 +1,5 @@
+from functools import partial
+
 import pytest
 
 from petl import (
@@ -17,6 +19,7 @@ from petl import (
     sort,
     unjoin,
 )
+from petl.errors import FieldSelectionError
 from petl.test.helpers import ieq
 
 
@@ -1246,6 +1249,22 @@ def test_antijoin_final_numeric_match(presorted, left):
     ieq(expect, actual)
 
 
+@pytest.mark.parametrize('antijoin_impl', [
+    antijoin,
+    partial(antijoin, presorted=True),
+    hashantijoin,
+])
+@pytest.mark.parametrize('left, right', [
+    ((('id', 'amount'), (1, 10)), ()),
+    ((), (('id',), (1,))),
+    ((), ()),
+])
+def test_antijoin_no_header(antijoin_impl, left, right):
+    actual = antijoin_impl(left, right, key='id')
+    with pytest.raises(FieldSelectionError):
+        list(actual)
+
+
 def _test_lookupjoin_1(lookupjoin_impl):
 
     table1 = (('id', 'color', 'cost'),
@@ -1686,6 +1705,39 @@ def test_unjoin_explicit_key_5():
     ieq(expect_right, right)
 
 
+def test_unjoin_explicit_key_sort_options(tmpdir):
+    table = [['foo', 'bar', 'baz'], ['A', 1, 'apple'], ['B', 2, 'orange']]
+    left, right = unjoin(table, 'baz', key='bar', buffersize=1,
+                         tempdir=str(tmpdir))
+    ieq((('foo', 'bar'), ('A', 1), ('B', 2)), left)
+    ieq((('bar', 'baz'), (1, 'apple'), (2, 'orange')), right)
+    assert len(tmpdir.listdir()) == 4  # one chunk for each row of each table
+
+
+def test_unjoin_explicit_key_without_cache():
+    table = [['foo', 'bar', 'baz'], ['A', 1, 'apple']]
+    left, right = unjoin(table, 'baz', key='bar', cache=False)
+    ieq((('foo', 'bar'), ('A', 1)), left)
+    ieq((('bar', 'baz'), (1, 'apple')), right)
+    table.append(['B', 2, 'orange'])
+    ieq((('foo', 'bar'), ('A', 1), ('B', 2)), left)
+    ieq((('bar', 'baz'), (1, 'apple'), (2, 'orange')), right)
+
+
+def test_unjoin_short_rows():
+    table = [['foo', 'bar'], ['A', 'apple'], ['B'], ['C', None]]
+    left, right = unjoin(table, 'bar')
+    ieq((('foo', 'bar_id'), ('B', 1), ('C', 1), ('A', 2)), left)
+    ieq((('id', 'bar'), (1, None), (2, 'apple')), right)
+
+
+def test_unjoin_short_rows_with_later_fields():
+    table = [['foo', 'bar', 'baz'], ['A', 'apple', 1], ['B']]
+    left, _ = unjoin(table, 'bar')
+    # ieq() treats a missing cell as None, so compare the rows themselves
+    assert list(left) == [('foo', 'bar_id', 'baz'), ('B', 1, None), ('A', 2, 1)]
+
+
 def test_joins_negative_key_indices():
     left = [('value', 'id'), ('a', 1)]
     right = [('other', 'key'), ('x', 1)]
@@ -1693,3 +1745,17 @@ def test_joins_negative_key_indices():
     for join_impl in (join, leftjoin, rightjoin, outerjoin, hashjoin,
                       hashleftjoin, hashrightjoin, lookupjoin, hashlookupjoin):
         ieq(expected, join_impl(left, right, lkey=-1, rkey=-1))
+
+
+def test_join_unordered_enum_keys():
+    from enum import Enum
+
+    class Region(Enum):
+        NORTH = 1
+        SOUTH = 2
+
+    left = [('key', 'order'), (Region.NORTH, 10), (Region.SOUTH, 20)]
+    right = [('key', 'rate'), (Region.SOUTH, 3), (Region.NORTH, 4), (Region.NORTH, 5)]
+    expected = [('key', 'order', 'rate'), (Region.NORTH, 10, 4),
+                (Region.NORTH, 10, 5), (Region.SOUTH, 20, 3)]
+    assert list(join(left, right, key='key')) == expected

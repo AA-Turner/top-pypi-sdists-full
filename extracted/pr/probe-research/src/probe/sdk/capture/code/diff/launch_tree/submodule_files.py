@@ -9,6 +9,8 @@ import stat
 import struct
 from collections.abc import Iterator
 
+from probe.generated.units import BYTES_PER_MIB
+
 from ..repository import GitUnreadable, RepositoryPaths, find_paths
 from .file_kinds import is_code_file
 from .late import LateFiles
@@ -24,7 +26,7 @@ _HAS_MORE_FLAGS = 0x4000
 #: Extensions that say the file does not list every tracked file: a split index, a sparse one (gitformat-index).
 _PARTIAL_INDEX = frozenset({b"link", b"sdir"})
 #: An index of over a million files. Anything larger is no file git wrote for this.
-_MAX_READ_BYTES = 256 * 1024 * 1024
+_MAX_READ_BYTES = 256 * BYTES_PER_MIB
 
 
 class _NotReadable(OSError):

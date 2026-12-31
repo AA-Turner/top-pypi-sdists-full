@@ -11,13 +11,13 @@ use crate::core::tools::execution::external_call::{
     ApprovalName, ExternalCallStage, PendingExternalCall,
 };
 use crate::core::tools::execution::{
-    ExecutionUnknown, LargeOutputSource, ToolBatch, ToolExecution, ToolExecutionState,
+    LargeOutputSource, ToolBatch, ToolExecution, ToolExecutionState,
 };
 use crate::core::tools::external::{
     ExternalTool, ExternalToolCall, ToolOrigin, effect_id_for_operation,
 };
 use crate::core::wire::message::{Message, ToolOutcome, UnknownFields};
-use crate::core::wire::tool::{ToolCall, ToolResultUnknown};
+use crate::core::wire::tool::ToolCall;
 
 use super::program::CheckpointProgramExecution;
 use super::schema::{CheckpointContent, CheckpointExternalTool, CheckpointToolResult};
@@ -39,11 +39,7 @@ impl CheckpointToolBatch {
                 .executions
                 .iter()
                 .map(|execution| {
-                    CheckpointToolExecutionState::capture(
-                        &execution.state,
-                        &execution.call,
-                        &execution.unknown,
-                    )
+                    CheckpointToolExecutionState::capture(&execution.state, &execution.call)
                 })
                 .collect::<Result<_, String>>()?,
             unknown: batch.unknown.clone(),
@@ -65,12 +61,8 @@ impl CheckpointToolBatch {
             .into_iter()
             .zip(model_calls)
             .map(|(execution, call)| {
-                let (state, unknown) = execution.restore(&call)?;
-                Ok::<_, String>(ToolExecution {
-                    call,
-                    state,
-                    unknown,
-                })
+                let state = execution.restore(&call)?;
+                Ok::<_, String>(ToolExecution { call, state })
             })
             .collect::<Result<Vec<_>, _>>()?;
         validate_tool_batch(&executions)?;
@@ -137,17 +129,18 @@ enum CheckpointToolExecutionState {
 }
 
 impl CheckpointToolExecutionState {
-    fn capture(
-        state: &ToolExecutionState,
-        model_call: &ToolCall,
-        kept: &ExecutionUnknown,
-    ) -> Result<Self, String> {
+    fn capture(state: &ToolExecutionState, model_call: &ToolCall) -> Result<Self, String> {
         let model_call_id = &model_call.id;
         match state {
-            ToolExecutionState::Direct(PendingExternalCall { call, stage }) => match stage {
+            ToolExecutionState::Direct(PendingExternalCall {
+                call,
+                call_unknown,
+                stage,
+            }) => match stage {
                 ExternalCallStage::AwaitingApproval {
                     approval_action_id,
                     grant_key,
+                    unknown,
                     ..
                 } => {
                     let expected_action_id = action_id::approval(&call.action_id);
@@ -164,14 +157,15 @@ impl CheckpointToolExecutionState {
                             call,
                             model_call_id,
                             ToolOrigin::TopLevel,
-                            &kept.call,
+                            call_unknown,
                         )?,
-                        unknown: kept.execution.clone(),
+                        unknown: unknown.clone(),
                     })
                 }
                 ExternalCallStage::AwaitingPreHook {
                     hook_action_id,
                     hook_binding_ids,
+                    unknown,
                 } => {
                     validate_tool_hook_action_id(
                         hook_action_id,
@@ -185,28 +179,31 @@ impl CheckpointToolExecutionState {
                             call,
                             model_call_id,
                             ToolOrigin::TopLevel,
-                            &kept.call,
+                            call_unknown,
                         )?,
-                        unknown: kept.execution.clone(),
+                        unknown: unknown.clone(),
                     })
                 }
                 ExternalCallStage::Pending {
                     dispatched_at_unix_ms,
+                    unknown,
                 } => Ok(Self::DirectPending {
                     call: capture_external_tool_call(
                         call,
                         model_call_id,
                         ToolOrigin::TopLevel,
-                        &kept.call,
+                        call_unknown,
                     )?,
                     dispatched_at_unix_ms: *dispatched_at_unix_ms,
-                    unknown: kept.execution.clone(),
+                    unknown: unknown.clone(),
                 }),
                 ExternalCallStage::AwaitingPostHook {
                     hook_action_id,
                     hook_binding_ids,
                     result,
                     duration_ms,
+                    unknown,
+                    result_unknown,
                 } => {
                     validate_tool_hook_action_id(
                         hook_action_id,
@@ -220,26 +217,27 @@ impl CheckpointToolExecutionState {
                             call,
                             model_call_id,
                             ToolOrigin::TopLevel,
-                            &kept.call,
+                            call_unknown,
                         )?,
-                        result: CheckpointToolResult::capture(result, &kept.result),
+                        result: CheckpointToolResult::capture(result, result_unknown),
                         duration_ms: *duration_ms,
-                        unknown: kept.execution.clone(),
+                        unknown: unknown.clone(),
                     })
                 }
             },
-            ToolExecutionState::ProgramPending { execution } => Ok(Self::ProgramPending {
+            ToolExecutionState::ProgramPending { execution, unknown } => Ok(Self::ProgramPending {
                 execution: CheckpointProgramExecution::capture(execution, model_call)?,
-                unknown: kept.execution.clone(),
+                unknown: unknown.clone(),
             }),
             ToolExecutionState::AwaitingLargeOutputWrite {
                 action_id: pending_action_id,
                 source,
                 pending,
+                unknown,
             } => {
                 let origin = match source {
                     LargeOutputSource::Direct { .. } => "direct",
-                    LargeOutputSource::RunTypescript => "run_typescript",
+                    LargeOutputSource::RunTypescript { .. } => "run_typescript",
                 };
                 let expected_action_id = action_id::filesystem("write", origin, model_call_id);
                 if pending_action_id != &expected_action_id {
@@ -248,23 +246,28 @@ impl CheckpointToolExecutionState {
                     ));
                 }
                 Ok(Self::AwaitingLargeOutputWrite {
-                    source: CheckpointLargeOutputSource::capture(source, model_call_id, kept)?,
-                    pending: CheckpointPendingLargeOutputWrite::capture(pending, kept)?,
-                    unknown: kept.execution.clone(),
+                    source: CheckpointLargeOutputSource::capture(source, model_call_id)?,
+                    pending: CheckpointPendingLargeOutputWrite::capture(pending)?,
+                    unknown: unknown.clone(),
                 })
             }
-            ToolExecutionState::Completed { message } => Ok(Self::Completed {
-                result: CheckpointCompletedToolResult::capture(message, model_call, kept)?,
-                unknown: kept.execution.clone(),
+            ToolExecutionState::Completed {
+                message,
+                unknown,
+                result_unknown,
+            } => Ok(Self::Completed {
+                result: CheckpointCompletedToolResult::capture(
+                    message,
+                    model_call,
+                    result_unknown,
+                )?,
+                unknown: unknown.clone(),
             }),
         }
     }
 
-    /// Returns the state and the slots its objects carried.
-    fn restore(
-        self,
-        model_call: &ToolCall,
-    ) -> Result<(ToolExecutionState, ExecutionUnknown), String> {
+    /// Returns the state, with the fields a newer build wrote on each of its objects.
+    fn restore(self, model_call: &ToolCall) -> Result<ToolExecutionState, String> {
         let model_call_id = &model_call.id;
         let restore_call = |call: CheckpointExternalTool| {
             restore_external_tool_call(
@@ -274,21 +277,24 @@ impl CheckpointToolExecutionState {
                 model_call.name.clone(),
             )
         };
-        let mut slots = ExecutionUnknown::default();
-        let state = match self {
+        Ok(match self {
             Self::DirectAwaitingApproval {
                 grant_key,
                 call,
                 unknown,
             } => {
                 let (call, call_unknown) = restore_call(call);
-                slots.call = call_unknown;
-                slots.execution = unknown;
-                ToolExecutionState::Direct(PendingExternalCall::awaiting_approval(
+                let stage = ExternalCallStage::AwaitingApproval {
+                    approval_action_id: action_id::approval(&call.action_id),
+                    grant_key: GrantKey::try_from(grant_key)?,
+                    name: ApprovalName::Direct,
+                    unknown,
+                };
+                ToolExecutionState::Direct(PendingExternalCall {
                     call,
-                    GrantKey::try_from(grant_key)?,
-                    ApprovalName::Direct,
-                ))
+                    call_unknown,
+                    stage,
+                })
             }
             Self::DirectAwaitingPreHook {
                 hook_binding_ids,
@@ -296,12 +302,16 @@ impl CheckpointToolExecutionState {
                 unknown,
             } => {
                 let (call, call_unknown) = restore_call(call);
-                slots.call = call_unknown;
-                slots.execution = unknown;
-                ToolExecutionState::Direct(PendingExternalCall::awaiting_pre_hook(
-                    call,
+                let stage = ExternalCallStage::AwaitingPreHook {
+                    hook_action_id: hook_action_id(&call.action_id, HookPoint::PreToolCall),
                     hook_binding_ids,
-                ))
+                    unknown,
+                };
+                ToolExecutionState::Direct(PendingExternalCall {
+                    call,
+                    call_unknown,
+                    stage,
+                })
             }
             Self::DirectPending {
                 call,
@@ -309,12 +319,15 @@ impl CheckpointToolExecutionState {
                 unknown,
             } => {
                 let (call, call_unknown) = restore_call(call);
-                slots.call = call_unknown;
-                slots.execution = unknown;
-                ToolExecutionState::Direct(PendingExternalCall::pending(
-                    call,
+                let stage = ExternalCallStage::Pending {
                     dispatched_at_unix_ms,
-                ))
+                    unknown,
+                };
+                ToolExecutionState::Direct(PendingExternalCall {
+                    call,
+                    call_unknown,
+                    stage,
+                })
             }
             Self::DirectAwaitingPostHook {
                 hook_binding_ids,
@@ -325,54 +338,50 @@ impl CheckpointToolExecutionState {
             } => {
                 let (call, call_unknown) = restore_call(call);
                 let (result, result_unknown) = result.restore("post-tool hook result content")?;
-                slots.call = call_unknown;
-                slots.result = result_unknown;
-                slots.execution = unknown;
                 let stage = ExternalCallStage::AwaitingPostHook {
                     hook_action_id: hook_action_id(&call.action_id, HookPoint::PostToolCall),
                     hook_binding_ids,
                     result,
                     duration_ms,
+                    unknown,
+                    result_unknown,
                 };
-                ToolExecutionState::Direct(PendingExternalCall { call, stage })
+                ToolExecutionState::Direct(PendingExternalCall {
+                    call,
+                    call_unknown,
+                    stage,
+                })
             }
-            Self::ProgramPending { execution, unknown } => {
-                slots.execution = unknown;
-                ToolExecutionState::ProgramPending {
-                    execution: execution.restore(model_call)?,
-                }
-            }
+            Self::ProgramPending { execution, unknown } => ToolExecutionState::ProgramPending {
+                execution: execution.restore(model_call)?,
+                unknown,
+            },
             Self::AwaitingLargeOutputWrite {
                 source,
                 pending,
                 unknown,
             } => {
-                let (source, source_unknown, source_call_unknown) =
-                    source.restore(model_call_id, model_call.name.clone());
+                let source = source.restore(model_call_id, model_call.name.clone());
                 let origin = match source {
                     LargeOutputSource::Direct { .. } => "direct",
-                    LargeOutputSource::RunTypescript => "run_typescript",
+                    LargeOutputSource::RunTypescript { .. } => "run_typescript",
                 };
-                let (pending, pending_unknown, original_result_unknown) = pending.restore()?;
-                slots.source = source_unknown;
-                slots.source_call = source_call_unknown;
-                slots.pending_write = pending_unknown;
-                slots.original_result = original_result_unknown;
-                slots.execution = unknown;
                 ToolExecutionState::AwaitingLargeOutputWrite {
                     action_id: action_id::filesystem("write", origin, model_call_id),
                     source,
-                    pending,
+                    pending: pending.restore()?,
+                    unknown,
                 }
             }
             Self::Completed { result, unknown } => {
-                let (message, completed_unknown) = result.restore(model_call);
-                slots.completed = completed_unknown;
-                slots.execution = unknown;
-                ToolExecutionState::Completed { message }
+                let (message, result_unknown) = result.restore(model_call);
+                ToolExecutionState::Completed {
+                    message,
+                    unknown,
+                    result_unknown,
+                }
             }
-        };
-        Ok((state, slots))
+        })
     }
 }
 
@@ -394,34 +403,31 @@ enum CheckpointLargeOutputSource {
 }
 
 impl CheckpointLargeOutputSource {
-    fn capture(
-        source: &LargeOutputSource,
-        model_call_id: &str,
-        kept: &ExecutionUnknown,
-    ) -> Result<Self, String> {
+    fn capture(source: &LargeOutputSource, model_call_id: &str) -> Result<Self, String> {
         match source {
-            LargeOutputSource::Direct { call, duration_ms } => Ok(Self::Direct {
+            LargeOutputSource::Direct {
+                call,
+                call_unknown,
+                duration_ms,
+                unknown,
+            } => Ok(Self::Direct {
                 call: capture_external_tool_call(
                     call,
                     model_call_id,
                     ToolOrigin::TopLevel,
-                    &kept.source_call,
+                    call_unknown,
                 )?,
                 duration_ms: *duration_ms,
-                unknown: kept.source.clone(),
+                unknown: unknown.clone(),
             }),
-            LargeOutputSource::RunTypescript => Ok(Self::RunTypescript {
-                unknown: kept.source.clone(),
+            LargeOutputSource::RunTypescript { unknown } => Ok(Self::RunTypescript {
+                unknown: unknown.clone(),
             }),
         }
     }
 
-    /// Returns the source, the fields of its object and the fields of its call.
-    fn restore(
-        self,
-        model_call_id: &str,
-        invocation_name: String,
-    ) -> (LargeOutputSource, UnknownFields, UnknownFields) {
+    /// Returns the source, with the fields of its object and of its call.
+    fn restore(self, model_call_id: &str, invocation_name: String) -> LargeOutputSource {
         match self {
             Self::Direct {
                 call,
@@ -434,17 +440,14 @@ impl CheckpointLargeOutputSource {
                     ToolOrigin::TopLevel,
                     invocation_name,
                 );
-                (
-                    LargeOutputSource::Direct { call, duration_ms },
-                    unknown,
+                LargeOutputSource::Direct {
+                    call,
                     call_unknown,
-                )
+                    duration_ms,
+                    unknown,
+                }
             }
-            Self::RunTypescript { unknown } => (
-                LargeOutputSource::RunTypescript,
-                unknown,
-                UnknownFields::new(),
-            ),
+            Self::RunTypescript { unknown } => LargeOutputSource::RunTypescript { unknown },
         }
     }
 }
@@ -463,7 +466,7 @@ struct CheckpointPendingLargeOutputWrite {
 }
 
 impl CheckpointPendingLargeOutputWrite {
-    fn capture(pending: &PendingWrite, kept: &ExecutionUnknown) -> Result<Self, String> {
+    fn capture(pending: &PendingWrite) -> Result<Self, String> {
         let limits = pending.limits();
         if pending.relative_path().trim().is_empty()
             || pending.serialized().is_empty()
@@ -477,22 +480,22 @@ impl CheckpointPendingLargeOutputWrite {
             serialized: pending.serialized().to_string(),
             original_result: CheckpointToolResult::capture(
                 pending.original_result(),
-                &kept.original_result,
+                pending.original_result_unknown(),
             ),
             tool_name: pending.tool_name().to_string(),
             max_output_characters: limits.max_output,
             model_visible_output_characters: limits.model_visible_output,
             type_definition: pending.type_definition().to_string(),
-            unknown: kept.pending_write.clone(),
+            unknown: pending.unknown().clone(),
         })
     }
 
-    /// Returns the write, the fields of its object and the fields of its original result.
-    fn restore(self) -> Result<(PendingWrite, UnknownFields, ToolResultUnknown), String> {
+    /// Returns the write, with the fields of its object and of its original result.
+    fn restore(self) -> Result<PendingWrite, String> {
         let (original_result, original_result_unknown) = self
             .original_result
             .restore("pending large-output write result content")?;
-        let write = PendingWrite::restore(
+        Ok(PendingWrite::restore(
             self.relative_path,
             self.serialized,
             original_result,
@@ -502,8 +505,8 @@ impl CheckpointPendingLargeOutputWrite {
                 model_visible_output: self.model_visible_output_characters,
             },
             self.type_definition,
-        );
-        Ok((write, self.unknown, original_result_unknown))
+        )
+        .with_unknown(self.unknown, original_result_unknown))
     }
 }
 
@@ -526,7 +529,7 @@ impl CheckpointCompletedToolResult {
     fn capture(
         message: &Message,
         model_call: &ToolCall,
-        kept: &ExecutionUnknown,
+        unknown: &UnknownFields,
     ) -> Result<Self, String> {
         let Message::Tool {
             tool_call_id,
@@ -552,11 +555,11 @@ impl CheckpointCompletedToolResult {
         Ok(match outcome {
             ToolOutcome::Success => Self::Success {
                 content: CheckpointContent::capture(content),
-                unknown: kept.completed.clone(),
+                unknown: unknown.clone(),
             },
             ToolOutcome::Failure => Self::Failure {
                 content: CheckpointContent::capture(content),
-                unknown: kept.completed.clone(),
+                unknown: unknown.clone(),
             },
         })
     }
@@ -699,7 +702,7 @@ fn validate_tool_execution(execution: &ToolExecution) -> Result<(), String> {
         }
         ToolExecutionState::Completed { .. } => {}
     }
-    let ToolExecutionState::Completed { message } = &execution.state else {
+    let ToolExecutionState::Completed { message, .. } = &execution.state else {
         unreachable!();
     };
     message

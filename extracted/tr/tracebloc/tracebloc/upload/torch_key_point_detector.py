@@ -131,7 +131,6 @@ class TorchKeypointDetector(TorchSmokeLoop, Model, TorchChecks):
             message=message,
             classes=classes,
         )
-        self.__weights_path = weights_path
         self.tmp_file_path = ""
         self.loss = None
         self.num_feature_points = num_feature_points
@@ -279,7 +278,7 @@ class TorchKeypointDetector(TorchSmokeLoop, Model, TorchChecks):
             raise e
 
 
-# --- Deprecated aliases (see _deprecation.py) ---
+# --- Deprecated aliases (see compat/deprecation.py) ---
 from tracebloc.compat.deprecation import deprecated_aliases
 
 __getattr__, __dir__ = deprecated_aliases({

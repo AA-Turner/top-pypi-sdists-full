@@ -24,6 +24,9 @@ from tracebloc.convert.interfaces import (
     UseCaseTask, ValueSource,
 )
 from tracebloc.compat.frameworks import extra_for_module
+from tracebloc.convert.estimator_parts import (
+    UnwritableError, chosen_by, multi_output, prepares_columns, refuse_inner_search, terminal_of,
+)
 from tracebloc.utils.constants import Framework, TaskCategory
 from tracebloc.utils.errors import format_exception
 
@@ -89,10 +92,6 @@ class _UnloadableError(Exception):
     def __init__(self, module: str, name: str):
         super().__init__(f"{module}.{name}")
         self.module = module
-
-
-class _UnwritableError(Exception):
-    """A parameter value the template cannot write as source."""
 
 
 class _Allowlisted:
@@ -172,13 +171,6 @@ def _load(source: ConversionInput) -> Any:
 
 def _root(cls: type) -> str:
     return cls.__module__.split(".")[0]
-
-
-def _terminal(model: object) -> object:
-    """``model`` with every ``Pipeline`` unwrapped to its last step."""
-    while type(model).__name__ == "Pipeline" and _root(type(model)) == "sklearn":
-        model = cast(Any, model).steps[-1][1]
-    return model
 
 
 def _constructor_values(obj: object) -> dict[str, Any]:
@@ -307,16 +299,19 @@ def _source(value: Any, imports: set[tuple[str, str]]) -> str:
     known = _root(cls) in _KNOWN_ROOTS
     estimator = isinstance(value, type) or hasattr(value, "fit")
     if "." in cls.__qualname__ or not known or not estimator:
-        raise _UnwritableError(value)
+        raise UnwritableError(value)
     imports.add((_import_path(cls), cls.__name__))
     if isinstance(value, type):
         return cls.__name__
     defaults = _defaults(cls)
-    arguments = [
-        f"{name}={_source(given, imports)}"
-        for name, given in _constructor_values(value).items()
-        if name not in defaults or not _same(given, defaults[name])
-    ]
+    arguments: list[str] = []
+    for name, given in _constructor_values(value).items():
+        try:
+            if name not in defaults or not _same(given, defaults[name]):
+                arguments.append(f"{name}={_source(given, imports)}")
+        except UnwritableError as unwritable:
+            unwritable.holder = unwritable.holder or (cls.__name__, name)
+            raise
     return f"{cls.__name__}({', '.join(arguments)})"
 
 
@@ -342,8 +337,8 @@ class TabularFamily:
     name = "tabular"
 
     def recognise(self, source: ConversionInput) -> Recognition | None:
-        model = _load(source)
-        terminal = _terminal(model)
+        model = chosen_by(_load(source))
+        terminal = terminal_of(model)
         framework = FRAMEWORK_OF_ROOT.get(_root(type(terminal)))
         if framework is None or not hasattr(terminal, "fit"):
             return None
@@ -380,9 +375,10 @@ class TabularFamily:
 
     def build(self, recognition: Recognition, task: UseCaseTask, workdir: Path) -> GeneratedPackage:
         model, kind = recognition.state["model"], recognition.state["kind"]
-        framework, terminal = recognition.framework, _terminal(model)
+        framework, terminal = recognition.framework, terminal_of(model)
         estimator = recognition.values["entry_point"].value
         _check_task(estimator, framework, kind, task.category)
+        refuse_inner_search(_parts(model))
         category_origin = Provenance(ValueSource.DATASET, "use case", verified=True)
         if not task.from_use_case:
             category_origin = Provenance(ValueSource.MODEL, "estimator type")
@@ -390,25 +386,22 @@ class TabularFamily:
         header["category"] = SourcedValue(task.category, category_origin)
         header.update(_counts(recognition, task))
         if framework is Framework.SKLEARN:
-            found = model_type(terminal, task.category)
-            if found is None:
+            several = multi_output(_parts(model))
+            if several or (found := model_type(terminal, task.category)) is None:
+                named = several or estimator
                 raise ConversionRefusedError(
                     RefusalCause.NO_TASK_CLASS,
-                    f"scikit-learn {task.category} has no model_type for {estimator}",
+                    f"scikit-learn {task.category} has no model_type for {named}",
                 )
             header["model_type"] = SourcedValue(found, _FROM_MODEL)
-        if model is not terminal and getattr(model, "feature_names_in_", None) is not None:
+        if prepares_columns(model, _parts(model)):
             origin = Provenance(ValueSource.MODEL, "Pipeline steps", verified=True)
             header["DATA_PREPARATION"] = SourcedValue("model", origin)
         imports: set[tuple[str, str]] = set()
         try:
             built = _source(model, imports)
-        except _UnwritableError as unwritable:
-            raise ConversionRefusedError(
-                RefusalCause.NO_SOURCE,
-                f"{estimator} holds a {type(unwritable.args[0]).__name__} parameter that "
-                f"cannot be written into the model file; set it to a plain value and fit again",
-            ) from None
+        except UnwritableError as unwritable:
+            raise unwritable.refusal(estimator) from None
         lines = [f"from {module} import {name}" for module, name in sorted(imports)]
         body = "\n".join(lines) + f"\n\n\ndef MyModel():\n    return {built}\n"
         stem, notes = _snake(estimator), list[str]()
@@ -474,7 +467,7 @@ def _write_weights(model: Any, path: Path, notes: list[str]) -> Path | None:
     try:
         _Unpickler(io.BytesIO(data)).load()
     except _UnloadableError as refused:
-        name = type(_terminal(model)).__name__
+        name = type(terminal_of(model)).__name__
         notes.append(f"The fitted {name} is not shipped: its saved state names {refused}, "
                      "which training does not load. Training fits it from the dataset.")
         return None

@@ -291,8 +291,10 @@ class distance(object):
             if not units.upper() in distance.legal_units:
                 raise UnitsError("unrecognized distance unit: '" + units + "'")
             units = units.upper()
-        if self._num and self._den and units == self._units:
-            val = int(self._value - self._num / self._den)
+        if self._num and self._den and (
+            units == self._units or {units, self._units} == {"SM", "MI"}
+        ):
+            val = round(self._value - self._num / self._den)
             if val:
                 text = "%d %d/%d" % (val, self._num, self._den)
             else:
@@ -423,7 +425,7 @@ class precipitation(object):
         if units == self._units:
             return self._value
         if self._units == "CM":
-            i_value = self._value * 2.54
+            i_value = self._value / 2.54
         else:
             i_value = self._value
         if units == "CM":
@@ -466,7 +468,7 @@ class position(object):
         self.longitude = longitude
 
     def __str__(self):
-        return self.string()
+        return f"{self.latitude}, {self.longitude}"
 
     def getdirection(self, position2):
         """

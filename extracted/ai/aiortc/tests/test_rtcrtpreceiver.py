@@ -711,6 +711,34 @@ class RTCRtpReceiverTest(CodecTestCase):
             )
 
     @asynctest
+    async def test_rtp_padding_between_frames(self) -> None:
+        async with create_receiver("video") as receiver:
+            receiver._track = RemoteStreamTrack(kind="video")
+
+            await receiver.receive(RTCRtpReceiveParameters(codecs=[VP8_CODEC]))
+
+            # Packet 1 is only padding, with the timestamp of the previous frame.
+            packets = create_rtp_video_packets(self, codec=VP8_CODEC, frames=3)
+            padding = RtpPacket(
+                payload_type=VP8_CODEC.payloadType,
+                sequence_number=1,
+                ssrc=1234,
+                timestamp=packets[0].timestamp,
+            )
+            packets[1].sequence_number = 2
+            packets[2].sequence_number = 3
+            for packet in [packets[0], padding, packets[1], packets[2]]:
+                await receiver._handle_rtp_packet(packet, arrival_time_ms=0)
+
+            # The frames which follow the padding are decoded.
+            for packet in packets:
+                frame = self.ensureIsInstance(
+                    await asyncio.wait_for(receiver.track.recv(), timeout=5),
+                    av.VideoFrame,
+                )
+                self.assertEqual(frame.pts, packet.timestamp)
+
+    @asynctest
     async def test_rtp_silence_after_retransmission(self) -> None:
         pli = []
 
@@ -821,9 +849,9 @@ class RTCRtpReceiverTest(CodecTestCase):
                 await receiver._retry_feedback()
             self.assertEqual(nacks, [(1234, [1])])
 
-            # After a BYE, there is nothing left to receive.
+            # After a disconnect, there is nothing left to receive.
             receiver._enabled = True
-            await receiver._handle_rtcp_packet(RtcpByePacket(sources=[1234]))
+            receiver._handle_disconnect()
             with patch("time.monotonic", return_value=0.5):
                 await receiver._retry_feedback()
             self.assertEqual(nacks, [(1234, [1])])
@@ -1266,6 +1294,64 @@ class RTCRtpReceiverTest(CodecTestCase):
             # receive RTX with unknown SSRC
             packet = RtpPacket(payload_type=101, ssrc=1234)
             await receiver._handle_rtp_packet(packet, arrival_time_ms=0)
+
+    @asynctest
+    async def test_rtcp_bye(self) -> None:
+        async with create_receiver("audio") as receiver:
+            receiver._track = RemoteStreamTrack(kind="audio")
+            await receiver.receive(RTCRtpReceiveParameters(codecs=[PCMU_CODEC]))
+            packets = create_rtp_packets(20, payload=bytes(160))
+
+            # The source says goodbye, then resumes sending.
+            for packet in packets[:10]:
+                await receiver._handle_rtp_packet(packet, arrival_time_ms=0)
+            await receiver._handle_rtcp_packet(RtcpByePacket(sources=[1234]))
+            for packet in packets[10:]:
+                await receiver._handle_rtp_packet(packet, arrival_time_ms=0)
+
+            # The track delivers the frames from before and after the BYE.
+            for i in range(15):
+                frame = self.ensureIsInstance(
+                    await receiver.track.recv(), av.AudioFrame
+                )
+                self.assertEqual(frame.pts, i * 160)
+            self.assertEqual(receiver.track.readyState, "live")
+
+    @asynctest
+    async def test_rtcp_bye_stops_nack(self) -> None:
+        nacks = []
+
+        async def mock_send_rtcp_nack(media_ssrc: int, lost: list[int]) -> None:
+            nacks.append((media_ssrc, lost))
+
+        async with create_receiver("video") as receiver:
+            receiver._send_rtcp_nack = mock_send_rtcp_nack  # type: ignore
+            receiver._track = RemoteStreamTrack(kind="video")
+
+            await receiver.receive(RTCRtpReceiveParameters(codecs=[VP8_CODEC]))
+            packets = create_rtp_video_packets(self, codec=VP8_CODEC, frames=5)
+            with patch("time.monotonic", return_value=0.0):
+                await receiver._handle_rtp_packet(packets[0], arrival_time_ms=0)
+                await receiver._handle_rtp_packet(packets[2], arrival_time_ms=0)
+            self.assertEqual(nacks, [(1234, [1])])
+
+            # A BYE from another source does not stop the requests.
+            await receiver._handle_rtcp_packet(RtcpByePacket(sources=[2345]))
+            with patch("time.monotonic", return_value=0.25):
+                await receiver._retry_feedback()
+            self.assertEqual(nacks, [(1234, [1])] * 2)
+
+            # A BYE from the source does.
+            nacks.clear()
+            await receiver._handle_rtcp_packet(RtcpByePacket(sources=[1234]))
+            with patch("time.monotonic", return_value=0.5):
+                await receiver._retry_feedback()
+            self.assertEqual(nacks, [])
+
+            # If the source resumes, new losses are requested.
+            with patch("time.monotonic", return_value=0.75):
+                await receiver._handle_rtp_packet(packets[4], arrival_time_ms=0)
+            self.assertEqual(nacks, [(1234, [3])])
 
     @patch("aiortc.rtcrtpreceiver.random")
     @asynctest

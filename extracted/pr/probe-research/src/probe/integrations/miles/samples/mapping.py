@@ -251,9 +251,9 @@ def build_generator_part(sample: Any, *, key: str, split: str, step: int, config
         part["token_arrays"] = token_arrays
     harbor_key = get_harbor_key(sample)
     if harbor_key and config.run_id:
-        from probe.sdk.capture.capture import stable_span_id
+        from probe.sdk.capture.capture import stable_timeline_event_id
 
-        part["trace_span_id"] = stable_span_id(config.run_id, harbor_key)
+        part["timeline_event_id"] = stable_timeline_event_id(config.run_id, harbor_key)
     return {name: value for name, value in part.items() if value not in (None, [], {})}
 
 

@@ -51,6 +51,7 @@ class LocalSessionWorkspace:
     process_gateway: BackgroundProcessGateway | None = None
     process_limit: int = DEFAULT_BACKGROUND_PROCESS_LIMIT
     bash: core_protocol.BashSettings = field(default_factory=core_protocol.BashSettings)
+    catalogs: core_protocol.CatalogPlacement | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +115,8 @@ class LocalSessionBinding:
     sandbox: "SandboxResource | None" = None
     # The Host's bash settings for this Session's tree; a child gets its root's.
     bash: core_protocol.BashSettings = field(default_factory=core_protocol.BashSettings)
+    # The Host's catalog placement for this Session's tree; a child gets its root's.
+    catalogs: core_protocol.CatalogPlacement | None = None
 
 
 type LocalSessionBindingFactory = Callable[

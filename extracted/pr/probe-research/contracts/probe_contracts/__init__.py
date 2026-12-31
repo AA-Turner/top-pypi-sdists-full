@@ -67,7 +67,7 @@ _RECORDS = (
     "SetPassMarkArgs",
     "ShiftStepArgs",
     "ShiftTimeArgs",
-    "Span",
+    "TimelineEvent",
     "Summary",
     "Team",
     "Thread",

@@ -16,8 +16,11 @@ def _get_kwargs(
     *,
     body: ContainerAppCreate,
     org_id: UUID | Unset = UNSET,
+    idempotency_key: UUID | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
+    if not isinstance(idempotency_key, Unset):
+        headers["Idempotency-Key"] = str(idempotency_key)
 
     params: dict[str, Any] = {}
 
@@ -100,6 +103,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: ContainerAppCreate,
     org_id: UUID | Unset = UNSET,
+    idempotency_key: UUID | Unset = UNSET,
 ) -> Response[ContainerApp | Error]:
     """Create a container app (nothing runs until its first deploy).
 
@@ -116,13 +120,14 @@ def sync_detailed(
     `409 free_ip_limit` once accounts that signed up from the same IP hold 3 live free apps (30 days; a
     paid plan is never limited). The app gets a unique `slug` and the address `host`. The same request
     sent again by the same person within 60 seconds (its answer was lost) answers `201` with the app it
-    already made and creates nothing. `location` picks where it runs, on every plan. A location that
-    cannot take the plan is refused with `400 LOCATION_FULL`, `LOCATION_TOO_BIG`, `LOCATION_CLOSED` or
-    `LOCATION_UNKNOWN`.
+    already made and creates nothing; with the same `Idempotency-Key` that holds for 24 hours.
+    `location` picks where it runs, on every plan. A location that cannot take the plan is refused with
+    `400 LOCATION_FULL`, `LOCATION_TOO_BIG`, `LOCATION_CLOSED` or `LOCATION_UNKNOWN`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        idempotency_key (UUID | Unset):
         body (ContainerAppCreate):
 
     Raises:
@@ -136,6 +141,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         body=body,
         org_id=org_id,
+        idempotency_key=idempotency_key,
     )
 
     response = client.get_httpx_client().request(
@@ -150,6 +156,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: ContainerAppCreate,
     org_id: UUID | Unset = UNSET,
+    idempotency_key: UUID | Unset = UNSET,
 ) -> ContainerApp | Error | None:
     """Create a container app (nothing runs until its first deploy).
 
@@ -166,13 +173,14 @@ def sync(
     `409 free_ip_limit` once accounts that signed up from the same IP hold 3 live free apps (30 days; a
     paid plan is never limited). The app gets a unique `slug` and the address `host`. The same request
     sent again by the same person within 60 seconds (its answer was lost) answers `201` with the app it
-    already made and creates nothing. `location` picks where it runs, on every plan. A location that
-    cannot take the plan is refused with `400 LOCATION_FULL`, `LOCATION_TOO_BIG`, `LOCATION_CLOSED` or
-    `LOCATION_UNKNOWN`.
+    already made and creates nothing; with the same `Idempotency-Key` that holds for 24 hours.
+    `location` picks where it runs, on every plan. A location that cannot take the plan is refused with
+    `400 LOCATION_FULL`, `LOCATION_TOO_BIG`, `LOCATION_CLOSED` or `LOCATION_UNKNOWN`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        idempotency_key (UUID | Unset):
         body (ContainerAppCreate):
 
     Raises:
@@ -187,6 +195,7 @@ def sync(
         client=client,
         body=body,
         org_id=org_id,
+        idempotency_key=idempotency_key,
     ).parsed
 
 
@@ -195,6 +204,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: ContainerAppCreate,
     org_id: UUID | Unset = UNSET,
+    idempotency_key: UUID | Unset = UNSET,
 ) -> Response[ContainerApp | Error]:
     """Create a container app (nothing runs until its first deploy).
 
@@ -211,13 +221,14 @@ async def asyncio_detailed(
     `409 free_ip_limit` once accounts that signed up from the same IP hold 3 live free apps (30 days; a
     paid plan is never limited). The app gets a unique `slug` and the address `host`. The same request
     sent again by the same person within 60 seconds (its answer was lost) answers `201` with the app it
-    already made and creates nothing. `location` picks where it runs, on every plan. A location that
-    cannot take the plan is refused with `400 LOCATION_FULL`, `LOCATION_TOO_BIG`, `LOCATION_CLOSED` or
-    `LOCATION_UNKNOWN`.
+    already made and creates nothing; with the same `Idempotency-Key` that holds for 24 hours.
+    `location` picks where it runs, on every plan. A location that cannot take the plan is refused with
+    `400 LOCATION_FULL`, `LOCATION_TOO_BIG`, `LOCATION_CLOSED` or `LOCATION_UNKNOWN`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        idempotency_key (UUID | Unset):
         body (ContainerAppCreate):
 
     Raises:
@@ -231,6 +242,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         body=body,
         org_id=org_id,
+        idempotency_key=idempotency_key,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -243,6 +255,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: ContainerAppCreate,
     org_id: UUID | Unset = UNSET,
+    idempotency_key: UUID | Unset = UNSET,
 ) -> ContainerApp | Error | None:
     """Create a container app (nothing runs until its first deploy).
 
@@ -259,13 +272,14 @@ async def asyncio(
     `409 free_ip_limit` once accounts that signed up from the same IP hold 3 live free apps (30 days; a
     paid plan is never limited). The app gets a unique `slug` and the address `host`. The same request
     sent again by the same person within 60 seconds (its answer was lost) answers `201` with the app it
-    already made and creates nothing. `location` picks where it runs, on every plan. A location that
-    cannot take the plan is refused with `400 LOCATION_FULL`, `LOCATION_TOO_BIG`, `LOCATION_CLOSED` or
-    `LOCATION_UNKNOWN`.
+    already made and creates nothing; with the same `Idempotency-Key` that holds for 24 hours.
+    `location` picks where it runs, on every plan. A location that cannot take the plan is refused with
+    `400 LOCATION_FULL`, `LOCATION_TOO_BIG`, `LOCATION_CLOSED` or `LOCATION_UNKNOWN`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
+        idempotency_key (UUID | Unset):
         body (ContainerAppCreate):
 
     Raises:
@@ -281,5 +295,6 @@ async def asyncio(
             client=client,
             body=body,
             org_id=org_id,
+            idempotency_key=idempotency_key,
         )
     ).parsed

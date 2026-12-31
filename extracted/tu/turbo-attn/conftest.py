@@ -45,6 +45,20 @@ def pytest_report_header(config):
     return f"triton cache: {_triton_cache_dir()}"
 
 
+def pytest_terminal_summary(terminalreporter):
+    """Each file's seconds in a GPU lane's process, which runs several: gpu_unit_durations.py reads them from the log."""
+    if not os.environ.get("TURBO_CI_INFLIGHT_FILE"):
+        return
+    seconds = {}
+    for reports in terminalreporter.stats.values():
+        for r in reports:
+            if hasattr(r, "duration") and hasattr(r, "nodeid"):
+                path = r.nodeid.split("::")[0]
+                seconds[path] = seconds.get(path, 0.0) + r.duration
+    for path, s in seconds.items():
+        terminalreporter.write_line(f"file took {s:.0f}s: {path}")
+
+
 def _hygiene():
     import importlib.util
     import sys

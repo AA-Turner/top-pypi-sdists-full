@@ -32,7 +32,7 @@ class ThreadLinkKind(StrEnum):
     EPISODE = "episode"
     TASK = "task"
     SAMPLE = "sample"
-    SPAN = "span"
+    TIMELINE_EVENT = "timeline_event"
     METRIC = "metric"
     VIEW = "view"
     COMPARISON = "comparison"
@@ -167,10 +167,10 @@ class SampleLink(_Link):
     sample_id: UUID
 
 
-class SpanLink(_Link):
-    kind: Literal[ThreadLinkKind.SPAN] = ThreadLinkKind.SPAN
+class TimelineEventLink(_Link):
+    kind: Literal[ThreadLinkKind.TIMELINE_EVENT] = ThreadLinkKind.TIMELINE_EVENT
     run_id: UUID
-    span_id: UUID
+    timeline_event_id: UUID
 
 
 class MetricLink(_Link):
@@ -276,7 +276,7 @@ ThreadLinkRef = Annotated[
     | ThreadEpisodeLink
     | TaskLink
     | SampleLink
-    | SpanLink
+    | TimelineEventLink
     | MetricLink
     | ViewLink
     | ComparisonLink

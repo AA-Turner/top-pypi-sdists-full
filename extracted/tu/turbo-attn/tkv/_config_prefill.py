@@ -57,6 +57,21 @@ def _parse_pdown_arm(raw, default):
     return value
 
 
+#: Arms of the int8 prefill V-norm score-fold seam: the values the kernel's
+#: ``static_assert`` admits for ``NI8_VFOLD``, plus ``auto``.
+_VFOLD_ARMS = ("auto", "0", "1")
+
+
+def _parse_vfold_arm(raw, default):
+    "Parse and validate a V-norm score-fold arm name."
+    if raw is None:
+        return default
+    value = raw.strip().lower()
+    if value not in _VFOLD_ARMS:
+        raise ValueError(f"vfold arm must be one of {_VFOLD_ARMS}, got {raw!r}")
+    return value
+
+
 def _parse_prefill_split(raw, default, name="TKV_PREFILL_INT8_SPLIT"):
     "Parse an automatic or positive prefill split count."
     if raw is None:
@@ -283,6 +298,20 @@ PREFILL_FLAG_SPECS: dict[str, FlagSpec] = {
         "prefill and TKV_NO_JIT=1 refuses it.",
         _parse_p_scale_arm,
         choices=_P_SCALE_ARMS,
+    ),
+    "prefill_int8_vfold": _spec(
+        "TKV_PREFILL_INT8_VFOLD",
+        "auto",
+        "choice",
+        "ABLATION SEAM for int8 prefill V-norm score folding (NI8_VFOLD, #3260). "
+        "'auto' = the shipped kernel default (1: fold log2(vnorm / vref) into "
+        "the score so u8 P quantizes only the softmax weight and the row sum "
+        "weights by vref / vnorm); '0' pins the older path that multiplies P "
+        "by vnorm / vref before rounding. Anything but 'auto' selects a tile "
+        "outside SERVED_TILES, so the row JITs on first prefill and TKV_NO_JIT=1 "
+        "refuses it.",
+        _parse_vfold_arm,
+        choices=_VFOLD_ARMS,
     ),
     "prefill_element_size": _spec(
         "TKV_PREFILL_ELEMENT_SIZE",

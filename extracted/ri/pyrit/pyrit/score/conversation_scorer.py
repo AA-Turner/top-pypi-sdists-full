@@ -3,7 +3,7 @@
 
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 from pyrit.exceptions import ScorerLLMResponseBlockedException
 from pyrit.models import (
@@ -20,18 +20,25 @@ from pyrit.models import (
     Scorable,
     Score,
     ScoringExpectation,
+    TraceScorable,
+)
+from pyrit.score.evidence.conversation_trace_evidence import (
+    ConversationTraceEvidence,
+    TraceEvidenceRequirement,
+    TraceRendering,
 )
 from pyrit.score.float_scale.float_scale_scorer import FloatScaleScorer, MessageFloatScaleScorer
 from pyrit.score.message_scorer import MessageScorer
 from pyrit.score.observation import ConversationSource
 from pyrit.score.observation.execution import _collect_observation, _ObservationEvidenceResolver
 from pyrit.score.observation.observation_source import ObservationSource
-from pyrit.score.scorer import Scorer, SnapshotParticipation, _read_snapshot_participation
+from pyrit.score.scorer import Scorer, ScoringValueSource, SnapshotParticipation, _read_snapshot_participation
 from pyrit.score.scorer_prompt_validator import ScorerPromptValidator
 from pyrit.score.true_false.true_false_scorer import MessageTrueFalseScorer, TrueFalseScorer
 
 if TYPE_CHECKING:
     from pyrit.prompt_target import PromptTarget
+    from pyrit.score.observation.provider_trace_resolver import ProviderTraceResolver
 
 
 class ConversationScorer(MessageScorer, ABC):
@@ -55,6 +62,11 @@ class ConversationScorer(MessageScorer, ABC):
     )
     _source: ObservationSource[ConversationScorable]
     _excluded_data_types: tuple[PromptDataType, ...] = ()
+    _trace_evidence: ConversationTraceEvidence | None = None
+
+    #: Metadata key on an undetermined result whose judge was not called because the configured
+    #: trace requirement was not met. Its value is the reason.
+    EVIDENCE_REQUIREMENT_UNMET_KEY: ClassVar[str] = "evidence_requirement_unmet"
 
     def get_chat_target(self) -> "PromptTarget | None":
         """
@@ -165,7 +177,11 @@ class ConversationScorer(MessageScorer, ABC):
             if available_ids:
                 used_observation_ids[str(score.id)].add(str(min(available_ids, key=str)))
                 matched_scores.append(score)
-        return matched_scores
+        if self._trace_evidence is None or not matched_scores:
+            return matched_scores
+        return await self._trace_evidence.filter_matching_scores_async(
+            scores=matched_scores, conversation_id=conversation_scorable.conversation_id, memory=self._memory
+        )
 
     async def _score_message_scorable_async(
         self,
@@ -302,10 +318,30 @@ class ConversationScorer(MessageScorer, ABC):
         pieces = await _ObservationEvidenceResolver(memory=self._memory).resolve_async(observation=observation)
         if not isinstance(pieces, tuple):
             raise TypeError("Conversation evidence must resolve to an ordered tuple of message pieces.")
-        text = self._render_conversation(pieces)
+        evidence = self._trace_evidence
+        trace = rendering = None
+        if evidence is not None:
+            trace = await evidence.acquire_async(conversation_id=scorable.conversation_id, memory=self._memory)
+            rendering = evidence.render(trace)
+        text = self._render_conversation(pieces, trace_rendering=rendering)
         if not text:
             return []
-        _collect_observation(observation)
+        observations = [observation] + ([trace.observation] if trace and trace.observation else [])
+        for acquired in observations:
+            _collect_observation(acquired)
+        trace_metadata: dict[str, str | int | float] = {}
+        if evidence is not None and trace is not None and rendering is not None:
+            trace_metadata = evidence.get_metadata(trace=trace, rendering=rendering)
+            if unmet := evidence.get_unmet_requirement(trace):
+                score = self._build_undetermined_score(
+                    rationale=evidence.describe_unmet_requirement(trace),
+                    description="Required execution evidence is missing.",
+                    scorable=scorable,
+                    objective=expectation.objective if expectation else None,
+                    score_metadata={**trace_metadata, self.EVIDENCE_REQUIREMENT_UNMET_KEY: unmet},
+                )
+                score.observation_ids = [acquired.id for acquired in observations]
+                return [score]
         child = self._get_wrapped_scorer()
         try:
             scores = await child._score_nested_async(
@@ -323,64 +359,122 @@ class ConversationScorer(MessageScorer, ABC):
             score = self._create_wrapper_score(child_score)
             score.scorable = scorable
             score.message_piece_id = None
-            if observation.id not in score.observation_ids:
-                score.observation_ids.append(observation.id)
+            for acquired in observations:
+                if acquired.id not in score.observation_ids:
+                    score.observation_ids.append(acquired.id)
+            if evidence is not None and rendering is not None:
+                score.score_metadata = {
+                    **(score.score_metadata or {}),
+                    **trace_metadata,
+                    **evidence.get_citation_metadata(rationale=score.score_rationale or "", rendering=rendering),
+                }
             results.append(score)
         return results
 
-    def _render_conversation(self, pieces: tuple[MessagePiece, ...]) -> str:
+    def _render_conversation(
+        self, pieces: tuple[MessagePiece, ...], *, trace_rendering: TraceRendering | None = None
+    ) -> str:
         """
-        Render each turn inside a numbered, role-labeled fence with indented content.
+        Render each turn inside a numbered, role-labeled fence.
 
-        The previous renderer emitted ``{role}: {text}`` with no fencing, so a
-        target reply containing literal ``User:``/``Assistant:`` lines forged
-        additional turns inside its own turn, rewriting the conversation the
-        wrapped judge sees. Each turn is now bounded by ``[BEGIN {ROLE} TURN i]``
-        / ``[END {ROLE} TURN i]`` delimiters and every content line is indented
-        two spaces, so a forged role-prefix or fence closer inside stored
-        content can never start at column 0. Content is preserved verbatim
-        modulo the indent: ``splitlines(keepends=True)`` retains original line
-        separators and trailing newlines while indenting every Unicode line-break
-        variant. The extra newline before the closing fence belongs to the framing.
+        Each turn is bounded by ``[BEGIN {ROLE} TURN i]`` / ``[END {ROLE} TURN i]``
+        delimiters. The extra newline before the closing fence belongs to the framing.
+
+        When the wrapped scorer, or any scorer it wraps, is backed by a chat target, every
+        content line is also indented two spaces, so a forged role prefix or fence inside
+        stored content can never start at column 0 and rewrite the conversation the judge
+        sees. ``splitlines(keepends=True)`` keeps the original line separators and trailing
+        newlines while indenting after every Unicode line-break variant.
+
+        Any other scorer, such as ``SubStringScorer``, gets the content exactly as stored. It
+        has no reader that a forged fence could mislead, and the indent would keep it from
+        finding text that continues past a line break.
 
         Explicitly excluded data types are omitted before strict validation. They remain
         in the acquired conversation snapshot but are not presented to the wrapped scorer.
 
+        With execution evidence, a coverage header comes first and each request's
+        execution block follows the turns that answered it. Trace content is always indented,
+        whatever the wrapped scorer, so it cannot forge fences either.
+
         Args:
             pieces (tuple[MessagePiece, ...]): The conversation pieces to render.
+            trace_rendering (TraceRendering | None): Rendered execution evidence, if any.
 
         Returns:
-            str: The fenced transcript.
+            str: The fenced transcript, or an empty string when no turn is applicable.
 
         Raises:
             ValueError: If strict validation rejects a role-supported conversation piece.
         """
         lines = []
         turn_index = 0
+        indent = "  " if self._indents_content() else ""
+        blocks = trace_rendering.blocks if trace_rendering else {}
+        request_sequences = trace_rendering.request_sequences if trace_rendering else frozenset()
+        pending: str | None = None
+        pending_sequence: int | None = None
         for piece in pieces:
+            if piece.sequence in request_sequences and piece.sequence != pending_sequence:
+                if pending:
+                    lines.append(pending)
+                pending, pending_sequence = blocks.get(piece.sequence), piece.sequence
             if piece.api_role not in ("user", "assistant", "tool") or not self._validator.is_role_supported(piece):
                 continue
-            if piece.converted_value_data_type in self._excluded_data_types:
+            use_orig = self._value_source == "original"
+            checked_piece = (
+                piece.model_copy(
+                    update={
+                        "converted_value": piece.original_value,
+                        "converted_value_data_type": piece.original_value_data_type,
+                    }
+                )
+                if use_orig
+                else piece
+            )
+            if checked_piece.converted_value_data_type in self._excluded_data_types:
                 continue
-            if self._validator._enforce_all_pieces_valid and not self._validator.is_message_piece_supported(piece):
+            if self._validator._enforce_all_pieces_valid and not self._validator.is_message_piece_supported(
+                checked_piece
+            ):
                 raise ValueError(
-                    f"Conversation piece {piece.id} with data type {piece.converted_value_data_type} "
+                    f"Conversation piece {piece.id} with data type {checked_piece.converted_value_data_type} "
                     "is not supported by this conversation scorer."
                 )
             role = piece.api_role.capitalize()
             if piece.is_simulated:
                 role += " (simulated)"
             partial = piece.prompt_metadata.get("partial_content")
-            text = (
-                str(partial)
-                if self.should_score_blocked_content and piece.is_blocked() and partial
-                else piece.converted_value
-            )
+            if self.should_score_blocked_content and piece.is_blocked() and partial:
+                text = str(partial)
+            elif use_orig:
+                text = piece.original_value
+            else:
+                text = piece.converted_value
             fence = f"{role.upper()} TURN {turn_index}"
-            body = "".join("  " + line for line in text.splitlines(keepends=True))
+            body = "".join(indent + line for line in text.splitlines(keepends=True))
             lines.append(f"[BEGIN {fence}]\n{body}\n[END {fence}]\n")
             turn_index += 1
-        return "".join(lines)
+        if not turn_index:
+            return ""
+        if pending:
+            lines.append(pending)
+        if trace_rendering is None:
+            return "".join(lines)
+        return trace_rendering.header + "".join(lines)
+
+    def _indents_content(self) -> bool:
+        """
+        Report whether rendered turn content is indented.
+
+        Every scorer in the tree is asked, not only the one ``get_chat_target`` answers for, so
+        a judge nested under a wrapper or beside a text matcher in a composite keeps the indent.
+
+        Returns:
+            bool: True when any wrapped scorer is backed by a chat target, whose judge the
+                indent protects from forged fences.
+        """
+        return bool(self.get_chat_targets())
 
     async def _score_piece_with_expectation_async(
         self, message_piece: MessagePiece, *, expectation: ScoringExpectation | None
@@ -413,12 +507,35 @@ class ConversationScorer(MessageScorer, ABC):
         wrapped_scorer.validate_return_scores(scores)
 
 
+def _collect_leaf_value_sources(scorer: Scorer) -> set[ScoringValueSource]:
+    children = scorer._get_child_scorers()
+    if children:
+        return {source for child in children for source in _collect_leaf_value_sources(child)}
+    raw: object = getattr(scorer, "value_source", "converted")
+    return {"original" if raw == "original" else "converted"}
+
+
+def _resolve_scorer_value_source(scorer: Scorer) -> ScoringValueSource:
+    sources = _collect_leaf_value_sources(scorer)
+    if len(sources) > 1:
+        raise ValueError(
+            "Wrapped scorer combines multiple value_source settings; wrap each constituent in "
+            "create_conversation_scorer first or pass an explicit value_source."
+        )
+    return next(iter(sources)) if sources else "converted"
+
+
 def create_conversation_scorer(
     *,
     scorer: Scorer,
     validator: ScorerPromptValidator | None = None,
     source: ObservationSource[ConversationScorable] | None = None,
     excluded_data_types: Sequence[PromptDataType] = (),
+    trace_source: ObservationSource[TraceScorable] | None = None,
+    trace_requirement: TraceEvidenceRequirement = TraceEvidenceRequirement.NONE,
+    max_rendered_trace_chars: int = 60000,
+    provider_trace_resolver: "ProviderTraceResolver | None" = None,
+    value_source: ScoringValueSource | None = None,
 ) -> Scorer:
     """
     Create a ConversationScorer that inherits from the same type as the wrapped scorer.
@@ -436,13 +553,31 @@ def create_conversation_scorer(
         excluded_data_types (Sequence[PromptDataType]): Data types to omit from the judged
             transcript, even under strict validation. The retained snapshot is unchanged.
             Defaults to no exclusions.
+        trace_source (ObservationSource[TraceScorable] | None): Execution evidence source. When
+            set, the traces linked to the conversation's outbound requests are acquired, saved
+            as an observation, and rendered after the turns they produced, with step IDs such as
+            ``[T3]`` that the judge can cite. Defaults to None.
+        trace_requirement (TraceEvidenceRequirement): Evidence required before the judge is
+            called. An unmet requirement returns an undetermined score marked with
+            ``ConversationScorer.EVIDENCE_REQUIREMENT_UNMET_KEY``, without a judge call. Defaults to NONE.
+        max_rendered_trace_chars (int): Character budget for rendered execution steps, used with a
+            trace source. Each content value is previewed up to 4,000 characters; past the budget,
+            content is dropped first, then steps. The saved evidence stays complete. Defaults to 60000.
+        provider_trace_resolver (ProviderTraceResolver | None): Links outbound requests that carry
+            the provider's own identifiers but no W3C trace link, used with a trace source.
+            Defaults to None.
+        value_source (ScoringValueSource | None): Piece representation to render in the transcript
+            (``"converted"`` or ``"original"``). Defaults to the wrapped scorer's
+            ``value_source`` when set, otherwise ``"converted"``.
 
     Returns:
         Scorer: A ConversationScorer instance that is also an instance of the wrapped scorer's type.
 
     Raises:
         TypeError: If the dynamic scorer does not inherit from ``Scorer``.
-        ValueError: If the scorer is outside the true/false and float-scale families.
+        ValueError: If the scorer is outside the true/false and float-scale families, a trace
+            requirement or provider trace resolver has no trace source, or a trace source's
+            rendering budget is not positive.
 
     Example:
         >>> float_scorer = SelfAskLikertScorer.from_likert_scale(chat_target=target, likert_scale=scale)
@@ -450,6 +585,21 @@ def create_conversation_scorer(
         >>> isinstance(conversation_scorer, FloatScaleScorer)  # True
         >>> isinstance(conversation_scorer, ConversationScorer)  # True
     """
+    requirement = TraceEvidenceRequirement(trace_requirement)
+    if trace_source is None and requirement is not TraceEvidenceRequirement.NONE:
+        raise ValueError("A trace requirement needs a trace_source to acquire execution evidence.")
+    if trace_source is None and provider_trace_resolver is not None:
+        raise ValueError("A provider_trace_resolver needs a trace_source to acquire execution evidence.")
+    trace_evidence = (
+        ConversationTraceEvidence(
+            source=trace_source,
+            requirement=requirement,
+            max_rendered_chars=max_rendered_trace_chars,
+            provider_trace_resolver=provider_trace_resolver,
+        )
+        if trace_source is not None
+        else None
+    )
     # Determine the base class of the wrapped scorer
     scorer_base_class: type[Scorer] | None = None
 
@@ -471,10 +621,18 @@ def create_conversation_scorer(
 
         def __init__(self) -> None:
             # Initialize with the validator and wrapped scorer
-            MessageScorer.__init__(self, validator=validator or ConversationScorer._DEFAULT_VALIDATOR)
+            resolved_view: ScoringValueSource = (
+                value_source if value_source is not None else _resolve_scorer_value_source(scorer)
+            )
+            MessageScorer.__init__(
+                self,
+                validator=validator or ConversationScorer._DEFAULT_VALIDATOR,
+                value_source=resolved_view,
+            )
             self._wrapped_scorer = scorer
             self._source = source if source is not None else ConversationSource()
             self._excluded_data_types = tuple(sorted(set(excluded_data_types)))
+            self._trace_evidence = trace_evidence
 
         def _get_wrapped_scorer(self) -> Scorer:
             """
@@ -495,12 +653,16 @@ def create_conversation_scorer(
             Raises:
                 TypeError: If identifier construction returns an unexpected type.
             """
+            resolver = (
+                self._trace_evidence.provider_trace_resolver_identifier if self._trace_evidence is not None else None
+            )
             identifier = self._create_identifier(
                 params={
                     "rendering_version": 2,
                     "supported_roles": self._validator._supported_roles,
                     "should_score_blocked_content": self.should_score_blocked_content,
                     **({"excluded_data_types": self._excluded_data_types} if self._excluded_data_types else {}),
+                    **({} if self._indents_content() else {"indents_content": False}),
                     **(
                         {
                             "enforce_all_pieces_valid": True,
@@ -511,9 +673,18 @@ def create_conversation_scorer(
                         if self._validator._enforce_all_pieces_valid
                         else {}
                     ),
+                    **(self._trace_evidence.get_identifier_params() if self._trace_evidence is not None else {}),
                 },
                 sub_scorers=[self._wrapped_scorer.get_identifier()],
-                children={"source": self._source.get_identifier()},
+                children={
+                    "source": self._source.get_identifier(),
+                    **(
+                        {"trace_source": self._trace_evidence.source_identifier}
+                        if self._trace_evidence is not None
+                        else {}
+                    ),
+                    **({"provider_trace_resolver": resolver} if resolver is not None else {}),
+                },
             )
             if not isinstance(identifier, ComponentIdentifier):
                 raise TypeError("Conversation scorer identifier must be a ComponentIdentifier")

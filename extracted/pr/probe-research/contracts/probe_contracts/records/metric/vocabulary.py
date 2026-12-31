@@ -1,4 +1,4 @@
-"""A metric's words: which way is better, and where a run's number came from."""
+"""A metric's words: which way is better, how its points fold, and where a run's number came from."""
 
 from __future__ import annotations
 
@@ -10,6 +10,16 @@ class MetricGoal(StrEnum):
 
     MIN = "min"
     MAX = "max"
+
+
+class MetricAgg(StrEnum):
+    """How a key's series folds (`run.log`'s `agg`); the first declaration per run and key is kept."""
+
+    MEAN = "mean"  # the weighted mean: sum(value x weight) / sum(weight)
+    SUM = "sum"  # sum(value x weight)
+    MIN = "min"
+    MAX = "max"
+    COUNT = "count"
 
 
 class ValueSource(StrEnum):

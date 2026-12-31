@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: unifi-network-mcp
-Version: 0.64.1
+Version: 0.64.2
 Summary: Unifi Network MCP Server
 Project-URL: Homepage, https://unifimcp.com/
 Project-URL: Documentation, https://github.com/sirkirby/unifi-mcp/tree/main/apps/network
@@ -23,7 +23,7 @@ Requires-Dist: python-multipart>=0.0.31
 Requires-Dist: pyyaml>=6.0
 Requires-Dist: starlette>=1.7.0
 Requires-Dist: typing-extensions>=4.16.0
-Requires-Dist: unifi-core[network]<0.5,>=0.4.142
+Requires-Dist: unifi-core[network]<0.5,>=0.4.145
 Requires-Dist: unifi-mcp-shared<0.8,>=0.7.4
 Provides-Extra: otel
 Requires-Dist: unifi-mcp-shared[otel]; extra == 'otel'

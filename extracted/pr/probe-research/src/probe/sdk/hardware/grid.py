@@ -12,7 +12,9 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-HW_STEP_SECONDS = 60
+from probe.generated.units import SECONDS_PER_MINUTE
+
+HW_STEP_SECONDS = SECONDS_PER_MINUTE
 
 
 def step_for(ts: float) -> int:

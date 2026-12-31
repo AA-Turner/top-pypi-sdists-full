@@ -173,7 +173,7 @@ class FilesMixin:
         hash_content: bool = False,
         allow_missing: bool = False,
         has_bytes: bool = True,
-        span_id: str | None = None,
+        timeline_event_id: str | None = None,
         step: int | None = None,
         step_index: int | None = None,
         meta: dict | None = None,
@@ -332,7 +332,7 @@ class FilesMixin:
                     reason,
                     kind=kind,
                     content_type=content_type,
-                    span_id=span_id,
+                    timeline_event_id=timeline_event_id,
                     step_index=step_index,
                     meta=meta,
                     coords=coords,
@@ -356,7 +356,7 @@ class FilesMixin:
                     path,
                     kind=kind,
                     content_type=content_type,
-                    span_id=span_id,
+                    timeline_event_id=timeline_event_id,
                     step_index=step_index,
                     meta=meta,
                     strict=strict_resolved,
@@ -375,7 +375,7 @@ class FilesMixin:
                     path,
                     kind=kind,
                     content_type=content_type,
-                    span_id=span_id,
+                    timeline_event_id=timeline_event_id,
                     step_index=step_index,
                     meta=meta,
                     strict=strict,
@@ -413,7 +413,7 @@ class FilesMixin:
                         # reader ever opened; the original's hash is what a run
                         # reading this file can be matched on.
                         meta = {**meta, "source_sha256": _fingerprint(path)[0]}
-                    # A caller-supplied hash describes the file on disk. Once a span
+                    # A caller-supplied hash describes the file on disk. Once an event
                     # is replaced that is no longer what leaves, and honouring it
                     # would refuse the upload on a digest mismatch, so the prepared
                     # bytes win. Only redaction overrides the caller.
@@ -426,7 +426,7 @@ class FilesMixin:
                         content_hash=digest,
                         size_bytes=size,
                         content_type=content_type,
-                        span_id=span_id,
+                        timeline_event_id=timeline_event_id,
                         step_index=step_index,
                         meta=meta,
                         coords=coords,
@@ -455,7 +455,7 @@ class FilesMixin:
             content_type=content_type,
             size_bytes=size_bytes,
             is_reference=bool(is_reference) if is_reference is not None else (uri is not None),
-            span_id=span_id,
+            timeline_event_id=timeline_event_id,
             step_index=step_index,
             meta=meta,
             coords=coords or None,

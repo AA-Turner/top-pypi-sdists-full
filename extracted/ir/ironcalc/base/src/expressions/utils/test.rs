@@ -29,6 +29,10 @@ fn test_column_to_number() {
         column_to_number("ab"),
         Err("Column identifier can use only A-Z characters".to_string())
     );
+    assert_eq!(
+        column_to_number("XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"),
+        Err("Column is not valid.".to_string())
+    )
 }
 
 #[test]
@@ -198,7 +202,16 @@ fn test_names() {
     assert!(is_valid_identifier("\\."));
     assert!(is_valid_identifier("truñe"));
 
+    // letters that are not ASCII
+    assert!(is_valid_identifier("ñ"));
+    assert!(is_valid_identifier("ñu"));
+    assert!(is_valid_identifier("привет"));
+    assert!(is_valid_identifier("価格"));
+
     // invalid
+    assert!(!is_valid_identifier("€uro"));
+    assert!(!is_valid_identifier("ñ€"));
+    assert!(!is_valid_identifier(&"ñ".repeat(256)));
     assert!(!is_valid_identifier("true"));
     assert!(!is_valid_identifier("false"));
     assert!(!is_valid_identifier("SUM THAT"));

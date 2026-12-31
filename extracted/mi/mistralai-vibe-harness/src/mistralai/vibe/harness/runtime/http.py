@@ -351,6 +351,45 @@ def _make_env_proxy_transport(
     return _env_proxy_transport_cls(http_module)(routes, no_proxy, options)
 
 
+def egress_proxy_transport(
+    http_module: ModuleType = httpx,
+    *,
+    proxy_url: str,
+    verify: ssl.SSLContext,
+    limits: Any = None,
+    socket_options: Sequence[SocketOption] | None = None,
+) -> Any:
+    """Build an AsyncBaseTransport that sends every request through the egress proxy `proxy_url`.
+
+    It reads no proxy variable of the environment and has no direct route: a `NO_PROXY` rule
+    or a scheme the proxy does not route never connects straight to the server. Pass the TLS
+    context in `verify`: with `trust_env=False`, the transport reads no `SSL_CERT_FILE` itself.
+    """
+    options: dict[str, Any] = {"verify": verify, "trust_env": False}
+    if limits is not None:
+        options["limits"] = limits
+    if socket_options is not None:
+        options["socket_options"] = socket_options
+    return http_module.AsyncHTTPTransport(proxy=checked_egress_proxy_url(proxy_url), **options)
+
+
+_EGRESS_PROXY_SCHEMES = frozenset({"http", "https"})
+
+
+def checked_egress_proxy_url(proxy_url: str) -> str:
+    """Return `proxy_url` when it names a proxy by scheme and host, else raise ValueError."""
+    try:
+        parts = urlsplit(proxy_url)
+        names_a_proxy = (
+            parts.scheme in _EGRESS_PROXY_SCHEMES and bool(parts.hostname) and parts.port != 0
+        )
+    except ValueError:
+        names_a_proxy = False
+    if not names_a_proxy or proxy_url != proxy_url.strip() or not proxy_url.isprintable():
+        raise ValueError(f"egress proxy URL is invalid: {shown_origin(proxy_url)}")
+    return proxy_url
+
+
 def _normalize_proxy_url(value: str | None) -> str | None:
     if value is None or not (value := value.strip()):
         return None

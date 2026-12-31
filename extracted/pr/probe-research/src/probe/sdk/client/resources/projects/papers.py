@@ -3,11 +3,22 @@ references, papers and the citation graph (twin: app/knowledge/papers)."""
 
 from __future__ import annotations
 import builtins
-from .....generated.models import ArtifactOut, CitationGraphOut, PaperCitationsOut, PaperListOut, PaperOut
+from .....generated.sdk_models import ArtifactOut, CitationGraphOut, PaperCitationsOut, PaperListOut, PaperOut
 from ....delivery.transport.transport import Page
 from ...resource import Resource
 from collections.abc import Iterable, Iterator
 from typing import Any
+
+from probe.generated.api_paths import (
+    PAPER,
+    PAPER_CITATIONS,
+    PAPER_CITATIONS_REFRESH,
+    PAPER_CONTENT,
+    PROJECT_CITATION_GRAPH,
+    PROJECT_PAPERS,
+    PROJECT_REFERENCE,
+    PROJECT_REFERENCES,
+)
 
 from .... import errors
 from .....foundation.compat.compat import StrEnum
@@ -103,17 +114,17 @@ class PapersMixin:
         if reason is not None:
             body["reason"] = reason
         if can_queue:
-            self.write("POST", f"/v1/projects/{project_id}/references", body)
+            self.write("POST", PROJECT_REFERENCES.format(project_ref=project_id), body)
             return
-        self.transport.post(f"/v1/projects/{project_id}/references", body)
+        self.transport.post(PROJECT_REFERENCES.format(project_ref=project_id), body)
 
     def remove_project_reference(self, project_id: str, to_project_id: str, *, can_queue: bool = False) -> None:
         """Drop one directed reference; the opposite direction is untouched. ``can_queue``: a send Probe did not
         answer is queued (`Client.write`, outbox T9.13)."""
         if can_queue:
-            self.write("DELETE", f"/v1/projects/{project_id}/references/{to_project_id}", None)
+            self.write("DELETE", PROJECT_REFERENCE.format(project_ref=project_id, to_project_id=to_project_id), None)
             return
-        self.transport.delete(f"/v1/projects/{project_id}/references/{to_project_id}")
+        self.transport.delete(PROJECT_REFERENCE.format(project_ref=project_id, to_project_id=to_project_id))
 
     # -- papers (0152) -------------------------------------------------------
     #
@@ -224,11 +235,11 @@ class PapersMixin:
         if should_refuse_duplicate:
             body["if_source_absent"] = True
         if can_queue:
-            row = self.write("POST", f"/v1/projects/{project_id}/papers", body)
+            row = self.write("POST", PROJECT_PAPERS.format(project_id=project_id), body)
             if row is None:
                 return None
         else:
-            row = self.transport.post(f"/v1/projects/{project_id}/papers", body)
+            row = self.transport.post(PROJECT_PAPERS.format(project_id=project_id), body)
         if tags is not None:
             # A pre-0176 backend drops `tags` from the body and answers 201 with
             # an untagged paper -- the 0066 write failure, one entity later.
@@ -261,7 +272,7 @@ class PapersMixin:
             query["tags"] = tags
         if source_url is not None:
             query["source_url"] = source_url
-        page = self.transport.get_page(f"/v1/projects/{project_id}/papers", params=query or None)
+        page = self.transport.get_page(PROJECT_PAPERS.format(project_id=project_id), params=query or None)
         if tags and page.items:
             # A pre-0176 backend IGNORES the filter and returns every paper in
             # the project, which the caller would then read as "these are the
@@ -285,7 +296,7 @@ class PapersMixin:
 
     def get_paper(self, paper_id: str) -> dict:
         """``GET /v1/papers/{id}``: one saved paper's row."""
-        return self.transport.get(f"/v1/papers/{paper_id}")
+        return self.transport.get(PAPER.format(paper_id=paper_id))
 
     def update_paper(
         self,
@@ -324,17 +335,17 @@ class PapersMixin:
             if value is not None
         }
         if can_queue:
-            row = self.write("PATCH", f"/v1/papers/{paper_id}", body)
+            row = self.write("PATCH", PAPER.format(paper_id=paper_id), body)
             if row is None:
                 return None
         else:
-            row = self.transport.patch(f"/v1/papers/{paper_id}", body)
+            row = self.transport.patch(PAPER.format(paper_id=paper_id), body)
         if tags is not None:
             self._verify_tags_written(tags, row, "PATCH /v1/papers/{id}")
         return row
 
     def remove_paper(self, paper_id: str) -> None:
-        self.transport.delete(f"/v1/papers/{paper_id}")
+        self.transport.delete(PAPER.format(paper_id=paper_id))
 
     # -- citation links (citation graph, Track C) --------------------------
     #
@@ -393,7 +404,7 @@ class PapersMixin:
         if include_unresolved is not None:
             params["include_unresolved"] = include_unresolved
         return self.transport.get(
-            f"/v1/projects/{project_id}/citation-graph", params=params or None
+            PROJECT_CITATION_GRAPH.format(project_id=project_id), params=params or None
         )
 
     def paper_citations(
@@ -429,7 +440,7 @@ class PapersMixin:
             params["include_unresolved"] = include_unresolved
         if limit is not None:
             params["limit"] = limit
-        return self.transport.get(f"/v1/papers/{paper_id}/citations", params=params or None)
+        return self.transport.get(PAPER_CITATIONS.format(paper_id=paper_id), params=params or None)
 
     def refresh_paper_citations(self, paper_id: str) -> dict:
         """POST /v1/papers/{id}/citations/refresh -- re-read this paper's
@@ -448,12 +459,12 @@ class PapersMixin:
         is queued offline -- a refresh is a request to act now. Only a connect
         failure that never reached the server is retried, as for every request.
         """
-        return self.transport.post(f"/v1/papers/{paper_id}/citations/refresh")
+        return self.transport.post(PAPER_CITATIONS_REFRESH.format(paper_id=paper_id))
 
     def get_paper_content(self, paper_id: str, *, should_refresh: bool | None = None) -> dict:
         """``GET /v1/papers/{id}/content``: a paper's parsed text (cached a day; ``should_refresh`` reads it again)."""
         filters = {"refresh": should_refresh} if should_refresh is not None else None
-        return self.transport.get(f"/v1/papers/{paper_id}/content", params=filters)
+        return self.transport.get(PAPER_CONTENT.format(paper_id=paper_id), params=filters)
 
 
 class PapersResource(Resource):

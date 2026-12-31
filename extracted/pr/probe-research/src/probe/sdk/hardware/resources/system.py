@@ -4,6 +4,14 @@ from __future__ import annotations
 
 import socket
 
+from probe.generated.metric_names import (
+    HW_CPU_UTILIZATION,
+    HW_DISK_USED_PERCENT,
+    HW_MEM_USED_PERCENT,
+    HW_NET_RECV_BYTES_RATE,
+    HW_NET_SENT_BYTES_RATE,
+)
+
 from probe.sdk.hardware.mappings import CounterTracker
 from probe.sdk.hardware.types import HwSample
 
@@ -38,10 +46,10 @@ class SystemResource:
         samples: list[HwSample] = []
         # Non-blocking: percent since the previous call (first call baselines at 0.0).
         cpu = self._psutil.cpu_percent(interval=None)
-        samples.append(HwSample("hw/cpu/utilization", float(cpu), {}, "mean", ("min",)))
+        samples.append(HwSample(HW_CPU_UTILIZATION, float(cpu), {}, "mean", ("min",)))
         samples.append(
             HwSample(
-                "hw/mem/used_percent",
+                HW_MEM_USED_PERCENT,
                 float(self._psutil.virtual_memory().percent),
                 {},
                 "max",
@@ -50,15 +58,15 @@ class SystemResource:
         try:
             usage = self._psutil.disk_usage("/")
             samples.append(
-                HwSample("hw/disk/used_percent", float(usage.percent), {"mount": "/"}, "max")
+                HwSample(HW_DISK_USED_PERCENT, float(usage.percent), {"mount": "/"}, "max")
             )
         except OSError:
             pass
 
         net = self._psutil.net_io_counters()
         for sid, key, raw in (
-            ("net.sent", "hw/net/sent_bytes_rate", net.bytes_sent),
-            ("net.recv", "hw/net/recv_bytes_rate", net.bytes_recv),
+            ("net.sent", HW_NET_SENT_BYTES_RATE, net.bytes_sent),
+            ("net.recv", HW_NET_RECV_BYTES_RATE, net.bytes_recv),
         ):
             rate = self._counters.observe(sid, float(raw), ts)
             if rate is not None:

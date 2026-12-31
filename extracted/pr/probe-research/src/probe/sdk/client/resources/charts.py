@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import quote
 
 from probe.foundation.compat.compat import StrEnum
+from probe.generated.api_paths import CHART_SETTINGS
 
 from ... import errors
 from ...routes import WriteOp, path_for
@@ -15,7 +16,7 @@ from ...settings.settings import RUN_TOKEN_PREFIX
 from ..ids import _is_uuid
 from ..resource import Resource
 
-CHART_SETTINGS_PATH = "/v1/chart-settings"
+CHART_SETTINGS_PATH = CHART_SETTINGS
 #: The reserved key of a page's settings row: it holds key_metrics, section_order, hidden_sections.
 #: The team feature that turns every `chart` write on (`GET /v1/teams/features`).
 CHART_LAYOUTS_FEATURE = "chart_layouts"

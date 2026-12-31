@@ -39,7 +39,7 @@ def decode_split_units_bound(
     wrapper = _tuning_wrapper_for(attend, kv_cache)
     fp = _autotune_fingerprint(wrapper, kv_cache)
     table = _AUTOTUNE_TABLES.get(fp)
-    if table is None:
+    if table is None and tkv_flags().first_use_tuning:
         table = _load_cached_table(fp)
         if table is not None:
             _AUTOTUNE_TABLES[fp] = table

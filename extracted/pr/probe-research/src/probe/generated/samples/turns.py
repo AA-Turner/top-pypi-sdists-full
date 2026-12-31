@@ -12,12 +12,13 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, FiniteFloat, SerializerFunctionWrapHandler, model_serializer
 
 from probe.foundation.compat.compat import StrEnum
+from probe.generated.units import BYTES_PER_KIB
 
 #: An event's `detail` and a tool call's `error`: one short line each.
 MAX_DETAIL_CHARS = 1024
 #: Tools one sample names, and the bytes their definitions hold together (JSON); past either the SDK cuts them.
 MAX_TOOLS = 128
-MAX_TOOLS_BYTES = 32 * 1024
+MAX_TOOLS_BYTES = 32 * BYTES_PER_KIB
 #: A tool's name; its description is cut to `MAX_TOOL_DESCRIPTION_CHARS`.
 MAX_TOOL_NAME_CHARS = 256
 MAX_TOOL_DESCRIPTION_CHARS = 4096

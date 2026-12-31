@@ -2,6 +2,23 @@
 bundle and reproduce (twin: app/runs)."""
 
 from __future__ import annotations
+
+from probe.generated.api_paths import (
+    PROJECT_EXPERIMENT_REPRODUCE,
+    RUN,
+    RUNS_FAILURES,
+    RUN_BUNDLE,
+    RUN_CHART_OPENING,
+    RUN_CODE_OLD_COPY,
+    RUN_DATA,
+    RUN_LINEAGE,
+    RUN_README,
+    RUN_REPRODUCE,
+    RUN_SANDBOX_STATE_BASE_STATE_CLAIM,
+    RUN_SANDBOX_STATE_DIFF,
+    RUN_SANDBOX_STATE_FILE,
+)
+from probe.generated.enums import RunStatus
 from .... import agent_session
 
 from .... import errors
@@ -70,7 +87,7 @@ class RunReadsMixin:
         never a fragment or query that cuts it short (`foo#x` is no name for run `foo`)."""
         from urllib.parse import quote
 
-        return self.transport.get(f"/v1/runs/{quote(str(run_id), safe='')}")
+        return self.transport.get(RUN.format(run_ref=quote(str(run_id), safe='')))
 
     def get_run_failures(self, run_ids: list[str]) -> list[dict]:
         """Why each failed or crashed run failed (`GET /v1/runs/failures`, at most
@@ -78,7 +95,7 @@ class RunReadsMixin:
         fail is left out. A server from before the route raises `NotFoundError`."""
         if len(run_ids) > MAX_FAILURE_IDS:
             raise ValueError(f"at most {MAX_FAILURE_IDS} runs per call, got {len(run_ids)}")
-        data = self.transport.get("/v1/runs/failures", params={"ids": ",".join(run_ids)})
+        data = self.transport.get(RUNS_FAILURES, params={"ids": ",".join(run_ids)})
         return list((data or {}).get("failures") or [])
 
     def claim_sandbox_base_state(self, run_id: str, ref: str, owner_key: str) -> dict:
@@ -88,7 +105,7 @@ class RunReadsMixin:
         caller whether to archive the environment it is about to execute.
         """
         return self.transport.post(
-            f"/v1/runs/{run_id}/sandbox-state/base-state/claim",
+            RUN_SANDBOX_STATE_BASE_STATE_CLAIM.format(run_ref=run_id),
             {"ref": ref, "owner_key": owner_key},
         )
 
@@ -180,7 +197,7 @@ class RunReadsMixin:
                 "this Probe server cannot record a run's exit code or reason yet (feature run_exit_record); "
                 "nothing was sent"
             )
-        if status in ("completed", "failed", "canceled", "crashed"):
+        if status in (RunStatus.completed, RunStatus.failed, RunStatus.canceled, RunStatus.crashed):
             from ....run.metrics.values import _now
 
             body["ended_at"] = (self.get_run(run_id) or {}).get("ended_at") or _now()
@@ -219,7 +236,7 @@ class RunReadsMixin:
             for key, value in (("source_read_contract", source_read_contract), ("include", include))
             if value
         }
-        return self.transport.get(f"/v1/runs/{run_id}/bundle", params=params or None)
+        return self.transport.get(RUN_BUNDLE.format(run_ref=run_id), params=params or None)
 
     def run_chart_opening(self, run_id: str, *, candidate_keys: list[str] | None = None) -> dict | None:
         """Read the bounded native catalog for a run's first chart. Returns None for unsupported runs.
@@ -228,17 +245,17 @@ class RunReadsMixin:
         catalog digest describes metadata only; a separate point read must supply its own receipt.
         """
         query = {"candidate_key": candidate_keys} if candidate_keys else None
-        return self.transport.get(f"/v1/runs/{run_id}/chart-opening", params=query)
+        return self.transport.get(RUN_CHART_OPENING.format(run_ref=run_id), params=query)
 
     def run_reproduce(self, run_id: str) -> dict:
         """GET /v1/runs/{id}/reproduce — the server-assembled reproduction record:
         execution record, launch context, restore command, code snapshot,
         inputs-decision (content inlined when small), notes, lockfiles, lineage
-        edges, per-span env refs, and a completeness verdict. This is a thin
+        edges, per-event env refs, and a completeness verdict. This is a thin
         passthrough on purpose — the backend is the one place that reads every
         piece together (research-os app/read_models/reproduce.py). A run captured
         before capture-core answers 200 with a degraded body, never a 404."""
-        return self.transport.get(f"/v1/runs/{run_id}/reproduce")
+        return self.transport.get(RUN_REPRODUCE.format(run_ref=run_id))
 
     def experiment_reproduce(
         self, experiment_id: str, *, version: int | None = None, project_id: str | None = None
@@ -250,28 +267,28 @@ class RunReadsMixin:
         params = {"version": version} if version is not None else None
         return self._on_experiment(
             lambda p, e: self.transport.get(
-                f"/v1/projects/{p}/experiments/{e}/reproduce", params=params
+                PROJECT_EXPERIMENT_REPRODUCE.format(project_ref=p, experiment_ref=e), params=params
             ),
             experiment_id,
             project_id,
         )
 
     def run_lineage(self, run_id: str) -> dict:
-        return self.transport.get(f"/v1/runs/{run_id}/lineage")
+        return self.transport.get(RUN_LINEAGE.format(run_ref=run_id))
 
     def get_old_code_copy(self, run_id: str, *, paths: list[str] | None = None, cursor: str | None = None) -> dict:
         """One page of the copy of its code a run of an older Probe holds: ``archives`` and ``files``, only those at
         ``paths`` (at most 100) when given. A newer run holds none: its code is a commit and a diff."""
         query = {key: value for key, value in (("path", paths), ("cursor", cursor)) if value}
-        return self.transport.get(f"/v1/runs/{run_id}/code/old-copy", params=query or None)
+        return self.transport.get(RUN_CODE_OLD_COPY.format(run_ref=run_id), params=query or None)
 
     def get_run_data(self, run_id: str) -> dict:
         """``GET /v1/runs/{id}/data``: the datasets and checkpoints a run used and made (Uses / Used by)."""
-        return self.transport.get(f"/v1/runs/{run_id}/data")
+        return self.transport.get(RUN_DATA.format(run_ref=run_id))
 
     def get_run_readme(self, run_id: str) -> dict:
         """``GET /v1/runs/{id}/readme``: the README of the repo a run points at (`markdown` + source)."""
-        return self.transport.get(f"/v1/runs/{run_id}/readme")
+        return self.transport.get(RUN_README.format(run_ref=run_id))
 
     def get_sandbox_diff(
         self, run_id: str, trial: str, *, should_include_unchanged: bool | None = None, path_prefix: str | None = None,
@@ -286,28 +303,28 @@ class RunReadsMixin:
             }.items()
             if value is not None
         }
-        return self.transport.get(f"/v1/runs/{run_id}/sandbox-state/diff", params=filters)
+        return self.transport.get(RUN_SANDBOX_STATE_DIFF.format(run_ref=run_id), params=filters)
 
     def get_sandbox_file(self, run_id: str, trial: str, path: str, *, phase: str | None = None) -> dict:
         """``GET /v1/runs/{id}/sandbox-state/file``: one file of a trial's sandbox, at its begin or end ``phase``."""
         filters = {"trial": trial, "path": path, **({"phase": phase} if phase is not None else {})}
-        return self.transport.get(f"/v1/runs/{run_id}/sandbox-state/file", params=filters)
+        return self.transport.get(RUN_SANDBOX_STATE_FILE.format(run_ref=run_id), params=filters)
 
     # -- lifecycle (delete = move to the trash) -----------------------------
     def delete_run(self, run_id: str, *, dry_run: bool = False) -> dict | None:
         """Move a run, with its telemetry, to the server's TRASH. Frees its
         natural key.
 
-        Spans, metrics, artifacts and lineage go with it. Probe support can
+        Events, metrics, artifacts and lineage go with it. Probe support can
         restore it for 21 days (the returned receipt says until when); after
         that it is deleted for good. A server without the `trash` feature
         deletes PERMANENTLY and returns None. 404 if the run does not exist.
         ``dry_run=True`` changes nothing and answers what would go."""
         if not dry_run:
-            return self.transport.delete(f"/v1/runs/{run_id}")
+            return self.transport.delete(RUN.format(run_ref=run_id))
         self._require_dry_run_delete()
         resp = self.transport.request(
-            "DELETE", f"/v1/runs/{run_id}", params={"dry_run": "true"}, idempotent=True
+            "DELETE", RUN.format(run_ref=run_id), params={"dry_run": "true"}, idempotent=True
         )
         return resp.json() if resp.content else None
 def make_script_name_patch(name: str, expected_name: str | None, authored_by: str | None) -> dict:

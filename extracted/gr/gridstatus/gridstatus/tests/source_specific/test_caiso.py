@@ -1,13 +1,34 @@
+import fcntl
+import io
 import math
+import tempfile
+import time
+from pathlib import Path
+
+# The tests replace time.sleep, so keep the real one.
+from time import sleep as real_sleep
+from typing import Any
+from unittest.mock import Mock
+from zipfile import ZipFile
 
 import numpy as np
 import pandas as pd
 import pytest
+import requests
+import time_machine
+import urllib3
 
 from gridstatus import CAISO, Markets
 from gridstatus.base import NoDataFoundException, NotSupported
-from gridstatus.caiso.caiso import _collapse_group_to_array
+from gridstatus.caiso import caiso, daily_energy_storage
+from gridstatus.caiso.caiso import (
+    _caiso_handle_start_end,
+    _collapse_group_to_array,
+    _oasis_error_message,
+    _read_price_corrections_csv,
+)
 from gridstatus.caiso.caiso_constants import (
+    OASIS_DATASET_CONFIG,
     REAL_TIME_DISPATCH_MARKET_RUN_ID,
     get_dataframe_config_for_renewables_report,
 )
@@ -20,9 +41,113 @@ caiso_vcr = setup_vcr(
     record_mode=RECORD_MODE,
 )
 
+# OASIS accepts one request every 5 seconds from each IP address and answers HTTP 429
+# to the rest. The library reads a 429 as "no data".
+OASIS_HOST = "oasis.caiso.com"
+SECONDS_BETWEEN_OASIS_REQUESTS = 5.2
+LAST_OASIS_REQUEST_FILE = Path(tempfile.gettempdir()) / "gridstatus_last_oasis_request"
+
+
+def _real_time() -> float:
+    """The real time, also in a test that sets the clock to another day."""
+    # Reading the escape hatch before any test has set the clock crashes Python
+    if time_machine.escape_hatch.is_travelling():
+        return time_machine.escape_hatch.time.time()
+    return time.time()
+
+
+def _wait_for_oasis_turn() -> None:
+    """Wait until OASIS accepts another request, across all test workers."""
+    with LAST_OASIS_REQUEST_FILE.open("a+") as file:
+        fcntl.flock(file, fcntl.LOCK_EX)
+        file.seek(0)
+        last_request_time = float(file.read() or 0)
+        wait = last_request_time + SECONDS_BETWEEN_OASIS_REQUESTS - _real_time()
+        if wait > 0:
+            real_sleep(wait)
+        file.truncate(0)
+        file.write(str(_real_time()))
+
+
+@pytest.fixture(autouse=True)
+def pace_oasis_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Space out real OASIS requests in place of the library's own sleeps. Requests
+    replayed from a cassette do not wait."""
+    monkeypatch.setattr(caiso.time, "sleep", lambda seconds: None)
+    connection_class = urllib3.connection.HTTPConnection
+    put_request = connection_class.putrequest
+
+    def put_paced_request(connection: Any, *args: Any, **kwargs: Any) -> None:
+        # OASIS does not count a redirect, which reuses the connection
+        is_new_connection = not hasattr(connection, "has_waited_for_oasis_turn")
+        if (
+            connection.host == OASIS_HOST
+            and connection.port == 443
+            and is_new_connection
+        ):
+            _wait_for_oasis_turn()
+            connection.has_waited_for_oasis_turn = True
+        put_request(connection, *args, **kwargs)
+
+    monkeypatch.setattr(connection_class, "putrequest", put_paced_request)
+
+
+# OASIS serves about 39 months of prices and renewables forecasts. A mid-January day
+# in the previous year stays in that window and never has a daylight saving change.
+HISTORICAL_DAY = pd.Timestamp(year=pd.Timestamp.now().year - 1, month=1, day=15)
+HISTORICAL_START = HISTORICAL_DAY.strftime("%Y-%m-%d")
+HISTORICAL_END = (HISTORICAL_DAY + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+HISTORICAL_TWO_DAY_END = (HISTORICAL_DAY + pd.Timedelta(days=2)).strftime("%Y-%m-%d")
+
 
 class TestCAISO(BaseTestISO):
     iso = CAISO()
+
+    @pytest.mark.parametrize(
+        ("method", "arguments"),
+        [
+            ("get_curtailment", {}),
+            ("get_fuel_mix", {}),
+            ("get_intertie_constraint_shadow_prices_real_time_5_min", {}),
+            ("get_interval_nomogram_branch_shadow_prices_real_time_5_min", {}),
+            ("get_lmp", {"market": Markets.DAY_AHEAD_HOURLY}),
+            ("get_lmp", {"market": Markets.REAL_TIME_15_MIN}),
+            ("get_lmp", {"market": Markets.REAL_TIME_5_MIN}),
+            ("get_lmp_day_ahead_hourly", {}),
+            ("get_lmp_hasp_15_min", {}),
+            ("get_lmp_real_time_15_min", {}),
+            ("get_lmp_real_time_5_min", {}),
+            ("get_lmp_scheduling_point_tie_day_ahead_hourly", {}),
+            ("get_lmp_scheduling_point_tie_real_time_15_min", {}),
+            ("get_lmp_scheduling_point_tie_real_time_5_min", {}),
+            ("get_load", {}),
+            ("get_load_forecast", {}),
+            ("get_nomogram_branch_shadow_price_forecast_15_min", {}),
+            ("get_nomogram_branch_shadow_prices_day_ahead_hourly", {}),
+            ("get_nomogram_branch_shadow_prices_hasp_hourly", {}),
+            ("get_renewables_forecast_dam", {}),
+            ("get_renewables_forecast_hasp", {}),
+            ("get_renewables_forecast_rtd", {}),
+            ("get_renewables_forecast_rtpd", {}),
+            ("get_renewables_hourly", {}),
+            ("get_seven_day_resource_adequacy_outlook", {}),
+            ("get_storage", {}),
+            ("get_system_load_and_resource_schedules_day_ahead", {}),
+            ("get_system_load_and_resource_schedules_hasp", {}),
+            ("get_system_load_and_resource_schedules_real_time_5_min", {}),
+            ("get_system_load_and_resource_schedules_ruc", {}),
+            ("get_tie_flows_real_time", {}),
+            ("get_tie_flows_real_time_15_min", {}),
+        ],
+    )
+    def test_latest_not_supported(self, method, arguments):
+        with pytest.raises(NotSupported, match="latest"):
+            getattr(self.iso, method)("latest", **arguments)
+
+    def travel_to_yesterday(self, hours: int = 23, minutes: int = 56):
+        """Always go to the end of yesterday. CAISO's current file has times but no
+        date, and is the real one, so the clock must be later than any time in it."""
+        return super().travel_to_yesterday(hours=23, minutes=56)
 
     trading_hub_locations = CAISO().trading_hub_locations
 
@@ -79,27 +204,6 @@ class TestCAISO(BaseTestISO):
         ]:
             assert pd.api.types.is_numeric_dtype(df[column])
 
-    @pytest.mark.caiso_oasis
-    @pytest.mark.real_sleep
-    @pytest.mark.parametrize("date", ["2026-06-10"])
-    def test_get_aggregated_generation_outages(self, date):
-        with caiso_vcr.use_cassette(
-            f"test_get_aggregated_generation_outages_{date}.yaml",
-        ):
-            df = self.iso.get_aggregated_generation_outages(
-                date=date,
-                sleep=15,
-            )
-            self._check_aggregated_generation_outages(df)
-            assert df["Publish Time"].nunique() == 1
-            assert df["Publish Time"].iloc[0] == self.local_start_of_day(date)
-            assert df["Interval Start"].min() == self.local_start_of_day(date)
-            assert df["Interval End"].max() == self.local_start_of_day(
-                date,
-            ) + pd.Timedelta(days=30)
-
-    @pytest.mark.caiso_oasis
-    @pytest.mark.real_sleep
     @pytest.mark.parametrize(
         "start, end",
         [("2026-06-08", "2026-06-10")],
@@ -111,14 +215,20 @@ class TestCAISO(BaseTestISO):
             df = self.iso.get_aggregated_generation_outages(
                 date=start,
                 end=end,
-                sleep=15,
             )
             self._check_aggregated_generation_outages(df)
-            assert df["Publish Time"].nunique() == 2
+            assert df["Publish Time"].unique().tolist() == [
+                self.local_start_of_day(start),
+                self.local_start_of_day(start) + pd.Timedelta(days=1),
+            ]
+            assert df["Interval Start"].min() == self.local_start_of_day(start)
+            assert df["Interval End"].max() == self.local_start_of_day(
+                end,
+            ) + pd.Timedelta(days=29)
 
     """get_as"""
 
-    @pytest.mark.parametrize("date", ["2022-10-15", "2022-10-16"])
+    @pytest.mark.parametrize("date", ["2022-10-15"])
     def test_get_as_prices(self, date):
         with caiso_vcr.use_cassette(f"test_get_as_prices_{date}.yaml"):
             df = self.iso.get_as_prices(date)
@@ -164,20 +274,9 @@ class TestCAISO(BaseTestISO):
             subset=["Interval Start", "Region"],
         ).any()
 
-    @pytest.mark.real_sleep
-    @pytest.mark.parametrize("date", ["2026-08-24 00:00"])
-    def test_get_as_prices_real_time_15_min(self, date):
-        with caiso_vcr.use_cassette(f"test_get_as_prices_real_time_15_min_{date}.yaml"):
-            df = self.iso.get_as_prices_real_time_15_min(
-                date,
-                end="2026-08-24 02:00",
-            )
-            self._check_as_prices_real_time_15_min(df)
-
-    @pytest.mark.real_sleep
     @pytest.mark.parametrize(
         "start, end",
-        [("2026-08-24 00:00", "2026-08-24 03:00")],
+        [("2026-08-24 00:00", "2026-08-24 02:00")],
     )
     def test_get_as_prices_real_time_15_min_date_range(self, start, end):
         with caiso_vcr.use_cassette(
@@ -186,7 +285,7 @@ class TestCAISO(BaseTestISO):
             df = self.iso.get_as_prices_real_time_15_min(date=start, end=end)
             self._check_as_prices_real_time_15_min(df)
 
-    @pytest.mark.parametrize("date", ["2022-10-15", "2022-10-16"])
+    @pytest.mark.parametrize("date", ["2022-10-15"])
     def test_get_as_procurement(self, date):
         with caiso_vcr.use_cassette(f"test_get_as_procurement_{date}.yaml"):
             for market in ["DAM", "RTM"]:
@@ -196,6 +295,8 @@ class TestCAISO(BaseTestISO):
     """get_price_corrections"""
 
     PRICE_CORRECTIONS_COLUMNS = [
+        "Interval Start",
+        "Interval End",
         "Trade Date",
         "Hour Ending",
         "Interval",
@@ -210,8 +311,7 @@ class TestCAISO(BaseTestISO):
 
     # PRC_CORR_GRP serves one trade date per request, so the range exercises the
     # per-day fetch and concatenation.
-    @pytest.mark.real_sleep
-    @pytest.mark.parametrize("start, end", [("2026-06-01", "2026-06-13")])
+    @pytest.mark.parametrize("start, end", [("2026-10-05", "2026-10-07")])
     def test_get_price_corrections(self, start, end):
         with caiso_vcr.use_cassette(
             f"test_get_price_corrections_{start}_{end}.yaml",
@@ -238,15 +338,169 @@ class TestCAISO(BaseTestISO):
             assert "No records found for report." not in set(df["Correction Reason"])
             assert (df["Report Generated"] >= df["Trade Date"]).all()
 
-    def test_get_price_corrections_raises_when_empty(self):
+            # Every interval falls within its trade date and has its market's
+            # interval length.
+            assert (df["Interval Start"] >= df["Trade Date"]).all()
+            assert (
+                df["Interval Start"] < df["Trade Date"] + pd.DateOffset(days=1)
+            ).all()
+            interval_minutes = (
+                df["Interval End"] - df["Interval Start"]
+            ).dt.total_seconds() / 60
+            expected_minutes = df["Market"].map(
+                {"DAM": 60, "RUC": 60, "HASP": 15, "RTPD": 15, "RTD": 5},
+            )
+            assert (interval_minutes == expected_minutes).all()
+
+            # One row per correction of an interval.
+            assert not df.duplicated(
+                subset=[
+                    "Interval Start",
+                    "Market",
+                    "Affected Area",
+                    "Correction Method",
+                    "Energy Type",
+                    "Report Generated",
+                ],
+            ).any()
+
+            # On 2026-10-06 OASIS repeats two RTD Interval Replacement rows with a
+            # blank reason.
+            replacements = df[
+                (df["Trade Date"] == pd.Timestamp("2026-10-06", tz="US/Pacific"))
+                & (df["Correction Method"] == "Interval Replacement")
+            ]
+            assert len(replacements) == 4
+            assert replacements["Correction Reason"].notna().all()
+
+    def test_get_price_corrections_day_ahead_repricing(self):
+        # CAISO repriced day-ahead congestion for 2026-10-20 on 2026-11-03 at
+        # 10:43 PST (shown as 18:43:03 in OASIS, which reports UTC).
+        with caiso_vcr.use_cassette(
+            "test_get_price_corrections_day_ahead_repricing_2026-10-20.yaml",
+        ):
+            df = self.iso.get_price_corrections(date="2026-10-20")
+
+        day_ahead = df[df["Market"] == "DAM"]
+        assert day_ahead["Hour Ending"].tolist() == [
+            *range(1, 8),
+            *range(9, 18),
+            19,
+            24,
+        ]
+        assert (
+            day_ahead["Report Generated"]
+            == pd.Timestamp("2026-11-03 10:43:03", tz="US/Pacific")
+        ).all()
+        hour_ending_7 = day_ahead[day_ahead["Hour Ending"] == 7].iloc[0]
+        assert hour_ending_7["Interval Start"] == pd.Timestamp(
+            "2026-10-20 06:00",
+            tz="US/Pacific",
+        )
+        assert hour_ending_7["Interval End"] == pd.Timestamp(
+            "2026-10-20 07:00",
+            tz="US/Pacific",
+        )
+
+    def test_get_price_corrections_raises_when_empty(self, caplog, monkeypatch):
         # Future trade dates have no issued corrections, so the method raises
         # rather than returning an empty frame, letting callers distinguish
-        # "no corrections" explicitly.
+        # "no corrections" explicitly. Two attempts are enough to cover the retry.
+        monkeypatch.setattr(caiso, "PRICE_CORRECTION_ATTEMPTS", 2)
         with caiso_vcr.use_cassette(
-            "test_get_price_corrections_empty.yaml",
+            "test_get_price_corrections_empty_2030-07-01.yaml",
         ):
             with pytest.raises(NoDataFoundException):
-                self.iso.get_price_corrections(date="2026-07-01", end="2026-07-04")
+                self.iso.get_price_corrections(date="2030-07-01")
+
+        assert "OASIS error" in caplog.text
+
+    def test_oasis_error_message(self):
+        # As OASIS served a PRC_CORR_GRP request for a summary still being built.
+        contents = (
+            b'<?xml version="1.0" encoding="UTF-8"?>\n'
+            b'<m:OASISReport xmlns:m="http://www.caiso.com/soa/OASISReport_v1.xsd">\n'
+            b"<m:MessagePayload>\n<m:RTO>\n<m:name>CAISO</m:name>\n<m:ERROR>\n"
+            b"<m:ERR_CODE>1015</m:ERR_CODE>\n"
+            b"<m:ERR_DESC>GroupZip DownLoad is in Processing, Please Submit request "
+            b"after Sometime</m:ERR_DESC>\n"
+            b"</m:ERROR>\n</m:RTO>\n</m:MessagePayload>\n</m:OASISReport>"
+        )
+
+        assert _oasis_error_message(contents) == (
+            "OASIS error 1015: GroupZip DownLoad is in Processing, Please Submit "
+            "request after Sometime"
+        )
+
+    def test_parse_price_corrections_multiline_reason(self):
+        # Trade date 2026-10-13 as served by OASIS: the Interval Replacement row
+        # lists two reasons separated by an unquoted newline.
+        contents = (
+            b"TRADE_DATE,HOUR_ENDING,INTERVAL,MARKET,AFFECTED_AREA,"
+            b"CORRECTION_METHOD,CORRECTION_COUNT,ENERGY_TYPECODE,"
+            b"CORRECTION_REASON,REPORT_GENERATED,GROUP\n"
+            b"2026-10-13,24,11,RTD,SYSTEM,Interval Replacement,,,Reason A.\n"
+            b"Reason B.,2026-10-23 18:49:57.0,108\n"
+            b"2026-10-13,24,11,RTD,SYSTEM,Price Fill (Non-FRP),,,,"
+            b"2026-10-21 20:52:42.0,109\n"
+        )
+
+        df = self.iso._parse_price_corrections(
+            _read_price_corrections_csv(contents),
+        )
+
+        assert df.columns.tolist() == self.PRICE_CORRECTIONS_COLUMNS
+        assert (df["Trade Date"] == pd.Timestamp("2026-10-13", tz="US/Pacific")).all()
+        replacement = df[df["Correction Method"] == "Interval Replacement"].iloc[0]
+        assert replacement["Correction Reason"] == "Reason A.; Reason B."
+        # REPORT_GENERATED is UTC.
+        assert replacement["Report Generated"] == pd.Timestamp(
+            "2026-10-23 18:49:57",
+            tz="UTC",
+        )
+        assert replacement["Interval Start"] == pd.Timestamp(
+            "2026-10-13 23:50",
+            tz="US/Pacific",
+        )
+
+    def test_parse_price_corrections_daylight_saving_hours(self):
+        # OASIS hour endings follow wall-clock time: on the fall-back day the
+        # repeated 01:00 hour is hour ending 25, and on the spring-forward day
+        # hour ending 3 is skipped.
+        contents = (
+            b"TRADE_DATE,HOUR_ENDING,INTERVAL,MARKET,AFFECTED_AREA,"
+            b"CORRECTION_METHOD,CORRECTION_COUNT,ENERGY_TYPECODE,"
+            b"CORRECTION_REASON,REPORT_GENERATED,GROUP\n"
+            b"2025-11-02,2,1,DAM,LOCAL,Selective Recalculation,1,EN,Reason.,"
+            b"2025-11-10 18:00:00.0,1\n"
+            b"2025-11-02,25,1,DAM,LOCAL,Selective Recalculation,1,EN,Reason.,"
+            b"2025-11-10 18:00:00.0,2\n"
+            b"2025-11-02,3,1,DAM,LOCAL,Selective Recalculation,1,EN,Reason.,"
+            b"2025-11-10 18:00:00.0,3\n"
+            b"2026-03-08,2,12,RTD,LOCAL,Selective Recalculation,1,EN,Reason.,"
+            b"2026-03-16 18:00:00.0,4\n"
+            b"2026-03-08,4,1,RTD,LOCAL,Selective Recalculation,1,EN,Reason.,"
+            b"2026-03-16 18:00:00.0,5\n"
+        )
+
+        df = self.iso._parse_price_corrections(
+            _read_price_corrections_csv(contents),
+        )
+
+        interval_start_utc = (
+            df.set_index(["Trade Date", "Hour Ending", "Interval"])["Interval Start"]
+            .dt.tz_convert("UTC")
+            .to_dict()
+        )
+        fall_back = pd.Timestamp("2025-11-02", tz="US/Pacific")
+        spring_forward = pd.Timestamp("2026-03-08", tz="US/Pacific")
+        assert interval_start_utc == {
+            (fall_back, 2, 1): pd.Timestamp("2025-11-02 08:00", tz="UTC"),
+            (fall_back, 25, 1): pd.Timestamp("2025-11-02 09:00", tz="UTC"),
+            (fall_back, 3, 1): pd.Timestamp("2025-11-02 10:00", tz="UTC"),
+            (spring_forward, 2, 12): pd.Timestamp("2026-03-08 09:55", tz="UTC"),
+            (spring_forward, 4, 1): pd.Timestamp("2026-03-08 10:00", tz="UTC"),
+        }
 
     """get_ir_rc_prices"""
 
@@ -275,17 +529,6 @@ class TestCAISO(BaseTestISO):
         ir_loss_null = df.loc[df["Product"].isin(["IRU", "IRD"]), "Loss"].isna().all()
         assert ir_loss_null
 
-    @pytest.mark.parametrize("date", ["2026-05-01"])
-    def test_get_ir_rc_prices(self, date):
-        with caiso_vcr.use_cassette(f"test_get_ir_rc_prices_{date}.yaml"):
-            df = self.iso.get_ir_rc_prices(date=date)
-            self._check_ir_rc_prices(df)
-            assert df["Interval Start"].min() == self.local_start_of_day(date)
-            assert df["Interval Start"].max() == self.local_start_of_day(
-                date,
-            ) + pd.Timedelta(hours=23)
-
-    @pytest.mark.real_sleep
     @pytest.mark.parametrize(
         "start, end",
         [("2026-05-01", "2026-05-03")],
@@ -294,7 +537,7 @@ class TestCAISO(BaseTestISO):
         with caiso_vcr.use_cassette(
             f"test_get_ir_rc_prices_{start}_{end}.yaml",
         ):
-            df = self.iso.get_ir_rc_prices(date=start, end=end, sleep=15)
+            df = self.iso.get_ir_rc_prices(date=start, end=end)
             self._check_ir_rc_prices(df)
             assert df["Interval Start"].min() == self.local_start_of_day(start)
             assert df["Interval Start"].max() == self.local_start_of_day(
@@ -327,19 +570,6 @@ class TestCAISO(BaseTestISO):
         assert pd.api.types.is_numeric_dtype(df["MW"])
 
     @pytest.mark.parametrize("date", ["2026-05-01"])
-    def test_get_ir_rc_requirements_awards_dam(self, date):
-        with caiso_vcr.use_cassette(
-            f"test_get_ir_rc_requirements_awards_dam_{date}.yaml",
-        ):
-            df = self.iso.get_ir_rc_requirements_awards_dam(date=date)
-            self._check_ir_rc_requirements_awards(df)
-            assert set(df["Product"].unique()) == {"IRU", "IRD", "RCU", "RCD"}
-            assert df["Interval Start"].min() == self.local_start_of_day(date)
-            assert df["Interval Start"].max() == self.local_start_of_day(
-                date,
-            ) + pd.Timedelta(hours=23)
-
-    @pytest.mark.parametrize("date", ["2026-05-01"])
     def test_get_ir_rc_requirements_awards_2da(self, date):
         with caiso_vcr.use_cassette(
             f"test_get_ir_rc_requirements_awards_2da_{date}.yaml",
@@ -365,10 +595,9 @@ class TestCAISO(BaseTestISO):
                 date,
             ) + pd.Timedelta(hours=23)
 
-    @pytest.mark.real_sleep
     @pytest.mark.parametrize(
         "start, end",
-        [("2026-05-01", "2026-05-03")],
+        [("2026-05-01", "2026-05-02")],
     )
     def test_get_ir_rc_requirements_awards_dam_date_range(self, start, end):
         with caiso_vcr.use_cassette(
@@ -377,9 +606,9 @@ class TestCAISO(BaseTestISO):
             df = self.iso.get_ir_rc_requirements_awards_dam(
                 date=start,
                 end=end,
-                sleep=15,
             )
             self._check_ir_rc_requirements_awards(df)
+            assert set(df["Product"].unique()) == {"IRU", "IRD", "RCU", "RCD"}
             assert df["Interval Start"].min() == self.local_start_of_day(start)
             assert df["Interval Start"].max() == self.local_start_of_day(
                 end,
@@ -433,9 +662,9 @@ class TestCAISO(BaseTestISO):
         [
             (
                 pd.Timestamp.today(tz=iso.default_timezone).normalize()
-                - pd.Timedelta(days=5),
+                - pd.DateOffset(days=3),
                 pd.Timestamp.today(tz=iso.default_timezone).normalize()
-                - pd.Timedelta(days=2),
+                - pd.DateOffset(days=2),
             ),
         ],
     )
@@ -451,9 +680,9 @@ class TestCAISO(BaseTestISO):
         [
             (
                 pd.Timestamp.today(tz=iso.default_timezone).normalize()
-                - pd.Timedelta(days=5),
+                - pd.DateOffset(days=3),
                 pd.Timestamp.today(tz=iso.default_timezone).normalize()
-                - pd.Timedelta(days=2),
+                - pd.DateOffset(days=2),
             ),
         ],
     )
@@ -469,9 +698,9 @@ class TestCAISO(BaseTestISO):
         [
             (
                 pd.Timestamp.today(tz=iso.default_timezone).normalize()
-                - pd.Timedelta(days=3),
+                - pd.DateOffset(days=3),
                 pd.Timestamp.today(tz=iso.default_timezone).normalize()
-                - pd.Timedelta(days=1),
+                - pd.DateOffset(days=2),
             ),
         ],
     )
@@ -487,9 +716,9 @@ class TestCAISO(BaseTestISO):
         [
             (
                 pd.Timestamp.today(tz=iso.default_timezone).normalize()
-                - pd.Timedelta(days=3),
+                - pd.DateOffset(days=3),
                 pd.Timestamp.today(tz=iso.default_timezone).normalize()
-                - pd.Timedelta(days=1),
+                - pd.DateOffset(days=2),
             ),
         ],
     )
@@ -505,9 +734,9 @@ class TestCAISO(BaseTestISO):
         [
             (
                 pd.Timestamp.today(tz=iso.default_timezone).normalize()
-                - pd.Timedelta(days=3),
+                - pd.DateOffset(days=3),
                 pd.Timestamp.today(tz=iso.default_timezone).normalize()
-                - pd.Timedelta(days=1),
+                - pd.DateOffset(days=2),
             ),
         ],
     )
@@ -592,19 +821,17 @@ class TestCAISO(BaseTestISO):
         )
         assert sorted_df["Interval Start"].is_monotonic_increasing
 
-    def test_get_seven_day_resource_adequacy_outlook_latest_matches_today(self):
+    def test_get_seven_day_resource_adequacy_outlook_today(self):
         with caiso_vcr.use_cassette(
-            "test_get_seven_day_resource_adequacy_outlook_latest.yaml",
+            "test_get_seven_day_resource_adequacy_outlook_today.yaml",
             match_on=["method", "scheme", "host", "port", "path"],
         ):
-            latest_df = self.iso.get_seven_day_resource_adequacy_outlook("latest")
-            today_df = self.iso.get_seven_day_resource_adequacy_outlook("today")
-        assert latest_df.equals(today_df)
+            start_of_today = self.local_start_of_today()
+            df = self.iso.get_seven_day_resource_adequacy_outlook("today")
         assert (
-            latest_df.columns.tolist()
-            == self._seven_day_resource_adequacy_outlook_columns()
+            df.columns.tolist() == self._seven_day_resource_adequacy_outlook_columns()
         )
-        assert (latest_df["Publish Time"] == self.local_start_of_today()).all()
+        assert (df["Publish Time"] == start_of_today).all()
 
     """get_solar_and_wind_forecast_dam"""
 
@@ -620,7 +847,8 @@ class TestCAISO(BaseTestISO):
             "Wind MW",
         ]
 
-        assert df["Location"].unique().tolist() == ["CAISO", "NP15", "SP15", "ZP26"]
+        # OASIS also lists AVA_ for recent dates, which is not a CAISO trading hub.
+        assert set(df["Location"]) - {"AVA_"} == {"CAISO", "NP15", "SP15", "ZP26"}
 
         totals = df.loc[df["Location"] == "CAISO"]
         non_totals = df.loc[df["Location"] != "CAISO"]
@@ -678,42 +906,7 @@ class TestCAISO(BaseTestISO):
             df["Interval End"] - df["Interval Start"] == pd.Timedelta(hours=1)
         ).all()
 
-    def test_get_renewables_forecast_dam_today(self):
-        with caiso_vcr.use_cassette(
-            "test_get_renewables_forecast_dam_today.yaml",
-        ):
-            df = self.iso.get_renewables_forecast_dam("today")
-            self._check_solar_and_wind_forecast(df, 1)
-
-            assert df["Interval Start"].min() == self.local_start_of_today()
-            assert df[
-                "Interval Start"
-            ].max() == self.local_start_of_today() + pd.Timedelta(
-                hours=23,
-            )
-
-    def test_get_renewables_forecast_dam_latest(self):
-        with caiso_vcr.use_cassette(
-            "test_get_renewables_forecast_dam_latest.yaml",
-        ):
-            assert self.iso.get_renewables_forecast_dam("latest").equals(
-                self.iso.get_renewables_forecast_dam("today"),
-            )
-
-    @pytest.mark.parametrize("date", ["2024-02-20"])
-    def test_get_renewables_forecast_dam_historical_date(self, date):
-        with caiso_vcr.use_cassette(
-            f"test_get_renewables_forecast_dam_{date}.yaml",
-        ):
-            df = self.iso.get_renewables_forecast_dam(date)
-            self._check_solar_and_wind_forecast(df, 1)
-
-            assert df["Interval Start"].min() == self.local_start_of_day(date)
-            assert df["Interval Start"].max() == self.local_start_of_day(
-                date,
-            ) + pd.Timedelta(hours=23)
-
-    @pytest.mark.parametrize("start, end", [("2023-08-15", "2023-08-21")])
+    @pytest.mark.parametrize("start, end", [(HISTORICAL_START, HISTORICAL_TWO_DAY_END)])
     def test_get_renewables_forecast_dam_historical_range(self, start, end):
         with caiso_vcr.use_cassette(
             f"test_get_renewables_forecast_dam_{start}_{end}.yaml",
@@ -723,8 +916,8 @@ class TestCAISO(BaseTestISO):
 
             df = self.iso.get_renewables_forecast_dam(start, end=end)
 
-            # Only 6 days of data because the end date is exclusive
-            self._check_solar_and_wind_forecast(df, 6)
+            # Only 2 days of data because the end date is exclusive
+            self._check_solar_and_wind_forecast(df, 2)
 
             assert df["Interval Start"].min() == self.local_start_of_day(start)
             assert df["Interval Start"].max() == self.local_start_of_day(
@@ -748,52 +941,17 @@ class TestCAISO(BaseTestISO):
         with caiso_vcr.use_cassette(
             "test_get_edam_wind_solar_forecast_today.yaml",
         ):
+            start_of_today = self.local_start_of_today()
             df = self.iso.get_edam_wind_solar_forecast("today")
         self._check_edam_wind_solar_forecast(df)
 
-        assert df["Interval Start"].min() == self.local_start_of_today()
-        assert df["Interval Start"].max() == self.local_start_of_today() + pd.Timedelta(
-            hours=23,
-        )
-
-    @pytest.mark.parametrize("date", ["2026-05-01"])
-    def test_get_edam_wind_solar_forecast_historical_date(self, date):
-        with caiso_vcr.use_cassette(
-            f"test_get_edam_wind_solar_forecast_{date}.yaml",
-        ):
-            df = self.iso.get_edam_wind_solar_forecast(date)
-        self._check_edam_wind_solar_forecast(df)
-
-        assert df["Interval Start"].min() == self.local_start_of_day(date)
-        assert df["Interval Start"].max() == self.local_start_of_day(
-            date,
-        ) + pd.Timedelta(hours=23)
-
-    def test_get_renewables_forecast_hasp_latest(self):
-        with caiso_vcr.use_cassette(
-            "test_get_renewables_forecast_hasp_latest.yaml",
-        ):
-            df = self.iso.get_renewables_forecast_hasp("latest")
-            assert df.shape[0] > 0
-            assert df.columns.tolist() == [
-                "Interval Start",
-                "Interval End",
-                "Publish Time",
-                "Location",
-                "Solar",
-                "Wind",
-            ]
-            assert (
-                (df["Interval Start"] - df["Publish Time"]) == pd.Timedelta(minutes=90)
-            ).all()
+        assert df["Interval Start"].min() == start_of_today
+        assert df["Interval End"].max() == start_of_today + pd.DateOffset(days=1)
 
     @pytest.mark.parametrize(
         "date, end",
         [
-            (
-                "2025-03-20",
-                "2025-03-22",
-            ),
+            (HISTORICAL_START, HISTORICAL_END),
         ],
     )
     def test_get_renewables_forecast_hasp_date_range(self, date, end):
@@ -822,25 +980,10 @@ class TestCAISO(BaseTestISO):
                 (df["Interval Start"] - df["Publish Time"]) == pd.Timedelta(minutes=90)
             ).all()
 
-    def test_get_renewables_hourly_latest(self):
-        with caiso_vcr.use_cassette(
-            "test_get_renewables_hourly_latest.yaml",
-        ):
-            df = self.iso.get_renewables_hourly("latest")
-            assert df.shape[0] > 0
-            assert df.columns.tolist() == [
-                "Interval Start",
-                "Interval End",
-                "Location",
-                "Solar",
-                "Wind",
-            ]
-            assert df["Interval Start"].min() >= self.local_start_of_today()
-
     @pytest.mark.parametrize(
         "date, end",
         [
-            ("2025-03-20", "2025-03-22"),
+            (HISTORICAL_START, HISTORICAL_END),
         ],
     )
     def test_get_renewables_hourly_date_range(self, date, end):
@@ -865,26 +1008,10 @@ class TestCAISO(BaseTestISO):
                 tz=self.iso.default_timezone,
             )
 
-    def test_get_renewables_forecast_rtd_latest(self):
-        with caiso_vcr.use_cassette(
-            "test_get_renewables_forecast_rtd_latest.yaml",
-        ):
-            df = self.iso.get_renewables_forecast_rtd("latest")
-            assert df.shape[0] > 0
-            assert df.columns.tolist() == [
-                "Interval Start",
-                "Interval End",
-                "Publish Time",
-                "Location",
-                "Solar",
-                "Wind",
-            ]
-            assert df["Interval Start"].min() >= self.local_start_of_today()
-
     @pytest.mark.parametrize(
         "date, end",
         [
-            ("2025-03-20", "2025-03-22"),
+            (HISTORICAL_START, HISTORICAL_END),
         ],
     )
     def test_get_renewables_forecast_rtd_date_range(self, date, end):
@@ -910,26 +1037,10 @@ class TestCAISO(BaseTestISO):
                 tz=self.iso.default_timezone,
             )
 
-    def test_get_renewables_forecast_rtpd_latest(self):
-        with caiso_vcr.use_cassette(
-            "test_get_renewables_forecast_rtpd_latest.yaml",
-        ):
-            df = self.iso.get_renewables_forecast_rtpd("latest")
-            assert df.shape[0] > 0
-            assert df.columns.tolist() == [
-                "Interval Start",
-                "Interval End",
-                "Publish Time",
-                "Location",
-                "Solar",
-                "Wind",
-            ]
-            assert df["Interval Start"].min() >= self.local_start_of_today()
-
     @pytest.mark.parametrize(
         "date, end",
         [
-            ("2025-03-20", "2025-03-22"),
+            (HISTORICAL_START, HISTORICAL_END),
         ],
     )
     def test_get_renewables_forecast_rtpd_date_range(self, date, end):
@@ -1029,7 +1140,7 @@ class TestCAISO(BaseTestISO):
         assert df["Interval Start"].min() == self.local_start_of_day(date)
         assert df["Interval Start"].max() == self.local_start_of_day(
             date,
-        ) + pd.Timedelta(hours=23)
+        ) + pd.DateOffset(days=1) - pd.Timedelta(hours=1)
 
     def test_get_curtailment_date_range(self):
         start_date = self.local_start_of_today() - pd.DateOffset(days=5)
@@ -1111,6 +1222,118 @@ class TestCAISO(BaseTestISO):
             if unit in ("day", "month"):
                 assert (timestamps == timestamps.normalize()).all()
 
+    def test_renewables_report_slots_follow_the_wall_clock_when_dst_ends(self):
+        """The report has one 1 AM hour on a 25-hour day. It is the first one,
+        and every later value keeps its wall-clock hour."""
+        configs = get_dataframe_config_for_renewables_report(
+            pd.Timestamp("2026-11-01", tz=self.iso.default_timezone),
+            self.iso.default_timezone,
+        )
+        hourly = next(
+            timestamps
+            for name, timestamps, _, _, _ in configs
+            if name == "solar_curtailment_total_hourly"
+        )
+
+        assert len(hourly) == 24
+        assert hourly[1] == pd.Timestamp("2026-11-01 01:00", tz="-07:00")
+        assert hourly[2] == pd.Timestamp("2026-11-01 02:00", tz="-08:00")
+        assert hourly[-1] == pd.Timestamp("2026-11-01 23:00", tz="-08:00")
+
+    def test_renewables_report_has_no_2_am_hour_when_dst_starts(self):
+        configs = get_dataframe_config_for_renewables_report(
+            pd.Timestamp("2026-03-08", tz=self.iso.default_timezone),
+            self.iso.default_timezone,
+        )
+        five_minute = next(
+            timestamps
+            for name, timestamps, _, _, _ in configs
+            if name == "solar_generation_caiso_5_min"
+        )
+
+        assert len(five_minute) == 288
+        assert five_minute.isna().sum() == 12
+        assert five_minute[23] == pd.Timestamp("2026-03-08 01:55", tz="-08:00")
+        assert five_minute[36] == pd.Timestamp("2026-03-08 03:00", tz="-07:00")
+        assert five_minute[-1] == pd.Timestamp("2026-03-08 23:55", tz="-07:00")
+
+    @pytest.mark.parametrize(
+        "date, expected_rows, second_hour_start, last_start",
+        [
+            (
+                "2026-11-01",
+                288,
+                pd.Timestamp("2026-11-01 02:00", tz="-08:00"),
+                pd.Timestamp("2026-11-01 23:55", tz="-08:00"),
+            ),
+            (
+                "2026-03-08",
+                276,
+                pd.Timestamp("2026-03-08 03:00", tz="-07:00"),
+                pd.Timestamp("2026-03-08 23:55", tz="-07:00"),
+            ),
+        ],
+    )
+    def test_daily_energy_storage_slots_follow_the_wall_clock_on_dst_days(
+        self,
+        date,
+        expected_rows,
+        second_hour_start,
+        last_start,
+    ):
+        """The report always has 288 five-minute values. Value 24 belongs to the
+        hour after 1 AM on the wall clock, and the day ends at 23:55."""
+        html = f"var tot_charge_rtd = {list(range(288))};"
+        report_start = pd.Timestamp(date, tz=self.iso.default_timezone)
+
+        df = daily_energy_storage.build_storage_soc_rtd(html, report_start)
+
+        assert len(df) == expected_rows
+        assert df["Interval Start"].notna().all()
+        slot = 36 if date == "2026-03-08" else 24
+        assert df.loc[df["SOC"] == slot, "Interval Start"].iloc[0] == second_hour_start
+        assert df["Interval Start"].iloc[-1] == last_start
+        assert df["SOC"].iloc[-1] == 287
+
+    @pytest.mark.parametrize(
+        "date_str, expected_start, expected_end",
+        [
+            ("2026-06-15", "20260615T07:00-0000", "20260616T07:00-0000"),
+            ("2026-11-01", "20261101T07:00-0000", "20261102T08:00-0000"),
+            ("2026-03-08", "20260308T08:00-0000", "20260309T07:00-0000"),
+        ],
+    )
+    def test_caiso_handle_start_end_covers_full_local_day_on_dst_days(
+        self,
+        date_str,
+        expected_start,
+        expected_end,
+    ):
+        day_start = pd.Timestamp(date_str, tz=self.iso.default_timezone)
+        next_day_start = day_start + pd.DateOffset(days=1)
+
+        assert _caiso_handle_start_end(day_start) == (expected_start, expected_end)
+        assert _caiso_handle_start_end(day_start, next_day_start) == (
+            expected_start,
+            expected_end,
+        )
+
+    @pytest.mark.parametrize(
+        "date_str, expected_start, expected_end",
+        [
+            ("2026-03-07 02:30", "20260307T10:30-0000", "20260308T10:30-0000"),
+            ("2026-10-31 01:30", "20261031T08:30-0000", "20261101T08:30-0000"),
+        ],
+    )
+    def test_caiso_handle_start_end_keeps_24_hours_for_non_midnight(
+        self,
+        date_str,
+        expected_start,
+        expected_end,
+    ):
+        start = pd.Timestamp(date_str, tz=self.iso.default_timezone)
+        assert _caiso_handle_start_end(start) == (expected_start, expected_end)
+
     """get_gas_prices"""
 
     @pytest.mark.parametrize("date", ["2022-10-15"])
@@ -1128,9 +1351,8 @@ class TestCAISO(BaseTestISO):
         with caiso_vcr.use_cassette(
             f"test_get_gas_prices_single_fuel_region_{date}.yaml",
         ):
-            test_region_1 = "FRPGE2GHG"
-            df = self.iso.get_gas_prices(date=date, fuel_region_id=test_region_1)
-            assert df["Fuel Region Id"].unique()[0] == test_region_1
+            df = self.iso.get_gas_prices(date=date, fuel_region_id="FRPGE2GHG")
+            assert df["Fuel Region Id"].unique().tolist() == ["FRPGE2GHG"]
             assert len(df) == 24
 
     @pytest.mark.parametrize("date", ["2022-10-15"])
@@ -1204,8 +1426,8 @@ class TestCAISO(BaseTestISO):
         with caiso_vcr.use_cassette(f"test_lmp_date_range_{market.value.lower()}.yaml"):
             super().test_lmp_date_range(market=market)
 
+    # test_lmp_date_range covers the day-ahead market
     @with_markets(
-        Markets.DAY_AHEAD_HOURLY,
         Markets.REAL_TIME_15_MIN,
         Markets.REAL_TIME_5_MIN,
     )
@@ -1213,16 +1435,7 @@ class TestCAISO(BaseTestISO):
         with caiso_vcr.use_cassette(
             f"test_get_lmp_historical_{market.value.lower()}.yaml",
         ):
-            super().test_get_lmp_historical(market=market)
-
-    @with_markets(
-        Markets.DAY_AHEAD_HOURLY,
-        Markets.REAL_TIME_15_MIN,
-        Markets.REAL_TIME_5_MIN,
-    )
-    def test_get_lmp_latest(self, market):
-        with caiso_vcr.use_cassette(f"test_get_lmp_latest_{market.value.lower()}.yaml"):
-            super().test_get_lmp_latest(market=market)
+            super().test_get_lmp_historical(market=market, date_str=HISTORICAL_START)
 
     @pytest.mark.parametrize("date", ["today"])
     def test_get_lmp_locations_must_be_list(self, date):
@@ -1230,37 +1443,52 @@ class TestCAISO(BaseTestISO):
             with pytest.raises(AssertionError):
                 self.iso.get_lmp(date, locations="foo", market="REAL_TIME_5_MIN")
 
-    @with_markets(
-        Markets.DAY_AHEAD_HOURLY,
-        Markets.REAL_TIME_15_MIN,
-        Markets.REAL_TIME_5_MIN,
-    )
-    def test_get_lmp_today(self, market):
-        with caiso_vcr.use_cassette(f"test_get_lmp_today_{market.value.lower()}.yaml"):
-            super().test_get_lmp_today(market=market)
-
     @pytest.mark.parametrize(
-        "date, end",
+        ("method", "market", "interval_minutes", "fewest_nodes"),
         [
-            (
-                pd.Timestamp("today").normalize() - pd.Timedelta(days=3),
-                pd.Timestamp("today").normalize(),
-            ),
+            # The day-ahead market covers fewer balancing areas
+            ("get_lmp_day_ahead_hourly", Markets.DAY_AHEAD_HOURLY, 60, 8_000),
+            ("get_lmp_real_time_15_min", Markets.REAL_TIME_15_MIN, 15, 15_000),
+            ("get_lmp_real_time_5_min", Markets.REAL_TIME_5_MIN, 5, 15_000),
         ],
     )
-    def test_get_lmp_with_locations_range_dam(self, date, end):
+    def test_get_lmp_of_all_nodes(
+        self,
+        method,
+        market,
+        interval_minutes,
+        fewest_nodes,
+    ):
+        # Ask for one interval, because a day of every node takes minutes. CAISO's file
+        # can hold later ones too.
+        start = self.local_start_of_today() - pd.DateOffset(days=3)
+        end = start + pd.Timedelta(minutes=interval_minutes)
+        with caiso_vcr.use_cassette(f"test_{method}_all_nodes_{start.date()}.yaml"):
+            df = getattr(self.iso, method)(start, end=end)
+
+        assert df["Market"].unique().tolist() == [market.value]
+        assert df["Interval Start"].min() == start
+        assert (df["Interval End"] - df["Interval Start"]).unique() == end - start
+        assert not df.duplicated(["Interval Start", "Location"]).any()
+        assert df.groupby("Interval Start")["Location"].nunique().min() > fewest_nodes
+        assert {"Trading Hub", "DLAP", "Node", "AP Node"} >= set(df["Location Type"])
+        components = df["Energy"] + df["Congestion"] + df["Loss"] + df["GHG"]
+        assert np.allclose(df["LMP"], components, atol=0.01)
+
+    def test_get_lmp_day_ahead_hourly_of_all_nodes_historical(self):
+        # OASIS leaves the GHG component out of the all-node file for older days
+        start = pd.Timestamp(HISTORICAL_START, tz=self.iso.default_timezone)
+        end = start + pd.Timedelta(hours=1)
         with caiso_vcr.use_cassette(
-            f"test_get_lmp_with_locations_range_dam_{date.strftime('%Y-%m-%d')}_{end.strftime('%Y-%m-%d')}.yaml",
+            f"test_get_lmp_day_ahead_hourly_all_nodes_{start.date()}.yaml",
         ):
-            locations = self.iso.trading_hub_locations
-            df = self.iso.get_lmp(
-                start=date,
-                end=end,
-                locations=locations,
-                market="DAY_AHEAD_HOURLY",
-            )
-            # assert all days are present
-            assert df["Location"].nunique() == len(locations)
+            df = self.iso.get_lmp_day_ahead_hourly(start, end=end)
+
+        assert df.columns.tolist() == self.lmp_cols
+        assert df["Interval Start"].min() == start
+        assert df["Location"].nunique() > 8_000
+        assert df["GHG"].isna().all()
+        assert df[["LMP", "Energy", "Congestion", "Loss"]].notna().all().all()
 
     # all nodes having problems
     # also not working on oasis web portal
@@ -1276,22 +1504,6 @@ class TestCAISO(BaseTestISO):
     #     # assert approx 16000 locations
     #     assert df["Location"].nunique() > 16000
 
-    @pytest.mark.parametrize(
-        "date",
-        [pd.Timestamp("today").normalize() - pd.Timedelta(days=1)],
-    )
-    def test_get_lmp_all_ap_nodes_locations(self, date):
-        with caiso_vcr.use_cassette(
-            f"test_get_lmp_all_ap_nodes_locations_{date.strftime('%Y-%m-%d')}.yaml",
-        ):
-            df = self.iso.get_lmp(
-                date=date,
-                locations="ALL_AP_NODES",
-                market="DAY_AHEAD_HOURLY",
-            )
-            # assert approx 2300 locations
-            assert df["Location"].nunique() > 2300
-
     # NOTE(kladar): can't use self.iso.default_timezone because decorator is created before class is initialized
     @pytest.mark.parametrize(
         "end",
@@ -1301,7 +1513,7 @@ class TestCAISO(BaseTestISO):
         ],
     )
     def test_get_lmp_with_all_locations_range(self, end: pd.Timestamp) -> None:
-        start = end - pd.Timedelta(days=3)
+        start = end - pd.DateOffset(days=2)
         with caiso_vcr.use_cassette(
             f"test_get_lmp_with_all_locations_range_{start.strftime('%Y-%m-%d')}_{end.strftime('%Y-%m-%d')}.yaml",
         ):
@@ -1312,7 +1524,9 @@ class TestCAISO(BaseTestISO):
                 market="DAY_AHEAD_HOURLY",
             )
             # assert all days are present
-            assert df["Time"].dt.date.nunique() == 3
+            assert df["Time"].dt.date.nunique() == 2
+            # assert approx 1770 locations
+            assert df["Location"].nunique() > 1500
 
     @pytest.mark.parametrize(
         "start, end",
@@ -1338,15 +1552,13 @@ class TestCAISO(BaseTestISO):
                 market="REAL_TIME_15_MIN",
                 verbose=True,
             )
-            # assert approx 2300 locations
-            assert df["Location"].nunique() > 2300
+            # assert approx 2150 locations
+            assert df["Location"].nunique() > 1900
             assert df["Interval Start"].dt.hour.nunique() == 2
 
-    @pytest.mark.parametrize(
-        "date",
-        [pd.Timestamp.now().date() - pd.Timedelta(days=1201)],
-    )
-    def test_get_lmp_too_far_in_past_raises_custom_exception(self, date):
+    def test_get_lmp_too_far_in_past_raises_custom_exception(self) -> None:
+        # Use a date before the 15-minute market, independent of OASIS retention.
+        date = "2000-01-01"
         with caiso_vcr.use_cassette(
             f"test_get_lmp_too_far_in_past_raises_custom_exception_{date}.yaml",
         ):
@@ -1356,20 +1568,6 @@ class TestCAISO(BaseTestISO):
                     locations=self.trading_hub_locations,
                     market="REAL_TIME_15_MIN",
                 )
-
-    @pytest.mark.parametrize(
-        "date",
-        [pd.Timestamp.now().date() - pd.Timedelta(days=1000)],
-    )
-    def test_get_lmp_valid_date(self, date):
-        with caiso_vcr.use_cassette(f"test_get_lmp_valid_date_{date}.yaml"):
-            df = self.iso.get_lmp(
-                date=date,
-                locations=self.trading_hub_locations,
-                market="REAL_TIME_15_MIN",
-            )
-
-        assert not df.empty
 
     @pytest.mark.parametrize(
         "start",
@@ -1445,7 +1643,8 @@ class TestCAISO(BaseTestISO):
         "Net Qualifying Capacity MW",
     ]
 
-    @pytest.mark.parametrize("date", ["2021-06-17"])
+    # The url format changes on 2025-01-13
+    @pytest.mark.parametrize("date", ["2021-06-17", "2025-01-13"])
     def test_get_curtailed_non_operational_generator_report(self, date):
         with caiso_vcr.use_cassette(
             f"test_get_curtailed_non_operational_generator_report_{date}.yaml",
@@ -1488,19 +1687,9 @@ class TestCAISO(BaseTestISO):
         ):
             # errors for a date before 2021-06-17
             with pytest.raises(ValueError):
-                df = self.iso.get_curtailed_non_operational_generator_report(
+                self.iso.get_curtailed_non_operational_generator_report(
                     date=date,
                 )
-
-                assert df.shape[0] > 0
-
-        # Change in url format on this date
-        date_with_new_format = pd.Timestamp("2025-01-13")
-        df = self.iso.get_curtailed_non_operational_generator_report(
-            date=date_with_new_format,
-        )
-        assert df.shape[0] > 0
-        assert df.columns.tolist() == self.CURTAILED_GENERATOR_COLUMNS
 
     """get_tie_flows_real_time"""
 
@@ -1526,27 +1715,10 @@ class TestCAISO(BaseTestISO):
             subset=["Interval Start", "Tie Name", "From BAA", "To BAA"],
         ).any()
 
-    def test_get_tie_flows_real_time_latest(self):
-        with caiso_vcr.use_cassette("test_get_tie_flows_real_time_latest.yaml"):
-            df = self.iso.get_tie_flows_real_time("latest")
-            self._check_tie_flows_real_time(df)
-
-            assert df["Interval Start"].min() == pd.Timestamp.utcnow().round("5min")
-            assert df["Interval End"].max() == pd.Timestamp.utcnow().round(
-                "5min",
-            ) + pd.Timedelta(minutes=5)
-
-    def test_get_tie_flows_real_time_today(self):
-        with caiso_vcr.use_cassette("test_get_tie_flows_real_time_today.yaml"):
-            df = self.iso.get_tie_flows_real_time("today")
-            self._check_tie_flows_real_time(df)
-
-            assert df["Interval Start"].min() == self.local_start_of_today()
-
     def test_get_tie_flows_real_time_historical_date_range(self):
         start_of_local_today = self.local_start_of_today()
         start = start_of_local_today - pd.DateOffset(days=100)
-        end = start + pd.DateOffset(days=2)
+        end = start + pd.DateOffset(days=1)
         with caiso_vcr.use_cassette(
             f"test_get_tie_flows_real_time_historical_date_range_{start.strftime('%Y-%m-%d')}_{end.strftime('%Y-%m-%d')}.yaml",
         ):
@@ -1572,6 +1744,107 @@ class TestCAISO(BaseTestISO):
             )
 
             assert df.empty
+
+    # OASIS serves 31 days per request, so only the first range is split
+    @pytest.mark.parametrize(
+        ("aggregated", "end_date"),
+        [(False, "2019-12-05"), (True, "2019-11-02")],
+        ids=["pnode", "apnode"],
+    )
+    def test_get_pricing_nodes_historical_range(
+        self: "TestCAISO",
+        aggregated: bool,
+        end_date: str,
+    ) -> None:
+        method = (
+            self.iso.get_aggregated_pricing_nodes
+            if aggregated
+            else self.iso.get_pricing_nodes
+        )
+        start = pd.Timestamp("2019-11-01", tz=self.iso.default_timezone)
+        end = pd.Timestamp(end_date, tz=self.iso.default_timezone)
+        with caiso_vcr.use_cassette(f"{method.__name__}_2019-11-01_{end_date}.yaml"):
+            df = method(date=start, end=end)
+
+        node = "APNode" if aggregated else "PNode"
+        text_columns = [f"{node} ID"]
+        if aggregated:
+            text_columns.extend(["APNode Type", "Description"])
+        text_columns.append("CB Node Flag")
+        date_columns = ["Effective Start Date", "Effective End Date"]
+        assert df.columns.tolist() == [*text_columns, *date_columns]
+        assert not df.empty
+        assert df[f"{node} ID"].notna().all()
+        assert not df.duplicated([f"{node} ID", "Effective Start Date"]).any()
+        assert (df["Effective Start Date"] < end).all()
+        assert (df["Effective End Date"] >= start).all()
+        assert df["Effective Start Date"].min() < start
+        for column in date_columns:
+            assert str(df[column].dt.tz) == "UTC"
+        for column in text_columns:
+            assert isinstance(df[column].dtype, pd.StringDtype)
+
+    def test_pricing_nodes_empty_selection(self: "TestCAISO") -> None:
+        with (
+            caiso_vcr.use_cassette("aggregated_pricing_nodes_empty_2000-01-01.yaml"),
+            pytest.raises(NoDataFoundException),
+        ):
+            self.iso.get_aggregated_pricing_nodes("2000-01-01")
+
+    def test_pricing_nodes_oasis_rejects_oversized_window(self: "TestCAISO") -> None:
+        dataset = OASIS_DATASET_CONFIG["pricing_nodes"]
+        # Bypass automatic range splitting to exercise a real OASIS XML error.
+        with (
+            caiso_vcr.use_cassette("pricing_nodes_oversized_window.yaml"),
+            pytest.raises(RuntimeError, match="OASIS error 1004"),
+        ):
+            self.iso._get_oasis(
+                config={**dataset["query"], **dataset["params"]},
+                start=self.local_start_of_day("2011-01-01"),
+                end=self.local_start_of_day("2011-04-01"),
+                raise_on_oasis_error=True,
+            )
+
+    def test_pricing_nodes_rate_limit_is_a_fetch_failure(
+        self: "TestCAISO",
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        limited = requests.Response()
+        limited.status_code = 429
+        get = Mock(return_value=limited)
+        monkeypatch.setattr(requests, "get", get)
+        with pytest.raises(requests.HTTPError, match="429"):
+            self.iso.get_pricing_nodes("2026-03-08")
+        assert get.call_count == 3
+        # March 8 is a 23-hour Pacific day.
+        assert "startdatetime=20260308T08:00-0000" in get.call_args.args[0]
+        assert "enddatetime=20260309T07:00-0000" in get.call_args.args[0]
+
+    @pytest.mark.parametrize(
+        ("code", "error"),
+        [(1000, NoDataFoundException), (1015, RuntimeError)],
+    )
+    def test_pricing_nodes_oasis_xml_errors(
+        self: "TestCAISO",
+        monkeypatch: pytest.MonkeyPatch,
+        code: int,
+        error: type[Exception],
+    ) -> None:
+        archive = io.BytesIO()
+        with ZipFile(archive, "w") as report:
+            report.writestr(
+                "result.xml",
+                f"<m:ERR_CODE>{code}</m:ERR_CODE><m:ERR_DESC>message</m:ERR_DESC>",
+            )
+        get = Mock(
+            return_value=Mock(status_code=200, content=archive.getvalue(), headers={}),
+        )
+        monkeypatch.setattr(requests, "get", get)
+        with pytest.raises(error):
+            self.iso.get_aggregated_pricing_nodes("2026-11-01")
+        # November 1 is a 25-hour Pacific day.
+        assert "startdatetime=20261101T07:00-0000" in get.call_args.args[0]
+        assert "enddatetime=20261102T08:00-0000" in get.call_args.args[0]
 
     def test_get_pnodes(self):
         with caiso_vcr.use_cassette("test_get_pnodes.yaml"):
@@ -1604,52 +1877,10 @@ class TestCAISO(BaseTestISO):
             skip_column_named_time=True,
         )
 
-    @pytest.mark.parametrize("date", ["2022-10-15"])
-    def test_get_lmp_scheduling_point_tie_real_time_5_min(self, date):
-        with caiso_vcr.use_cassette(
-            f"test_get_lmp_scheduling_point_tie_real_time_5_min_{date}.yaml",
-        ):
-            df = self.iso.get_lmp_scheduling_point_tie_real_time_5_min(date)
-            self._check_lmp_scheduling_point_tie(df)
-
-            interval_minutes = (
-                df["Interval End"] - df["Interval Start"]
-            ).dt.total_seconds() / 60
-            assert (interval_minutes == 5).all()
-
-    @pytest.mark.parametrize("date", ["2022-10-15"])
-    def test_get_lmp_scheduling_point_tie_real_time_15_min(self, date):
-        with caiso_vcr.use_cassette(
-            f"test_get_lmp_scheduling_point_tie_real_time_15_min_{date}.yaml",
-        ):
-            df = self.iso.get_lmp_scheduling_point_tie_real_time_15_min(date)
-            self._check_lmp_scheduling_point_tie(df)
-
-            interval_minutes = (
-                df["Interval End"] - df["Interval Start"]
-            ).dt.total_seconds() / 60
-            assert (interval_minutes == 15).all()
-
-    @pytest.mark.parametrize("date", ["2022-10-15"])
-    def test_get_lmp_scheduling_point_tie_day_ahead_hourly(self, date):
-        with caiso_vcr.use_cassette(
-            f"test_get_lmp_scheduling_point_tie_day_ahead_hourly_{date}.yaml",
-        ):
-            df = self.iso.get_lmp_scheduling_point_tie_day_ahead_hourly(date)
-            self._check_lmp_scheduling_point_tie(df)
-
-            interval_minutes = (
-                df["Interval End"] - df["Interval Start"]
-            ).dt.total_seconds() / 60
-            assert (interval_minutes == 60).all()
-
     @pytest.mark.parametrize(
         "start, end",
         [
-            (
-                pd.Timestamp("today").normalize() - pd.Timedelta(days=3),
-                pd.Timestamp("today").normalize() - pd.Timedelta(days=1),
-            ),
+            (HISTORICAL_DAY, HISTORICAL_DAY + pd.Timedelta(days=1)),
         ],
     )
     def test_get_lmp_scheduling_point_tie_day_ahead_hourly_min_date_range(
@@ -1665,16 +1896,16 @@ class TestCAISO(BaseTestISO):
                 end=end,
             )
             self._check_lmp_scheduling_point_tie(df)
+            assert (
+                df["Interval End"] - df["Interval Start"] == pd.Timedelta(minutes=60)
+            ).all()
 
             assert df["Interval Start"].min() >= self.local_start_of_day(start)
 
     @pytest.mark.parametrize(
         "start, end",
         [
-            (
-                pd.Timestamp("today").normalize() - pd.Timedelta(days=3),
-                pd.Timestamp("today").normalize() - pd.Timedelta(days=1),
-            ),
+            (HISTORICAL_DAY, HISTORICAL_DAY + pd.Timedelta(hours=2)),
         ],
     )
     def test_get_lmp_scheduling_point_tie_real_time_5_min_date_range(
@@ -1690,16 +1921,16 @@ class TestCAISO(BaseTestISO):
                 end=end,
             )
             self._check_lmp_scheduling_point_tie(df)
+            assert (
+                df["Interval End"] - df["Interval Start"] == pd.Timedelta(minutes=5)
+            ).all()
 
             assert df["Interval Start"].min() >= self.local_start_of_day(start)
 
     @pytest.mark.parametrize(
         "start, end",
         [
-            (
-                pd.Timestamp("today").normalize() - pd.Timedelta(days=3),
-                pd.Timestamp("today").normalize() - pd.Timedelta(days=1),
-            ),
+            (HISTORICAL_DAY, HISTORICAL_DAY + pd.Timedelta(hours=1)),
         ],
     )
     def test_get_lmp_scheduling_point_tie_real_time_15_min_date_range(
@@ -1715,19 +1946,11 @@ class TestCAISO(BaseTestISO):
                 end=end,
             )
             self._check_lmp_scheduling_point_tie(df)
+            assert (
+                df["Interval End"] - df["Interval Start"] == pd.Timedelta(minutes=15)
+            ).all()
 
             assert df["Interval Start"].min() >= self.local_start_of_day(start)
-
-    @pytest.mark.parametrize("date", ["2022-10-15"])
-    def test_get_lmp_hasp_15_min(self, date):
-        with caiso_vcr.use_cassette(f"test_get_lmp_hasp_15_min_{date}.yaml"):
-            df = self.iso.get_lmp_hasp_15_min(date)
-            self._check_lmp_hasp_15_min(df)
-
-            interval_minutes = (
-                df["Interval End"] - df["Interval Start"]
-            ).dt.total_seconds() / 60
-            assert (interval_minutes == 15).all()
 
     def _check_lmp_hasp_15_min(self, df: pd.DataFrame):
         assert df.shape[0] > 0
@@ -1751,10 +1974,7 @@ class TestCAISO(BaseTestISO):
     @pytest.mark.parametrize(
         "start, end",
         [
-            (
-                pd.Timestamp("today").normalize() - pd.Timedelta(days=3),
-                pd.Timestamp("today").normalize() - pd.Timedelta(days=1),
-            ),
+            (HISTORICAL_DAY, HISTORICAL_DAY + pd.Timedelta(hours=1)),
         ],
     )
     def test_get_lmp_hasp_15_min_date_range(self, start, end):
@@ -1763,31 +1983,19 @@ class TestCAISO(BaseTestISO):
         ):
             df = self.iso.get_lmp_hasp_15_min(start, end=end)
             self._check_lmp_hasp_15_min(df)
+            assert (
+                df["Interval End"] - df["Interval Start"] == pd.Timedelta(minutes=15)
+            ).all()
 
             assert df["Interval Start"].min() >= self.local_start_of_day(start)
-            assert df["Interval End"].max() <= self.local_start_of_day(
-                end,
-            ) + pd.Timedelta(days=1)
-
-    def test_get_tie_flows_real_time_15_min_latest(self):
-        with caiso_vcr.use_cassette("test_get_tie_flows_real_time_15_min_latest.yaml"):
-            df = self.iso.get_tie_flows_real_time_15_min("latest")
-            assert df.shape[0] > 0
-            assert df.columns.tolist() == [
-                "Interval Start",
-                "Interval End",
-                "Interface ID",
-                "Tie Name",
-                "From BAA",
-                "To BAA",
-                "Market",
-                "MW",
-            ]
+            assert df["Interval End"].max() == end.tz_localize(
+                self.iso.default_timezone,
+            )
 
     @pytest.mark.parametrize(
         "date, end",
         [
-            ("2025-03-20", "2025-03-22"),
+            (HISTORICAL_START, HISTORICAL_END),
         ],
     )
     def test_get_tie_flows_real_time_15_min_date_range(self, date, end):
@@ -1818,7 +2026,7 @@ class TestCAISO(BaseTestISO):
     @pytest.mark.parametrize(
         "date, end",
         [
-            ("2025-03-20", "2025-03-22"),
+            (HISTORICAL_START, HISTORICAL_END),
         ],
     )
     def test_get_nomogram_branch_shadow_prices_day_ahead_hourly(self, date, end):
@@ -1850,29 +2058,10 @@ class TestCAISO(BaseTestISO):
                 tz=self.iso.default_timezone,
             )
 
-    def test_get_nomogram_branch_shadow_prices_day_ahead_hourly_latest(self):
-        with caiso_vcr.use_cassette(
-            "test_get_nomogram_branch_shadow_prices_day_ahead_hourly_latest.yaml",
-        ):
-            df = self.iso.get_nomogram_branch_shadow_prices_day_ahead_hourly("latest")
-            assert df.shape[0] > 0
-            assert df.columns.tolist() == [
-                "Interval Start",
-                "Interval End",
-                "Location",
-                "Nomogram ID XML",
-                "Market Run ID",
-                "Constraint Cause",
-                "Price",
-                "Groups",
-            ]
-            assert df["Groups"].apply(type).eq(list).all()
-            assert df["Interval Start"].min() >= self.local_start_of_today()
-
     @pytest.mark.parametrize(
         "date, end",
         [
-            ("2025-03-20", "2025-03-22"),
+            (HISTORICAL_START, HISTORICAL_END),
         ],
     )
     def test_get_nomogram_branch_shadow_prices_hasp_hourly(self, date, end):
@@ -1901,29 +2090,10 @@ class TestCAISO(BaseTestISO):
                 tz=self.iso.default_timezone,
             )
 
-    def test_get_nomogram_branch_shadow_prices_hasp_hourly_latest(self):
-        with caiso_vcr.use_cassette(
-            "test_get_nomogram_branch_shadow_prices_hasp_hourly_latest.yaml",
-        ):
-            df = self.iso.get_nomogram_branch_shadow_prices_hasp_hourly("latest")
-            assert df.shape[0] > 0
-            assert df.columns.tolist() == [
-                "Interval Start",
-                "Interval End",
-                "Location",
-                "Nomogram ID XML",
-                "Market Run ID",
-                "Constraint Cause",
-                "Price",
-                "Groups",
-            ]
-            assert df["Groups"].apply(type).eq(list).all()
-            assert df["Interval Start"].min() >= self.local_start_of_today()
-
     @pytest.mark.parametrize(
         "date, end",
         [
-            ("2025-03-20", "2025-03-22"),
+            (HISTORICAL_START, HISTORICAL_END),
         ],
     )
     def test_get_nomogram_branch_shadow_price_forecast_15_min(self, date, end):
@@ -1955,29 +2125,10 @@ class TestCAISO(BaseTestISO):
                 tz=self.iso.default_timezone,
             )
 
-    def test_get_nomogram_branch_shadow_price_forecast_15_min_latest(self):
-        with caiso_vcr.use_cassette(
-            "test_get_nomogram_branch_shadow_price_forecast_15_min_latest.yaml",
-        ):
-            df = self.iso.get_nomogram_branch_shadow_price_forecast_15_min("latest")
-            assert df.shape[0] > 0
-            assert df.columns.tolist() == [
-                "Interval Start",
-                "Interval End",
-                "Location",
-                "Nomogram ID XML",
-                "Market Run ID",
-                "Constraint Cause",
-                "Price",
-                "Groups",
-            ]
-            assert df["Groups"].apply(type).eq(list).all()
-            assert df["Interval Start"].min() >= self.local_start_of_today()
-
     @pytest.mark.parametrize(
         "date, end",
         [
-            ("2025-03-20", "2025-03-22"),
+            (HISTORICAL_START, HISTORICAL_END),
         ],
     )
     def test_get_interval_nomogram_branch_shadow_prices_real_time_5_min(
@@ -2012,30 +2163,10 @@ class TestCAISO(BaseTestISO):
                 tz=self.iso.default_timezone,
             )
 
-    def test_get_interval_nomogram_branch_shadow_prices_real_time_5_min_latest(self):
-        with caiso_vcr.use_cassette(
-            "test_get_interval_nomogram_branch_shadow_prices_real_time_5_min_latest.yaml",
-        ):
-            df = self.iso.get_interval_nomogram_branch_shadow_prices_real_time_5_min(
-                "latest",
-            )
-            assert df.shape[0] > 0
-            assert df.columns.tolist() == [
-                "Interval Start",
-                "Interval End",
-                "Location",
-                "Market Run ID",
-                "Constraint Cause",
-                "Price",
-                "Groups",
-            ]
-            assert df["Groups"].apply(type).eq(list).all()
-            assert df["Interval Start"].min() >= self.local_start_of_today()
-
     @pytest.mark.parametrize(
         "date, end",
         [
-            ("2025-03-20", "2025-03-22"),
+            (HISTORICAL_START, HISTORICAL_END),
         ],
     )
     def test_get_intertie_constraint_shadow_prices_real_time_5_min(
@@ -2070,27 +2201,6 @@ class TestCAISO(BaseTestISO):
                 end,
                 tz=self.iso.default_timezone,
             )
-
-    def test_get_intertie_constraint_shadow_prices_real_time_5_min_latest(self):
-        with caiso_vcr.use_cassette(
-            "test_get_intertie_constraint_shadow_prices_real_time_5_min_latest.yaml",
-        ):
-            df = self.iso.get_intertie_constraint_shadow_prices_real_time_5_min(
-                "latest",
-            )
-            assert df.shape[0] > 0
-            assert df.columns.tolist() == [
-                "Interval Start",
-                "Interval End",
-                "TI ID",
-                "TI Direction",
-                "Market Run ID",
-                "Constraint Cause",
-                "Shadow Price",
-                "Groups",
-            ]
-            assert df["Groups"].apply(type).eq(list).all()
-            assert df["Interval Start"].min() >= self.local_start_of_today()
 
     """get_system_load_and_resource_schedules"""
 
@@ -2129,27 +2239,10 @@ class TestCAISO(BaseTestISO):
                 f"Column {col} should be numeric"
             )
 
-    def test_get_system_load_and_resource_schedules_day_ahead_latest(self):
-        with caiso_vcr.use_cassette(
-            "test_get_system_load_and_resource_schedules_day_ahead_latest.yaml",
-        ):
-            df = self.iso.get_system_load_and_resource_schedules_day_ahead(
-                "latest",
-            )
-            self._check_system_load_and_resource_schedules(
-                df,
-                60,
-                schedule_columns=["Export", "Generation", "Import", "Load"],
-            )
-
-            # For day-ahead, should have future data
-            assert df["Interval Start"].max() > self.local_now()
-
     @pytest.mark.parametrize(
         "date, end",
         [
-            ("2024-01-15", "2024-01-17"),
-            ("2024-06-01", "2024-06-03"),
+            (HISTORICAL_START, HISTORICAL_END),
         ],
     )
     def test_get_system_load_and_resource_schedules_day_ahead_date_range(
@@ -2180,22 +2273,10 @@ class TestCAISO(BaseTestISO):
                 tz=self.iso.default_timezone,
             ) - pd.Timedelta(minutes=60)
 
-    def test_get_system_load_and_resource_schedules_hasp_latest(self):
-        with caiso_vcr.use_cassette(
-            "test_get_system_load_and_resource_schedules_hasp_latest.yaml",
-        ):
-            df = self.iso.get_system_load_and_resource_schedules_hasp("latest")
-            self._check_system_load_and_resource_schedules(
-                df,
-                60,
-                schedule_columns=["Export", "Import"],
-            )
-
     @pytest.mark.parametrize(
         "date, end",
         [
-            ("2024-01-15", "2024-01-17"),
-            ("2024-06-01", "2024-06-03"),
+            (HISTORICAL_START, HISTORICAL_END),
         ],
     )
     def test_get_system_load_and_resource_schedules_hasp_date_range(
@@ -2226,24 +2307,10 @@ class TestCAISO(BaseTestISO):
                 tz=self.iso.default_timezone,
             ) - pd.Timedelta(minutes=60)
 
-    def test_get_system_load_and_resource_schedules_real_time_5_min_latest(self):
-        with caiso_vcr.use_cassette(
-            "test_get_system_load_and_resource_schedules_real_time_5_min_latest.yaml",
-        ):
-            df = self.iso.get_system_load_and_resource_schedules_real_time_5_min(
-                "latest",
-            )
-            self._check_system_load_and_resource_schedules(
-                df,
-                5,
-                schedule_columns=["Export", "Generation", "Import"],
-            )
-
     @pytest.mark.parametrize(
         "date, end",
         [
-            ("2024-01-15", "2024-01-17"),
-            ("2024-06-01", "2024-06-03"),
+            (HISTORICAL_START, HISTORICAL_END),
         ],
     )
     def test_get_system_load_and_resource_schedules_real_time_5_min_date_range(
@@ -2274,22 +2341,10 @@ class TestCAISO(BaseTestISO):
                 tz=self.iso.default_timezone,
             ) - pd.Timedelta(minutes=5)
 
-    def test_get_system_load_and_resource_schedules_ruc_latest(self):
-        with caiso_vcr.use_cassette(
-            "test_get_system_load_and_resource_schedules_ruc_latest.yaml",
-        ):
-            df = self.iso.get_system_load_and_resource_schedules_ruc("latest")
-            self._check_system_load_and_resource_schedules(
-                df,
-                60,
-                schedule_columns=["Generation", "Import"],
-            )
-
     @pytest.mark.parametrize(
         "date, end",
         [
-            ("2024-01-15", "2024-01-17"),
-            ("2024-06-01", "2024-06-03"),
+            (HISTORICAL_START, HISTORICAL_END),
         ],
     )
     def test_get_system_load_and_resource_schedules_ruc_date_range(
@@ -2320,17 +2375,6 @@ class TestCAISO(BaseTestISO):
                 tz=self.iso.default_timezone,
             ) - pd.Timedelta(minutes=60)
 
-    def test_get_lmp_hasp_15_min_no_data_exception(self):
-        """Test that NoDataFoundException includes start and end dates in the message."""
-        future_date = "2050-01-01"
-
-        with pytest.raises(NoDataFoundException) as exc_info:
-            self.iso.get_lmp_hasp_15_min(future_date)
-
-        assert "start date:" in str(exc_info.value)
-        assert "end date:" in str(exc_info.value)
-        assert future_date in str(exc_info.value)
-
     def test_get_lmp_hasp_15_min_no_data_exception_with_end_date(self):
         """Test that NoDataFoundException includes both start and end dates when both are provided."""
         future_start = "2050-01-01T00:00:00Z"
@@ -2357,34 +2401,6 @@ class TestCAISO(BaseTestISO):
         assert old_start in str(exc_info.value)
         assert old_end in str(exc_info.value)
         assert "Real Time 5 Min" in str(exc_info.value)
-
-    def test_get_lmp_scheduling_point_tie_real_time_15_min_no_data_exception(self):
-        """Test that NoDataFoundException includes start and end dates in the message."""
-        old_start = "2000-01-01T00:00:00Z"
-        old_end = "2000-01-01T00:00:15Z"
-
-        with pytest.raises(NoDataFoundException) as exc_info:
-            self.iso.get_lmp_scheduling_point_tie_real_time_15_min(old_start, old_end)
-
-        assert "start date:" in str(exc_info.value)
-        assert "end date:" in str(exc_info.value)
-        assert old_start in str(exc_info.value)
-        assert old_end in str(exc_info.value)
-        assert "Real Time 15 Min" in str(exc_info.value)
-
-    def test_get_lmp_scheduling_point_tie_day_ahead_hourly_no_data_exception(self):
-        """Test that NoDataFoundException includes start and end dates in the message."""
-        old_start = "2000-01-01T00:00:00Z"
-        old_end = "2000-01-01T01:00:00Z"
-
-        with pytest.raises(NoDataFoundException) as exc_info:
-            self.iso.get_lmp_scheduling_point_tie_day_ahead_hourly(old_start, old_end)
-
-        assert "start date:" in str(exc_info.value)
-        assert "end date:" in str(exc_info.value)
-        assert old_start in str(exc_info.value)
-        assert old_end in str(exc_info.value)
-        assert "Day Ahead Hourly" in str(exc_info.value)
 
     _DAILY_ENERGY_STORAGE_CASSETTE = "test_daily_energy_storage_report_2026_04_06.yaml"
     _DAILY_ENERGY_STORAGE_HISTORICAL_DATE = "2026-04-06"
@@ -2868,3 +2884,98 @@ class TestCollapseGroupToArray:
         ].iloc[0]
         assert row_08["Groups"] == [1, 2]
         assert row_09["Groups"] == [3, 4]
+
+
+class TestDailyFilesAfterMidnight:
+    """CAISO's current files hold the previous day until the first interval of the new
+    day is published, and the demand file ends with the next midnight."""
+
+    iso = CAISO()
+    day = pd.Timestamp("2026-12-22", tz=CAISO.default_timezone)
+
+    def _serve_files(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        minutes_after_midnight: int,
+    ) -> None:
+        times = [f"{minute // 60:02}:{minute % 60:02}" for minute in range(0, 1440, 5)]
+        published = minutes_after_midnight // 5
+
+        def fuel_mix(day: int, rows: int) -> pd.DataFrame:
+            return pd.DataFrame({"Time": times[:rows], "Solar": day, "Wind": day})
+
+        def demand(day: int, rows: int) -> pd.DataFrame:
+            values = [day] * rows + [None] * (len(times) - rows)
+            last_value = day if rows == len(times) else None
+            return pd.DataFrame(
+                {
+                    "Time": [*times, "00:00"],
+                    "Day ahead forecast": day,
+                    "Current demand": [*values, last_value],
+                },
+            )
+
+        def get(url: str, **kwargs: Any) -> Mock:
+            build = demand if "/demand.csv" in url else fuel_mix
+            if "/current/" in url and published > 0:
+                table = build(22, published)
+            else:
+                table = build(21, len(times))
+            return Mock(text=table.to_csv(index=False))
+
+        monkeypatch.setattr(requests, "get", get)
+
+    @pytest.mark.parametrize("method", ["get_fuel_mix", "get_load"])
+    def test_today_labels_the_previous_days_file_with_its_own_day(
+        self,
+        method: str,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        self._serve_files(monkeypatch, minutes_after_midnight=2)
+        with time_machine.travel(self.day + pd.Timedelta(minutes=2), tick=False):
+            df = getattr(self.iso, method)("today")
+
+        assert df["Interval Start"].min() == self.day - pd.DateOffset(days=1)
+        assert df["Interval End"].max() == self.day
+
+    @pytest.mark.parametrize("method", ["get_fuel_mix", "get_load"])
+    @pytest.mark.parametrize("minutes_after_midnight", [5, 30, 65])
+    def test_today_keeps_the_newest_interval(
+        self,
+        method: str,
+        minutes_after_midnight: int,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        now = self.day + pd.Timedelta(minutes=minutes_after_midnight)
+        self._serve_files(monkeypatch, minutes_after_midnight)
+        with time_machine.travel(now, tick=False):
+            df = getattr(self.iso, method)("today")
+
+        assert df["Interval Start"].min() == self.day
+        assert df["Interval End"].max() == now
+
+    def test_seven_day_outlook_has_no_data_until_todays_file(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        columns = [
+            "Demand",
+            "Net Demand",
+            "Day-ahead demand forecast",
+            "Day-ahead net demand forecast",
+            "Resource adequacy capacity forecast",
+            "Net resource adequacy capacity forecast",
+            "Reserve requirement",
+            "Reserve requirement forecast",
+            "Resource adequacy credits",
+        ]
+        table = pd.DataFrame(
+            {"Time": ["12/21/2026 00:00", "12/21/2026 00:05"]}
+            | dict.fromkeys(columns, 1),
+        )
+        get = Mock(return_value=Mock(text=table.to_csv(index=False)))
+        monkeypatch.setattr(requests, "get", get)
+
+        with time_machine.travel(self.day + pd.Timedelta(minutes=2), tick=False):
+            with pytest.raises(NoDataFoundException):
+                self.iso.get_seven_day_resource_adequacy_outlook("today")

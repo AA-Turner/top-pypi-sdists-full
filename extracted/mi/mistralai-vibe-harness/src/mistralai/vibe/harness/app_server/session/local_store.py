@@ -46,7 +46,7 @@ from .cold_history import (
     strip_history_items_from_fd,
 )
 from .models.base import SessionModel
-from .models.configuration import AgentConfig
+from .models.configuration import AgentHarnessState
 from .models.events import ClientEvent
 from .models.history import MessageHistoryEntry
 from .models.state import Session, SessionState
@@ -234,7 +234,7 @@ class LocalSessionSnapshot(SessionModel):
     # sandbox. A reopen rebuilds the Session from it, with ``agent_config`` as its configuration.
     definition: SessionDefinition
     state: SessionState
-    agent_config: AgentConfig
+    agent_config: AgentHarnessState
     start_params: SessionStartParams
     # The Runtime can publish a saved batch again after it restores, so the reopened record
     # must still know which batches it already folded.

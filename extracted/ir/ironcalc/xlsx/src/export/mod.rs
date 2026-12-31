@@ -1,14 +1,16 @@
 #![allow(clippy::unwrap_used)]
 
 mod _rels;
+mod auto_filter;
 mod conditional_formatting;
-mod doc_props;
+pub(crate) mod doc_props;
 mod dxfs_styles;
 mod escape;
 mod shared_strings;
 mod styles;
 mod styles_util;
 mod theme;
+mod value_metadata;
 mod workbook;
 mod workbook_xml_rels;
 mod worksheets;
@@ -31,7 +33,7 @@ use crate::error::XlsxError;
 #[cfg(test)]
 mod test;
 
-fn get_content_types_xml(workbook: &Workbook) -> String {
+fn get_content_types_xml(workbook: &Workbook, has_value_metadata: bool) -> String {
     // A list of all files in the zip
     let mut content = vec![
         r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#.to_string(),
@@ -53,8 +55,18 @@ fn get_content_types_xml(workbook: &Workbook) -> String {
         r#"<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>"#.to_string(),
         r#"<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>"#.to_string(),
         r#"<Override PartName="/xl/metadata.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml"/>"#.to_string(),
+    ]);
+    if has_value_metadata {
+        for (file_name, _, content_type, _) in value_metadata::RICH_DATA_PARTS {
+            content.push(format!(
+                r#"<Override PartName="/xl/richData/{file_name}" ContentType="{content_type}"/>"#
+            ));
+        }
+    }
+    content.extend([
         r#"<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>"#.to_string(),
         r#"<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>"#.to_string(),
+        r#"<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/>"#.to_string(),
         r#"</Types>"#.to_string(),
     ]);
     format!("{XML_DECLARATION}\n{}", content.join(""))
@@ -75,20 +87,32 @@ pub fn save_to_xlsx(model: &Model, file_name: &str) -> Result<(), XlsxError> {
 
 pub fn save_xlsx_to_writer<W: Write + Seek>(model: &Model, writer: W) -> Result<W, XlsxError> {
     let workbook = &model.workbook;
-    // IronCalc does not keep track of the selected sheet: the active tab is
-    // the first visible sheet.
-    let selected_sheet = workbook
-        .worksheets
-        .iter()
-        .position(|ws| ws.state == SheetState::Visible)
-        .unwrap_or(0) as u32;
+    // IronCalc does not keep track of the selected sheet or cell. The workbook
+    // opens on the "focus on open" cell if it is set (and its sheet is
+    // visible), and on A1 of the first visible sheet otherwise.
+    let focus_on_open = model.get_focus_on_open().filter(|(sheet, _, _)| {
+        workbook
+            .worksheets
+            .get(*sheet as usize)
+            .is_some_and(|ws| ws.state == SheetState::Visible)
+    });
+    let selected_sheet = match focus_on_open {
+        Some((sheet, _, _)) => sheet,
+        None => workbook
+            .worksheets
+            .iter()
+            .position(|ws| ws.state == SheetState::Visible)
+            .unwrap_or(0) as u32,
+    };
+    // The errors that are written as rich values need some more parts
+    let has_value_metadata = value_metadata::has_value_metadata(workbook);
     let mut zip = zip::ZipWriter::new(writer);
 
     let options = zip::write::SimpleFileOptions::default();
 
     // root folder
     zip.start_file("[Content_Types].xml", options)?;
-    zip.write_all(get_content_types_xml(workbook).as_bytes())?;
+    zip.write_all(get_content_types_xml(workbook, has_value_metadata).as_bytes())?;
 
     zip.add_directory("docProps", options)?;
     zip.start_file("docProps/app.xml", options)?;
@@ -96,6 +120,8 @@ pub fn save_xlsx_to_writer<W: Write + Seek>(model: &Model, writer: W) -> Result<
     zip.start_file("docProps/core.xml", options)?;
     let milliseconds = get_milliseconds_since_epoch();
     zip.write_all(doc_props::get_core_xml(workbook, milliseconds)?.as_bytes())?;
+    zip.start_file("docProps/custom.xml", options)?;
+    zip.write_all(doc_props::get_custom_xml(workbook).as_bytes())?;
 
     // Package-relationship item
     zip.add_directory("_rels", options)?;
@@ -110,8 +136,19 @@ pub fn save_xlsx_to_writer<W: Write + Seek>(model: &Model, writer: W) -> Result<
     zip.start_file("xl/workbook.xml", options)?;
     zip.write_all(workbook::get_workbook_xml(workbook, selected_sheet).as_bytes())?;
     zip.start_file("xl/metadata.xml", options)?;
-    let metadata_xml = include_str!("metadata.xml");
+    let metadata_xml = if has_value_metadata {
+        value_metadata::METADATA_XML
+    } else {
+        include_str!("metadata.xml")
+    };
     zip.write_all(metadata_xml.as_bytes())?;
+    if has_value_metadata {
+        zip.add_directory("xl/richData", options)?;
+        for (file_name, _, _, content) in value_metadata::RICH_DATA_PARTS {
+            zip.start_file(format!("xl/richData/{file_name}"), options)?;
+            zip.write_all(content.as_bytes())?;
+        }
+    }
 
     zip.add_directory("xl/theme", options)?;
     zip.start_file("xl/theme/theme1.xml", options)?;
@@ -119,7 +156,9 @@ pub fn save_xlsx_to_writer<W: Write + Seek>(model: &Model, writer: W) -> Result<
 
     zip.add_directory("xl/_rels", options)?;
     zip.start_file("xl/_rels/workbook.xml.rels", options)?;
-    zip.write_all(workbook_xml_rels::get_workbook_xml_rels(workbook).as_bytes())?;
+    zip.write_all(
+        workbook_xml_rels::get_workbook_xml_rels(workbook, has_value_metadata).as_bytes(),
+    )?;
 
     zip.add_directory("xl/worksheets", options)?;
     // sheet rels parts (one per sheet with external hyperlinks)
@@ -151,12 +190,17 @@ pub fn save_xlsx_to_writer<W: Write + Seek>(model: &Model, writer: W) -> Result<
         let max_row = dimension.max_row;
         let sheet_dimension_str = &format!("{column_min_str}{min_row}:{column_max_str}{max_row}");
         let is_sheet_selected = selected_sheet as usize == sheet_index;
+        let selected_cell = match focus_on_open {
+            Some((sheet, row, column)) if sheet as usize == sheet_index => (row, column),
+            _ => (1, 1),
+        };
         zip.write_all(
             worksheets::get_worksheet_xml(
                 worksheet,
                 &model.parsed_formulas[sheet_index],
                 sheet_dimension_str,
                 is_sheet_selected,
+                selected_cell,
             )
             .as_bytes(),
         )?;

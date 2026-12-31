@@ -737,19 +737,22 @@ def is_auto_machine(config: "dict | None" = None) -> bool:
 def save_session_control(value: str) -> Path:
     """Persist the control; returns the config path. Same file, lock and loader as
     `write_recorder`. Both values are stored: absent is the default (auto), never a choice."""
-    _store_session_control(value, is_absent_only=False)
+    _store_default(CONTROL_KEY, value, CONTROLS)
     return config_path()
 
 
 def save_session_control_if_absent(value: str) -> bool:
     """`save_session_control` only while the config stores no control, decided under the config lock, so a choice
     saved meanwhile is never written over (the Probe service's keeper). True when written."""
-    return _store_session_control(value, is_absent_only=True)
+    return _store_default(CONTROL_KEY, value, CONTROLS, is_absent_only=True)
 
 
-def _store_session_control(value: str, *, is_absent_only: bool) -> bool:
-    if value not in CONTROLS:
-        raise ValueError(f"expected one of {CONTROLS}, got {value!r}")
+def _store_default(key: str, value: str, choices: "tuple[str, ...]", *, is_absent_only: bool = False,
+                   off_time_key: "str | None" = None) -> bool:
+    """Write one word to the config's `defaults.<key>` under the config lock. `off_time_key`: in the same write, when it
+    was last off: now, if this word or the one it replaces is `off`. False: `is_absent_only`, and one is stored already."""
+    if value not in choices:
+        raise ValueError(f"expected one of {choices}, got {value!r}")
     from probe.sdk.config import (  # restructure-guard-ok: released hooks run this copy against older CLIs
         CONFIG_VERSION,
         DEFAULT_CONTEXT,
@@ -767,13 +770,89 @@ def _store_session_control(value: str, *, is_absent_only: bool) -> bool:
             "current_context": DEFAULT_CONTEXT,
             "contexts": {},
         }
-        if is_absent_only and get_stored_session_control(data) is not None:
-            return False
         defaults = data.get(DEFAULTS_KEY)
         data[DEFAULTS_KEY] = defaults if isinstance(defaults, dict) else {}
-        data[DEFAULTS_KEY][CONTROL_KEY] = value
+        if is_absent_only and data[DEFAULTS_KEY].get(key) is not None:
+            return False
+        was_off = data[DEFAULTS_KEY].get(key) == FEEDBACK_OFF
+        data[DEFAULTS_KEY][key] = value
+        if off_time_key is not None and (was_off or value == FEEDBACK_OFF):
+            # The time is read under the lock: later than whatever was saved while waiting.
+            data[DEFAULTS_KEY][off_time_key] = time.time()
         _save_json_file(target, data, private=True, _resolved=True)
     return True
+
+
+#: Share product feedback with the Probe team: agents' notes and Probe's crash reports (agent-feedback-setting).
+#: Both words are stored; the key absent is "never chosen", which reads as on (D3).
+FEEDBACK_KEY = "agent_feedback"
+FEEDBACK_ON = "on"
+FEEDBACK_OFF = "off"
+FEEDBACK_CHOICES = (FEEDBACK_ON, FEEDBACK_OFF)
+#: When it was last off (epoch seconds): saved with each `off`, and with the `on` that ends it. What an agent asked for
+#: before then never goes, what it saved while the config could not be read included.
+FEEDBACK_OFF_AT_KEY = "agent_feedback_off_at"
+#: The install's and the wizard's option for it.
+FEEDBACK_FLAG = "--agent-feedback"
+#: What `probe wizard --agent-feedback on|off` may carry and still save only that.
+FEEDBACK_SETTING_FLAGS = frozenset({FEEDBACK_FLAG, "--yes", "-y", "--json"})
+#: A config that is there and cannot be read: nothing is sent and nothing dropped until it can (D6).
+FEEDBACK_UNREADABLE = "unreadable"
+#: `get_feedback_refusal`'s reasons, as a skipped report says them.
+FEEDBACK_REFUSED_OFF = "agent_feedback_off"
+FEEDBACK_REFUSED_UNREADABLE = "settings_unreadable"
+
+
+def _load_feedback_choice() -> "tuple[str | None, float | None]":
+    """The choice (`load_agent_feedback`) and when it was last off, from one read of its own: `_read_config`
+    answers {} for a broken file, which would read as on. Never raises."""
+    try:
+        data = json.loads(_read_config_text(config_path()))
+    except FileNotFoundError:
+        return None, None
+    except (OSError, ValueError, RuntimeError):  # RuntimeError: no home folder to look in
+        return FEEDBACK_UNREADABLE, None
+    defaults = data.get(DEFAULTS_KEY) if isinstance(data, dict) else FEEDBACK_UNREADABLE
+    if defaults is None:
+        return None, None
+    if not isinstance(defaults, dict):
+        return FEEDBACK_UNREADABLE, None
+    value = defaults.get(FEEDBACK_KEY)
+    return (value if value is None or value in FEEDBACK_CHOICES else FEEDBACK_UNREADABLE,
+            _finite(defaults.get(FEEDBACK_OFF_AT_KEY)))
+
+
+def load_agent_feedback() -> "str | None":
+    """This computer's choice: `on`, `off`, None (never chosen) or FEEDBACK_UNREADABLE. Never raises."""
+    return _load_feedback_choice()[0]
+
+
+def is_agent_feedback_off() -> bool:
+    return load_agent_feedback() == FEEDBACK_OFF
+
+
+def get_feedback_refusal(asked_at: "float | None" = None) -> "str | None":
+    """Why nothing no person asked for may go to the Probe team now (FEEDBACK_REFUSED_*), None when it may. `asked_at`:
+    when the send was asked for (epoch seconds); one from before it was last off never goes, even after a later Yes (D7),
+    and where nothing dropped it: a stop right after the choice, a sender that had read it already, another queue.
+    Reads a file: never on the service's event loop, nor with a frozen disk (D5). Never raises."""
+    choice, off_at = _load_feedback_choice()
+    if choice == FEEDBACK_UNREADABLE:
+        return FEEDBACK_REFUSED_UNREADABLE
+    is_before_off = asked_at is not None and off_at is not None and asked_at < off_at
+    return FEEDBACK_REFUSED_OFF if choice == FEEDBACK_OFF or is_before_off else None
+
+
+def is_from_before_feedback_off(created_at: float) -> bool:
+    """Was a note or debug log asked for (epoch seconds) before the person's last No ended? Never raises."""
+    off_at = _load_feedback_choice()[1]
+    return off_at is not None and created_at < off_at
+
+
+def save_agent_feedback(value: str) -> Path:
+    """Persist the choice; returns the config path."""
+    _store_default(FEEDBACK_KEY, value, FEEDBACK_CHOICES, off_time_key=FEEDBACK_OFF_AT_KEY)
+    return config_path()
 
 
 #: Images pasted into a prompt upload with the captured session (2026-10-12):

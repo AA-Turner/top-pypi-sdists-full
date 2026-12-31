@@ -201,6 +201,62 @@ impl Engine {
         );
     }
 
+    /// 设置集合竞价零量处理
+    ///
+    /// :param strict_zero_volume: 为真时 bar 来源的零量竞价不统一撮合(在途订单保留,
+    ///     按原 TIF 处理); 缺省为假, 沿用不受成交量限制的兼容行为
+    fn set_stock_auction_options(&mut self, strict_zero_volume: bool) {
+        self.execution_model
+            .set_stock_auction_options(strict_zero_volume);
+    }
+
+    /// 设置滑点后成交价是否按 tick_size 向不利方向取整
+    ///
+    /// :param round: 为真时滑点后的成交价按标的 tick_size 向不利方向取整
+    ///     (买向上、卖向下), 取整后再校验委托限价、涨跌停与 bar 高低边界
+    fn set_round_fill_price(&mut self, round: bool) {
+        self.execution_model.set_round_fill_price(round);
+    }
+
+    /// 按品种覆盖滑点后成交价是否按 tick_size 向不利方向取整
+    ///
+    /// :param overrides: 字典, 键为标的代码, 值为是否取整; 未列出的标的沿用
+    ///     ``set_round_fill_price`` 的全局开关
+    fn set_round_fill_price_overrides(&mut self, overrides: HashMap<String, bool>) {
+        self.execution_model
+            .set_round_fill_price_overrides(overrides);
+    }
+
+    /// 按品种覆盖成交量限制比例
+    ///
+    /// :param overrides: 字典, 键为标的代码, 值为比例(0 表示不限制); 未列出的
+    ///     标的沿用 ``set_volume_limit`` 的全局值
+    fn set_volume_limit_overrides(&mut self, overrides: HashMap<String, f64>) {
+        self.execution_model.set_volume_limit_overrides(overrides);
+    }
+
+    /// 设置执行时不可交易的 `标的 → bar 时间戳(ns)` 表
+    ///
+    /// :param blocks: 字典, 键为标的代码, 值为不可交易的 bar 时间戳(UTC 纳秒)列表;
+    ///     命中时该根 bar 不撮合该标的的在途订单(不成交、不释放资金, 余单按原 TIF 处理)
+    fn set_execution_trade_state_blocks(&mut self, blocks: HashMap<String, Vec<i64>>) {
+        let blocks = blocks
+            .into_iter()
+            .map(|(symbol, stamps)| (symbol, stamps.into_iter().collect()))
+            .collect();
+        self.execution_model
+            .set_execution_trade_state_blocks(blocks);
+    }
+
+    /// 注册执行时交易状态复核回调(仅实盘 paper 用, 回测用静态表)
+    ///
+    /// :param callback: ``callback(symbol, timestamp_ns) -> bool``, 返回真表示该根
+    ///     bar 不可交易(不撮合该标的在途订单); 传 ``None`` 清除回调
+    fn set_execution_trade_state_check_callback(&mut self, callback: Option<Py<PyAny>>) {
+        self.execution_model
+            .set_execution_trade_state_check_callback(callback);
+    }
+
     /// 设置基金费率规则
     ///
     /// :param commission_rate: 佣金率

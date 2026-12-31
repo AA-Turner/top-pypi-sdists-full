@@ -89,12 +89,14 @@ impl CheckpointV1 {
             last_reported_context_tokens: state.last_reported_context_tokens,
             estimate_correction: state.estimate_correction.factor(),
             rebuilt_since_reply: state.rebuilt_since_reply,
-            committed_token_usage: state.committed_token_usage.map(|usage| {
-                CheckpointTokenUsage::capture(usage, &state.committed_token_usage_unknown)
-            }),
+            committed_token_usage: state
+                .committed_token_usage
+                .as_ref()
+                .map(CheckpointTokenUsage::capture),
             turn_token_usage: state
                 .turn_token_usage
-                .map(|usage| CheckpointTokenUsage::capture(usage, &state.turn_token_usage_unknown)),
+                .as_ref()
+                .map(CheckpointTokenUsage::capture),
             turn: CheckpointTurnState::capture(&state.turn)?,
             last_finished_turn_id: state.last_finished_turn_id.clone(),
             pending_input,
@@ -124,18 +126,10 @@ impl CheckpointV1 {
         state.last_reported_context_tokens = self.last_reported_context_tokens;
         state.estimate_correction = EstimateCorrection::restore(self.estimate_correction)?;
         state.rebuilt_since_reply = self.rebuilt_since_reply;
-        let (committed_usage, committed_usage_unknown) = self
+        state.committed_token_usage = self
             .committed_token_usage
-            .map(CheckpointTokenUsage::restore)
-            .unzip();
-        state.committed_token_usage = committed_usage;
-        state.committed_token_usage_unknown = committed_usage_unknown.unwrap_or_default();
-        let (turn_usage, turn_usage_unknown) = self
-            .turn_token_usage
-            .map(CheckpointTokenUsage::restore)
-            .unzip();
-        state.turn_token_usage = turn_usage;
-        state.turn_token_usage_unknown = turn_usage_unknown.unwrap_or_default();
+            .map(CheckpointTokenUsage::restore);
+        state.turn_token_usage = self.turn_token_usage.map(CheckpointTokenUsage::restore);
         if let Some(previous) = moved_from {
             crate::core::move_from_settings(&mut state, previous)?;
         }
@@ -151,6 +145,7 @@ impl CheckpointV1 {
             &state.context,
             CompactionRestore {
                 generated_system,
+                conversation: state.context.messages(),
                 tools: state.resolved_tools().top_level_tools(),
                 budget: CompactionBudgets::from_settings(
                     &state.config().settings.context,
@@ -365,7 +360,7 @@ fn collect_tool_execution_action_ids(
 ) -> Result<(), String> {
     let actions = match &execution.state {
         ToolExecutionState::Direct(pending) => vec![pending.action(turn_id)],
-        ToolExecutionState::ProgramPending { execution } => {
+        ToolExecutionState::ProgramPending { execution, .. } => {
             let actions = execution.pending_actions(turn_id);
             if actions.is_empty() {
                 return Err(

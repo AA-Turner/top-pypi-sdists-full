@@ -5,6 +5,7 @@ use super::{CompactionBudget, Prompts};
 use crate::core::config::{ImageCostRule, ImageDeliveryMode};
 use crate::core::error::CoreError;
 use crate::core::features::instructions::live_notes;
+use crate::core::model_context::RebuiltTurnInput;
 use crate::core::model_input_budget::{APPROX_BYTES_PER_TOKEN, estimate_model_input_tokens};
 use crate::core::model_input_projection::{image_total, is_image_content};
 use crate::core::step_protocol::ToolDefinition;
@@ -181,6 +182,7 @@ impl SummaryRejection {
 
 pub(in crate::core) fn accept_summary(
     canonical_messages: &[StoredMessage],
+    turn_input: Option<usize>,
     projected_messages: &[StoredMessage],
     candidate: &CompletionCandidate,
     tools: &[ToolDefinition],
@@ -222,6 +224,7 @@ pub(in crate::core) fn accept_summary(
     };
     rebuild(
         canonical_messages,
+        turn_input,
         projected_messages,
         Summary::Complete(&summary),
         tools,
@@ -235,6 +238,7 @@ pub(in crate::core) fn accept_summary(
 /// it, replaces the history like a complete one.
 pub(in crate::core) fn accept_cut_off_summary(
     canonical_messages: &[StoredMessage],
+    turn_input: Option<usize>,
     projected_messages: &[StoredMessage],
     partial: &str,
     tools: &[ToolDefinition],
@@ -243,6 +247,7 @@ pub(in crate::core) fn accept_cut_off_summary(
 ) -> Result<SummaryAcceptance, CoreError> {
     rebuild(
         canonical_messages,
+        turn_input,
         projected_messages,
         Summary::CutOff(partial),
         tools,
@@ -253,6 +258,7 @@ pub(in crate::core) fn accept_cut_off_summary(
 
 fn rebuild(
     canonical_messages: &[StoredMessage],
+    turn_input: Option<usize>,
     projected_messages: &[StoredMessage],
     summary: Summary<'_>,
     tools: &[ToolDefinition],
@@ -268,6 +274,7 @@ fn rebuild(
         .ok_or_else(|| CoreError::invariant("compaction context is missing its system message"))?;
     let rebuilt = fitted_replacement(
         canonical_messages,
+        turn_input,
         system_message,
         summary,
         tools,
@@ -287,6 +294,7 @@ fn rebuild(
 /// when it does not fit, no summary can help.
 pub(in crate::core) fn minimum_replacement_fits(
     canonical_messages: &[StoredMessage],
+    turn_input: Option<usize>,
     generated_system: StoredMessage,
     tools: &[ToolDefinition],
     budget: CompactionBudget,
@@ -296,7 +304,13 @@ pub(in crate::core) fn minimum_replacement_fits(
         return Ok(true);
     };
     let texts = RebuildTexts::new(prompts);
-    let parts = rebuild_parts(canonical_messages, &generated_system, tools, budget)?;
+    let parts = rebuild_parts(
+        canonical_messages,
+        turn_input,
+        &generated_system,
+        tools,
+        budget,
+    )?;
     let fitter = KeptFitter::new(&parts, &generated_system, tools, budget, &texts);
     let Some(cut) = fitter.cut_summary("x", token_threshold)? else {
         return Ok(false);
@@ -310,11 +324,18 @@ pub(in crate::core) fn minimum_replacement_fits(
 /// parts to fit.
 pub(in crate::core) fn images_kept_by_rebuild(
     canonical_messages: &[StoredMessage],
+    turn_input: Option<usize>,
     generated_system: &StoredMessage,
     tools: &[ToolDefinition],
     budget: CompactionBudget,
 ) -> Result<usize, CoreError> {
-    let parts = rebuild_parts(canonical_messages, generated_system, tools, budget)?;
+    let parts = rebuild_parts(
+        canonical_messages,
+        turn_input,
+        generated_system,
+        tools,
+        budget,
+    )?;
     Ok(image_total(&parts.instructions) + image_total(&parts.carried) + image_total(&parts.kept))
 }
 
@@ -347,9 +368,22 @@ impl<'a> RebuildTexts<'a> {
     }
 }
 
+fn rebuilt_turn_input(
+    kept_turn_input: Option<usize>,
+    surviving: Option<usize>,
+) -> RebuiltTurnInput {
+    match (kept_turn_input, surviving) {
+        (_, Some(index)) => RebuiltTurnInput::Kept(index),
+        (Some(_), None) => RebuiltTurnInput::Reduced,
+        (None, None) => RebuiltTurnInput::Summarized,
+    }
+}
+
 /// A rebuilt history, and what it reduced to fit under the threshold.
 pub(in crate::core) struct Rebuilt {
     pub messages: Vec<StoredMessage>,
+    /// Where the running Turn's input landed in `messages`.
+    pub turn_input: RebuiltTurnInput,
     /// The summary as the model wrote it, before any cut.
     pub summary: String,
     /// The messages after the summary shown reduced, if any.
@@ -374,19 +408,23 @@ pub(in crate::core) struct Reduction {
     pub cut_messages: usize,
     /// A message of the current Turn, such as its input, its steering, or its own replies
     /// and tool results, is shown only in the reduced view, not as a message of its own.
-    /// Injected context of the Turn, such as a notification that came before its input, is
-    /// never its input, so the view showing it leaves the input a message of its own.
+    /// Injected context of the Turn that is not its input, such as a notification that came
+    /// before its input, leaves the input a message of its own when shown in the view.
     pub turn_message_reduced: bool,
 }
 
-/// Whether the reduced messages among `kept` include one of the current Turn's that is not
-/// injected context: a message with the newest Turn index among them. Earlier Turns'
-/// messages carry older indexes.
-fn reduces_turn_message(kept: &[StoredMessage], is_reduced: impl Fn(usize) -> bool) -> bool {
+/// Whether the reduced messages among `kept` include one of the current Turn's messages
+/// (any non-injected message or `turn_input` itself): a message with the newest Turn index
+/// among them. Earlier Turns' messages carry older indexes.
+fn reduces_turn_message(
+    kept: &[StoredMessage],
+    turn_input: Option<usize>,
+    is_reduced: impl Fn(usize) -> bool,
+) -> bool {
     let current = kept.iter().filter_map(|stored| stored.turn_index).max();
     kept.iter().enumerate().any(|(index, stored)| {
         is_reduced(index)
-            && !stored.is_injected()
+            && (!stored.is_injected() || Some(index) == turn_input)
             && (current.is_none() || stored.turn_index == current)
     })
 }
@@ -447,13 +485,20 @@ impl SummaryCutCause {
 /// part of the summary fits: the fixed parts are over the threshold.
 fn fitted_replacement(
     canonical_messages: &[StoredMessage],
+    turn_input: Option<usize>,
     system_message: StoredMessage,
     summary: Summary<'_>,
     tools: &[ToolDefinition],
     budget: CompactionBudget,
     texts: &RebuildTexts,
 ) -> Result<Option<Rebuilt>, CoreError> {
-    let parts = rebuild_parts(canonical_messages, &system_message, tools, budget)?;
+    let parts = rebuild_parts(
+        canonical_messages,
+        turn_input,
+        &system_message,
+        tools,
+        budget,
+    )?;
     let fitter = KeptFitter::new(&parts, &system_message, tools, budget, texts);
     let (text, cause) = match summary {
         Summary::Complete(text) => (text, SummaryCutCause::TooLong),
@@ -477,9 +522,14 @@ fn fitted_replacement(
             &parts.carried,
             &summary_text,
         );
+        let kept_start = messages.len();
         messages.extend(parts.kept.iter().cloned());
         return Ok(Some(Rebuilt {
             messages,
+            turn_input: rebuilt_turn_input(
+                parts.kept_turn_input,
+                parts.kept_turn_input.map(|idx| kept_start + idx),
+            ),
             summary: text.to_string(),
             reduction: None,
             summary_cut,
@@ -487,10 +537,12 @@ fn fitted_replacement(
     };
 
     if let Summary::Complete(text) = summary
-        && let Some((messages, reduction)) = fitter.fit(text, token_threshold)?
+        && let Some((messages, reduction, surviving_turn_input)) =
+            fitter.fit(text, token_threshold)?
     {
         return Ok(Some(Rebuilt {
             messages,
+            turn_input: rebuilt_turn_input(parts.kept_turn_input, surviving_turn_input),
             summary: text.to_string(),
             reduction,
             summary_cut: None,
@@ -507,11 +559,12 @@ fn fitted_replacement(
     // A cut-off summary was cut to the room the fixed parts leave; the
     // messages after it take what is left, reduced if they must.
     if let Summary::CutOff(_) = summary
-        && let Some((messages, reduction)) =
+        && let Some((messages, reduction, surviving_turn_input)) =
             fitter.fit(&noted(kept_text, texts.summary_cut), token_threshold)?
     {
         return Ok(Some(Rebuilt {
             messages,
+            turn_input: rebuilt_turn_input(parts.kept_turn_input, surviving_turn_input),
             summary: text.to_string(),
             reduction,
             summary_cut,
@@ -522,12 +575,15 @@ fn fitted_replacement(
     };
     Ok(Some(Rebuilt {
         messages,
+        turn_input: rebuilt_turn_input(parts.kept_turn_input, None),
         summary: text.to_string(),
         reduction: (!parts.kept.is_empty()).then_some(Reduction {
             reduced_messages: parts.kept.len(),
             view: Some(OMITTED_LEVEL),
             cut_messages: 0,
-            turn_message_reduced: reduces_turn_message(&parts.kept, |_| true),
+            turn_message_reduced: reduces_turn_message(&parts.kept, parts.kept_turn_input, |_| {
+                true
+            }),
         }),
         summary_cut,
     }))
@@ -535,9 +591,13 @@ fn fitted_replacement(
 
 /// What a rebuild is made of besides the system prompt and the summary.
 struct RebuildParts {
-    /// The last reply and every message after it, without instructions
-    /// notes.
+    /// The last reply and every message after it (or an unanswered context
+    /// input and anything after it when there is no reply), without
+    /// instructions notes.
     kept: Vec<StoredMessage>,
+    /// The index inside `kept` matching the running Turn's `turn_input`, if it
+    /// fell in the kept tail.
+    kept_turn_input: Option<usize>,
     /// The user messages carried before the summary.
     carried: Vec<StoredMessage>,
     /// The newest note of each live instructions key, in the order keys were
@@ -547,11 +607,12 @@ struct RebuildParts {
 
 fn rebuild_parts(
     canonical_messages: &[StoredMessage],
+    turn_input: Option<usize>,
     system_message: &StoredMessage,
     tools: &[ToolDefinition],
     budget: CompactionBudget,
 ) -> Result<RebuildParts, CoreError> {
-    let (summarized, tail) = split_at_last_reply(canonical_messages);
+    let (summarized, tail) = split_at_last_reply(canonical_messages, turn_input);
     let instructions = live_notes(canonical_messages);
     let carried = collect_user_messages(
         summarized,
@@ -559,13 +620,21 @@ fn rebuild_parts(
         budget.image_delivery,
         budget.image_cost,
     )?;
-    let kept = tail
-        .iter()
-        .filter(|stored| stored.instructions.is_none())
-        .cloned()
-        .collect();
+    let tail_start = summarized.len();
+    let mut kept = Vec::with_capacity(tail.len());
+    let mut kept_turn_input = None;
+    for (offset, stored) in tail.iter().enumerate() {
+        if stored.instructions.is_some() {
+            continue;
+        }
+        if turn_input == Some(tail_start + offset) {
+            kept_turn_input = Some(kept.len());
+        }
+        kept.push(stored.clone());
+    }
     Ok(RebuildParts {
         kept,
+        kept_turn_input,
         carried,
         instructions,
     })
@@ -605,14 +674,16 @@ fn noted(text: &str, note: &str) -> String {
     format!("{text}\n\n{note}")
 }
 
-/// A rebuilt history that fits, and what was reduced to make it fit.
-type Fitted = (Vec<StoredMessage>, Option<Reduction>);
+/// A rebuilt history that fits, what was reduced to make it fit, and the
+/// rebuilt index of the running Turn's input when it survived in `kept`.
+type Fitted = (Vec<StoredMessage>, Option<Reduction>, Option<usize>);
 
 /// Fits the messages after the summary under the threshold, after the fixed
 /// parts: the system prompt, the tools, the carried user messages and the
 /// live instructions.
 struct KeptFitter<'a> {
     kept: &'a [StoredMessage],
+    turn_input: Option<usize>,
     system_message: &'a StoredMessage,
     carried: &'a [StoredMessage],
     instructions: &'a [StoredMessage],
@@ -631,6 +702,7 @@ impl<'a> KeptFitter<'a> {
     ) -> Self {
         Self {
             kept: &parts.kept,
+            turn_input: parts.kept_turn_input,
             system_message,
             carried: &parts.carried,
             instructions: &parts.instructions,
@@ -640,10 +712,15 @@ impl<'a> KeptFitter<'a> {
         }
     }
 
+    fn is_cuttable_kept_index(&self, index: usize) -> bool {
+        self.kept[index].is_sent_user_message() || Some(index) == self.turn_input
+    }
+
     /// The rebuilt history with `summary` whole: the fewest dropped units
-    /// after the summary whose reduced view fits, with one later user message
-    /// cut in place when the view alone does not fit and the next unit to drop
-    /// is a message the user sent, and what was reduced.
+    /// after the summary whose reduced view fits, with one later cuttable
+    /// message (a message the user sent or the running Turn's input) cut in
+    /// place when the view alone does not fit and the next unit to drop is
+    /// cuttable, and what was reduced.
     /// `None` when even the omitted line does not fit beside the summary.
     fn fit(&self, summary: &str, token_threshold: u64) -> Result<Option<Fitted>, CoreError> {
         let kept = self.kept;
@@ -662,28 +739,63 @@ impl<'a> KeptFitter<'a> {
                 summary,
             );
             let view_index = messages.len();
-            messages.extend(
-                (0..kept.len())
-                    .filter(|index| reduced.binary_search(index).is_err())
-                    .map(|index| kept[index].clone()),
-            );
+            let mut surviving_turn_input = None;
+            for (index, stored) in kept.iter().enumerate() {
+                if reduced.binary_search(&index).is_err() {
+                    if Some(index) == self.turn_input {
+                        surviving_turn_input = Some(messages.len());
+                    }
+                    messages.push(stored.clone());
+                }
+            }
+            // Sidecar injected messages, such as a notification or context
+            // message that is not the Turn's input, go into the view before a
+            // cuttable message is cut to make room for them.
+            let next_is_cuttable = units
+                .get(dropped)
+                .is_some_and(|unit| unit.iter().any(|&index| self.is_cuttable_kept_index(index)));
             if reduced.is_empty() {
                 if self.fits(&messages, token_threshold)? {
-                    return Ok(Some((messages, None)));
+                    return Ok(Some((messages, None, surviving_turn_input)));
+                }
+                if next_is_cuttable
+                    && let Some((fitted, view)) = self.cut_user_message(
+                        &messages,
+                        view_index,
+                        &[],
+                        surviving_turn_input,
+                        token_threshold,
+                    )?
+                {
+                    let rebuilt_turn_input =
+                        surviving_turn_input.map(|idx| idx + usize::from(view.is_some()));
+                    return Ok(Some((
+                        fitted,
+                        Some(Reduction {
+                            reduced_messages: 1,
+                            view,
+                            cut_messages: 1,
+                            turn_message_reduced: false,
+                        }),
+                        rebuilt_turn_input,
+                    )));
                 }
                 continue;
             }
             let items = reduced
                 .iter()
-                .flat_map(|index| message_items(&kept[*index].message))
+                .flat_map(|index| message_items(&kept[*index]))
                 .filter(|item| !matches!(item, Item::AssistantText { .. }))
                 .collect::<Vec<_>>();
-            let turn_message_reduced =
-                reduces_turn_message(kept, |index| reduced.binary_search(&index).is_ok());
+            let turn_message_reduced = reduces_turn_message(kept, self.turn_input, |index| {
+                reduced.binary_search(&index).is_ok()
+            });
             if let Some((viewed, view)) =
                 self.with_view(&messages, view_index, &items, token_threshold)?
                 && self.fits(&viewed, token_threshold)?
             {
+                let rebuilt_turn_input =
+                    surviving_turn_input.map(|idx| idx + usize::from(view.is_some()));
                 return Ok(Some((
                     viewed,
                     Some(Reduction {
@@ -692,17 +804,20 @@ impl<'a> KeptFitter<'a> {
                         cut_messages: 0,
                         turn_message_reduced,
                     }),
+                    rebuilt_turn_input,
                 )));
             }
-            // Injected messages, such as a notification, go into the view
-            // before a message the user sent is cut to make room for them.
-            let sent_is_next = units
-                .get(dropped)
-                .is_some_and(|unit| unit.iter().any(|&index| kept[index].is_sent_user_message()));
-            if sent_is_next
-                && let Some((fitted, view)) =
-                    self.cut_user_message(&messages, view_index, &items, token_threshold)?
+            if next_is_cuttable
+                && let Some((fitted, view)) = self.cut_user_message(
+                    &messages,
+                    view_index,
+                    &items,
+                    surviving_turn_input,
+                    token_threshold,
+                )?
             {
+                let rebuilt_turn_input =
+                    surviving_turn_input.map(|idx| idx + usize::from(view.is_some()));
                 return Ok(Some((
                     fitted,
                     Some(Reduction {
@@ -711,6 +826,7 @@ impl<'a> KeptFitter<'a> {
                         cut_messages: 1,
                         turn_message_reduced,
                     }),
+                    rebuilt_turn_input,
                 )));
             }
         }
@@ -752,10 +868,12 @@ impl<'a> KeptFitter<'a> {
         Ok(Some((viewed, Some(view.level()))))
     }
 
-    /// `messages` with one message the user sent after the summary cut in the
+    /// `messages` with one cuttable message (a message the user sent or the
+    /// running Turn's input at `turn_input`) after the summary cut in the
     /// middle to the room the rest leaves, the newest that can be, after the
-    /// reduced view of `items`, and the view's level. An injected message,
-    /// such as a context message, is never the one cut. A message the model has not
+    /// reduced view of `items`, and the view's level. Sidecar injected
+    /// messages, such as a notification or context message that is not the
+    /// Turn's input, are never the one cut. A message the model has not
     /// answered yet stays a message of its own, with its start and its end,
     /// rather than a line of the view clipped to [`CLIPPED_CHARS`]: the view
     /// reads as what came before, and the model would answer an older
@@ -773,13 +891,13 @@ impl<'a> KeptFitter<'a> {
         messages: &[StoredMessage],
         view_index: usize,
         items: &[Item],
+        turn_input: Option<usize>,
         token_threshold: u64,
     ) -> Result<Option<Viewed>, CoreError> {
         let excess = self.estimate(messages)?.saturating_sub(token_threshold);
         for index in (view_index..messages.len()).rev() {
-            if !messages[index].is_sent_user_message()
-                || estimate(&messages[index..=index], &[], self.budget)? <= excess
-            {
+            let is_cuttable = messages[index].is_sent_user_message() || Some(index) == turn_input;
+            if !is_cuttable || estimate(&messages[index..=index], &[], self.budget)? <= excess {
                 continue;
             }
             let mut others = messages.to_vec();
@@ -883,11 +1001,16 @@ impl<'a> KeptFitter<'a> {
     }
 }
 
-/// The units the rebuild drops, oldest first: the reply with its tool
-/// results as one whole exchange, then each later message on its own.
+/// The units the rebuild drops, oldest first: when `kept` starts with an
+/// assistant reply, the reply with its tool results as one whole exchange,
+/// then each later message on its own; otherwise (a zero-reply kept tail),
+/// each message on its own.
 fn kept_units(kept: &[StoredMessage]) -> Vec<Vec<usize>> {
     if kept.is_empty() {
         return Vec::new();
+    }
+    if !matches!(kept[0].message, Message::Assistant { .. }) {
+        return (0..kept.len()).map(|index| vec![index]).collect();
     }
     let is_result = |index: &usize| matches!(kept[*index].message, Message::Tool { .. });
     let exchange = std::iter::once(0)
@@ -1029,13 +1152,29 @@ fn estimate(
 }
 
 /// The history up to the last reply, which the summary covers, and the reply
-/// with everything after it, which the rebuilt history keeps.
-fn split_at_last_reply(messages: &[StoredMessage]) -> (&[StoredMessage], &[StoredMessage]) {
-    let reply = messages
+/// with everything after it, which the rebuilt history keeps. When there is no
+/// reply yet and the running Turn's input is an injected context message, the
+/// split happens at that context input so it is kept after the summary instead
+/// of being dropped by the carry; a zero-reply sent user message stays in the
+/// summarized prefix and is carried among the previous user messages as before.
+fn split_at_last_reply(
+    messages: &[StoredMessage],
+    turn_input: Option<usize>,
+) -> (&[StoredMessage], &[StoredMessage]) {
+    if let Some(reply) = messages
         .iter()
         .rposition(|stored| matches!(stored.message, Message::Assistant { .. }))
-        .unwrap_or(messages.len());
-    messages.split_at(reply)
+    {
+        return messages.split_at(reply);
+    }
+    if let Some(idx) = turn_input
+        && idx < messages.len()
+        && messages[idx].is_injected()
+        && matches!(messages[idx].message, Message::User { context: true, .. })
+    {
+        return messages.split_at(idx);
+    }
+    (messages, &[])
 }
 
 struct ExtractedSummary {
@@ -1237,6 +1376,76 @@ pub(super) fn truncate_middle_to_tokens(text: &str, max_tokens: usize) -> String
         marker,
         &text[suffix_start(text, right_budget)..]
     )
+}
+
+/// Whether `cut` is the text-only latest-user transformation `fit_user_message_to_budget` can
+/// make from `original`. The fitter's output is regenerated at the few token budgets its byte
+/// length permits, including middle cuts and prefix cuts too small for a marker. Other content
+/// changes are not truncations.
+pub(in crate::core) fn is_truncated_user_message(cut: &Message, original: &Message) -> bool {
+    let (
+        Message::User {
+            content: cut_content,
+            context: cut_context,
+            ..
+        },
+        Message::User {
+            content: original_content,
+            context: original_context,
+            ..
+        },
+    ) = (cut, original)
+    else {
+        return false;
+    };
+    if cut_context != original_context || cut_content.len() != 1 {
+        return false;
+    }
+    let rmcp::model::ContentBlock::Text(cut_text) = cut_content[0].block() else {
+        return false;
+    };
+    let Some(all_blocks) = original_content
+        .iter()
+        .map(|block| match block.block() {
+            rmcp::model::ContentBlock::Text(text) => Some(text),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    let retained = all_blocks
+        .iter()
+        .copied()
+        .filter(|text| !is_marked_omitted_from_cut(text))
+        .collect::<Vec<_>>();
+    let omitted_any = retained.len() < all_blocks.len()
+        && retained.iter().any(|text| !text.text.trim().is_empty());
+    let blocks = if omitted_any { retained } else { all_blocks };
+    let original_text = blocks
+        .iter()
+        .map(|text| text.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    if cut_text.text == original_text {
+        return false;
+    }
+
+    if cut_text.text.is_empty() {
+        return false;
+    }
+    // A middle cut loses at most three bytes at each UTF-8 boundary from its token byte budget;
+    // a prefix-only cut loses at most three at one boundary. Only the few token counts in that
+    // range can reproduce the output, so this remains constant-work apart from scanning the text.
+    let first_tokens = cut_text.text.len().div_ceil(APPROX_BYTES_PER_TOKEN);
+    let last_tokens = cut_text
+        .text
+        .len()
+        .saturating_add(2 * APPROX_BYTES_PER_TOKEN.saturating_sub(1))
+        / APPROX_BYTES_PER_TOKEN;
+    (first_tokens..=last_tokens).any(|tokens| {
+        tokens > 0 && truncate_middle_to_tokens(&original_text, tokens) == cut_text.text
+    })
 }
 
 /// The end of the longest prefix of `text` within `byte_budget`, at a char

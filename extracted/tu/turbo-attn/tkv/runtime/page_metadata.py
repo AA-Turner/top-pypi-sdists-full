@@ -187,6 +187,10 @@ def _over_cap_hint(request: dict[str, int], cap: dict[str, int]) -> str:
     )
 
 
+#: Rows of a prefill scratch that a first batch sizes: a later, wider batch may not grow it.
+_UNSTATED_PREFILL_SEQS = 64
+
+
 class TQBufferPool:
     "Persistent scratch buffers for TKV decode and prefill."
 
@@ -261,10 +265,9 @@ class TQBufferPool:
                     "max_prefill_max_pages so the prefill scratch can be sized "
                     "for the worst-case batch."
                 )
-            # Trip the first-touch path with the worst-case cap so all
-            # subsequent ensure_prefill calls go through the strict
-            # capacity check.
-            self.ensure_prefill(int(max_prefill_num_seqs), int(max_prefill_max_pages))
+            # The stated cap, exactly: the block table is a row of pages per
+            # sequence, and every later ensure_prefill is checked against it.
+            self._allocate_prefill(int(max_prefill_num_seqs), int(max_prefill_max_pages))
 
     def _allocate(self, num_seqs: int, max_blk: int, num_tokens: int) -> None:
         "Allocate the decode pool's persistent tensors."
@@ -318,19 +321,20 @@ class TQBufferPool:
                 "changed after boot needs a restart)."
             )
 
+    def _allocate_prefill(self, num_seqs: int, max_pages: int) -> None:
+        "Allocate the prefill tensors; the leading 0 of cu_seqlens_k_i32 is set for life."
+        for tile in tq_prefill_tiles(num_seqs=num_seqs, max_pages=max_pages):
+            setattr(self, tile.name, _materialize(tile, self._device, self._block_size))
+        self._prefill_num_seqs = self.prefill_block_table_i32.shape[0]
+        self._prefill_max_pages = self.prefill_block_table_i32.shape[1]
+
     def ensure_prefill(self, num_seqs: int, max_pages: int) -> None:
         "Allocate prefill scratch on first call; otherwise verify capacity."
         n_seqs = int(num_seqs)
         n_pages = int(max_pages)
 
         if self.prefill_cu_seqlens_k_i32 is None:
-            # First-touch allocation. The layout floors both axes so the
-            # buffers cover small initial batches without re-sizing, and
-            # pre-zeroes cu_seqlens_k_i32 so its leading 0 is set for life.
-            for tile in tq_prefill_tiles(num_seqs=n_seqs, max_pages=n_pages):
-                setattr(self, tile.name, _materialize(tile, self._device, self._block_size))
-            self._prefill_num_seqs = self.prefill_block_table_i32.shape[0]
-            self._prefill_max_pages = self.prefill_block_table_i32.shape[1]
+            self._allocate_prefill(max(n_seqs, _UNSTATED_PREFILL_SEQS), n_pages)
             return
 
         # Strict capacity check — same CG pointer-stability rationale as

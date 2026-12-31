@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: maigret-web
+    runtime: image
+    image:
+      url: docker.io/soxoj/maigret:web
+    plan: free
+    envVars:
+      # public address: ask for a password, shown in the Render dashboard
+      - key: MAIGRET_WEB_PASSWORD
+        generateValue: true

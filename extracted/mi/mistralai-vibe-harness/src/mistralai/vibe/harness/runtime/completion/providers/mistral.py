@@ -36,7 +36,7 @@ from ..credentials import (
     ProviderCredentialProvider,
     ProviderCredentialSnapshot,
 )
-from ..image_refusal import ImageRefusal, classify_image_refusal
+from ..image_refusal import classify_image_refusal
 from ..model_facts import ModelFactSettings
 from ..models import (
     PROVIDER_STATUS_KINDS,
@@ -69,7 +69,6 @@ from ..profile import (
     wire_reasoning,
 )
 from ..profile import finish_reason as map_finish_reason
-from ..profile.bounds import MAXIMUM_IMAGE_LIMIT
 from ..provider import DescribedCompletionProvider
 from ..retry import RetryConfig, provider_error_detail, provider_failure_message
 from . import utils
@@ -410,31 +409,7 @@ def _gateway_error_details(error: MistralError) -> JsonValue:
     return {"reason": body.type}
 
 
-def _refused_image_limit(refusal: ImageRefusal | None) -> int | None:
-    """The image limit the Mistral API names when it refuses too many images, else `None`.
-
-    Only the Mistral API's own count refusal gives it: an HTTP 400 with the type
-    `invalid_request_invalid_args` and the sentence "Total number of images exceeds the maximum
-    allowed of {limit}.", which `classify_image_refusal` reads as a `count` refusal. A count
-    refusal from another provider, or from the Mistral API behind a LiteLLM proxy, lowers
-    nothing, and neither does a `count_unparsed` one.
-    """
-    # shortcut: the limit is parsed from the English message; the API has no typed field for it.
-    # A reworded message parses to nothing and lowers no limit.
-    if (
-        refusal is None
-        or refusal.kind != "count"
-        or refusal.http_status != 400
-        or refusal.upstream is not None
-        or refusal.provider_error_type != _INVALID_ARGS_TYPE
-        or refusal.limit is None
-    ):
-        return None
-    # Core reads the limit as a u32, and a limit of 0 would refuse every image.
-    return refusal.limit if 0 < refusal.limit <= MAXIMUM_IMAGE_LIMIT else None
-
-
-_INVALID_ARGS_TYPE = "invalid_request_invalid_args"
+_refused_image_limit = utils.refused_image_limit
 
 
 def _route_origin(error: MistralError) -> str | None:

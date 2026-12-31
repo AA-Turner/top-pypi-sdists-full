@@ -1,4 +1,4 @@
-"""AppendMixin: append ops in FIFO order -- op file names, producer sequence stamps, the locked append, http and catalog-manifest ops."""
+"""AppendMixin: append ops in FIFO order -- op file names, producer sequence stamps, the locked append, http ops."""
 
 from __future__ import annotations
 
@@ -20,14 +20,14 @@ from probe.foundation.durable.durable import (
     SYNC_NONE,
     AppendLockBusy,
     file_lock,
-    fsync_directory,
     now_iso,
     write_text_atomic,
 )
 from probe.foundation.durable import removal
 from probe.foundation.safe_warn import safe_warn as _diagnostics
+from probe.generated.api_paths import PROJECTS, RUNS
 from probe.sdk import errors
-from probe.sdk.agent_session import queued_event_at, queued_session, run_write_origin
+from probe.sdk.agent_session import get_write_origin, queued_event_at, queued_session
 from probe.sdk.artifact.anchors import Anchor
 from probe.sdk.delivery.journal.artifact_names.artifact_names import refuse_unsendable_name
 from probe.sdk.delivery.journal.contract import is_plain_name
@@ -123,24 +123,6 @@ def _prepare_http_body(method: str, path: str, body: dict | None) -> tuple[dict 
         return body, str(exc)
     # scanning disabled: body = scrub_body(body)
     return body, None
-
-
-def _save_new_file(path: Path, data: bytes) -> None:
-    """``data`` at ``path`` (0600), synced, by a temp file renamed into place: no reader sees it half written.
-    Its folder (one level, never the queue's own) is made when missing."""
-    path.parent.mkdir(exist_ok=True, mode=0o700)
-    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    try:
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
-    fsync_directory(path.parent)
 
 
 class AppendMixin:
@@ -289,7 +271,7 @@ class AppendMixin:
             op["event_at"] = event_at
         if self.surface:
             op["surface"] = self.surface
-        if origin := run_write_origin(session):
+        if origin := get_write_origin(session):
             op["write_origin"] = origin
         stamp_queued_op(op, run_ref, anchor_run, path_run)
         typed = _typed_ref.get()
@@ -713,7 +695,7 @@ class AppendMixin:
         if note.get("target") == "run":
             self._refuse_foreign_run(str(note.get("ref") or "").removeprefix("id:"))
         note = unstorable.normalize_json(note)
-        unstorable.validate_nuls(note, path="/v1/runs" if note.get("target") == "run" else "/v1/projects", method="PATCH")
+        unstorable.validate_nuls(note, path=RUNS if note.get("target") == "run" else PROJECTS, method="PATCH")
         # A sub-note create or rename is a kind of its own: a worker from before it holds it (review of #6873 F4).
         kind = SUB_NOTE_CHANGE if note.get("change") in ("create", "rename") else NOTE_CHANGE
         op = self._base_op(kind, None, op_id=sent.op_id if sent is not None else None)
@@ -802,86 +784,13 @@ class AppendMixin:
             return 0
         return backlog.release_waiting(time.monotonic() + get_lock_wait_seconds())
 
-    def catalog_manifest_path(self, op_id: str) -> Path:
-        """Where a queued catalog manifest's gzip bytes wait (`CATALOG_MANIFEST`)."""
-        return self.dir / "catalog" / f"{op_id}.json.gz"
-
-    def append_catalog_manifest(
-        self, digest: str, gz: bytes, *, run_ref: str | None = None, lane: str | None = None
-    ) -> str:
-        """Queue `PUT /v1/catalog/manifests/{digest}` with ``gz`` as its body. The bytes are
-        written (and synced) before the op naming them, so no op points at a missing file.
-        ``run_ref``: the run that made it (a `local:` run's hosted dataset, bound when its create lands);
-        ``lane``: the lane it rides (`ops.get_dataset_lane`). Returns the op id."""
-        if not re.fullmatch(r"[0-9a-f]{64}", digest or ""):
-            raise errors.ValidationError(f"not a manifest digest: {digest!r}", status=422)
-        op = self._base_op(CATALOG_MANIFEST, run_ref)
-        op["digest"] = digest
-        if lane:
-            op["lane"] = lane
-        path = self.catalog_manifest_path(op["op_id"])
-        self._ensure()
-        self._retry_if_folder_gone(lambda: _save_new_file(path, bytes(gz)))
-        try:
-            from .. import outbox as outbox_worker
-
-            outbox_worker.ready_for(CATALOG_MANIFEST, str(self.dir))
-        except Exception:  # noqa: BLE001 -- a nudge, never a condition
-            pass
-        return self._append(op)
-
-    def append_catalog_host(
-        self, door: dict, files: list[dict], *, after: dict, run_ref: str | None = None, lane: str | None = None
-    ) -> str:
-        """Queue a hosted dataset's bytes (`CATALOG_HOST`, outbox T9.22). ``door``: the hosting door's
-        `{name, manifest_hash}`; ``files``: one `{blob, size_bytes, relpath, path}` per distinct blob, each copied
-        into `blobs/.host-<sha256>` (`get_host_blob_name`) and checked against it; ``after``: the queued manifest it
-        follows; ``run_ref``: the run that made them (a `local:` run's); ``lane``: the lane it rides. One op names them all and publishes them with
-        itself, whatever their number. Returns its op id;
-        raises `OutboxFull` when the disk has no room for the copies, ValueError when a file changed after it was
-        hashed (nothing queued either way)."""
-        import shutil
-
-        self._ensure()  # the outbox's folders exist 0700 before the copies land in `blobs/`
-        total = sum(int(f["size_bytes"]) for f in files)
-        try:
-            free = self._retry_if_folder_gone(lambda: shutil.disk_usage(self.blobs_dir).free)
-            room = free - total - self._free_floor()
-        except OSError:
-            room = 0  # unmeasurable is no breach (`_staging_headroom`)
-        if room < 0:
-            raise OutboxFull(f"low disk: staging the dataset's {total} bytes would leave less than the "
-                             f"{self._free_floor()}-byte floor free on {self.blobs_dir} (PROBE_OUTBOX_MIN_FREE_BYTES)")
-        lead = self._base_op(CATALOG_HOST, run_ref)
-        lead[HOST_KEY] = {**door, "files": [{k: f[k] for k in ("blob", "size_bytes", "relpath")} for f in files]}
-        lead[AFTER_KEY] = dict(after)
-        if lane:
-            lead["lane"] = lane
-        staged: list[tuple[Path, str]] = []
-        try:
-            for f in files:
-                with open(f["path"], "rb") as source:
-                    staged.append((self.stage_blob(source, lead["op_id"], digest=f["blob"],
-                                                   size_bytes=int(f["size_bytes"])), f["blob"]))
-
-            def publish() -> None:
-                for (staging, digest), copied in zip(staged, files):
-                    def stage_again(staging: Path = staging, copied: dict = copied) -> None:
-                        self._stage_file_again(copied["path"], staging, digest=copied["blob"],
-                                               size_bytes=int(copied["size_bytes"]))
-
-                    self.publish_blob(staging, get_host_blob_name(digest), restage=stage_again)
-
-            self._ask_worker_for(CATALOG_HOST)
-            return self._append(lead, before_write=publish, headroom_checked=True)
-        finally:
-            for staging, _digest in staged:
-                staging.unlink(missing_ok=True)  # published ones are renamed away; a failed append leaves no copy
-
-    def append_diagnostic_bundle(self, zip_path: Path, slot: dict, *, stored_id: str | None = None) -> str:
+    def append_diagnostic_bundle(self, zip_path: Path, slot: dict, *, stored_id: str | None = None,
+                                 agent_sent_at: float | None = None, owed_line: dict | None = None) -> str:
         """Queue a debug log (`DIAGNOSTIC_BUNDLE`): a copy of the zip at ``zip_path`` staged in `blobs/` under
         its sha256, and ``slot``, the `POST /v1/diagnostics/bundles` body naming it; ``stored_id``, a bundle whose
-        zip is already stored (its complete's answer was lost), is completed first. The copy is published under
+        zip is already stored (its complete's answer was lost), is completed first; ``agent_sent_at``: no person asked
+        for it, and when its agent did (epoch seconds), so a No to product feedback since drops it; ``owed_line``: whose chat tells the person once it lands
+        (`BUNDLE_OWED_LINE_KEY`). The copy is published under
         the append lock with the op, so gc never sees it unreferenced. Returns the op id; raises `OutboxFull`
         when the disk has no room for the copy."""
         digest = str(slot.get("sha256") or "")
@@ -894,7 +803,9 @@ class AppendMixin:
         from probe.sdk.delivery.journal.uploads import snapshot_file
 
         op = self._base_op(DIAGNOSTIC_BUNDLE, None)
-        op["bundle"] = {"slot": dict(slot), **({BUNDLE_UPLOADED_KEY: stored_id} if stored_id else {})}
+        op["bundle"] = {"slot": dict(slot), **({BUNDLE_UPLOADED_KEY: stored_id} if stored_id else {}),
+                        BUNDLE_AGENT_SENT_KEY: agent_sent_at,  # None too: it says a person sent it
+                        **({BUNDLE_OWED_LINE_KEY: dict(owed_line)} if owed_line is not None else {})}
         op["upload"] = {"staged": True, "blob": digest, "size_bytes": int(slot.get("bytes") or 0)}
         staging, final = self.blobs_dir / f".staging-{op['op_id']}", self.blobs_dir / digest
 
@@ -988,7 +899,7 @@ class AppendMixin:
             spool.file.unlink(missing_ok=True)
             spool.inflight_file.unlink(missing_ok=True)
         return imported
-from probe.sdk.delivery.ops.ops import AFTER_KEY, BUNDLE_UPLOADED_KEY, CATALOG_HOST, CATALOG_MANIFEST, DIAGNOSTIC_BUNDLE, FIRST_SENT_KEY, HOST_KEY, KEYED_HTTP, NOTE_CHANGE, PAGE_CHECKOUT_KEY, REGISTRATIONS_PATH, SUB_NOTE_CHANGE, TAG_CHANGE, RUN_CREATE_KINDS, SentWrite, get_host_blob_name, is_after_finish  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import AFTER_KEY, BUNDLE_AGENT_SENT_KEY, BUNDLE_OWED_LINE_KEY, BUNDLE_UPLOADED_KEY, DIAGNOSTIC_BUNDLE, FIRST_SENT_KEY, KEYED_HTTP, NOTE_CHANGE, PAGE_CHECKOUT_KEY, REGISTRATIONS_PATH, SUB_NOTE_CHANGE, TAG_CHANGE, RUN_CREATE_KINDS, SentWrite, is_after_finish  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.headroom import OutboxFull  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.uploads import _publish_blob  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import SCHEMA  # noqa: E402 -- pieces need each other; the front door loads this one first

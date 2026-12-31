@@ -1,0 +1,254 @@
+"""
+What a mission may do: the abilities its organization, purpose, lineage and DNA leave it. Plan (guardianhub):
+docs/plans/active/purpose-policy-and-tool-enforcement-2026-12-26.md.
+
+    level   {"level": "organization" | "purpose" | "lineage" | "dna", "key": ..., "mode": ..., "abilities": {...}}
+    merge(levels) -> {"mode", "abilities": {ability: allow | ask | never}, "set_by": {ability: level}} or None
+
+Each level only tightens the ones above it. An ability no level names is not allowed (`never`); no level at all means
+nobody has set rules, and nothing is checked. Rules are kept in `ability_rules` (guardianhub.db.models.AbilityRule);
+tool-registry merges them and sends the result with the mission, as it does the purpose's masking.
+
+A policy may also hold `tools`, {"<agent>/<tool>": ask | never}: one tool of one agent an administrator tightened, on top of
+what its abilities get. The tool has the name the agent gives it, without its MCP server's.
+
+Two places carry the decision out, neither of them the model: `check_step` here, for a step the agent runs itself, and
+the yantram-tool-policy plugin in OpenClaw, which gets the mission's policy before a session starts (`bind`).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional
+
+from guardianhub import get_logger
+from guardianhub.models.governance import AbilitiesPolicy
+
+logger = get_logger(__name__)
+
+ABILITIES = tuple(f for f in AbilitiesPolicy.model_fields if f != "mode")
+VALUES = ("allow", "ask", "never")              # each stricter than the one before
+MODES = ("shadow", "enforce")
+BIND = "yantram.policy.bind"                    # the plugin's gateway method
+BIND_TRIES, BIND_WAIT_S = 4, 3.0
+NOT_ALLOWED = "NOT_ALLOWED"
+READING = frozenset({"read_client_data", "read_systems", "search_library"})     # changes nothing, sends nothing out
+_DECLARED: Dict[str, List[str]] = {}            # steps that are plain activities, without @ashtadhyayi_tool
+
+
+class PolicyNotApplied(RuntimeError):
+    """A mission whose rules must be enforced was not sent to OpenClaw: its plugin did not take them."""
+
+
+def check_names(abilities: Iterable[str]) -> List[str]:
+    unknown = [a for a in abilities if a not in ABILITIES]
+    if unknown:
+        raise ValueError(f"not an ability: {', '.join(map(str, unknown))}. There are: {', '.join(ABILITIES)}")
+    return list(abilities)
+
+
+def declare(steps: Dict[str, Iterable[str]]) -> None:
+    """What an agent's own steps need, for steps that have no @ashtadhyayi_tool: {activity name: abilities}."""
+    _DECLARED.update({name: check_names(needs) for name, needs in steps.items()})
+
+
+def needs_of(tool: str, meta: Optional[Dict[str, Any]] = None) -> Optional[List[str]]:
+    """The abilities a step's tool declares; None when it declares nothing. `meta`: its annotation, else looked up."""
+    if meta is None:
+        from guardianhub.agents.step_events import TOOL_META
+        meta = TOOL_META.get(tool) or {}
+    found = meta.get("abilities")
+    return found if found is not None else _DECLARED.get(tool)
+
+
+def merge(levels: Iterable[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The levels, the highest first, as one policy. Raises on a rule that cannot be read: it must not pass as allowed."""
+    mode, abilities, set_by, any_level = "shadow", {}, {}, False
+    for level in levels:
+        rules = AbilitiesPolicy.model_validate({**(level.get("abilities") or {}), "mode": level.get("mode")}
+                                               ).model_dump(exclude_none=True)
+        if rules.pop("mode", None) == "enforce":
+            mode, any_level = "enforce", True
+        for name, value in rules.items():
+            any_level = True
+            if name not in abilities or VALUES.index(value) > VALUES.index(abilities[name]):
+                abilities[name], set_by[name] = value, level["level"]
+    if not any_level:
+        return None
+    for name in ABILITIES:
+        if name not in abilities:
+            abilities[name], set_by[name] = "never", "not set"
+    return {"mode": mode, "abilities": abilities, "set_by": set_by}
+
+
+def tools_of(policy: Dict[str, Any], agent: str) -> Dict[str, str]:
+    """{tool: ask | never} an administrator set for this agent's tools. A word nobody knows counts as never."""
+    return {key.partition("/")[2]: value if value in ("ask", "never") else "never"
+            for key, value in (policy.get("tools") or {}).items() if key.partition("/")[0] == agent}
+
+
+def _agent() -> str:
+    from guardianhub.config.settings import settings
+    return settings.service.name
+
+
+def decide(policy: Dict[str, Any], needs: Optional[Iterable[str]], own: Optional[str] = None) -> Dict[str, Any]:
+    """{decision: allow | ask | never | undeclared, ability, level} for a tool that needs these abilities. `needs` None:
+    the tool does not say what it needs; []: it needs none. `own`: what an administrator set for this very tool."""
+    if own == "never":
+        return {"decision": "never", "ability": None, "level": "tool"}
+    if needs is None:
+        return {"decision": "undeclared", "ability": None, "level": None}
+    out = {"decision": "allow", "ability": None, "level": None}
+    for name in needs:
+        value = policy["abilities"].get(name, "never")
+        if VALUES.index(value) > VALUES.index(out["decision"]):
+            out = {"decision": value, "ability": name, "level": policy["set_by"].get(name, "not set")}
+    return {"decision": "ask", "ability": None, "level": "tool"} if own == "ask" and out["decision"] == "allow" else out
+
+
+async def of_mission(without_rules: bool = False) -> Optional[Dict[str, Any]]:
+    """{mission, policy} of the mission the running code works for; None without one, or when nobody set rules
+    (`without_rules`: then too, with an empty policy).
+    Raises when the mission can't be read."""
+    from guardianhub.agents import mission_ledger, mission_stop
+    from guardianhub.privacy import working_for
+    where = working_for()
+    if not where or not mission_ledger.ledger_enabled():
+        return None
+    for session in where[1]:
+        mission = await mission_stop.read_mission(where[0], session)
+        if mission:
+            sent = mission.get("abilities") or None
+            return ({"mission": session, "tenant": where[0], "purpose": (sent or {}).get("purpose_code"), "policy": sent or {}}
+                    if sent or without_rules else None)
+    return None
+
+
+def _record(**fields: Any) -> None:
+    """The same line the OpenClaw plugin writes. Never the tool's input: it can hold personal data."""
+    logger.info(f"[tool-policy] {json.dumps({k: v for k, v in fields.items() if v is not None})}")
+
+
+async def check_step(tool: str, meta: Dict[str, Any], step_id: str, step: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+    """Before a step the agent runs itself: None to go on, or the step's result when the mission may not do it. Every
+    decision but a plain "allowed" is recorded; in shadow nothing is stopped. `ask` runs only on an approval on record
+    (change_gate); without one the result is NEEDS_APPROVAL, and the step dispatcher asks for it. A step its agent put behind
+    a gate of its own (agent_gates, `steps`) needs one always."""
+    from guardianhub.agents import agent_gates
+    gate = agent_gates.for_step(tool)
+    try:
+        found = await of_mission(without_rules=bool(gate))
+    except Exception as e:
+        _record(where="step", tool=tool, step=step_id, decision="refused" if gate else "not_checked", why=type(e).__name__)
+        return _not_allowed(step_id, "it needs an approval, and its mission could not be read") if gate else None
+    if gate:
+        if not found:
+            return _not_allowed(step_id, "it needs an approval, and there is no mission to ask one for")
+        rule = found["policy"]
+        forbidden = rule.get("mode") == "enforce" and decide(rule, needs_of(tool, meta), tools_of(rule, _agent()).get(tool))["decision"] == "never"
+        if not forbidden:
+            return await _approved_or_asked(found, tool, meta, step or {"step_id": step_id}, [], "agent", gate)
+    if not found:
+        return None
+    policy = found["policy"]
+    if policy.get("mode") not in MODES:             # tool-registry could not read the rules it holds
+        _record(where="step", mission=found["mission"], tool=tool, step=step_id, decision="not_checked", why="rules unreadable")
+        return None
+    d = decide(policy, needs_of(tool, meta), tools_of(policy, _agent()).get(tool))
+    if d["decision"] == "allow":
+        return None
+    enforce = policy.get("mode") == "enforce"
+    if enforce and d["decision"] == "ask" and step:
+        needs = [n for n in needs_of(tool, meta) or [] if d["level"] == "tool" or policy["abilities"].get(n) == "ask"]
+        return await _approved_or_asked(found, tool, meta, step, needs, d["level"])
+    _record(where="step", mission=found["mission"], purpose=found["purpose"], tool=tool, step=step_id,
+            mode=policy.get("mode"), rule=d["decision"], abilities=[d["ability"]] if d["ability"] else [],
+            level=d["level"], decision="refused" if enforce else "would_refuse")
+    if not enforce:
+        return None
+    why = (f"no rule covers the tool {tool}" if d["decision"] == "undeclared"
+           else f"an administrator set the tool {tool} to never" if d["level"] == "tool" and d["decision"] == "never"
+           else f"{d['ability'] or tool} needs a person's approval, and there is none on record" if d["decision"] == "ask"
+           else f"{d['ability']} is not allowed for this mission (set by: {d['level']})")
+    return {"attained": False, "step_id": step_id, "status": NOT_ALLOWED, "error": f"Not allowed: {why}",
+            "data": {"status": NOT_ALLOWED, "reason": why, "ability": d["ability"], "level": d["level"]}}
+
+
+def _not_allowed(step_id: str, why: str) -> Dict[str, Any]:
+    return {"attained": False, "step_id": step_id, "status": NOT_ALLOWED, "error": f"Not allowed: {why}",
+            "data": {"status": NOT_ALLOWED, "reason": why}}
+
+
+async def _approved_or_asked(found: Dict[str, Any], tool: str, meta: Dict[str, Any], step: Dict[str, Any], needs: List[str],
+                             level: Optional[str], gate: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+    """None when a person approved exactly this step and nobody has used it: it is marked used before the step runs."""
+    from datetime import datetime, timezone
+
+    from guardianhub.agents import agent_gates, change_gate
+    from guardianhub.agents.mission_ledger import MissionLedgerClient
+    mission, step_id = found["mission"], str(step.get("step_id"))
+    says = {"where": "step", "mission": mission, "purpose": found["purpose"], "tool": tool, "step": step_id, "mode": "enforce",
+            "rule": "ask", "abilities": needs, "level": level}
+
+    def no(why: str, status: str = NOT_ALLOWED, **data: Any) -> Dict[str, Any]:
+        _record(**says, decision="waits" if status != NOT_ALLOWED else "refused")
+        return {"attained": False, "step_id": step_id, "status": status, "error": f"Not allowed: {why}" if status == NOT_ALLOWED else why,
+                "data": {"status": status, "reason": why, "ability": needs[0] if needs else None, "level": level, **data}}
+    gate = gate or agent_gates.for_abilities(needs)
+    if not gate:
+        return no(f"{' and '.join(needs) or tool} needs a person's approval, and this agent has no gate for it")
+    try:
+        ledger = MissionLedgerClient(found["tenant"])
+        row = await ledger.find_step(mission, change_gate.RECORD + step_id)
+        record = (row or {}).get("data")
+        stands = change_gate.standing(record, mission, tool, step)
+        if stands == "approved":
+            await ledger.put_step(mission, change_gate.RECORD + step_id, status="COMPLETED", attained=True, agent_name="operator",
+                                  step_name="Decision on a change", summary=f"{tool}: approved by {record['approved_by']}; used",
+                                  data={**record, "claimed_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+            _record(**says, decision="approved")
+            return None
+    except Exception as e:
+        return no(f"the approval could not be checked ({type(e).__name__})")
+    if stands == "rejected":
+        return no(f"rejected by {record['rejected_by']}" if record.get("rejected_by") else "nobody approved it in time")
+    return no("it waits for a person's approval", change_gate.NEEDS_APPROVAL,
+              request=change_gate.request_of(tool, step, needs, level, meta, used_before=stands == "used", gate=gate))
+
+
+async def bind(call: Callable[..., Awaitable[Dict[str, Any]]], session_key: str) -> None:
+    """Tells the plugin which mission and rules an OpenClaw session has, before anything is sent to it. A session
+    without a mission is not bound: OpenClaw's own rules hold for it, as they do under every mission's.
+
+    Raises PolicyNotApplied when the rules must be enforced and the plugin did not take them. In shadow it goes on."""
+    try:
+        found = await of_mission()
+    except Exception as e:
+        # The plugin then goes by its own mode: in enforce it refuses what needs an ability
+        found = {"mission": None, "purpose": None, "policy": {"mode": "unknown", "abilities": {}, "set_by": {}}}
+        logger.warning(f"⚠️ [TOOL_POLICY] {session_key}: the mission's rules could not be read: {type(e).__name__}")
+    if not found:
+        return
+    policy, problem = found["policy"], None
+    params = {"sessionKey": session_key, "mission": found["mission"], "purpose": found["purpose"],
+              "mode": policy["mode"], "abilities": policy["abilities"], "setBy": policy.get("set_by") or {}}
+    # The agent's rules hold in the sessions of its helpers too (aiops-fixer), which have names of their own in OpenClaw
+    tools = tools_of(policy, _agent())
+    if tools:
+        params["tools"] = tools
+    for attempt in range(BIND_TRIES):
+        if attempt:
+            await asyncio.sleep(BIND_WAIT_S)         # a gateway that just started answers before its plugins are there
+        try:
+            answer = await call(BIND, params) or {}
+            if answer.get("ok"):
+                return
+            problem = str(answer.get("error") or "no answer")[:200]
+        except Exception as e:
+            problem = f"{type(e).__name__}: {str(e)[:160]}"
+        if policy["mode"] != "enforce":
+            break                                    # only recorded: not worth a wait
+    if policy["mode"] == "enforce":
+        raise PolicyNotApplied(f"OpenClaw did not take this mission's rules: {problem}")
+    logger.warning(f"⚠️ [TOOL_POLICY] {session_key}: OpenClaw did not take the mission's rules: {problem}")

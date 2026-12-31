@@ -42,6 +42,8 @@ class DiscardReason(StrEnum):
     AFTER_FINISH = "after_finish"
     #: One no key on this machine could send for a day.
     AFTER_FINISH_NO_KEY = "after_finish_no_key"
+    #: An agent's queued debug log, once the person said no to sharing product feedback.
+    FEEDBACK_OFF = "feedback_off"
 
 
 class InvokedBy(StrEnum):
@@ -212,7 +214,7 @@ class InstallSettings(StrEnum):
 class SwitchTrigger(StrEnum):
     """`session.switched`'s `trigger`: what moved the switch (probe auto mode)."""
 
-    #: The agent ran the command after the person asked (`--directed`: `probe session state`, `session default`, ...).
+    #: The agent ran the command after the person asked (`--manual`: `probe session state`, `session default`, ...).
     AGENT = "agent"
     #: The agent moved an auto chat's switch on its own, by the work (`probe session state` in auto mode).
     AUTO = "auto"

@@ -2,15 +2,21 @@
 Language parser for Go lang
 '''
 
+from functools import partial
+
 from .code_reader import CodeReader
 from .clike import CCppCommentsMixin
 from .golike import GoLikeStates
-from .go_function import (
-    GoToken, function_signature, starts_declaration, variable_declaration)
+from .go_function import SIGNATURE_KEYWORDS, GoToken, signature_token
+from .go_nesting import (
+    HEADER_KEYWORDS, GoNestingDepthMixin, first_brace_is_body, mark_header_braces)
 from .token_pattern import compiled_token_pattern
 
+# One lookup passes most tokens on.
+_LOOKAHEAD_KEYWORDS = frozenset(HEADER_KEYWORDS + SIGNATURE_KEYWORDS)
 
-class GoReader(CodeReader, CCppCommentsMixin):
+
+class GoReader(CodeReader, CCppCommentsMixin, GoNestingDepthMixin):
     # pylint: disable=R0903
 
     ext = ['go']
@@ -18,39 +24,84 @@ class GoReader(CodeReader, CCppCommentsMixin):
 
     def __init__(self, context):
         super(GoReader, self).__init__(context)
-        self.parallel_states = [GoStates(context)]
+        state = GoStates(context)
+        self.parallel_states = [state]
+        state.reading_tokens = False
+        # The analyzer consumes tokens lazily. It can tell us when a header
+        # needs its braces marked. Standalone tokenizers mark all of them.
+        if self.generate_tokens is GoReader.generate_tokens:
+            self.generate_tokens = partial(self.generate_tokens, state=state)
 
     @staticmethod
-    def generate_tokens(source_code, addition='', token_class=None):
-        addition += r"|`[^`]*`"
-        pattern = compiled_token_pattern(addition)
+    def generate_tokens(source_code, addition='', token_class=None, *, state=None):
+        # Match common delimiters and whitespace before the shared operator list.
+        pattern = compiled_token_pattern(addition + r"|`[^`]*`|[(){}\[\],;\n]|[^\S\n]+", source_code)
+        matches = pattern.finditer(source_code)
+        if state is None or not state.reading_tokens or addition or token_class is not None:
+            yield from mark_header_braces(matches, token_class)
+            return
 
-        for match in pattern.finditer(source_code):
-            token = token_class(match) if token_class else match.group(0)
-            if token == 'func':
-                if not starts_declaration(source_code, match.end()):
-                    signature = function_signature(
-                        pattern.finditer(source_code, match.end()))
-                    token = GoToken(token, signature)
-            elif token == 'var':
-                declaration = variable_declaration(
-                    pattern.finditer(source_code, match.end()))
-                token = GoToken(token, declaration)
+        lookahead_keywords = _LOOKAHEAD_KEYWORDS
+        for match in matches:
+            token = match[0]
+            if token not in lookahead_keywords:
+                yield token
+                continue
+            if token not in HEADER_KEYWORDS:
+                yield signature_token(token, match)
+                continue
             yield token
+            # A processor that reads ahead has not passed this keyword
+            # to the depth counter yet. Keep marking the remaining stream.
+            if state.last_token is not token:
+                yield from mark_header_braces(matches, None, token)
+                return
+            function = state.context.current_function
+            if getattr(function, 'go_header_braces', None) is None:
+                continue
+            if first_brace_is_body(match, function):
+                for header_match in matches:
+                    token = header_match[0]
+                    yield token
+                    if token == '{':
+                        break
+            else:
+                yield from mark_header_braces(matches, None, token, function)
+
+    def preprocess(self, tokens):
+        """Drop spaces. A line break can end an `array_literal` result with no body."""
+        state = self.parallel_states[0]
+        for token in tokens:
+            if not token.isspace():
+                yield token
+            elif token == '\n':
+                if state.array_literal:
+                    state.statemachine_before_return()
+                yield token
 
     def __call__(self, tokens, reader):
         self.context = reader.context
         state = self.parallel_states[0]
         consume = state.__call__
-        for token in tokens:
-            consume(token)
-            yield token
+        state.reading_tokens = True
+        try:
+            for token in tokens:
+                consume(token)
+                yield token
+        finally:
+            state.reading_tokens = False
         state.statemachine_before_return()
         self.eof()
 
 
 class GoStates(GoLikeStates):  # pylint: disable=R0903
     """Distinguish declarations, literals and function types before opening one."""
+
+    _PARAMETER_BRACKETS = {'(': 1, ')': -1, '[': 1, ']': -1, '{': 1, '}': -1}
+    # In a result such as `[size(Header{})]byte`. Every brace makes a new state.
+    array_literal = False
+    # None of these can continue a signature that waits for its body.
+    _NEXT_ITEM_STARTS = frozenset((';', 'type', 'var', 'const', 'import'))
 
     def _state_global(self, token):
         if token == 'func':
@@ -67,11 +118,13 @@ class GoStates(GoLikeStates):  # pylint: disable=R0903
         elif token == '}':
             self.statemachine_return()
 
+    @staticmethod
+    def _func_signature(token):
+        # The tokenizer leaves a `func` with a name after it plain.
+        return token.signature if isinstance(token, GoToken) else ('declaration', 0, 0)
+
     def _start_function(self, token, name=''):
-        if isinstance(token, GoToken):
-            kind, count, parameters = token.signature
-        else:
-            kind, count, parameters = 'declaration', 0, 0
+        kind, count, parameters = self._func_signature(token)
         if kind == 'type' or (kind == 'literal' and
                               self.last_token in (']', 'chan', '*')):
             self._signature_tokens = count
@@ -96,11 +149,26 @@ class GoStates(GoLikeStates):  # pylint: disable=R0903
         if not self._signature_tokens:
             self._state = self._state_global
 
+    def _function_dec(self, token):
+        self._go_parameter(token)
+        if not self.br_count:
+            self.next(self._expect_function_impl)
+
+    def _go_parameter(self, token):
+        self.br_count += self._PARAMETER_BRACKETS.get(token, 0)
+        if token == ',' and self.br_count > 1:
+            function = self.context.current_function
+            function.add_to_long_name(' ,')
+            function.full_parameters[-1] += ' ,'
+        elif token == ')' and not self.br_count:
+            self.context.current_function.explicit_parameter_slots = True
+        elif token not in '()':
+            self.context.parameter(token)
+
     def _literal_signature(self, token):
         if self._parameter_tokens:
             self._parameter_tokens -= 1
-            if token not in '()':
-                self.context.parameter(token)
+            self._go_parameter(token)
         self._signature_tokens -= 1
         if not self._signature_tokens:
             self._state = self._expect_function_impl
@@ -123,7 +191,39 @@ class GoStates(GoLikeStates):  # pylint: disable=R0903
             if self.last_token in ('struct', 'interface'):
                 self.next(self._inline_result_type, token)
             else:
+                if self.array_literal:
+                    self.array_literal = False
                 self.next(self._function_impl, token)
+        elif token == '[':
+            self.next(self._result_length, token)
+        elif self.array_literal:
+            if token == ';':
+                self._finish_result()
+        elif token in self._NEXT_ITEM_STARTS or (
+                token == 'func' and self._func_signature(token)[0] == 'declaration'):
+            self._abandon_bodyless_declaration(token)
+
+    @GoLikeStates.read_inside_brackets_then('[]', '_expect_function_impl')
+    def _result_length(self, token):
+        if token == 'func':
+            self.br_count = 0
+            self.array_literal = False
+        elif token == '{':
+            self.array_literal = True
+            self.sub_state(self.statemachine_clone())
+
+    def statemachine_before_return(self):
+        if self.array_literal and self._state == self._expect_function_impl:
+            token = self.last_token
+            if token in (')', ']', '}') or (
+                    token.isidentifier() and token not in (
+                        'chan', 'func', 'interface', 'map', 'struct')):
+                self._finish_result()
+
+    def _finish_result(self):
+        self.array_literal = False
+        self.context.end_of_function()
+        self._state = self._state_global
 
     @GoLikeStates.read_inside_brackets_then('{}', '_expect_function_impl')
     def _inline_result_type(self, token):

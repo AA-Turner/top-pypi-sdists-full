@@ -24,6 +24,7 @@
 #include "_prefill_emit.h"
 #include "_turbo_attn_int8_meta.h"
 #include "_tkv_pdl_launch.h"
+#include "_tkv_smem.h"
 
 namespace ni8_host {
 
@@ -174,17 +175,29 @@ struct TorchOut {
         if (mainloop) {
             if (v.attr_set.load(std::memory_order_acquire)) return;
             cudaFuncSetAttribute(v.k.k[role], cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem);
+            launched(role, smem);
             v.attr_set.store(true, std::memory_order_release);
             return;
         }
-        if (smem <= 48 * 1024) return;
+        if (!tkv_smem::needs_opt_in(v.k.k[role], smem)) return;
         std::atomic<int>& allowed = v.allowed[role];
         if (allowed.load(std::memory_order_acquire) >= (int)smem) return;
         int optin = 0;
         cudaDeviceGetAttribute(&optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, device);
-        TORCH_CHECK(smem + 64 <= (size_t)optin, "a block bitmap needs ", smem, " bytes of shared memory; the device allows ", optin);
-        if (cudaFuncSetAttribute(v.k.k[role], cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem) == cudaSuccess)
-            allowed.store((int)smem, std::memory_order_release);
+        const size_t needs = tkv_smem::block_bytes((size_t)tkv_smem::static_smem(v.k.k[role]), smem);
+        TORCH_CHECK(needs <= (size_t)optin, ni8_emit::role_kernel(role), " needs ", needs,
+                    " bytes of shared memory; the device allows ", optin);
+        cudaFuncSetAttribute(v.k.k[role], cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem);
+        launched(role, smem);
+        allowed.store((int)smem, std::memory_order_release);
+    }
+
+    // Stops the call at the first launch that failed: the ones after it read what it did not write.
+    void launched(int role, size_t smem) const
+    {
+        const cudaError_t err = cudaGetLastError();
+        TORCH_CHECK(err == cudaSuccess, ni8_emit::role_kernel(role), " launch failed with ", smem,
+                    " bytes of dynamic shared memory: ", cudaGetErrorString(err));
     }
 
     template <typename... A>
@@ -192,6 +205,7 @@ struct TorchOut {
     {
         allow(role, smem);
         ni8_host::launch(v, role, dim3(g.x, g.y, g.z), dim3(b.x, b.y, b.z), smem, stream, args...);
+        launched(role, smem);
     }
 
     template <typename... A>
@@ -199,6 +213,7 @@ struct TorchOut {
     {
         tkv_launch::launch(v.k.k[role], v.stubs, v.checked[role], v.file.c_str(), role,
                            dim3(g.x, g.y, g.z), dim3(b.x, b.y, b.z), smem, stream, args...);
+        launched(role, smem);
     }
 };
 
@@ -486,9 +501,9 @@ inline void prefill_forward(
         c.sparse_block = sp_bs;
     }
     TorchOut to{v, stream, cu_q.options(), q.get_device(), {}};
+    const cudaError_t before = cudaGetLastError();
+    TORCH_CHECK(before == cudaSuccess, "int8 prefill: a CUDA call before this one failed: ", cudaGetErrorString(before));
     ni8_emit::emit(m, c, to);
-    cudaError_t err = cudaGetLastError();
-    TORCH_CHECK(err == cudaSuccess, "ni8_prefill_kernel launch failed: ", cudaGetErrorString(err));
 }
 
 // Resident mainloop CTAs per SM on ``device``: the occupancy calculator over

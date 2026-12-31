@@ -9,8 +9,7 @@ from typing import Any
 from probe.foundation.mcp_sdk.mcp_sdk import ToolError
 from pydantic import WithJsonSchema
 from ...sdk.client.ids import _BARE_ID
-from ...generated.threads.threads import ThreadKind
-from ...shared.reads.search_contract import OWNER_MODES, BrowseMode, BrowseOrder, SourceKind
+from ...shared.reads.search_contract import OWNER_MODES, BrowseMode, BrowseOrder
 
 
 # -- browse: one tool, five listings ------------------------------------------
@@ -96,7 +95,7 @@ _MODE_OWN_ARGS: dict[BrowseMode, frozenset[str]] = {
     # `owner` is who a thread is assigned to, not who made it, so this is no owner mode; `experiment`, `run` or any
     # other `ref` narrows to the threads linking to that record.
     BrowseMode.THREADS: frozenset(
-        {"query", "ref", "project", "experiment", "run", "status", "kind", "owner", "since", "until", "order", "limit"}
+        {"query", "ref", "project", "experiment", "run", "status", "owner", "since", "until", "order", "limit"}
     ),
 }
 
@@ -109,11 +108,6 @@ _PEOPLE_FILTER_ARGS = frozenset({"owner", "since", "until", "order"})
 _BROWSE_MODE_ARGS: dict[BrowseMode, frozenset[str]] = {
     mode: args | _PEOPLE_FILTER_ARGS if mode in OWNER_MODES else args
     for mode, args in _MODE_OWN_ARGS.items()
-}
-
-#: What `kind` can say in each mode that reads it: one argument, two lists.
-_KINDS_BY_MODE: dict[BrowseMode, type[SourceKind] | type[ThreadKind]] = {
-    BrowseMode.SOURCES: SourceKind, BrowseMode.THREADS: ThreadKind,
 }
 
 #: Browse arguments whose DEFAULT is not None. Supplied means "differs from the
@@ -150,9 +144,6 @@ def _browse_args_for_mode(
             f'by a field; mode={mode.value} takes order="recent" (newest first) or no order.'
         )
     if not unsupported:
-        kinds = [kind.value for kind in _KINDS_BY_MODE.get(mode, ())]
-        if (kind := args.get("kind")) and kind not in kinds:
-            raise ToolError(f"browse: mode={mode.value} takes kind={', '.join(kinds)}, not {str(kind)!r}.")
         return
     detail = "; ".join(
         f"{name} (read by mode={' or '.join(modes)})" if modes else f"{name} (read by no mode)"

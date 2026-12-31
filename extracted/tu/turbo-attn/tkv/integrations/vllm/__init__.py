@@ -2,9 +2,21 @@
 # Copyright 2026 Arbi City (Dmitri Evseev <dmitri.evseev@arbi.city>)
 "Register TKV as a vLLM attention backend."
 
+from tkv.integrations.vllm.constants import BYPASS_CACHE_DTYPES
 from tkv.integrations.vllm.plugin import StaleVllmForkError, register_tkv
+from tkv.runtime.bypass_bf16 import register_bypass_probe
 
 __all__ = ["StaleVllmForkError", "register_tkv"]
+
+
+def _vllm_bypass_mode_active() -> bool:
+    from vllm.config import get_current_vllm_config
+
+    cc = getattr(get_current_vllm_config(), "cache_config", None)
+    return getattr(cc, "cache_dtype", None) in BYPASS_CACHE_DTYPES
+
+
+register_bypass_probe(_vllm_bypass_mode_active)
 
 # Auto-register on import so ``import tkv.integrations.vllm`` is
 # enough in scripts that don't go through the entry-point loader. The

@@ -31,7 +31,8 @@ _FUNCTIONAL = (
 _MAX_HOPS = 10
 
 #: A binding: where it is, what it holds, and whether it is top-level in ``forward``.
-#: What it holds is ``("layer", name)``, ``("name", other)`` or ``("unknown", "")``.
+#: What it holds is ``("layer", name)``, ``("name", other)``, ``("structure", "")``
+#: (:func:`_is_structure`) or ``("unknown", "")``.
 Binding = tuple[tuple[int, int], tuple[str, str], bool]
 
 
@@ -75,6 +76,21 @@ def _own_scope(function: Any) -> list[ast.AST]:
     return found
 
 
+_UNKNOWN = ("unknown", "")
+
+
+def _is_structure(value: ast.expr | None) -> bool:
+    """Whether ``value`` builds a tuple, a list, a dict or an output object, on
+    either side of a conditional."""
+    if isinstance(value, ast.IfExp):
+        return _is_structure(value.body) or _is_structure(value.orelse)
+    if isinstance(value, ast.Call):
+        func = value.func
+        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+        return name.endswith("Output") or name in ("dict", "OrderedDict")
+    return isinstance(value, (ast.Tuple, ast.List, ast.Dict))
+
+
 def _held(value: ast.expr | None) -> tuple[str, str]:
     layer = self_call(value)
     if layer is not None:
@@ -82,10 +98,7 @@ def _held(value: ast.expr | None) -> tuple[str, str]:
     inner = unwrapped(value)
     if isinstance(inner, ast.Name):
         return ("name", inner.id)
-    return ("unknown", "")
-
-
-_UNKNOWN = ("unknown", "")
+    return ("structure", "") if _is_structure(value) else _UNKNOWN
 
 
 def _bound_by(node: ast.AST) -> list[tuple[ast.expr | str, tuple[str, str]]]:
@@ -150,6 +163,50 @@ def _reaching(
     return reaching
 
 
+def _loops(nodes: list[ast.AST]) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+    """Where each loop among ``nodes`` starts and ends."""
+    return [
+        ((n.lineno, n.col_offset), (n.end_lineno or n.lineno, n.end_col_offset or 0))
+        for n in nodes
+        if isinstance(n, (ast.For, ast.AsyncFor, ast.While))
+    ]
+
+
+def returns_structure(forward: Any) -> bool:
+    """Whether ``forward`` may return a tuple, a dict or an output object, built in
+    the ``return`` or held by a name whose binding can reach it (:func:`_reaching`)."""
+    if forward is None:
+        return True
+    returns = [n for n in ast.walk(forward) if isinstance(n, ast.Return)]
+    if any(_is_structure(n.value) for n in returns):
+        return True
+    nodes = _own_scope(forward)
+    bindings = _bindings(forward, nodes)
+    loops = _loops(nodes)
+    pending: list[tuple[str, tuple[int, int]]] = []
+    for node in nodes:
+        if isinstance(node, ast.Return) and node.value is not None:
+            sides = [node.value]
+            while sides:
+                value = sides.pop()
+                if isinstance(value, ast.IfExp):
+                    sides += [value.body, value.orelse]
+                elif isinstance(value, ast.Name):
+                    pending.append((value.id, (node.lineno, node.col_offset)))
+    seen: set[tuple[str, tuple[int, int]]] = set()
+    while pending:
+        name, at = pending.pop()
+        if (name, at) in seen:
+            continue
+        seen.add((name, at))
+        for position, (kind, other), _ in _reaching(bindings.get(name, []), at, loops):
+            if kind == "structure":
+                return True
+            if kind == "name":
+                pending.append((other, position))
+    return False
+
+
 def returned_layers(forward: Any) -> tuple[str, ...]:
     """The ``self.<layer>`` whose call ``forward`` returns (a tuple's first item),
     directly, wrapped in a call that keeps its classes, or through names: every
@@ -159,11 +216,7 @@ def returned_layers(forward: Any) -> tuple[str, ...]:
         return ()
     nodes = _own_scope(forward)
     bindings = _bindings(forward, nodes)
-    loops = [
-        ((n.lineno, n.col_offset), (n.end_lineno or n.lineno, n.end_col_offset or 0))
-        for n in nodes
-        if isinstance(n, (ast.For, ast.AsyncFor, ast.While))
-    ]
+    loops = _loops(nodes)
 
     def layers_of(name: str, at: tuple[int, int], hops: int) -> set[str] | None:
         reaching = _reaching(bindings.get(name, []), at, loops)

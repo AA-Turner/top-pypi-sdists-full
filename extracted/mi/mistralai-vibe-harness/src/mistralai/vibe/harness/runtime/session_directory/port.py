@@ -91,6 +91,7 @@ type SessionDirectoryErrorCode = Literal[
     "cursor_invalid",
     "sessions_unavailable",
     "caller_not_verified",
+    "caller_not_allowed",
 ]
 """Why a ``SessionDirectory`` call failed: the failure codes of the session tools.
 
@@ -102,6 +103,9 @@ type SessionDirectoryErrorCode = Literal[
 - ``sessions_unavailable``: the adapter could not reach the Sessions, such as a failed Activity
   or a control plane that answered 503. The only retryable code.
 - ``caller_not_verified``: the control plane refused the caller check (Workflow adapter only).
+- ``caller_not_allowed``: the control plane verified the caller, but its policy refuses the
+  session tools to it, such as for a Session tree that takes input from a channel (Workflow
+  adapter only). The refusal stays while the policy holds, so it is not retryable.
 """
 
 

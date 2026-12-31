@@ -4,20 +4,9 @@
 // The lane stages of the 128-point warp Hadamard (tq_had_warp.cuh), on their own.
 // Framework-agnostic, header-only.
 //
-// tq_had128_warp is a local stage over index bits 0-1 followed by exactly this
-// loop over bits 2-6. A rotation whose LOCAL stage differs -- tq_had128_warp_scaled
-// (tq_had_warp_scaled.cuh) folds a per-element scale into it -- shares the lane
-// stages from here rather than from a copy of its own.
-//
-// TEMPORARY SECOND SPELLING. tq_had_warp.cuh still carries this loop inline:
-// every build that includes it is content-keyed on its bytes (turbo-attn's
-// indexer query, arbi-serve's EXL3 int8 GEMM and gemv), so re-pointing it here
-// re-keys all of them for no change in a single word. The fold -- tq_had_warp.cuh
-// includes this header and its loop becomes `tq_had128_warp_lanes(x, lane);` --
-// rides the next change that re-keys that header anyway. Until then
-// tests/kernels/test_tq_had_warp.py holds the two loops token for token equal,
-// and test_tq_had_warp_gpu.py holds tq_had128_warp_scaled at unit scale to
-// tq_had128_warp bit for bit.
+// tq_had128_warp (tq_had_warp.cuh) and tq_had128_warp_scaled
+// (tq_had_warp_scaled.cuh) both run their local stage over index bits 0-1 and
+// then delegate the lane stages over bits 2-6 to tq_had128_warp_lanes here.
 //
 // ARITHMETIC: tq_had_warp.cuh's lane-stage contract (partner = 1, 2, 4, 8, 16;
 // `x + other` on the low lane, `other - x` spelled `(-x) + other` on the high

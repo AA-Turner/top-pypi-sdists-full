@@ -4,6 +4,7 @@
   uploaded unchanged: nothing is generated or written.
 * **A known family.** The families of ``tracebloc.convert.families`` are asked
   in discovery order; the first that recognises the input builds the package.
+  A folder that holds the peer's own model (:mod:`.owncode.claim`) is not theirs.
 * **The peer's own code.** When no family recognises the input, the own-code
   converter is asked, once its module exists (:data:`OWN_CODE_HOOK`).
 
@@ -69,6 +70,7 @@ from tracebloc.convert.package_folder import (
     publish_staged,
     remove_superseded,
 )
+from tracebloc.convert.zip_sources import no_task_message
 from tracebloc.exceptions import ModelValidationError
 from tracebloc.utils.constants import PYTORCH_FRAMEWORK
 from tracebloc.utils.constants import _StringEnum  # pyright: ignore[reportPrivateUsage]
@@ -235,10 +237,7 @@ def _task_for(recognition: Recognition, task: UseCaseTask | None) -> UseCaseTask
     if task is not None:
         return task
     if recognition.declared_task is None:
-        raise ModelValidationError(
-            "The model declares no task, so tracebloc cannot tell which head to "
-            "build. Pass dataset_id so the use case names it."
-        )
+        raise ModelValidationError(no_task_message(recognition.source.path))
     return UseCaseTask(recognition.declared_task, from_use_case=False)
 
 

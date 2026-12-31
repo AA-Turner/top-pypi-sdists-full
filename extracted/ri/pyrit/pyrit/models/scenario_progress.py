@@ -4,7 +4,7 @@
 """Canonical models for durable scenario run plans and incremental progress."""
 
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Any, Literal, Self
 from uuid import UUID
 
@@ -15,11 +15,13 @@ from pyrit.models.catalog.scenario import (
     ScenarioOverloadSummary,
     ScenarioProducerCounts,
     ScenarioTargetSummary,
-)  # noqa: TC001
+)
 from pyrit.models.identifiers.atomic_attack_identifier import AtomicAttackIdentifier
+from pyrit.models.identifiers.component_identifier import ComponentIdentifier
 from pyrit.models.results.attack_result import AttackOutcome, AttackResultRole
 from pyrit.models.results.scenario_result import ScenarioRunState
 from pyrit.models.retry_event import RetryEvent
+from pyrit.models.scenario_dataset import SeedGroupDrawReport
 from pyrit.models.score.score import ScoreStatus
 
 SCENARIO_RUN_PLAN_METADATA_KEY = "run_plan"
@@ -28,7 +30,7 @@ SCENARIO_RUN_STARTED_AT_METADATA_KEY = "started_at"
 SCENARIO_RUN_PLAN_VERSION = 1
 
 
-class ScenarioRunPlanGroupKind(str, Enum):
+class ScenarioRunPlanGroupKind(StrEnum):
     """What a planned atomic group runs, recorded by the code that builds the group."""
 
     #: An ordinary technique attack.
@@ -52,6 +54,7 @@ class ScenarioRunPlanSeedGroup(BaseModel):
     objective_sha256: str
     objective: str
     prompts: list["ScenarioRunPlanSeedPrompt"] = Field(default_factory=list)
+    seed_metadata: list[dict[str, Any]] | None = None
 
 
 class ScenarioRunPlanSeedPrompt(BaseModel):
@@ -62,6 +65,24 @@ class ScenarioRunPlanSeedPrompt(BaseModel):
     role: str | None = None
     sequence: int
     parameters: list[str] = Field(default_factory=list)
+
+
+class ScenarioRunPlanScorerBinding(BaseModel):
+    """
+    The objective scorer a pool selected for one atomic group.
+
+    Recorded only for runs that use a scorer pool. It is part of the group's id, so a
+    resumed run that would select a different scorer cannot match its saved groups.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Position of the selected candidate in the pool.
+    candidate_index: int = Field(ge=0)
+    #: The selected candidate's evaluation key, if it has one.
+    evaluation: str | None = None
+    #: Content hash of the selected scorer's identifier.
+    scorer_hash: str
 
 
 class ScenarioRunPlanAtomicGroup(BaseModel):
@@ -78,6 +99,28 @@ class ScenarioRunPlanAtomicGroup(BaseModel):
     #: None for plans persisted before kinds were recorded, so those plans round-trip unchanged.
     kind: ScenarioRunPlanGroupKind | None = None
     selected_technique_eval_hashes: list[str] | None = Field(default=None, min_length=1)
+    #: Unknown for legacy plans; saved attempts and result roles cannot establish topology.
+    is_compound: bool | None = None
+    #: The selected objective scorer for pool runs; absent for single-scorer runs.
+    objective_scorer_binding: ScenarioRunPlanScorerBinding | None = None
+    #: Which trial this group is, from 1, when the run sends each objective ``trials_per_objective`` times.
+    #: Absent for single-trial runs. A group's trials share its display group, technique, and scorer binding.
+    trial_index: int | None = Field(default=None, ge=1)
+
+    @property
+    def technique_label(self) -> str:
+        """
+        Name the technique this group's results count toward.
+
+        A baseline counts as ``baseline`` whatever its display group. Groups saved without a
+        technique name otherwise count under their display group.
+
+        Returns:
+            str: The technique label.
+        """
+        if self.kind == ScenarioRunPlanGroupKind.BASELINE:
+            return ScenarioRunPlanGroupKind.BASELINE.value
+        return self.technique_name or self.display_group
 
 
 class ScenarioRunPlan(BaseModel):
@@ -87,9 +130,11 @@ class ScenarioRunPlan(BaseModel):
     scenario_registry_name: str | None = None
     atomic_groups: list[ScenarioRunPlanAtomicGroup]
     seed_groups: list[ScenarioRunPlanSeedGroup]
+    #: Absent on plans created before run-owned seed snapshots.
+    stores_seed_groups: Literal[True] | None = None
 
     @model_validator(mode="after")
-    def _validate_normalized_plan(self) -> "ScenarioRunPlan":
+    def _validate_normalized_plan(self) -> Self:
         """
         Reject ambiguous IDs and invalid normalized references.
 
@@ -123,6 +168,7 @@ class ScenarioRunPlan(BaseModel):
 class ScenarioProgressHeader(BaseModel):
     """Compact persisted run header returned by the progress endpoint."""
 
+    dataset_preparation_pending: bool = False
     scenario_result_id: str
     scenario_name: str
     scenario_registry_name: str | None = None
@@ -146,6 +192,7 @@ class ScenarioProgressHeader(BaseModel):
     queue_position: int | None = Field(None, ge=1)
     active_scenario_result_id: str | None = None
     overload_summaries: list["ScenarioOverloadSummary"] = Field(default_factory=list)
+    seed_group_draw: SeedGroupDrawReport | None = None
 
 
 class ScenarioProgressScore(BaseModel):
@@ -156,6 +203,7 @@ class ScenarioProgressScore(BaseModel):
     status: ScoreStatus
     score_value: str | None = None
     score_rationale: str | None = None
+    score_category: list[str] = Field(default_factory=list)
 
 
 class ScenarioComponentIdentity(BaseModel):
@@ -263,6 +311,101 @@ class ScenarioExecutionUnit(BaseModel):
     seed_group_id: str
 
 
+class ScenarioObjectiveScorerAttribution(StrEnum):
+    """How a report knows which objective scorer judged a set of execution units."""
+
+    #: The unit's effective result recorded the objective scorer it ran with.
+    RECORDED = "recorded"
+    #: Only the run plan's scorer-pool binding names the scorer.
+    PLANNED = "planned"
+    #: Only the identifier of a single-scorer run names the scorer.
+    RUN = "run"
+    #: The recorded scorer disagrees with the planned binding.
+    CONFLICT = "conflict"
+    #: Saved evidence cannot identify one scorer, including mixed or incomplete child scorer evidence.
+    UNKNOWN = "unknown"
+
+
+class ScenarioObjectiveScorerScope(StrEnum):
+    """Whether a scenario's completed results come from one identified objective scorer."""
+
+    #: One identified scorer judged every completed unit.
+    SINGLE_SCORER = "single_scorer"
+    #: Completed units were judged by more than one scorer, or by an identified and an unidentified one.
+    MIXED_SCORERS = "mixed_scorers"
+    #: Completed units exist, but the scorer that judged them is unknown or conflicting.
+    UNKNOWN_SCORER = "unknown_scorer"
+    #: No unit has completed.
+    NO_RESULTS = "no_results"
+
+
+class ScenarioObjectiveScorerStatistics(BaseModel):
+    """
+    Effective execution-unit statistics for the units one objective scorer judged.
+
+    Success rates are only comparable within one objective scorer: different scorers apply different rubrics.
+    ``attribution`` is the weakest evidence used for any attempted unit in the set.
+    """
+
+    attribution: ScenarioObjectiveScorerAttribution
+    #: Content hash of the scorer's identifier; None for unknown or conflicting attribution.
+    scorer_hash: str | None = None
+    #: The scorer's identifier when a result or the run records it.
+    scorer_identifier: ComponentIdentifier | None = None
+    #: Position of the scorer in the run's scorer pool, for pool runs.
+    candidate_index: int | None = None
+    #: The pool candidate's evaluation key, if it has one.
+    evaluation: str | None = None
+    #: Counts across the units this scorer judged.
+    overall: ScenarioProgressCounts
+    #: Counts keyed by atomic attack name.
+    atomic_attacks: dict[str, ScenarioProgressCounts] = Field(default_factory=dict)
+
+
+class ScenarioObjectiveTrial(BaseModel):
+    """One planned trial of an objective, counted the way ``count_execution_units`` counts its unit."""
+
+    atomic_group_id: str
+    #: The trial's latest top-level result; None while the trial is pending.
+    latest_result_id: str | None = None
+    #: Historical retry pressure, including new executions of the trial.
+    retries: int = Field(default=0, ge=0)
+    #: Historical errored executions.
+    errors: int = Field(default=0, ge=0)
+    #: The most recent errored execution's error message, or its error type.
+    latest_error_message: str | None = None
+
+
+class ScenarioObjectiveSummary(BaseModel):
+    """Read-time verdict and latest trial counts for one seed and technique configuration."""
+
+    seed_group_id: str
+    technique_name: str
+    technique_eval_hash: str
+    #: Planned trials in trial order.
+    trials: list[ScenarioObjectiveTrial]
+    #: The display group of every trial; None when the trials span display groups.
+    display_group: str | None = None
+    outcome: AttackOutcome | None = None
+    planned: int = Field(ge=1)
+    pending: int = Field(ge=0)
+    outcomes: OutcomeStatistics
+    #: The trials' retries combined.
+    retries: int = Field(default=0, ge=0)
+    #: The trials' errors combined.
+    errors: int = Field(default=0, ge=0)
+
+
+class ScenarioObjectiveCounts(BaseModel):
+    """Verdicts for a set of objectives, separate from their trial outcomes."""
+
+    #: Objectives, each counted once per technique configuration.
+    planned: int = Field(ge=1)
+    #: Objectives with a verdict.
+    completed: int = Field(ge=0)
+    outcomes: OutcomeStatistics
+
+
 class ScenarioExecutionStatistics(BaseModel):
     """
     Effective execution-unit statistics for one scenario run, calculated by ``pyrit.analytics``.
@@ -284,6 +427,25 @@ class ScenarioExecutionStatistics(BaseModel):
     atomic_attack_attempts: dict[str, int] = Field(default_factory=dict)
     #: Attempts excluded from logical-unit counts, but retained in producer counts.
     unattributed_attempts: int = Field(default=0, ge=0)
+    #: Counts per objective scorer, in plan (or first-attempt) order.
+    objective_scorers: list[ScenarioObjectiveScorerStatistics] = Field(default_factory=list)
+    #: Whether one identified scorer judged every completed unit.
+    objective_scorer_scope: ScenarioObjectiveScorerScope = ScenarioObjectiveScorerScope.NO_RESULTS
+    objective_summaries: list[ScenarioObjectiveSummary] = Field(default_factory=list)
+    #: Objective verdicts keyed by display group label, from a complete saved plan.
+    display_group_objectives: dict[str, ScenarioObjectiveCounts] = Field(default_factory=dict)
+    #: Attack-only counts when explicit baseline groups exist; otherwise use ``overall``.
+    attack_counts: ScenarioProgressCounts | None = None
+    #: Explicit baseline counts, or None when the plan has no baseline groups.
+    baseline_counts: ScenarioProgressCounts | None = None
+    #: Attack-side attempts, retaining unattributed attempts and excluding duplicate envelopes.
+    attack_attempts: int = Field(default=0, ge=0)
+    #: Attack-side scorer statistics, attributed against the complete original plan.
+    attack_objective_scorers: list[ScenarioObjectiveScorerStatistics] = Field(default_factory=list)
+    attack_technique_count: int = Field(default=0, ge=0)
+    attack_objective_count: int = Field(default=0, ge=0)
+    #: Attack-side objective verdicts when the plan repeats trials; None for single-trial and legacy runs.
+    attack_objective_verdicts: ScenarioObjectiveCounts | None = None
 
 
 class ScenarioTechniqueProgress(ScenarioProgressCounts):
@@ -306,6 +468,8 @@ class ScenarioDisplayGroupProgress(ScenarioProgressCounts):
     atomic_attack_names: list[str]
     #: Member atomic group IDs, so clients can attribute attempts without matching display text.
     atomic_group_ids: list[str] = Field(default_factory=list)
+    #: Objective verdicts from the complete saved plan.
+    objectives: ScenarioObjectiveCounts | None = None
 
 
 class ScenarioSeedGroupProgress(ScenarioProgressCounts):
@@ -313,6 +477,7 @@ class ScenarioSeedGroupProgress(ScenarioProgressCounts):
 
     id: str
     objective: str | None = None
+    objective_summaries: list[ScenarioObjectiveSummary] = Field(default_factory=list)
 
 
 class ScenarioAtomicGroupProgress(ScenarioProgressCounts):
@@ -335,6 +500,8 @@ class ScenarioObjectiveScorerMetrics(BaseModel):
     precision: float | None = Field(default=None, ge=0, le=1)
     recall: float | None = Field(default=None, ge=0, le=1)
     average_score_time_seconds: float | None = Field(default=None, ge=0)
+    num_responses: int | None = Field(default=None, ge=0)
+    num_input_responses: int | None = Field(default=None, ge=0)
 
 
 class ScenarioScorerIdentity(ScenarioComponentIdentity):
@@ -365,7 +532,10 @@ class ScenarioActiveConversation(BaseModel):
     """A saved objective conversation and the scan execution that produced it."""
 
     attack_result_id: str
+    #: The conversation the attack is working on, or the recorded objective conversation.
     conversation_id: str
+    #: Every objective conversation the attack has started so far, in first-use order.
+    conversation_ids: list[str] = Field(default_factory=list)
     atomic_attack_name: str
     seed_group_id: str | None = None
     objective: str

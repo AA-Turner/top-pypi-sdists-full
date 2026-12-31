@@ -3,7 +3,9 @@
 from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import partial
 from typing import Any
 from ....sdk import errors
 from ...delivery import accounting
@@ -11,6 +13,7 @@ from ....foundation.token_budget.token_budget import MIN_TOKENS as _MIN_TOKEN_BU
 from ....foundation.token_budget.token_budget import MAX_TOKENS as _MAX_TOKEN_BUDGET
 from ....foundation.token_budget.token_budget import Budget
 from ....shared.reads.search_contract import (
+    BackendCorpus,
     BackendRetrieval,
     BackendSearchState,
     Channel,
@@ -20,16 +23,17 @@ from ....shared.reads.search_contract import (
     EnvelopeState,
     MissingMarker,
     SearchSort,
-    ToolCorpus,
     is_docs_only)
 from probe.mcp.tools.corpora.team import (
     _collapse_experiments,
     _exact_result,
     _in_project,
-    _interleave,
     _section,
     _semantic_result,
     get_collapse_key,
+    get_named_sessions,
+    get_offered_views,
+    merge_channels,
 )
 from probe.mcp.tools.corpus import NON_BACKEND_CORPORA, _map_search_in
 from probe.mcp.tools.shaping.cursors import (
@@ -41,21 +45,80 @@ from probe.mcp.tools.shaping.cursors import (
     split_search_cursor,
 )
 from probe.mcp.tools.shaping.people import get_owner_echo
-from probe.mcp.tools.shaping.shaping import _fit_whole_results
-from probe.mcp.tools.view import _supported_views
+from probe.mcp.tools.shaping.shaping import _fit_whole_results, make_result_row
 
+#: Chats listed beside the results of a search whose filter left chats out.
+_CHATS_BESIDE = 5
 # Backend caps top_k / exact_limit.
 _BACKEND_CHANNEL_CAP = 50
 
-#: Said on a project-scoped search naming `transcripts`: project scope keeps only hits resolving to
-#: the project, a transcript (keyless connector document) resolves to none, so every transcript hit
-#: is dropped before ranking. Silence read as "no session mentioned it"; the sessions view plus a
-#: per-transcript grep is exact and fully scoped.
-_TRANSCRIPTS_NOT_PROJECT_SCOPED = (
-    "transcripts are not project-scoped: a project_id search drops every transcript hit. "
+#: Why a search for projects, experiments or runs did not cover chats; `_ChatsBeside.describe` ends the sentence. Left unsaid,
+#: the assistant asked for `projects` and answered without the chat that said what they were made for.
+_CHATS_NOT_IN_SEARCH_IN = "search_in left out `transcripts`"
+#: Chats belong to no workspace, so the backend leaves them out unless `transcripts` is named.
+_CHATS_NOT_IN_WORKSPACE = "a workspace_id search leaves out chats, which belong to no workspace"
+#: What was said in a chat resolves to no project, so those hits are dropped before ranking. The sessions view plus
+#: a per-transcript grep is exact and fully scoped.
+_CHATS_NOT_PROJECT_SCOPED = (
+    "a project_id search finds chats by name only, never by what was said in them. "
     "For a project's sessions use entity view=sessions on the project (newest first), "
     "then entity view=transcript on a session with view_options.grep."
 )
+
+
+def _get_chats_left_out(corpus: list[str] | None, workspace_id: str | None) -> str | None:
+    """Which filter kept a search for projects, experiments or runs from the chats, if one did. `corpus` as sent: None is
+    every corpus. A search for files or papers alone asked for no chats: nothing to say."""
+    if corpus is None:
+        return _CHATS_NOT_IN_WORKSPACE if workspace_id is not None else None
+    is_left_out = BackendCorpus.EXPERIMENTS in corpus and BackendCorpus.TRANSCRIPTS not in corpus
+    return _CHATS_NOT_IN_SEARCH_IN if is_left_out else None
+
+
+@dataclass(frozen=True)
+class _ChatsBeside:
+    """The chats beside a search whose filter left chats out."""
+
+    #: Which filter left them out.
+    left_out: str
+    #: One line each, best first; None when none was found and not every part of the lookup answered.
+    rows: list[dict] | None
+    #: This computer's workspace limit hides the team's chats.
+    is_withheld: bool = False
+
+    @classmethod
+    def read(cls, left_out: str, response: Any, api_base_url: str | None, *, is_recent: bool) -> _ChatsBeside:
+        """The answer's `chats_beside`, newest first when `is_recent`; a server that does not know the field sends none, which reads as not read."""
+        section = response.get("chats_beside") if isinstance(response, dict) else None
+        if not isinstance(section, dict):
+            return cls(left_out, None)
+        if section.get("is_withheld"):
+            return cls(left_out, [], is_withheld=True)
+        said = [(_semantic_result(row, api_base_url=api_base_url), row) for row in section.get("results") or []]
+        found = merge_channels([], said, get_named_sessions(section))
+        if is_recent:
+            found.sort(key=lambda pair: _get_written_at(*pair), reverse=True)
+        rows = [make_result_row(hit) for hit, _ in found if hit["entity_type"] == EntityType.SESSION]
+        return cls(left_out, rows[:_CHATS_BESIDE] if rows or section.get("is_complete") else None)
+
+    def describe(self, shown: int) -> str:
+        """The page's note, when it lists `shown` of them."""
+        if self.is_withheld:
+            return f"{self.left_out}; this computer's workspace limit hides the team's chats."
+        if self.rows is None:
+            return (
+                f"{self.left_out}, and the chats could not be read just now: to read them, name `transcripts` in "
+                "search_in."
+            )
+        if not self.rows:
+            return f"{self.left_out}; no chat matched either."
+        if not shown:
+            # No longer than "none matched": the first result may have only this room.
+            return f"{self.left_out}; matches had no room."
+        return (
+            f"{self.left_out}. What a project or run was made for is usually said in a chat: `chats` lists the team's "
+            "that match best, so open one before you answer what belongs to what."
+        )
 
 
 def _echoes_project_scope(response: Any, project_id: str) -> bool:
@@ -121,9 +184,10 @@ def _say_unsupported_retrieval(retrieval: BackendRetrieval) -> Iterator[None]:
         ) from None
 
 
-def _get_written_at(row: Any) -> tuple[bool, datetime]:
-    """A hit's `updated_at` as a sort key, `(False, min)` when it has none or it does not parse."""
-    value = row.get("updated_at") if isinstance(row, dict) else None
+def _get_written_at(hit: dict, row: dict) -> tuple[bool, datetime]:
+    """When a hit was last written, as a sort key: `(False, min)` when it has no date or it does not parse. A chat's
+    is the live one its card shows, whichever channel found it: the index can be days behind."""
+    value = hit["card"].get("last_active_at") if hit["entity_type"] == EntityType.SESSION else row.get("updated_at")
     try:
         moment = datetime.fromisoformat(str(value).replace("Z", "+00:00")) if value else None
     except ValueError:
@@ -230,6 +294,8 @@ class SearchMixin:
         if docs_asked:
             search_in = [v for v in search_in if v not in NON_BACKEND_CORPORA]
         corpus, unsupported = _map_search_in(search_in)
+        # Page one only: a later page continues the channels. A project's chats have their own view.
+        chats_left_out = _get_chats_left_out(corpus, workspace_id) if project_id is None and not cursor else None
         # After a cut the cursor also names the hits not yet shown (`rest`): this page re-reads the same channels
         # and shows exactly those, in their order, so a re-ranked index cannot skip or repeat one.
         page = split_search_cursor(cursor)
@@ -289,6 +355,8 @@ class SearchMixin:
                 # Omitted for an agentic search: its body stays byte-identical to earlier clients'.
                 retrieval=retrieval.value if lookup_page else None,
                 include_semantic=False if lookup and not lookup_page else None,
+                # Looked up in this one request, beside the channels, so it adds no wait and no second search.
+                chats_beside=_CHATS_BESIDE if chats_left_out else None,
                 **people,
             )
         exact = _section(response, Channel.EXACT)
@@ -318,15 +386,16 @@ class SearchMixin:
             isinstance(raw_semantic, dict) and raw_semantic.get("retrieval") == retrieval
         )
         keyword_ran = retrieval_ran and retrieval is BackendRetrieval.KEYWORD
-        merged = _interleave(
+        merged = merge_channels(
             [(_exact_result(row, api_base_url=self._api_base_url), row) for row in exact["results"]],
             [(_semantic_result(row, keyword=keyword_ran, api_base_url=self._api_base_url), row)
              for row in semantic["results"]],
+            get_named_sessions(response),
         )
         if people["sort"]:
             # Newest first across BOTH channels (D16): a round-robin would put an old exact hit
             # above a newer semantic one and cut the newer at `top_k`. Undated hits go last.
-            merged.sort(key=lambda pair: _get_written_at(pair[1]), reverse=True)
+            merged.sort(key=lambda pair: _get_written_at(*pair), reverse=True)
         results = [hit for hit, _ in merged]
         if collapse == EntityType.EXPERIMENT:
             results = _collapse_experiments(results)
@@ -344,18 +413,24 @@ class SearchMixin:
             else:
                 # A channel that failed this time may still hold them: they stay on the cursor, not gone.
                 held = unfound
-            results = [hit for _, hit in keyed]
+        elif page.named:
+            keyed = [(mark, hit) for mark, hit in keyed if mark not in page.named]
+        results = [hit for _, hit in keyed]
+        # Page one names chats, and only it: what it found by name alone is remembered for the pages after.
+        named = page.named if cursor else tuple(
+            mark for mark, hit in keyed
+            if hit["entity_type"] == EntityType.SESSION and hit["why_matched"]["channel"] == Channel.EXACT)
+        if page.rest is not None and not held:
+            # Still owed and not found again (a name lookup can time out): its passage may yet bring it.
+            named = tuple(mark for mark in named if mark not in unfound)
         # What follows every hit fetched here: the channel cursors of the page that fetched them.
         then = (
             (page.then_exact, page.then_semantic) if page.rest is not None else (exact["cursor"], semantic["cursor"])
         )
-        # `top_k` is a TOTAL, so the merge applies it; both channels were asked for all of it.
-        fetched = len(results)
-        results = results[:top_k]
         missing, semantic_lost = self._collect_search_gaps(
             exact=exact, exclude_agent_session=exclude_agent_session,
             exclude_origin_session=exclude_origin_session, lookup_page=lookup_page, retrieval=retrieval,
-            retrieval_ran=retrieval_ran, raw_semantic=raw_semantic, response=response, results=results,
+            retrieval_ran=retrieval_ran, raw_semantic=raw_semantic, response=response, results=results[:top_k],
             semantic=semantic, unsupported=unsupported,
         )
         if gone:
@@ -364,6 +439,10 @@ class SearchMixin:
         # CLAMPED, not validated: the tool surface constrains this (ge=512, le=8000) but Python callers
         # get no validation, and the graceful answer to "600000" is the biggest legal budget, not a traceback.
         budget = Budget(max(_MIN_TOKEN_BUDGET, min(int(token_budget), _MAX_TOKEN_BUDGET)))
+        chats = (
+            _ChatsBeside.read(chats_left_out, response, self._api_base_url, is_recent=bool(people["sort"]))
+            if chats_left_out else None
+        )
         # Docs beside the team's results: FIRST page only (a cursor page continues the team's channels,
         # not the docs), in at most half the budget, measured inside `_payload` so team cards get the rest.
         docs_hits: list[dict] | None = None
@@ -377,13 +456,17 @@ class SearchMixin:
             if docs_left_out:
                 missing.append(MissingMarker.RESULTS_BEYOND_BUDGET)
 
-        def _payload(rows: list[dict], budget_note: dict | None, *, is_wire: bool = False) -> dict:
+        def _payload(
+            rows: list[dict], budget_note: dict | None, more: list[dict], *, beside: list[dict], is_wire: bool = False
+        ) -> dict:
             data: dict[str, Any] = {
                 "query": query,
                 # Who `owner` matched, so a wrong match is seen (D4).
                 **get_owner_echo(response),
                 "collapse": collapse,
                 "results": rows,
+                # Found, but past `top_k` or no room for the card: one line each while there is room; `results_available` counts the rest.
+                **({"more_results": more} if more else {}),
                 "channels": {
                     Channel.EXACT.value: {"error": exact["error"]},
                     # `lost_channels`: the engine's OWN dead channels ("bm25", "vector", "graph",
@@ -415,13 +498,13 @@ class SearchMixin:
                 "active_runs_count": exact.get("active_runs_count"),
                 "unsupported_values": unsupported,
             }
-            if project_id is not None and (
-                not search_in or ToolCorpus.TRANSCRIPTS in search_in
-            ):
-                # Said, not marked: the search RAN and its other corpora are right; the caller asked
-                # something of transcripts it cannot do. Omitted `search_in` asks for EVERY corpus
-                # (`_map_search_in`), transcripts included, so the silence would be the same.
-                data["note"] = _TRANSCRIPTS_NOT_PROJECT_SCOPED
+            # Said, not marked: the search RAN and its other corpora are right.
+            if chats is not None:
+                data["note"] = chats.describe(len(beside))
+            elif project_id is not None and (corpus is None or BackendCorpus.TRANSCRIPTS in corpus):
+                data["note"] = _CHATS_NOT_PROJECT_SCOPED
+            if beside:
+                data["chats"] = beside
             if docs_hits is not None:
                 data["docs"] = docs_hits
                 if docs_note:
@@ -432,12 +515,12 @@ class SearchMixin:
             # route to an address with no views: browse and card carry `available_views`, so an agent
             # on the cheap step knew what to ask and one on the expensive step did not. Keyed by kind,
             # once per response (as browse does), not per hit. Terminal hits fall out free:
-            # `_supported_views` answers [] for a document or file, and entity has no route for them.
+            # `get_offered_views` answers [] for a document or file, and entity has no route for them.
             offered = {}
-            for row in rows:
+            for row in (*rows, *more, *beside):
                 kind = str(row.get("entity_type") or "")
                 if kind and kind not in offered:
-                    views = _supported_views(kind)
+                    views = get_offered_views(kind)
                     if views:
                         offered[kind] = views
             if offered:
@@ -449,7 +532,8 @@ class SearchMixin:
             # None when not even one card fits: the refusal names the budget to repeat this call with.
             left = tuple(mark for mark, _ in keyed[len(rows):]) + held or None
             next_cursor = (
-                None if keyed and not rows else join_search_cursor(SearchCursor(exact_cursor, semantic_cursor, left, *then))
+                None if keyed and not rows else join_search_cursor(
+                    SearchCursor(exact_cursor, semantic_cursor, left, *then, named))
             )
             if left and not is_deliverable(next_cursor):
                 # Too big to deliver (long bound filters): no cursor; `fits_all_at_token_budget` names the budget.
@@ -470,8 +554,11 @@ class SearchMixin:
         # Mixed, the team's budget hints (`fits_all_at_token_budget`, `min_token_budget`) are measured
         # with the docs list as packed at THIS budget's half share, not the budget they name.
         return _fit_whole_results(
-            results, _payload, budget, available=fetched,
-            measure=lambda rows, note: _payload(rows, note, is_wire=True),
+            # `top_k` is a TOTAL, so it caps the cards here; both channels were asked for all of it.
+            results, _payload, budget, max_cards=top_k,
+            measure=partial(_payload, is_wire=True), beside=(chats.rows if chats else None) or [],
+            # A `rest` page shows hits an earlier page left for it: all its room goes to their cards.
+            should_list_rest=page.rest is None,
         )
 
 

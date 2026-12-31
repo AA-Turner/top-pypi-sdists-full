@@ -174,16 +174,23 @@ def _rank(config: RuntimeConfig, mode: str | None) -> int:
     return usual
 
 
-def agent_may_ask(config: RuntimeConfig, mode: str | None, default: str | None, may_escalate: bool) -> None:
-    """Raises Forbidden when an agent asks for more than the owner set up (`agents_may_escalate`)."""
+def agent_may_ask(
+    config: RuntimeConfig, mode: str | None, default: str | None, may_escalate: bool, its_own: str | None = None
+) -> None:
+    """Raises Forbidden when an agent asks for more than the owner set up (`agents_may_escalate`) and than what it runs
+    in itself: `its_own`, that mode as this runtime has it (`sessions/inherit.py`). A dangerous mode is asked for only
+    by one that runs in that very mode; the owner's default being dangerous does not open it."""
     chosen = find(config, mode)
-    if chosen is None or may_escalate:
+    if chosen is None or may_escalate or chosen.id == its_own:
         return
     if chosen.dangerous:
         raise Forbidden(
             f"an agent cannot start a session in {chosen.id} (the owner's to choose: launch.agents_may_escalate)"
         )
-    if _rank(config, mode) > _rank(config, default):
+    highest = _rank(config, default)
+    if find(config, its_own) is not None:
+        highest = max(highest, _rank(config, its_own))
+    if _rank(config, mode) > highest:
         raise Forbidden(
             f"an agent cannot start a session above the default mode ({default or AGENTS_OWN}) in {chosen.id}"
         )

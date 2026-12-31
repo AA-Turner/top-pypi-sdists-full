@@ -1667,3 +1667,111 @@ fn finished_tool_error_code<'a>(result: &'a Value, call_id: &str) -> Option<&'a 
         })?["result"]["error"]["code"]
         .as_str()
 }
+
+///
+/// *Prepare*: Two programmatic provided tools taking `{"id": integer}`, one denied by policy and
+/// one allowed, called with `{"id": 5000000000}` inside a `run_typescript` program.
+/// *Do*: Run the program to completion both with in-place settlement and by replay.
+/// *Assert*: Both paths produce byte-identical transitions and checkpoints, keep integer
+/// `5000000000` (no `.0`) on both the denied operation and the dispatched pending call, and settle
+/// the denied calls in fewer isolates in place.
+///
+#[test]
+fn settling_denied_rounds_with_large_integers_matches_replay() {
+    // Prepare
+    let schema = json!({
+        "type": "object",
+        "properties": {"id": {"type": "integer"}},
+        "required": ["id"],
+        "additionalProperties": false,
+    });
+    let mut cfg = config();
+    cfg.capabilities.tool_groups = serde_json::from_value(json!([{
+        "name": "api",
+        "tools": [
+            {"name": "denied_item", "description": "Denied lookup.", "input_schema": schema, "exposure": "programmatic"},
+            {"name": "fetch_item", "description": "Allowed lookup.", "input_schema": schema, "exposure": "programmatic"},
+        ],
+    }]))
+    .expect("provided tool configuration is valid");
+    cfg.settings.tools.permissions = Some(
+        serde_json::from_value(json!({
+            "rules": [{"tools": ["api.denied_item"], "decision": "deny", "allowlist": [], "denylist": [], "sensitive": []}],
+            "default": "allow",
+        }))
+        .expect("permission policy is valid"),
+    );
+    cfg.settings.tools.programmatic.max_elapsed_ms = 300_000;
+    let source = r#"
+async function main() {
+  let denied = 0;
+  for (let i = 0; i < 2; i += 1) {
+    try { await tools.api.denied_item({ id: 5000000000 }); } catch (e) { if (e.code === 'permission_denied') denied += 1; }
+  }
+  const fetched = await tools.api.fetch_item({ id: 5000000000 });
+  return { denied, id: fetched.id };
+}
+"#;
+    let run_once = |cfg: &HarnessConfig| -> ProgramRun {
+        let before = crate::core::testing::isolates_created_on_this_thread();
+        let mut session = HarnessSession::create(cfg.clone()).expect("session creates");
+        let mut transitions = Vec::new();
+        let mut apply = |session: &mut HarnessSession, inp| {
+            let res = accepted_value(session.apply(inp));
+            transitions.push((res.clone(), checkpoint_value(session)));
+            res
+        };
+        let started = apply(
+            &mut session,
+            input(1, user_message("turn-large-int", "fetch item", "queue")),
+        );
+        let pending = apply(
+            &mut session,
+            input(
+                2,
+                run_typescript_completions(dispatched_action_id(&started), &[("program", source)]),
+            ),
+        );
+        let action = &pending["transition"]["next"]["directives"][0]["action"];
+        apply(
+            &mut session,
+            input(
+                3,
+                json!({
+                    "type": "tool_succeeded",
+                    "action_id": action["action_id"],
+                    "call_id": action["call_id"],
+                    "result": {"type": "success", "content": [], "structured_content": {"id": 5_000_000_000_u64}},
+                }),
+            ),
+        );
+        ProgramRun {
+            transitions,
+            isolates_created: crate::core::testing::isolates_created_on_this_thread() - before,
+        }
+    };
+
+    // Do
+    let in_place = run_once(&cfg);
+    let replayed = {
+        let _replay = crate::core::testing::settle_rounds_by_replay();
+        run_once(&cfg)
+    };
+
+    // Assert
+    assert_same_transitions(&in_place, &replayed);
+    assert_eq!(
+        serde_json::to_string(&in_place.transitions).unwrap(),
+        serde_json::to_string(&replayed.transitions).unwrap()
+    );
+    let (pending_transition, pending_checkpoint) = &in_place.transitions[1];
+    let pending_args =
+        &pending_transition["transition"]["next"]["directives"][0]["action"]["call"]["arguments"];
+    let denied_args = &pending_checkpoint["turn"]["phase"]["batch"]["executions"][0]["execution"]["operations"]
+        [0]["function"]["arguments"];
+    for args in [pending_args, denied_args] {
+        assert_eq!(args["id"].as_u64(), Some(5_000_000_000));
+        assert_eq!(serde_json::to_string(args).unwrap(), r#"{"id":5000000000}"#);
+    }
+    assert!(in_place.isolates_created < replayed.isolates_created);
+}

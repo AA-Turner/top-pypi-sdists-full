@@ -4,6 +4,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from probe.generated.api_paths import ARTIFACT_SESSIONS, SESSIONS
+
 from ...sdk import errors
 from probe.mcp.source.people import PeopleFilters
 from ..delivery.context import current_delivery, source_changed
@@ -44,7 +46,7 @@ class SessionReadsMixin:
         """``GET /v1/artifacts/{id}/sessions``: `{sessions, session_total}`, the
         captured sessions that registered or touched the file."""
         return self.client.transport.get(
-            f"/v1/artifacts/{artifact_id}/sessions", params={"limit": limit}
+            ARTIFACT_SESSIONS.format(artifact_id=artifact_id), params={"limit": limit}
         )
 
     def fetch_sessions(
@@ -66,7 +68,7 @@ class SessionReadsMixin:
             parameters["project_id"] = project_id
         if cursor:
             parameters["cursor"] = cursor
-        return self.client.transport.get("/v1/sessions", params=parameters) or {}
+        return self.client.transport.get(SESSIONS, params=parameters) or {}
 
     # -- an entity's sessions, one page at a time ------------------------------
 

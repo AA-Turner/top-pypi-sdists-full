@@ -26,13 +26,13 @@ from dreamscale.attended.runner import (
 )
 from dreamscale.constants import MODEL_BIMANUAL_YAM
 from dreamscale.embodiments import YAM
-from dreamscale.model_names import public_model
+from dreamscale.model_names import listed_model, public_model
 from dreamscale.policy.cartesian import PoseApproximation
 from dreamscale.policy.deployment import runs_robot_deployments
 from dreamscale.policy.flux3_deployment import FLUX3_BASE_MODEL
 from dreamscale.policy.remote import aconnect
 from dreamscale.policy.runtime.action_smoothing import resolve_action_smoothing
-from dreamscale.policy.runtime.contract import runtime_contract_for_model
+from dreamscale.policy.runtime.contract import follows_server_contract, runtime_contract_for_model
 from dreamscale.policy.runtime.savgol import resolve_savgol
 from dreamscale.yam import YamEndEffectorObservation
 
@@ -49,6 +49,7 @@ __all__ = [
 ]
 
 YAM_RUNNER_MODELS = YAM.policy_models
+_LISTED_AS = ("Bimanual YAM", "robot")  # this robot in GET /v1/models ``runs_on``
 _END_EFFECTOR_BINDINGS = {
     RHO_YAM_BOX_MODEL_ID: {
         "coordinate_frame": RHO_YAM_BOX_MODEL_ID,
@@ -186,6 +187,20 @@ def _runs_on_yam(model, checkpoint):
     return model in YAM_RUNNER_MODELS or (runs_robot_deployments(model) and bool(checkpoint))
 
 
+def _listed_for_yam(model, checkpoint):
+    """A shared model or custom deployment this SDK has no contract for: shared models must
+    be listed on Bimanual YAM in GET /v1/models; custom deployments are checked once connected
+    (their session contract must act in two-arm hand poses)."""
+    if not follows_server_contract(model):
+        return False
+    if checkpoint not in (None, "base"):
+        return True
+    row = listed_model(model)
+    return row is not None and row.get("billing") != "per_token" and any(
+        (place.get("name"), place.get("kind")) == _LISTED_AS for place in row.get("runs_on") or ()
+    )
+
+
 def check_can(config, *, print_fn=print, discover_can=discover_can_interfaces):
     """Show each arm's CAN bus; refuse unless every bus is up, ERROR-ACTIVE at 1 Mbit/s."""
     print_fn(
@@ -222,15 +237,17 @@ class YamTaskRunner(AttendedTaskRunner):
         self, rig, *, model=MODEL_BIMANUAL_YAM, connect=aconnect, observe=None,
         end_effector_adapter=None, **options,
     ):
-        if not _runs_on_yam(model, options.get("checkpoint")):
+        # A session adapter given here is run_yam's for a model it found listed on this robot.
+        given = getattr(end_effector_adapter, "require_session", None) is not None
+        if not given and not _runs_on_yam(model, options.get("checkpoint")):
             raise ValueError(f"{public_model(model)} doesn't run on YAM. {errors.SEE_MODELS}")
         if model in _END_EFFECTOR_BINDINGS and end_effector_adapter is None:
             raise YamHardwareError("Rho-YAM requires a calibrated end-effector adapter.")
         contract = None
         module = _adapter_module(model)
         # A deployment base's adapter: its session names the chunk once it connects.
-        self._adapted = module is not None
-        if module is not None:
+        self._adapted = module is not None or given
+        if self._adapted:
             adapter = end_effector_adapter or module.ADAPTER(rig.config)
             end_effector_adapter = adapter
             observe = observe or (lambda ctx: adapter.observe(rig.observe(ctx)))
@@ -339,7 +356,8 @@ def run_yam(
         connect = aconnect
     print_fn = safe_printer(print_fn)
     instruction = task_instructions(instruction)
-    if not _runs_on_yam(model, checkpoint):
+    tool_pose = not _runs_on_yam(model, checkpoint)
+    if tool_pose and not _listed_for_yam(model, checkpoint):
         raise ValueError(f"{public_model(model)} doesn't run on YAM. {errors.SEE_MODELS}")
     contract, strategy = validate_run_options(
         model, label=YAM.label, mode=mode, region=region, provider=provider, speed=speed,
@@ -364,7 +382,17 @@ def run_yam(
     elif module is not None and end_effector_adapter is None:
         # Its kinematics load (and refuse a rig they don't describe) before anything opens.
         end_effector_adapter = module.ADAPTER(config)
-    if module is not None:
+    elif tool_pose and end_effector_adapter is None:
+        from .yam_tool_pose import YamToolPoseAdapter
+
+        end_effector_adapter = YamToolPoseAdapter(
+            config, model=model, use_deployment_cameras=bool(checkpoint),
+        )
+    if tool_pose and mode == "auto":
+        # Sync even where the session's own default is async: an answer that takes longer than the
+        # motion it holds arrives stale in async, so every row is dropped and the arms hold still.
+        mode = "sync"
+    if module is not None or tool_pose:
         contract = end_effector_adapter.provisional_contract()
     elif end_effector_adapter is not None:
         contract = _end_effector_execution_contract(model, end_effector_adapter)

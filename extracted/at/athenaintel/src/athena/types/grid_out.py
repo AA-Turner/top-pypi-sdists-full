@@ -42,6 +42,11 @@ class GridOut(UniversalBaseModel):
     What each row is checked against, in order.
     """
 
+    exclude_grids: typing.List[str] = pydantic.Field()
+    """
+    Other Grids of the workspace, by asset id. A run that looks for rows leaves out the rows of theirs that meet every one of their criteria. Whoever starts one has to be able to open each.
+    """
+
     question: str = pydantic.Field()
     """
     What the Grid looks for. Empty until somebody says.

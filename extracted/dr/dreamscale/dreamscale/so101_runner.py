@@ -17,6 +17,7 @@ from dreamscale import errors
 from dreamscale.attended.lifecycle import safe_printer
 from dreamscale.attended.runner import (
     AttendedTaskRunner,
+    _close_quietly,
     run_attended,
     task_instructions,
     validate_run_options,
@@ -28,14 +29,16 @@ from dreamscale.hardware.so101_rig import (
     DEFAULT_MAX_JOINT_VELOCITY,
     So101Rig,
 )
-from dreamscale.model_names import public_model
+from dreamscale.model_names import listed_model, public_model
 from dreamscale.policy.deployment import runs_robot_deployments
 from dreamscale.policy.exported_deployments import exported_base
 from dreamscale.policy.remote import aconnect
 from dreamscale.policy.runtime.action_smoothing import resolve_action_smoothing
+from dreamscale.policy.runtime.contract import follows_server_contract
 from dreamscale.policy.runtime.savgol import resolve_savgol
 
 SO101_RUN_MODELS = SO101.policy_models
+_LISTED_AS = ("SO-101", "robot")  # this robot in GET /v1/models ``runs_on``
 COMMAND = "dreamscale run so101"
 
 
@@ -111,19 +114,87 @@ def _default_robot_factory() -> Any:
     )
 
 
-def rig_cameras(robot_factory, model=None):
+def _runs_on_so101(model: str, checkpoint: str | None) -> bool:
+    return model in SO101_RUN_MODELS or (runs_robot_deployments(model) and bool(checkpoint))
+
+
+def _listed_for_so101(model: str, checkpoint: str | None) -> bool:
+    """A shared model or custom deployment this SDK has no contract for: shared models must
+    be listed on SO-101 in GET /v1/models; custom deployments are checked once connected
+    (their session contract must act in single-arm hand poses)."""
+    if not follows_server_contract(model):
+        return False
+    if checkpoint not in (None, "base"):
+        return True
+    row = listed_model(model)
+    return row is not None and row.get("billing") != "per_token" and any(
+        (place.get("name"), place.get("kind")) == _LISTED_AS for place in row.get("runs_on") or ()
+    )
+
+
+def _camera_roles_for(model: str, mapped_roles, *, tool_pose: bool) -> tuple[str, ...]:
+    if tool_pose:
+        roles = tuple(role for role in SO101.camera_roles if role in set(mapped_roles))
+        if "side" not in roles:
+            raise errors.catalog("so101_not_set_up")
+        return roles
+    try:
+        return SO101.roles_for(model or SO101_RUN_MODELS[0], mapped_roles)
+    except ValueError as exc:
+        raise errors.catalog("so101_not_set_up") from exc
+
+
+def rig_cameras(robot_factory, model=None, *, tool_pose: bool = False):
     """The rig file's cameras for the stock robot; a custom robot_factory brings its own
-    (capture_frames). Raises so101_not_set_up when side or wrist is unmapped."""
+    (capture_frames). Raises so101_not_set_up when required cameras are unmapped."""
     if robot_factory is not _default_robot_factory:
         return None
     from dreamscale.hardware.so101_config import load_config as load_rig
 
     rig = load_rig()
-    try:
-        SO101.roles_for(model or SO101_RUN_MODELS[0], rig.roles)
-    except ValueError as exc:
-        raise errors.catalog("so101_not_set_up") from exc
+    _camera_roles_for(model or SO101_RUN_MODELS[0], rig.roles, tool_pose=tool_pose)
     return rig
+
+
+class So101TaskRunner(AttendedTaskRunner):
+    """The attended runner for one SO-101 rig connection; supports optional hand-pose adapters."""
+
+    def __init__(self, rig, *, end_effector_adapter=None, observe=None, **options):
+        self._adapted = getattr(end_effector_adapter, "require_session", None) is not None
+        contract = options.pop("execution_contract", None)
+        if self._adapted:
+            observe = observe or (lambda ctx: end_effector_adapter.observe(rig.observe(ctx)))
+            contract = contract or end_effector_adapter.provisional_contract()
+        super().__init__(
+            rig,
+            embodiment=SO101,
+            observe=observe,
+            end_effector_adapter=end_effector_adapter,
+            execution_contract=contract,
+            **options,
+        )
+
+    @property
+    def execution_contract(self):
+        bound = getattr(getattr(self, "policy", None), "execution_contract", None)
+        if getattr(self, "_adapted", False) and bound is not None:
+            return bound
+        return self._execution_contract
+
+    @execution_contract.setter
+    def execution_contract(self, contract):
+        self._execution_contract = contract
+
+    async def _connect_policy(self, on_progress):
+        policy = await super()._connect_policy(on_progress)
+        check = getattr(self.end_effector_adapter, "require_session", None)
+        if self._adapted and check is not None:
+            try:
+                check(policy)
+            except BaseException:
+                await _close_quietly(policy)
+                raise
+        return policy
 
 
 def so101_preflight(config, home, *, cameras=None, print_fn=print) -> None:
@@ -147,7 +218,7 @@ def run_so101(
     *,
     model: str,
     instruction: str | list[str] | None = None,
-    mode: str = "async",
+    mode: str = "auto",
     max_actions: int | None = None,
     keep_warm: int = 300,
     region: str = "available",
@@ -177,15 +248,16 @@ def run_so101(
     hud_platform: Any = None,
     read_line: Callable[[str], Any] | None = None,
     rig_options: dict[str, Any] | None = None,
+    end_effector_adapter: Any = None,
 ) -> None:
     print_fn = safe_printer(print_fn)
     instruction = task_instructions(instruction)
     if steady_send is not None:  # the preview and the task loop share this connection
         connect = partial(connect, steady_send=steady_send)
-    # A π0.5 or FLUX 3 Action deployment built for SO-101 runs here too (the CLI checks its
-    # robot; one whose actions aren't joint targets is refused: the CLI first, else once
-    # connected).
-    if model not in SO101_RUN_MODELS and not (runs_robot_deployments(model) and checkpoint):
+    # A π0.5 or FLUX 3 Action deployment built for SO-101 runs here too, as does any shared
+    # model listed on SO-101 (or unknown-base deployment) whose server acts in hand poses.
+    tool_pose = not _runs_on_so101(model, checkpoint)
+    if tool_pose and not _listed_for_so101(model, checkpoint):
         raise ValueError(f"{public_model(model)} doesn't run on SO-101. {errors.SEE_MODELS}")
     contract, strategy = validate_run_options(
         model, label=SO101.label, mode=mode, region=region, provider=provider, speed=speed,
@@ -197,6 +269,10 @@ def run_so101(
         smoothing_time_scale=smoothing_time_scale,
         savgol=savgol,
     )
+    if tool_pose and mode == "auto":
+        # Sync by default for server-contract hand-pose runs so slow answers are never dropped
+        # stale; explicit --mode async still works on low-latency servers.
+        mode = "sync"
     resolve_action_smoothing(strategy, contract)
     resolve_savgol(strategy.savgol, contract, allow_preview=True)
     from dreamscale.homing import _valid_pose
@@ -210,7 +286,7 @@ def run_so101(
     def cameras():
         # Read when the arm is about to be used, as the robot itself is.
         if "rig" not in resolved:
-            resolved["rig"] = rig_cameras(robot_factory, model)
+            resolved["rig"] = rig_cameras(robot_factory, model, tool_pose=tool_pose)
         return resolved["rig"]
 
     hud_session = None
@@ -227,8 +303,11 @@ def run_so101(
 
     def make_rig():
         camera_config = cameras()
-        camera_roles = (SO101.roles_for(model, camera_config.roles) if camera_config is not None
-                        else SO101.camera_roles)
+        camera_roles = (
+            _camera_roles_for(model, camera_config.roles, tool_pose=tool_pose)
+            if camera_config is not None
+            else SO101.camera_roles
+        )
         return So101Rig(
             robot_factory,
             calibration_path=config.calibration_path,
@@ -245,30 +324,44 @@ def run_so101(
         )
 
     def make_runner(rig, lifecycle):
+        adapter = end_effector_adapter
+        if tool_pose and adapter is None:
+            from dreamscale.hardware.so101_tool_pose import So101ToolPoseAdapter
+
+            adapter = So101ToolPoseAdapter(
+                model=model,
+                gripper_range=getattr(rig, "gripper_range", None),
+                available_roles=getattr(rig, "camera_roles", SO101.camera_roles),
+                use_deployment_cameras=bool(checkpoint),
+            )
         # A deployment naming its own cameras (FLUX) takes the rig's frames under its keys.
         names_cameras = exported_base(model) is not None
-        runner = AttendedTaskRunner(
-            rig,
-            embodiment=SO101,
-            observe=deployment_observe(rig, lambda: runner) if names_cameras else None,
-            lifecycle=lifecycle,
-            model=model,
-            connect=connect,
-            mode=mode,
-            keep_warm=keep_warm,
-            region=region,
-            provider=provider,
-            speed=speed,
-            rtc=rtc,
-            checkpoint=checkpoint,
-            context=context,
-            print_fn=print_fn,
-            strategy=strategy,
-            trace_dir=trace_dir,
-            trace_images=trace_images,
-            hud=hud_session,
-            recorder=recorder,
-        )
+        runner_cls = So101TaskRunner if adapter is not None else AttendedTaskRunner
+        runner_kwargs = {
+            "observe": deployment_observe(rig, lambda: runner) if names_cameras else None,
+            "lifecycle": lifecycle,
+            "model": model,
+            "connect": connect,
+            "mode": mode,
+            "keep_warm": keep_warm,
+            "region": region,
+            "provider": provider,
+            "speed": speed,
+            "rtc": rtc,
+            "checkpoint": checkpoint,
+            "context": context,
+            "print_fn": print_fn,
+            "strategy": strategy,
+            "trace_dir": trace_dir,
+            "trace_images": trace_images,
+            "hud": hud_session,
+            "recorder": recorder,
+        }
+        if adapter is not None:
+            runner_kwargs["end_effector_adapter"] = adapter
+        else:
+            runner_kwargs["embodiment"] = SO101
+        runner = runner_cls(rig, **runner_kwargs)
         return runner
 
     try:

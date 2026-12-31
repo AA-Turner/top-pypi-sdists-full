@@ -3,7 +3,8 @@ error when it does not.
 
 ``header_values`` is the SDK's one reader of the header, which
 ``ModelFileRewriter.get_variables`` stores; the refusals below re-read the
-same lines through it. This module says which values a file's framework and
+same lines through it. The syntax tree says which lines assign, so a docstring
+or a comment declares nothing. This module says which values a file's framework and
 category need, and words each refusal so it names the broken rule, the line
 and the fix instead of letting a bad value fail later inside training. Stdlib
 and ``tracebloc.utils.constants`` only, like the rewriter that imports it.
@@ -13,6 +14,7 @@ import ast
 import difflib
 import os
 import re
+import warnings
 from collections.abc import Iterable, Iterator, Sequence
 from enum import Enum
 from typing import Any
@@ -37,6 +39,7 @@ from tracebloc.utils.constants import (
     TIME_SERIES_FORECASTING,
     TIME_TO_EVENT_PREDICTION,
     TOKEN_CLASSIFICATION,
+    TORCH_HUB_PATTERN,
 )
 
 #: Refused by ``ModelFileRewriter.prepare_file`` with its retirement note, so
@@ -178,7 +181,7 @@ _LINE_SHOWN = 60
 def header_values(lines: Iterable[str]) -> Iterator[tuple[str, Any]]:
     """Each ``(name, value)`` the header in ``lines`` declares, in file order.
 
-    A header line is unindented and unannotated, assigns a name in
+    A header line is an unindented, unannotated statement that assigns a name in
     ``HEADER_VALUE_START``, and its value starts with one of that name's
     characters; the value is parsed by ``parse_value``. A name declared twice
     is yielded twice, so a reader that keeps the last one gets the last line.
@@ -218,7 +221,7 @@ def parse_value(raw: str) -> Any:
 def _try_literal_eval(raw: str) -> Any:
     try:
         return ast.literal_eval(raw)
-    except (ValueError, SyntaxError):
+    except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
         return _UNPARSED
 
 
@@ -309,6 +312,13 @@ def whole_number(
     raise Exception(f"line {found.number}: `{found.shown}` {found.why}. Write `{fix}`.")
 
 
+#: The refusal for a ``.zip`` whose ``.py`` files, if any, are all in folders.
+NO_TOP_LEVEL_SOURCE = (
+    "No `.py` file was found at the top level of the .zip, the only place a "
+    "model's header is read. Zip the files themselves, not the folder they are in."
+)
+
+
 def missing_framework_message(paths: Sequence[str]) -> str:
     """The refusal for an upload in which no ``.py`` file in ``paths`` has the
     unindented ``framework = "..."`` line the rewriter reads."""
@@ -323,7 +333,9 @@ def missing_framework_message(paths: Sequence[str]) -> str:
                 f"line {found.number}{where}: `{found.shown}` "
                 f"{found.why or 'is not read'}. Write `{fix}`, unindented."
             )
-    names = ", ".join(os.path.basename(path) for path in paths) or "the upload"
+    if not paths:
+        return NO_TOP_LEVEL_SOURCE
+    names = ", ".join(os.path.basename(path) for path in paths)
     return (
         f'No unindented `framework = "..."` line in {names}. Add one, e.g. '
         f"`{_FRAMEWORK_EXAMPLE}`; a `framework: str = ...` line is not read."
@@ -365,12 +377,108 @@ def _last_assignment(lines: Iterable[str], name: str, *, indented: bool) -> _Ass
 
 
 def _assignments(lines: Iterable[str]) -> Iterator[tuple[int, str, re.Match[str]]]:
-    """``(number, line, match)`` for each line of ``lines`` that assigns a
-    name, numbered from 1."""
+    """``(number, line, match)`` for each line of ``lines`` that starts a
+    statement assigning a name, numbered from 1. Text inside a string and a call's
+    ``name=value`` are no statements. In a file Python cannot parse, every line
+    that looks like an assignment counts, and the loader reports the error."""
+    lines = list(lines)
+    tree = _syntax_tree(lines)
+    starts = tree and {
+        (node.lineno, node.col_offset)
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Assign, ast.AnnAssign))
+    }
     for number, line in enumerate(lines, start=1):
         match = _ASSIGNMENT.match(line)
-        if match:
+        if match and (starts is None or (number, match.end("indent")) in starts):
             yield number, line, match
+
+
+def _syntax_tree(lines: Iterable[str]) -> ast.Module | None:
+    """The syntax tree of ``lines``, or ``None`` when Python cannot parse them.
+    A carriage return is blanked: Python would count it as one more line. The
+    loader shows the file's warnings, so they are not shown here too."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return ast.parse("\n".join(lines).replace("\r", " "))
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
+
+
+def uses_torch_hub(lines: Sequence[str]) -> bool:
+    """Whether the code in ``lines`` imports or reads ``torch.hub``, under any
+    alias of ``torch``, or names it as a whole string
+    (``import_module("torch.hub")``). A comment or a sentence about it does not
+    count, except in a file Python cannot parse."""
+    tree = _syntax_tree(lines)
+    if tree is None:
+        return any(TORCH_HUB_PATTERN in line for line in lines)
+    nodes = list(ast.walk(tree))
+    imported = [
+        (alias.name, alias.asname)
+        for node in nodes
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    ] + [
+        (f"{node.module}.{alias.name}", None)
+        for node in nodes
+        if isinstance(node, ast.ImportFrom) and not node.level
+        for alias in node.names
+    ]
+    if any(f"{name}.".startswith(f"{TORCH_HUB_PATTERN}.") for name, _ in imported):
+        return True
+    torch_names = {"torch", *(alias for name, alias in imported if name == "torch")}
+    for node in nodes:
+        if isinstance(node, ast.Constant) and node.value == TORCH_HUB_PATTERN:
+            return True
+        if isinstance(node, ast.Attribute) and node.attr == "hub":
+            owner = node.value
+            if isinstance(owner, ast.Name) and owner.id in torch_names:
+                return True
+            if isinstance(owner, ast.Attribute) and owner.attr == "torch":
+                return True
+    return False
+
+
+def hub_token_lines(lines: Iterable[str]) -> list[int]:
+    """The numbers of the lines that assign a value to ``hf_token``, in any
+    case, typed or not, at any depth. ``None`` and ``""`` hold no token."""
+    tree = _syntax_tree(lines)
+    found: set[int] = set()
+    for node in ast.walk(tree) if tree else ():
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)):
+            targets = [node.target]
+        else:
+            continue
+        names = [name for target in targets for name in ast.walk(target)]
+        if any(
+            isinstance(name, ast.Name)
+            and isinstance(name.ctx, ast.Store)
+            and name.id.casefold() == "hf_token"
+            for name in names
+        ) and getattr(node.value, "value", node.value) not in (None, ""):
+            found.add(node.lineno)
+    return sorted(found)
+
+
+def warn_of_hub_token(path: str, lines: Iterable[str]) -> None:
+    """Warn when the model file at ``path`` assigns ``hf_token``: the file is
+    uploaded as written, so a token in it goes along. Never shows the value."""
+    if not (numbers := hub_token_lines(lines)):
+        return
+    # Deferred: the module scope stays stdlib and constants (the docstring).
+    import logging
+    from tracebloc.console.logger import say
+
+    where = f"line{'s' if len(numbers) > 1 else ''} {', '.join(map(str, numbers))}"
+    say(
+        f"Warning: {os.path.basename(path)} assigns hf_token ({where}). The model "
+        "file is uploaded as written, so a Hugging Face token in it goes along: remove it.",
+        level=logging.WARNING,
+    )
 
 
 def _value_text(rhs: str) -> str:

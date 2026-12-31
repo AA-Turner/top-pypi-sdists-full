@@ -10,6 +10,7 @@ the remaining per-family deltas live in class attributes plus the
 Template contract (frozen by ``tests/upload/test_tabular_survival_bases_template.py``):
 ``small_training_loop`` = ``_smoke_dataloader()`` → per-batch
 ``_fit_batch(inputs, targets)`` (fit errors swallowed per batch) →
+``_refuse_own_code`` (names the fit error when no batch fitted) →
 ``get_model_parameters`` dump; ``average_weights`` = ``_load_weight_pair()``
 → ``average_estimators`` → ``_save_averaged_model``.
 """
@@ -128,15 +129,19 @@ class SklTabularBase(StatisticalModelerBase, SklearnChecks):
     def small_training_loop(
         self, weight_filename: str, custom_loss: bool = False, criterion: Any = None
     ) -> None:
+        fitted, fit_error = False, None
         try:
             for inputs, targets in self._smoke_dataloader():
                 try:
                     self._fit_batch(inputs, targets)
-                except Exception:  # noqa: BLE001 - fits the user's estimator on dummy data
+                    fitted = True
+                except Exception as error:  # noqa: BLE001 - fits the user's estimator on dummy data
                     # Dummy-data validation: some sklearn estimators can't
                     # fit on arbitrary generated batches. Skip those without
                     # swallowing KeyboardInterrupt/SystemExit.
-                    pass
+                    fit_error = error
+
+            self._refuse_own_code(None if fitted else fit_error)
 
             # dump weights from trained model will be used in averaging check
             get_model_parameters(

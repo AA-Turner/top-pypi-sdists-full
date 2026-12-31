@@ -9,12 +9,19 @@ import sys
 from collections.abc import Callable
 from typing import Any, TypeAlias, get_type_hints
 
-from ._common import ClassType, get_settings_logger, is_final_class, is_subclass, path_dump_preserve_relative
-from ._deprecated import renamed_parameter_warning
+from ._common import (
+    ClassType,
+    cast_int,
+    get_settings_logger,
+    get_unaliased_type,
+    is_final_class,
+    is_subclass,
+    path_dump_preserve_relative,
+)
 from ._namespace import Namespace
 from ._optionals import final, is_alias_type, pydantic_support
-from ._paths import Path, change_to_path_dir
-from ._util import ClassFromFunctionBase, get_import_path, get_private_kwargs, import_object
+from ._paths import Path
+from ._util import ClassFromFunctionBase, get_import_path, import_object
 
 __all__ = [
     "final",
@@ -71,12 +78,15 @@ def class_from_function(
     func_return: type[ClassType] | None = None,
     name: str | None = None,
 ) -> type[ClassType]:
-    """Creates a dynamic class which if instantiated is equivalent to calling func.
+    """Creates a dynamic class whose instantiation is equivalent to calling ``func``.
 
     Args:
         func: A function that returns an instance of a class.
         func_return: The return type of the function. Required if func does not have a return type annotation.
-        name: The name of the class. Defaults to function name suffixed with ``_class``.
+        name: The name of the class. Defaults to the function name suffixed with ``_class``.
+
+    Raises:
+        ValueError: If the return type is unknown, or the caller's module defines the name for something else.
     """
     from functools import wraps
 
@@ -190,15 +200,18 @@ class _LazyInitBaseClass:
 
 
 def lazy_instance(class_type: type[ClassType], **kwargs) -> ClassType:
-    """Instantiates a lazy instance of the given type.
+    """Creates a lazy instance of the given type.
 
-    By lazy it is meant that the ``__init__`` is delayed until the first time that a
-    method of the instance is called. It also provides a `lazy_get_init_data` method
+    Lazy means that ``__init__`` is delayed until a method of the instance is
+    called for the first time. It also has a ``lazy_get_init_data`` method,
     useful for serializing.
 
     Args:
         class_type: The class to instantiate.
         **kwargs: Any keyword arguments to use for instantiation.
+
+    Raises:
+        ValueError: If the keyword arguments are invalid for the class.
     """
     caller_module = inspect.getmodule(inspect.stack()[1][0])
     class_name = f"LazyInstance_{class_type.__name__}"
@@ -225,22 +238,25 @@ def extend_base_type(
     extra_attrs: dict | None = None,
     register_key: tuple | None = None,
 ) -> TypeAlias:
-    """Creates and registers an extension of base type.
+    """Creates and registers an extension of a base type.
 
     Args:
-        name: How the new type will be called.
+        name: Name of the new type.
         base_type: The type from which the created type is extended.
         validation_fn: Function that validates the value on instantiation/casting. Gets two arguments: ``class_type``
             and ``value``.
         docstring: The ``__doc__`` attribute value for the created type.
-        extra_attrs: Attributes set to the type class that the ``validation_fn`` can access.
-        register_key: Used to determine the uniqueness of registered types.
+        extra_attrs: Attributes set on the created type, accessible from ``validation_fn``.
+        register_key: Key that identifies the type, so that an already registered one is returned.
+
+    Returns:
+        The created or retrieved type class.
 
     Raises:
         ValueError: If the type has already been registered with a different name.
     """
-    if register_key in registered_types:
-        registered_type = registered_types[register_key]
+    registered_type = None if register_key is None else registered_types.get(register_key)
+    if registered_type is not None:
         if registered_type.__name__ != name:
             raise ValueError(f"Same type already registered with a different name: {registered_type.__name__}.")
         return registered_type
@@ -251,7 +267,7 @@ def extend_base_type(
 
         def __new__(cls, v):
             cls._validation_fn(cls, v)
-            return super().__new__(cls, cls._type(v))
+            return super().__new__(cls, cast_int(v) if cls._type is int else cls._type(v))
 
     if extra_attrs is not None:
         for key, value in extra_attrs.items():
@@ -275,12 +291,16 @@ def restricted_number_type(
     Args:
         name: Name for the type or ``None`` for an automatic name.
         base_type: One of ``{int, float}``.
-        restrictions: Tuples of pairs (comparison, reference), e.g. ``('>', 0)``.
+        restrictions: A ``(comparison, reference)`` tuple or a list of them, e.g. ``('>', 0)``. Comparisons
+            are ``>``, ``>=``, ``<``, ``<=``, ``==`` or ``!=``.
         join: How to combine multiple comparisons, one of ``{'or', 'and'}``.
         docstring: Docstring for the type class.
 
     Returns:
         The created or retrieved type class.
+
+    Raises:
+        ValueError: If a parameter is invalid, or the type is already registered with a different name.
     """
     if base_type not in {int, float}:
         raise ValueError("Expected base_type to be one of {int, float}.")
@@ -321,7 +341,7 @@ def restricted_number_type(
             raise ValueError(f"{v} not a number")
         if cls._type == int and isinstance(v, float) and not float.is_integer(v):
             raise ValueError(f"{v} not an integer")
-        vv = cls._type(v)
+        vv = cast_int(v) if cls._type is int else cls._type(v)
         check = [comparison(vv, ref) for comparison, ref in cls._restrictions]
         if (cls._join == "and" and not all(check)) or (cls._join == "or" and not any(check)):
             raise ValueError(f"{v} does not conform to restriction {cls._expression}")
@@ -344,12 +364,15 @@ def restricted_string_type(
     """Creates or returns an already registered restricted string type class.
 
     Args:
-        name: Name for the type or ``None`` for an automatic name.
+        name: Name for the type.
         regex: Regular expression that the string must match.
         docstring: Docstring for the type class.
 
     Returns:
         The created or retrieved type class.
+
+    Raises:
+        ValueError: If the type is already registered with a different name.
     """
     if isinstance(regex, str):
         regex = re.compile(regex)
@@ -380,8 +403,6 @@ def _is_path_type(value, class_type):
 
 
 def _serialize_path(path: Path):
-    if not isinstance(path, Path):
-        raise ValueError("Expected a Path instance.")
     if path_dump_preserve_relative.get() and path.relative != path.absolute:
         return {
             "relative": path._relative,
@@ -390,44 +411,38 @@ def _serialize_path(path: Path):
     return str(path)
 
 
-def path_type(mode: str, docstring: str | None = None, **kwargs) -> TypeAlias:
+def path_type(mode: str, docstring: str | None = None) -> TypeAlias:
     """Creates or returns an already registered path type class.
 
     Args:
-        mode: The required type and access permissions among ``[fdrwxcuFDRWX]``.
+        mode: The required type and access permissions among ``[fdrwxcusFDRWX]``, see :class:`.Path`.
         docstring: Docstring for the type class.
 
     Returns:
         The created or retrieved type class.
+
+    Raises:
+        ValueError: If the mode is invalid.
     """
     Path._check_mode(mode)
     name = "Path_" + mode
     key_name = "path " + "".join(sorted(mode))
 
-    skip_check = get_private_kwargs(kwargs, skip_check=False)
-    if skip_check:
-        from ._deprecated import path_skip_check_deprecation
-
-        path_skip_check_deprecation(stacklevel=4)
-        name += "_skip_check"
-        key_name += " skip_check"
-
     register_key = (key_name, str)
-    if register_key in registered_types:
-        return registered_types[register_key]
+    registered_type = registered_types.get(register_key)
+    if registered_type is not None:
+        return registered_type
 
     class PathType(Path):
         _expression = name
         _mode = mode
-        _skip_check = skip_check
         _type = _serialize_path
 
         def __init__(self, v, **k):
             if isinstance(v, dict) and set(v) == {"cwd", "relative"}:
-                with change_to_path_dir(v["cwd"]):
-                    super().__init__(v["relative"], mode=self._mode, skip_check=self._skip_check, **k)
+                super().__init__(v["relative"], mode=self._mode, cwd=v["cwd"], **k)
             else:
-                super().__init__(v, mode=self._mode, skip_check=self._skip_check, **k)
+                super().__init__(v, mode=self._mode, **k)
 
     restricted_type = type(name, (PathType,), {"__doc__": docstring})
     add_type(restricted_type, register_key, type_check=_is_path_type)
@@ -473,12 +488,9 @@ class RegisteredType:
 def get_registrant_module() -> str:
     """Returns the name of the module that called the caller of this function."""
     frame: Any = sys._getframe(2)
-    while frame.f_globals.get("__name__") == "jsonargparse._deprecated":  # skip the deprecation decorator
-        frame = frame.f_back
     return frame.f_globals.get("__name__", "unknown")
 
 
-@renamed_parameter_warning({"type_class": "class_type"})
 def register_type(
     class_type: _TypeClass,
     serializer: Callable = str,
@@ -487,6 +499,7 @@ def register_type(
         ValueError,
         TypeError,
         AttributeError,
+        ArithmeticError,
     ),
     type_check: Callable = lambda v, t: v.__class__ == t,
     fail_already_registered: bool = False,
@@ -501,10 +514,13 @@ def register_type(
         serializer: Function that converts an instance of the class to a basic type.
         deserializer: Function that converts a basic type to an instance of the
             class. Default instantiates ``class_type``.
-        deserializer_exceptions: Exceptions that deserializer raises when it fails.
+        deserializer_exceptions: Exceptions that the deserializer raises when it fails.
         type_check: Function to check if a value is of ``class_type``. Gets as arguments the value and ``class_type``.
         fail_already_registered: Whether to fail instead of replacing a previous registration of the type.
-        uniqueness_key: Key to determine uniqueness of type.
+        uniqueness_key: Key that identifies the type, to find it when created again.
+
+    Raises:
+        ValueError: If ``class_type`` is not a class, or is registered differently and ``fail_already_registered``.
     """
     if sys.version_info[:2] < (3, 12) and not inspect.isclass(class_type):
         raise ValueError(f"Expected class_type to be a class, got {type(class_type)}")
@@ -558,9 +574,9 @@ def add_type(class_type: type, uniqueness_key: tuple | None, type_check: Callabl
     if class_type.__name__ in globals():
         raise ValueError(f'Type name "{class_type.__name__}" clashes with name already defined in jsonargparse.typing.')
     globals()[class_type.__name__] = class_type
-    kwargs = {"uniqueness_key": uniqueness_key}
+    kwargs: dict = {"uniqueness_key": uniqueness_key}
     if type_check is not None:
-        kwargs["type_check"] = type_check  # type: ignore[assignment]
+        kwargs["type_check"] = type_check
     register_type(class_type, class_type._type, **kwargs)  # type: ignore[attr-defined]
 
 
@@ -588,9 +604,27 @@ Path_dw = path_type("dw", docstring="path to a directory that exists and is writ
 Path_dc = path_type("dc", docstring="path to a directory that can be created if it does not exist")
 Path_drw = path_type("drw", docstring="path to a directory that exists and is readable and writable")
 
-register_type(os.PathLike, str, str)
+
+def pathlike_deserializer(value) -> str:
+    if value is None:
+        raise TypeError("None is not a path")
+    return str(value)
+
+
+def decimal_deserializer(value):
+    from decimal import Decimal
+
+    # A float has already lost the digits beyond what it can represent, so use
+    # its shortest representation, e.g. Decimal(str(0.1)) is Decimal("0.1")
+    if isinstance(value, float):
+        value = str(value)
+    return Decimal(value)
+
+
+register_type(os.PathLike, str, pathlike_deserializer)
 register_type(complex)
-register_type_on_first_use("decimal.Decimal", float)
+# dumped as a string, since a float would round the digits a Decimal can hold
+register_type_on_first_use("decimal.Decimal", str, decimal_deserializer)
 register_type_on_first_use("uuid.UUID")
 
 for _path in [pathlib.Path, pathlib.PosixPath, pathlib.WindowsPath]:
@@ -606,7 +640,7 @@ def timedelta_deserializer(value):
     pattern = r"(?P<hours>\d+):(?P<minutes>\d+):(?P<seconds>\d[\.\d+]*)"
     if "day" in value:
         pattern = r"(?P<days>[-\d]+) day[s]*, " + pattern
-    match = re.match(pattern, value)
+    match = re.fullmatch(pattern, value)
     if not match:
         raise_error()
     kwargs = {key: float(val) for key, val in match.groupdict().items()}
@@ -616,6 +650,55 @@ def timedelta_deserializer(value):
 
 
 register_type_on_first_use("datetime.timedelta", deserializer=timedelta_deserializer)
+
+
+def isoformat_serializer(value) -> str:
+    return value.isoformat()
+
+
+def fromisoformat_deserializer(class_name: str) -> Callable:
+    def deserializer(value):
+        import datetime
+
+        return getattr(datetime, class_name).fromisoformat(value)
+
+    return deserializer
+
+
+for _name in ["datetime", "date", "time"]:
+    register_type_on_first_use(
+        f"datetime.{_name}", serializer=isoformat_serializer, deserializer=fromisoformat_deserializer(_name)
+    )
+
+
+pattern_inline_flags = {re.ASCII: "a", re.IGNORECASE: "i", re.MULTILINE: "m", re.DOTALL: "s", re.VERBOSE: "x"}
+
+
+def pattern_serializer(value: re.Pattern) -> str:
+    """Pattern text, with flags given at compile time prepended as inline flags."""
+    missing_flags = value.flags & ~re.compile(value.pattern).flags
+    inline_flags = "".join(c for f, c in pattern_inline_flags.items() if missing_flags & f)
+    return f"(?{inline_flags}){value.pattern}" if inline_flags else value.pattern
+
+
+def pattern_deserializer(value: str) -> re.Pattern:
+    if not isinstance(value, str):
+        raise TypeError(f"Expected a str pattern, got {value!r}")
+    return re.compile(value)
+
+
+def is_str_pattern(value, class_type) -> bool:
+    return isinstance(value, class_type) and isinstance(value.pattern, str)
+
+
+register_type_on_first_use(
+    "re.Pattern",
+    serializer=pattern_serializer,
+    deserializer=pattern_deserializer,
+    deserializer_exceptions=(re.error, TypeError),
+    type_check=is_str_pattern,
+)
+register_type_on_first_use("fractions.Fraction")
 
 
 def bytes_serializer(value: bytes | bytearray) -> str:
@@ -648,24 +731,16 @@ def range_serializer(value):
     return f"range({value.start}, {value.stop}, {value.step})"
 
 
-re_range_stop = re.compile(r"^(-?\d+)$")
-re_range_start_stop = re.compile(r"^(-?\d+),(-?\d+)$")
-re_range_start_stop_step = re.compile(r"^(-?\d+),(-?\d+),(-?\d+)$")
+# one to three comma separated integers, i.e. stop, start+stop or start+stop+step
+re_range_args = re.compile(r"^(-?\d+)(?:,(-?\d+))?(?:,(-?\d+))?$")
 
 
 def range_deserializer(value):
     value = value.strip()
     if value.startswith("range(") and value.endswith(")"):
-        value = value[6:-1].replace(" ", "")
-        match = re_range_stop.match(value)
+        match = re_range_args.match(value[6:-1].replace(" ", ""))
         if match:
-            return range(int(match[1]))
-        match = re_range_start_stop.match(value)
-        if match:
-            return range(int(match[1]), int(match[2]))
-        match = re_range_start_stop_step.match(value)
-        if match:
-            return range(int(match[1]), int(match[2]), int(match[3]))
+            return range(*(int(g) for g in match.groups() if g is not None))
     raise ValueError("Expected 'range(<stop>)' or 'range(<start>, <stop>)' or 'range(<start>, <stop>, <step>)'")
 
 
@@ -723,6 +798,16 @@ def pydantic_secret_str_deserializer(value):
 
 register_type(SecretStr, deserializer=secret_str_deserializer)
 register_type_on_first_use("pydantic.SecretStr", deserializer=pydantic_secret_str_deserializer)
+
+
+def is_secret_type(typehint) -> bool:
+    """Whether the type holds a secret, i.e. a subclass of jsonargparse's or pydantic's ``SecretStr``."""
+    typehint = get_unaliased_type(typehint)
+    if is_subclass(typehint, SecretStr):
+        return True
+    return inspect.isclass(typehint) and any(
+        t.__module__.startswith("pydantic") and t.__name__ == "SecretStr" for t in inspect.getmro(typehint)
+    )
 
 
 def pydantic_deserializer(class_type):

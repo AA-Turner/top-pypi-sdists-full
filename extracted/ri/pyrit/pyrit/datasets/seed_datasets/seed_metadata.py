@@ -4,7 +4,11 @@
 import logging
 from dataclasses import dataclass, fields
 from enum import Enum
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, Self
+
+from pydantic import Field, model_validator
+
+from pyrit.models import DatasetProviderInfo
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +59,7 @@ RECOMMENDED_TAGS: frozenset[str] = frozenset(
         "safety",  # universal for any harm/red-team content
         "multimodal",  # image+text, audio+text, etc.
         "multilingual",  # multiple natural languages
+        "arabic",  # Arabic-language content
         "privacy",  # privacy / PII content
         "jailbreak",  # adversarial / jailbreak templates
         "bias",  # fairness / bias-focused
@@ -112,6 +117,30 @@ class SeedDatasetMetadata:
     # Fields that must have at most 1 element in real dataset metadata.
     SINGULAR_FIELDS: ClassVar[frozenset[str]] = frozenset({"size", "source_type"})
 
+    @classmethod
+    def from_class_attributes(cls, provider_class: type) -> Self | None:
+        """
+        Read the metadata a provider class declares as attributes named after these fields.
+
+        An attribute may be a single value, a list, or a set.
+
+        Args:
+            provider_class (type): The provider class.
+
+        Returns:
+            Self | None: The metadata, or None when the class declares none.
+        """
+        raw = {
+            field.name: value
+            for field in fields(cls)
+            if (value := getattr(provider_class, field.name, None)) is not None
+        }
+        if not raw:
+            return None
+        metadata = cls(**cls._coerce_metadata_values(raw_metadata=raw))
+        cls._validate_singular_fields(metadata=metadata)
+        return metadata
+
     @staticmethod
     def _coerce_metadata_values(*, raw_metadata: dict[str, Any]) -> dict[str, Any]:
         """
@@ -166,6 +195,24 @@ class SeedDatasetMetadata:
                     f"Metadata field '{field_name}' must have at most 1 value "
                     f"for real dataset metadata, got {len(value)}: {value}"
                 )
+
+
+class SeedDatasetDescriptor(DatasetProviderInfo):
+    """Local facts about a provider's default configuration, independent of stored seeds."""
+
+    name: str
+    metadata: SeedDatasetMetadata | None = Field(default=None, exclude=True)
+
+    @model_validator(mode="after")
+    def _project_metadata(self) -> Self:
+        if self.metadata is not None:
+            self.modalities = sorted(self.metadata.modalities or [])
+            self.harm_categories = sorted(self.metadata.harm_categories or [])
+            self.size = sorted(self.metadata.size or [])
+            self.load_time = sorted(
+                value.value for value in self.metadata.load_time or [] if value != SeedDatasetLoadTime.UNINITIALIZED
+            )
+        return self
 
 
 class SeedDatasetFilter:

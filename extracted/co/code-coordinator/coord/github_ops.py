@@ -929,6 +929,68 @@ def get_issue(repo: str, issue_number: int) -> dict:
         default={}, caller="github_ops.get_issue")
 
 
+def get_issue_edit_timestamps(repo: str, issue_number: int) -> dict:
+    """*issue_number*'s own last title/body edit, read via GraphQL rather
+    than REST's ``updatedAt`` (#4507).
+
+    ``updatedAt`` bumps on "title/body edits, labels, comments" alike —
+    including a comment the coordinator itself posts (e.g.
+    ``dispatch.post_refused_premise``/``post_needs_decomposition`` right
+    after a worker's premise refusal). That makes it indistinguishable from
+    an actual re-scope, so `coord.board_doctor`'s #3164 rescope-staleness
+    check needs a narrower signal that a routine comment can never trip.
+
+    Returns ``{"bodyEditedAt": ..., "titleEditedAt": ...}``, each an
+    ISO-8601 string or ``None``:
+
+    - ``bodyEditedAt`` is GraphQL ``Issue.lastEditedAt`` — set only by an
+      edit to the issue body, never by a comment, label, or title rename.
+    - ``titleEditedAt`` is the ``createdAt`` of the issue's most recent
+      ``RenamedTitleEvent`` timeline item, or ``None`` if the title was
+      never renamed.
+
+    Returns ``{"bodyEditedAt": None, "titleEditedAt": None}`` on a bad
+    *repo*, any `gh` failure, or a malformed response — same "unreachable
+    reads as no evidence" posture as :func:`get_issue_parent`.
+    """
+    empty = {"bodyEditedAt": None, "titleEditedAt": None}
+    try:
+        owner, name = repo.split("/", 1)
+    except ValueError:
+        return empty
+    query = (
+        f"query {{ repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) {{\n"
+        f"  issue(number: {issue_number}) {{\n"
+        "    lastEditedAt\n"
+        "    timelineItems(last: 1, itemTypes: [RENAMED_TITLE_EVENT]) {\n"
+        "      nodes { ... on RenamedTitleEvent { createdAt } }\n"
+        "    }\n"
+        "  }\n"
+        "} }"
+    )
+    try:
+        data = _gh_json("api", "graphql", "-f", f"query={query}", default={},
+            caller="github_ops.get_issue_edit_timestamps")
+    except RuntimeError:
+        return empty
+    data_field = data.get("data") if isinstance(data, dict) else None
+    repo_data = data_field.get("repository") if isinstance(data_field, dict) else None
+    issue_data = repo_data.get("issue") if isinstance(repo_data, dict) else None
+    if not isinstance(issue_data, dict):
+        return empty
+    timeline = issue_data.get("timelineItems")
+    nodes = timeline.get("nodes") if isinstance(timeline, dict) else None
+    title_edited_at = None
+    if isinstance(nodes, list) and nodes:
+        last_node = nodes[-1]
+        if isinstance(last_node, dict):
+            title_edited_at = last_node.get("createdAt")
+    return {
+        "bodyEditedAt": issue_data.get("lastEditedAt"),
+        "titleEditedAt": title_edited_at,
+    }
+
+
 # ── Sub-issues (#1195) ───────────────────────────────────────────────────────
 #
 # The REST sub-issues API is live on GitHub today but used nowhere in this

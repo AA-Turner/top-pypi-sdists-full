@@ -89,6 +89,7 @@ if TYPE_CHECKING:
     from probe.sdk.delivery.journal.receipts.receipts import ReceiptsMixin
     from probe.sdk.delivery.journal.receipts.index import ReceiptIndexMixin
     from probe.sdk.delivery.journal.append import AppendMixin
+    from probe.sdk.delivery.journal.catalog_ops.catalog_ops import CatalogOpsMixin
     from probe.sdk.delivery.journal.uploads import UploadQueueMixin
     from probe.sdk.delivery.journal.waiting_room import WaitingRoomMixin
     from probe.sdk.delivery.journal.producers import ProducersMixin
@@ -104,6 +105,7 @@ if TYPE_CHECKING:
         ReceiptsMixin,
         ReceiptIndexMixin,
         AppendMixin,
+        CatalogOpsMixin,
         UploadQueueMixin,
         WaitingRoomMixin,
         ProducersMixin,
@@ -422,6 +424,7 @@ from probe.sdk.delivery.journal.headroom import HeadroomMixin  # noqa: E402 -- p
 from probe.sdk.delivery.journal.receipts.receipts import ReceiptsMixin  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.receipts.index import ReceiptIndexMixin  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.append import AppendMixin  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.catalog_ops.catalog_ops import CatalogOpsMixin  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.uploads import UploadQueueMixin  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.waiting_room import WaitingRoomMixin  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.producers import ProducersMixin  # noqa: E402 -- pieces need each other; the front door loads this one first
@@ -439,6 +442,7 @@ fold_parts(
     ReceiptsMixin,
     ReceiptIndexMixin,
     AppendMixin,
+    CatalogOpsMixin,
     UploadQueueMixin,
     WaitingRoomMixin,
     ProducersMixin,

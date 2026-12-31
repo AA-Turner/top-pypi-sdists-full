@@ -11,6 +11,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from collections.abc import Callable, Iterable
 from typing import Any
+
+from probe.generated.api_paths import PROJECT_EXPERIMENTS, PROJECT_PAGE_WORKSPACE, SCOPES
 from .....models import ScopeKind as _ScopeKind
 
 from .... import errors
@@ -61,7 +63,7 @@ def _experiment_pages(transport: Any, project_id: str, *, missing_ok: bool = Tru
     while True:
         try:
             page = transport.get(
-                f"/v1/projects/{project_id}/experiments",
+                PROJECT_EXPERIMENTS.format(project_ref=project_id),
                 params={"limit": _EXPERIMENT_PAGE_MAX, "offset": offset},
             )
         except errors.NotFoundError:
@@ -198,7 +200,7 @@ class ExperimentLocatorMixin:
 
         refuse_held_slug(self, slug, SCOPE)
         try:
-            return self.transport.get("/v1/scopes", params={"slug": slug})
+            return self.transport.get(SCOPES, params={"slug": slug})
         except errors.NotFoundError as exc:
             if _route_absent(exc):
                 raise CapabilityUnavailable(
@@ -258,7 +260,7 @@ class ExperimentLocatorMixin:
             }.items()
             if value is not None
         }
-        return self.transport.get(f"/v1/projects/{project_id}/workspace", params=params or None)
+        return self.transport.get(PROJECT_PAGE_WORKSPACE.format(project_ref=project_id), params=params or None)
 
     def _locate_experiment(self, ref: str, project_id: str | None) -> tuple[str, str]:
         """``(project id, experiment ref)`` for an experiment the caller named.

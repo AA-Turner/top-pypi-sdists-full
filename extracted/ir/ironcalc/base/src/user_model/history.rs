@@ -3,9 +3,13 @@ use std::collections::HashMap;
 use bitcode::{Decode, Encode};
 
 use crate::{
+    actions::DisplacedFormula,
+    autofilters::types::AutoFilter,
     cf_types::CfRule,
+    model::NamedFunctionEntry,
     types::{
-        Cell, Col, Color, Link, MergedCell, Row, SheetState, Style, StyleIncludes, Theme, Worksheet,
+        Cell, Col, Color, DateSystem, FocusOnOpen, Link, MergedCell, NamedFunction, Row,
+        SheetState, Style, StyleIncludes, Theme, Worksheet,
     },
 };
 
@@ -79,6 +83,29 @@ pub(crate) enum Diff {
         old_value: Box<Option<Style>>,
         name: String,
     },
+    // The named style a cell is based on changed. The formatting of the cell
+    // is recorded by other diffs, this one only says whose changes it follows.
+    SetCellNamedStyle {
+        sheet: u32,
+        row: i32,
+        column: i32,
+        old_value: String,
+        new_value: String,
+    },
+    // Same as `SetCellNamedStyle` for the style of a column
+    SetColumnNamedStyle {
+        sheet: u32,
+        column: i32,
+        old_value: String,
+        new_value: String,
+    },
+    // Same as `SetCellNamedStyle` for the style of a row
+    SetRowNamedStyle {
+        sheet: u32,
+        row: i32,
+        old_value: String,
+        new_value: String,
+    },
     // Column and Row diffs
     SetColumnWidth {
         sheet: u32,
@@ -136,6 +163,8 @@ pub(crate) enum Diff {
         row: i32,
         count: i32,
         old_data: Vec<RowData>,
+        /// Formulas elsewhere in the workbook that the delete rewrote
+        old_formulas: Vec<DisplacedFormula>,
     },
     InsertColumns {
         sheet: u32,
@@ -147,10 +176,14 @@ pub(crate) enum Diff {
         column: i32,
         count: i32,
         old_data: Vec<ColumnData>,
+        /// Formulas elsewhere in the workbook that the delete rewrote
+        old_formulas: Vec<DisplacedFormula>,
     },
     DeleteSheet {
         sheet: u32,
         old_data: Box<Worksheet>,
+        /// The named functions local to the sheet, deleted with it
+        named_functions: Vec<NamedFunction>,
     },
     SetFrozenRowsCount {
         sheet: u32,
@@ -206,19 +239,38 @@ pub(crate) enum Diff {
         name: String,
         scope: Option<u32>,
         value: String,
+        hidden: bool,
+        comment: String,
     },
     DeleteDefinedName {
         name: String,
         scope: Option<u32>,
         old_value: String,
+        old_hidden: bool,
+        old_comment: String,
+    },
+    /// A named function, with its body in the internal (English) form
+    CreateNamedFunction {
+        function: Box<NamedFunctionEntry>,
+    },
+    DeleteNamedFunction {
+        function: Box<NamedFunctionEntry>,
+    },
+    UpdateNamedFunction {
+        old: Box<NamedFunctionEntry>,
+        new: Box<NamedFunctionEntry>,
     },
     UpdateDefinedName {
         name: String,
         scope: Option<u32>,
         old_formula: String,
+        old_hidden: bool,
+        old_comment: String,
         new_name: String,
         new_scope: Option<u32>,
         new_formula: String,
+        new_hidden: bool,
+        new_comment: String,
     },
     MoveColumns {
         sheet: u32,
@@ -243,6 +295,14 @@ pub(crate) enum Diff {
     SetTimezone {
         old_value: String,
         new_value: String,
+    },
+    SetFocusOnOpen {
+        old_value: Option<FocusOnOpen>,
+        new_value: Option<FocusOnOpen>,
+    },
+    SetDateSystem {
+        old_value: DateSystem,
+        new_value: DateSystem,
     },
     // Named style diffs
     CreateNamedStyle {
@@ -314,6 +374,23 @@ pub(crate) enum Diff {
         sheet: u32,
         old_value: Vec<MergedCell>,
         new_value: Vec<MergedCell>,
+    },
+    /// Sets (`new_value` is `Some`) or removes (`new_value` is `None`) the
+    /// autofilter of a sheet. It does not hide, show or move any row.
+    SetAutoFilter {
+        sheet: u32,
+        old_value: Box<Option<AutoFilter>>,
+        new_value: Box<Option<AutoFilter>>,
+    },
+    /// Reorders the rows from `row` on, as sorting does, but only the cells in
+    /// columns `first_column` to `last_column`: the cells that were in row
+    /// `row + order[i]` end up in row `row + i`.
+    SortRows {
+        sheet: u32,
+        row: i32,
+        first_column: i32,
+        last_column: i32,
+        order: Vec<i32>,
     },
 }
 

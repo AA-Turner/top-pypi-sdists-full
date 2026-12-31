@@ -34,8 +34,22 @@ def HerbieLatest(
     **kwargs
         Any other input you want passed to the Herbie class.
     """
-    if model.lower() in ["hrrr", "rap", "rrfs"]:
+    # URMA is hourly too, but it is published about 6 hours late, so the default
+    # number of periods would not reach a file that exists.
+    if model.lower() in [
+        "hrrr",
+        "nbm",
+        "rap",
+        "rrfs",
+        "rtma",
+        "rtma_ak",
+        "rtma_gu",
+        "rtma_hi",
+        "rtma_pr",
+    ]:
         freq = "1h"
+    elif model.lower() in ["hrrrak"]:
+        freq = "3h"
     elif model.lower() in ["rtma_ru"]:
         freq = "15min"
     else:
@@ -76,7 +90,6 @@ def HerbieLatest(
             periods=periods,
             freq=f"-{freq}",
         )
-        print(dates)
 
         # Find first existing Herbie object
         for date in dates:
@@ -91,7 +104,7 @@ def HerbieLatest(
 
 
 def HerbieWait(
-    run=pd.Timestamp("now", tz="utc").floor('1h').replace(tzinfo=None),
+    run=None,
     model=config["default"].get("model"),
     priority=["aws", "nomads"],
     wait_for="5min",
@@ -132,6 +145,10 @@ def HerbieWait(
     """
     if isinstance(check_interval, str):
         check_interval = pd.Timedelta(check_interval).total_seconds()
+
+    if run is None:
+        # Evaluated per call; a default argument would be frozen at import.
+        run = pd.Timestamp("now", tz="utc").floor("1h").replace(tzinfo=None)
 
     timer = pd.Timestamp("now")
 

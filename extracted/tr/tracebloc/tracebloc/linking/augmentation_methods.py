@@ -79,9 +79,9 @@ class AugmentationMethods:
         """
         self._aug.shear_range(shear_range)
 
-    def zoom_range(self, zoom_range: float | list[float]) -> None:
+    def zoom_range(self, zoom_range: float) -> None:
         """
-        Float or [lower, upper]. Range for random zoom, [1-zoom_range, 1+zoom_range]. Only applies to pytorch image models.
+        Float from 0 to 1, the fraction to zoom by. A [lower, upper] list is refused. Only applies to pytorch image models.
         example: trainingObject.zoom_range(0.2)
         default: 0.0
         """
@@ -103,13 +103,13 @@ class AugmentationMethods:
 
         supported fill_mode functions: ["constant", "edge", "symmetric", "reflect", "wrap"] for pytorch
 
-        example: trainingObject.fill_mode("nearest")
+        example: trainingObject.fill_mode("reflect")
         """
         self._aug.fill_mode(fill_mode)
 
     def cval(self, cval: float) -> None:
         """
-        Float or Int. Value used for points outside the boundaries when fill_mode = "constant".
+        Float. Value used for points outside the boundaries when fill_mode = "constant".
         example: trainingObject.cval(0.3)
         default: 0.0
         """

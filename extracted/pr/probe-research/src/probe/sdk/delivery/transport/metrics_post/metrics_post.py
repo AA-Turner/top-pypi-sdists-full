@@ -10,6 +10,9 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
 
+from probe.generated.api_paths import SERVER_FEATURES
+from probe.generated.units import BYTES_PER_KIB
+
 from .... import errors
 from ...ops.ingest_queue import ASYNC_ACK_HEADER
 from ..deadlines import deadline_remaining, deadline_scope, without_patience
@@ -17,7 +20,7 @@ from ..deadlines import deadline_remaining, deadline_scope, without_patience
 #: The server feature that says its metrics route opens a gzip body.
 GZIP_FEATURE = "metrics_gzip"
 #: A body under this goes plain: opening it costs the server a thread hop for a few saved packets.
-MIN_GZIP_BYTES = 16 * 1024
+MIN_GZIP_BYTES = 16 * BYTES_PER_KIB
 #: Level 1: 6 makes a body 15% smaller for 3x the CPU, on the training machine.
 _GZIP_LEVEL = 1
 #: How long a server's answer about the feature holds, and an unanswered question reads as "no".
@@ -83,7 +86,7 @@ def _ask_gzip(transport: Any) -> tuple[bool, float]:
     seconds = min(_ASK_SECONDS, deadline_remaining(2 * _ASK_SECONDS) / 2)
     try:
         with without_patience(), deadline_scope(time.monotonic() + seconds):
-            listed = transport.get("/v1/server/features")
+            listed = transport.get(SERVER_FEATURES)
     except errors.NotFoundError:
         return False, FEATURE_TTL_SECONDS  # a server from before the list
     except Exception:  # noqa: BLE001 -- unknown goes plain, which every server takes

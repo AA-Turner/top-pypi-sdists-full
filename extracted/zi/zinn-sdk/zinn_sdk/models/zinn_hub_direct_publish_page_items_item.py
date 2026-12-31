@@ -8,9 +8,11 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.zinn_hub_direct_publish_page_items_item_article_by import ZinnHubDirectPublishPageItemsItemArticleBy
 from ..models.zinn_hub_direct_publish_page_items_item_grey_niches_item import (
     ZinnHubDirectPublishPageItemsItemGreyNichesItem,
 )
+from ..models.zinn_hub_direct_publish_page_items_item_link_label import ZinnHubDirectPublishPageItemsItemLinkLabel
 from ..models.zinn_hub_direct_publish_page_items_item_refused_niches_item import (
     ZinnHubDirectPublishPageItemsItemRefusedNichesItem,
 )
@@ -48,6 +50,13 @@ class ZinnHubDirectPublishPageItemsItem:
             updated_at (datetime.datetime):
             links_per_post (int | None | Unset): Links allowed in one post; null = not stated.
             mixed_targets (bool | None | Unset): Links may point at different sites; null = not stated.
+            link_label (ZinnHubDirectPublishPageItemsItemLinkLabel | Unset): How the site marks a paid post; absent = not
+                stated.
+            min_words (int | None | Unset): The shortest article the site takes; null = not stated.
+            link_min_months (int | None | Unset): Months the vendor guarantees the link; null = not stated.
+            article_by (ZinnHubDirectPublishPageItemsItemArticleBy | Unset): Who may write the article; absent = not stated.
+            article_required (bool | Unset): Present and true when the site takes no unedited AI text: an order without
+                `article_body` is refused (`article_required`), so ask the buyer for the article before paying.
             refused_niches (list[ZinnHubDirectPublishPageItemsItemRefusedNichesItem] | Unset): Niches the vendor refuses:
                 never offer the listing for these, at search or checkout.
             grey_niches (list[ZinnHubDirectPublishPageItemsItemGreyNichesItem] | Unset): The grey-niche vocabulary (same on
@@ -75,6 +84,11 @@ class ZinnHubDirectPublishPageItemsItem:
     updated_at: datetime.datetime
     links_per_post: int | None | Unset = UNSET
     mixed_targets: bool | None | Unset = UNSET
+    link_label: ZinnHubDirectPublishPageItemsItemLinkLabel | Unset = UNSET
+    min_words: int | None | Unset = UNSET
+    link_min_months: int | None | Unset = UNSET
+    article_by: ZinnHubDirectPublishPageItemsItemArticleBy | Unset = UNSET
+    article_required: bool | Unset = UNSET
     refused_niches: list[ZinnHubDirectPublishPageItemsItemRefusedNichesItem] | Unset = UNSET
     grey_niches: list[ZinnHubDirectPublishPageItemsItemGreyNichesItem] | Unset = UNSET
     grey_price: None | Unset | ZinnHubDirectPublishPageItemsItemGreyPriceType0 = UNSET
@@ -129,6 +143,28 @@ class ZinnHubDirectPublishPageItemsItem:
         else:
             mixed_targets = self.mixed_targets
 
+        link_label: str | Unset = UNSET
+        if not isinstance(self.link_label, Unset):
+            link_label = self.link_label.value
+
+        min_words: int | None | Unset
+        if isinstance(self.min_words, Unset):
+            min_words = UNSET
+        else:
+            min_words = self.min_words
+
+        link_min_months: int | None | Unset
+        if isinstance(self.link_min_months, Unset):
+            link_min_months = UNSET
+        else:
+            link_min_months = self.link_min_months
+
+        article_by: str | Unset = UNSET
+        if not isinstance(self.article_by, Unset):
+            article_by = self.article_by.value
+
+        article_required = self.article_required
+
         refused_niches: list[str] | Unset = UNSET
         if not isinstance(self.refused_niches, Unset):
             refused_niches = []
@@ -178,6 +214,16 @@ class ZinnHubDirectPublishPageItemsItem:
             field_dict["links_per_post"] = links_per_post
         if mixed_targets is not UNSET:
             field_dict["mixed_targets"] = mixed_targets
+        if link_label is not UNSET:
+            field_dict["link_label"] = link_label
+        if min_words is not UNSET:
+            field_dict["min_words"] = min_words
+        if link_min_months is not UNSET:
+            field_dict["link_min_months"] = link_min_months
+        if article_by is not UNSET:
+            field_dict["article_by"] = article_by
+        if article_required is not UNSET:
+            field_dict["article_required"] = article_required
         if refused_niches is not UNSET:
             field_dict["refused_niches"] = refused_niches
         if grey_niches is not UNSET:
@@ -257,6 +303,40 @@ class ZinnHubDirectPublishPageItemsItem:
 
         mixed_targets = _parse_mixed_targets(d.pop("mixed_targets", UNSET))
 
+        _link_label = d.pop("link_label", UNSET)
+        link_label: ZinnHubDirectPublishPageItemsItemLinkLabel | Unset
+        if isinstance(_link_label, Unset):
+            link_label = UNSET
+        else:
+            link_label = ZinnHubDirectPublishPageItemsItemLinkLabel(_link_label)
+
+        def _parse_min_words(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        min_words = _parse_min_words(d.pop("min_words", UNSET))
+
+        def _parse_link_min_months(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        link_min_months = _parse_link_min_months(d.pop("link_min_months", UNSET))
+
+        _article_by = d.pop("article_by", UNSET)
+        article_by: ZinnHubDirectPublishPageItemsItemArticleBy | Unset
+        if isinstance(_article_by, Unset):
+            article_by = UNSET
+        else:
+            article_by = ZinnHubDirectPublishPageItemsItemArticleBy(_article_by)
+
+        article_required = d.pop("article_required", UNSET)
+
         _refused_niches = d.pop("refused_niches", UNSET)
         refused_niches: list[ZinnHubDirectPublishPageItemsItemRefusedNichesItem] | Unset = UNSET
         if _refused_niches is not UNSET:
@@ -312,6 +392,11 @@ class ZinnHubDirectPublishPageItemsItem:
             updated_at=updated_at,
             links_per_post=links_per_post,
             mixed_targets=mixed_targets,
+            link_label=link_label,
+            min_words=min_words,
+            link_min_months=link_min_months,
+            article_by=article_by,
+            article_required=article_required,
             refused_niches=refused_niches,
             grey_niches=grey_niches,
             grey_price=grey_price,

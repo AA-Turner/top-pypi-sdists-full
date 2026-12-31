@@ -11,6 +11,14 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 
+from probe.generated.metric_names import (
+    HW_GPU_MEMORY_USED_BYTES,
+    HW_GPU_POWER_WATTS,
+    HW_GPU_TEMP,
+    HW_GPU_UTILIZATION,
+    HW_PROCESS_GPU_MEMORY_BYTES,
+)
+
 from probe.sdk.hardware.types import HwSample
 
 _UNSET = object()
@@ -143,14 +151,14 @@ class NvidiaResource:
             try:
                 util = float(self._nvml.nvmlDeviceGetUtilizationRates(h).gpu)
                 samples.append(
-                    HwSample("hw/gpu/utilization", util, coords, "mean", ("min",))
+                    HwSample(HW_GPU_UTILIZATION, util, coords, "mean", ("min",))
                 )
             except self._err:
                 pass
             try:
                 samples.append(
                     HwSample(
-                        "hw/gpu/memory_used_bytes",
+                        HW_GPU_MEMORY_USED_BYTES,
                         float(self._nvml.nvmlDeviceGetMemoryInfo(h).used),
                         coords,
                         "max",
@@ -161,7 +169,7 @@ class NvidiaResource:
             try:
                 samples.append(
                     HwSample(
-                        "hw/gpu/powerWatts",
+                        HW_GPU_POWER_WATTS,
                         self._nvml.nvmlDeviceGetPowerUsage(h) / 1000.0,
                         coords,
                         "mean",
@@ -172,7 +180,7 @@ class NvidiaResource:
             try:
                 samples.append(
                     HwSample(
-                        "hw/gpu/temp",
+                        HW_GPU_TEMP,
                         float(
                             self._nvml.nvmlDeviceGetTemperature(
                                 h, getattr(self._nvml, "NVML_TEMPERATURE_GPU", 0)
@@ -192,7 +200,7 @@ class NvidiaResource:
                 )
                 if ours:
                     samples.append(
-                        HwSample("hw/proc/gpu_memory_bytes", float(ours), coords, "max")
+                        HwSample(HW_PROCESS_GPU_MEMORY_BYTES, float(ours), coords, "max")
                     )
             except self._err:
                 pass

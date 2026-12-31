@@ -876,11 +876,21 @@ BendersDecompositionOutput packingsolver::irregular::benders_decomposition(
 
     if (instance.objective() != Objective::Knapsack
             && instance.objective() != Objective::BinPacking
-            && !is_variable_sized_bin_packing(instance.objective())) {
+            && !is_variable_sized_bin_packing(instance.objective())
+            && instance.objective() != Objective::Feasibility) {
         std::stringstream ss;
         ss << FUNC_SIGNATURE << ": "
             << "objective \""
             << instance.objective() << "\" not supported.";
+        throw std::invalid_argument(ss.str());
+    }
+    // With a single bin, the master problem of a 'Feasibility' instance has
+    // nothing to decide, and its subproblem is the instance itself.
+    if (instance.objective() == Objective::Feasibility
+            && instance.number_of_bins() <= 1) {
+        std::stringstream ss;
+        ss << FUNC_SIGNATURE << ": "
+            << "objective \"Feasibility\" with a single bin not supported.";
         throw std::invalid_argument(ss.str());
     }
 
@@ -1086,6 +1096,14 @@ BendersDecompositionOutput packingsolver::irregular::benders_decomposition(
                     master_variable_sized_bin_packing_goal,
                     master_output.variable_sized_bin_packing_bound);
         }
+        // For 'Feasibility', the bins are those of the instance: the master
+        // is infeasible if the items don't fit in them (it is then proven
+        // infeasible above if all the cuts are sound).
+        if (master_solution.number_of_bins() == 0
+                && instance.number_of_items() > 0
+                && instance.objective() == Objective::Feasibility) {
+            break;
+        }
         if (master_solution.number_of_bins() == 0
                 && instance.number_of_items() > 0
                 && instance.objective() != Objective::Knapsack) {
@@ -1120,6 +1138,11 @@ BendersDecompositionOutput packingsolver::irregular::benders_decomposition(
             const onedimensional::SolutionBin& master_bin = master_solution.bin(master_bin_pos);
             std::vector<std::pair<ItemTypeId, ItemPos>> selected_items = aggregate_bin_items(
                     master_bin, instance.number_of_item_types());
+            // An empty bin of the master solution is a mandatory bin.
+            if (selected_items.empty()) {
+                solution.append_empty_bin(master_bin.bin_type_id, master_bin.copies);
+                continue;
+            }
 
             auto subproblem_begin = std::chrono::steady_clock::now();
             Solution packing(instance);

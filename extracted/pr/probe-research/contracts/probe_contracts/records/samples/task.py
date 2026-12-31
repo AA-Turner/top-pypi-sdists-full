@@ -20,6 +20,7 @@ from pydantic import (
 )
 
 from ...text import keep_text_end
+from ...units import BYTES_PER_KIB
 from ..records import Record
 from .provenance import Sha256
 
@@ -31,7 +32,7 @@ MAX_TASK_KEY_CHARS = 512
 MAX_TASK_NAME_CHARS = 256
 MAX_TASK_DESCRIPTION_CHARS = 4_000
 #: Text over this goes to R2 whole, with a pointer + sha256 on the row (D2).
-MAX_INLINE_TEXT_BYTES = 64 * 1024
+MAX_INLINE_TEXT_BYTES = 64 * BYTES_PER_KIB
 #: No dots, so `--where scenario.<key>=...` parses with no quoting.
 SCENARIO_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_\-]{0,63}$")
 

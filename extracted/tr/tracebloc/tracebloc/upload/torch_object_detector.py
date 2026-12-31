@@ -99,7 +99,6 @@ class TorchObjectDetector(TorchSmokeLoop, Model, TorchChecks):
         # so this stays CPU rather than define_device() to avoid a
         # device/log mismatch. Device-enabling OD is a separate change.
         self.device = torch.device("cpu")
-        self.__weights_path = weights_path
         self.tmp_file_path = ""
         self.loss = None
         self.optimizer: optim.Optimizer | None = None

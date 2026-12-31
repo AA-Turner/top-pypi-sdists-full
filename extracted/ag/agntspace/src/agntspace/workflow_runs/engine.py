@@ -54,6 +54,7 @@ from agntspace.workflow_runs.model import (
     derive_run_status,
     needs_question,
     parse_move,
+    retry_target,
     steps_to_reopen,
     way_key,
 )
@@ -99,6 +100,10 @@ class RunConfig:
     })
     move_when: str = " ({when})"
     messages: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    # WFL1-03: the agent's ambient line lists at most this many runs, and a
+    # failed run only while it failed within this many hours.
+    ambient_max_runs: int = 5
+    ambient_failed_hours: float = 24.0
     source: str = "fallback"
 
 
@@ -125,6 +130,14 @@ def load_run_config(skill_loader: Any) -> RunConfig:
 
     moves = question.get("moves") if isinstance(question.get("moves"), Mapping) else {}
     messages = raw.get("messages") if isinstance(raw.get("messages"), Mapping) else {}
+    ambient = raw.get("ambient") if isinstance(raw.get("ambient"), Mapping) else {}
+
+    def amb(key: str, default: float) -> float:
+        try:
+            value = float(ambient.get(key, default))
+        except (TypeError, ValueError):
+            return default
+        return value if value > 0 else default
     return RunConfig(
         max_ways_back=int(num("max_ways_back", base.max_ways_back)),
         max_attempts=int(num("max_attempts", base.max_attempts)),
@@ -139,6 +152,8 @@ def load_run_config(skill_loader: Any) -> RunConfig:
         move_lines={**base.move_lines, **{str(k): str(v) for k, v in moves.items()}},
         move_when=str(question.get("when") or base.move_when),
         messages={str(k): dict(v) for k, v in messages.items() if isinstance(v, Mapping)},
+        ambient_max_runs=int(amb("max_runs", base.ambient_max_runs)),
+        ambient_failed_hours=amb("failed_within_hours", base.ambient_failed_hours),
         source="skill",
     )
 
@@ -829,14 +844,7 @@ class WorkflowRunEngine:
             if run["status"] not in FINISHED_RUN_STATES:
                 result["refused"] = "the run is still going; cancel it first or let it end"
                 return None
-            target = step_id
-            if not target:
-                target = next((s["step_id"] for s in run["steps"] if s["state"] == "failed"), "")
-            if not target:
-                target = next((s["step_id"] for s in run["steps"] if s["reason"] == "cancelled"), "")
-            if not target and run["status"] in ("stopped", "cancelled"):
-                target = next((s["step_id"] for s in run["steps"]
-                               if s["state"] == "todo" and self._counted(wf, s["step_id"])), "")
+            target = step_id or retry_target(wf, run["steps"], run["status"])
             if not target:
                 result["refused"] = "the run finished; name the step to run again from"
                 return None

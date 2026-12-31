@@ -8,11 +8,15 @@ from importlib import import_module
 if typing.TYPE_CHECKING:
     from .semantic_model_export_request_in_format import SemanticModelExportRequestInFormat
     from .semantic_model_export_request_in_order_item import SemanticModelExportRequestInOrderItem
+    from .semantic_model_export_request_in_week_start import SemanticModelExportRequestInWeekStart
     from .semantic_model_query_request_in_order_item import SemanticModelQueryRequestInOrderItem
+    from .semantic_model_query_request_in_week_start import SemanticModelQueryRequestInWeekStart
 _dynamic_imports: typing.Dict[str, str] = {
     "SemanticModelExportRequestInFormat": ".semantic_model_export_request_in_format",
     "SemanticModelExportRequestInOrderItem": ".semantic_model_export_request_in_order_item",
+    "SemanticModelExportRequestInWeekStart": ".semantic_model_export_request_in_week_start",
     "SemanticModelQueryRequestInOrderItem": ".semantic_model_query_request_in_order_item",
+    "SemanticModelQueryRequestInWeekStart": ".semantic_model_query_request_in_week_start",
 }
 
 
@@ -40,5 +44,7 @@ def __dir__():
 __all__ = [
     "SemanticModelExportRequestInFormat",
     "SemanticModelExportRequestInOrderItem",
+    "SemanticModelExportRequestInWeekStart",
     "SemanticModelQueryRequestInOrderItem",
+    "SemanticModelQueryRequestInWeekStart",
 ]

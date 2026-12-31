@@ -67,6 +67,23 @@ fn test_fn_count_minimal() {
     assert_eq!(model._get_text("A3"), *"3");
 }
 
+// An omitted argument is an empty value, and COUNTA counts it. An empty cell
+// is still skipped (see test_fn_count_minimal).
+#[test]
+fn test_fn_counta_omitted_argument() {
+    let mut model = new_empty_model();
+    // Excel-verified: desktop Excel for Microsoft 365, Adam Marsh, 2026-11-22.
+    model._set("A1", "=COUNTA(1,)");
+    // Excel-verified: desktop Excel for Microsoft 365, Adam Marsh, 2026-11-23.
+    model._set("A2", "=COUNTA(,)");
+    model._set("A3", "=COUNTA(1)");
+    model.evaluate();
+
+    assert_eq!(model._get_text("A1"), *"2");
+    assert_eq!(model._get_text("A2"), *"2");
+    assert_eq!(model._get_text("A3"), *"1");
+}
+
 // ── whole-column range and a spill beyond the used area ─────────────────────
 
 // A whole-column range is clipped to the sheet's used area before it is
@@ -88,4 +105,115 @@ fn test_fn_countif_whole_column_sees_a_spill_beyond_the_used_area() {
         assert_eq!(model._get_text("A1"), expected, "{formula}");
         assert_eq!(model.evaluation.restarts_in_last_evaluation, 1, "{formula}");
     }
+}
+
+#[test]
+fn test_fn_count_whole_columns_and_rows() {
+    let mut model = new_empty_model();
+    model._set("A1", "1");
+    model._set("A2", "text");
+    model._set("A4", "=\"\"");
+    model._set("A5", "5");
+    model._set("C3", "7");
+    model._set("B20", "x");
+
+    model._set("E1", "=COUNT(A:A)");
+    model._set("E2", "=COUNTA(A:A)");
+    model._set("E3", "=COUNTBLANK(A:A)");
+    model._set("E4", "=COUNT(A:C)");
+    model._set("E5", "=COUNTA(A:C)");
+    model._set("E6", "=COUNTBLANK(A:C)");
+    model._set("E7", "=COUNTA(20:20)");
+    model._set("E8", "=COUNTBLANK(20:20)");
+    // A column beyond the used area
+    model._set("E9", "=COUNTA(Z:Z)");
+    model._set("E10", "=COUNTBLANK(Z:Z)");
+    model.evaluate();
+
+    assert_eq!(model._get_text("E1"), *"2");
+    assert_eq!(model._get_text("E2"), *"4");
+    // 1,048,576 rows, three of them not blank (the empty string is blank)
+    assert_eq!(model._get_text("E3"), *"1048573");
+    assert_eq!(model._get_text("E4"), *"3");
+    assert_eq!(model._get_text("E5"), *"6");
+    assert_eq!(model._get_text("E6"), *"3145723");
+    assert_eq!(model._get_text("E7"), *"1");
+    assert_eq!(model._get_text("E8"), *"16383");
+    assert_eq!(model._get_text("E9"), *"0");
+    assert_eq!(model._get_text("E10"), *"1048576");
+}
+
+#[test]
+fn test_fn_count_whole_column_sees_a_spill_beyond_the_used_area() {
+    let mut model = new_empty_model();
+    model._set("A1", "1");
+    model._set("C1", "=COUNT(A:A)");
+    model._set("C2", "=COUNTA(A:A)");
+    model._set("C3", "=COUNTBLANK(A:A)");
+    // Spills into A10:A12, below the used area of column A
+    model._set("A10", "=SEQUENCE(3)");
+    model.evaluate();
+
+    assert_eq!(model._get_text("C1"), *"4");
+    assert_eq!(model._get_text("C2"), *"4");
+    assert_eq!(model._get_text("C3"), *"1048572");
+}
+
+// The skipped part is on record, so a spill into it restarts the pass, and the
+// cells the spill fills are no longer blank.
+#[test]
+fn test_fn_countblank_whole_column_sees_a_spill_beyond_the_used_area() {
+    let mut model = new_empty_model();
+    model._set("A1", "=SEQUENCE(1,1,COUNTBLANK(D:D))");
+    model._set("B1", "=SEQUENCE(1,1,COUNTA(D:D))");
+    model._set("C1", "=SEQUENCE(3,1,10)");
+    model._set("D1", "=SEQUENCE(5)");
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), "1048571");
+    assert_eq!(model._get_text("B1"), "5");
+    assert!(model.evaluation.restarts_in_last_evaluation >= 1);
+
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), "1048571");
+    assert_eq!(model.evaluation.restarts_in_last_evaluation, 0);
+}
+
+// The skipped part is one rectangle on record, not one entry per cell.
+#[test]
+fn test_fn_counta_whole_column_records_one_rectangle() {
+    let mut model = new_empty_model();
+    model._set("A1", "=COUNTA(D:D)");
+    model._set("F1", "=SEQUENCE(1)");
+    model._set("D1", "1");
+    model._set("D2", "2");
+    model._set("D3", "3");
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), "3");
+    assert!(model.evaluation.seen.len() <= 4);
+    assert_eq!(model.evaluation.seen_ranges.len(), 1);
+}
+
+// COUNTIFS walks its ranges as far as the larger used area of their sheets:
+// past it every cell of every range is empty. Sheet2 is used down to row 9,
+// further than Sheet1, and the pair in row 9 counts.
+#[test]
+fn test_fn_countifs_whole_columns_on_two_sheets() {
+    let mut model = new_empty_model();
+    model.new_sheet();
+    model._set("A1", "1");
+    model._set("A2", "2");
+    model._set("Sheet2!A1", "5");
+    model._set("Sheet2!A2", "6");
+    model._set("Sheet2!A9", "7");
+    model._set("C1", "=COUNTIFS(Sheet1!A:A,\"\",Sheet2!A:A,\">0\")");
+    model._set("C2", "=COUNTIFS(Sheet1!A1:A9,\"\",Sheet2!A1:A9,\">0\")");
+    model._set("D1", "=COUNTIFS(Sheet2!A:A,\">0\",Sheet1!A:A,\"\")");
+    // The same across whole rows
+    model._set("Sheet2!K3", "4");
+    model._set("D2", "=COUNTIFS(Sheet1!3:3,\"\",Sheet2!3:3,\">0\")");
+    model.evaluate();
+    assert_eq!(model._get_text("C1"), "1");
+    assert_eq!(model._get_text("C2"), "1");
+    assert_eq!(model._get_text("D1"), "1");
+    assert_eq!(model._get_text("D2"), "1");
 }

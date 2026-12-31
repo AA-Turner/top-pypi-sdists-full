@@ -3,7 +3,7 @@
 Part of SDK.3 (god-class decomposition). Moves the experiment-
 submission entry point (``start()``) and the two nearly-identical
 payload builders (``__get_parameters`` / ``__get_params_training``)
-into a single coordinator that reads across all five sub-objects +
+into a single coordinator that reads across every sub-object +
 the facade's scalar state. (The dead duplication check carried over
 from the facade, ``check_training_plan``, was deleted in #266.)
 
@@ -14,160 +14,43 @@ duplication.
 Intentional coupling: this class takes the facade by reference and
 is not reusable outside :class:`LinkModelDataset`. It's the
 decomposition of *how* an experiment is submitted, not *what* goes
-into it — the "what" lives on the five state-owning sub-objects
+into it — the "what" lives on the state-owning sub-objects
 (plan, aug, callbacks, lora, features). Cleanly separating the two
 is the point.
 
-:class:`_FacadePrivates` is a tiny dotted-accessor shim that reads
-the facade's private ``_<name>`` state. Without it the
-submitter would read ``facade._dataset_id`` 25+
-times. With it: ``f.dataset_id``. The shim is intentionally not a
-public helper — it exists to make this one coupling readable.
+The shim it reads the facade's privates through is in
+:mod:`tracebloc.training.facade_coordinator`; how it words a refused
+create is in :mod:`tracebloc.training.create_refusal`.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-from typing import Any, NamedTuple, cast
+from typing import Any
 
 from termcolor import colored
 
+from tracebloc.api.idempotent_create import OutcomeUnknownError
 from tracebloc.api.responses import (
     REUPLOAD_HINT,
     _extract_error_message,  # pyright: ignore[reportPrivateUsage] - the API layer's shared reader
     is_load_failed,
-    own_message,
 )
 from tracebloc.console.logger import say
 from tracebloc.exceptions import APIError
-from tracebloc.inference import refusal_message
+from tracebloc.training.create_refusal import (
+    MISSING_FIELDS,
+    create_refusal,
+    is_missing_fields,
+    with_code,
+)
+from tracebloc.training.created_answer import budget_warning_from, create_experiment, created_body
+from tracebloc.training.facade_coordinator import (
+    _FacadePrivates,  # pyright: ignore[reportPrivateUsage]
+)
 from tracebloc.training.plan_keys import unused_plan_keys
-from tracebloc.utils.constants import CUSTOM, MULTICHANNEL, OBJECT_DETECTION, TYPE
-
-
-#: The one create refusal worded as missing fields: the platform's
-#: ``MANDATORY_FIELDS`` code, or this text from a platform that sends no code.
-MISSING_FIELDS = "Mandatory Fields Missing."
-MANDATORY_FIELDS_CODE = "MANDATORY_FIELDS"
-#: What a refusal with an empty body says.
-NO_REASON = "The platform refused the experiment and gave no reason."
-
-
-class CreateRefusal(NamedTuple):
-    """A refused ``POST experiments/``: the platform's reason as it wrote it
-    (else the body as sent), its stable ``code`` (None when it names none),
-    and whether the platform worded it (sent a ``message`` or a ``code``)."""
-
-    message: str
-    code: str | None
-    worded: bool
-
-
-def create_refusal(response: Any) -> CreateRefusal:
-    """The :class:`CreateRefusal` a non-201 create answer carries. Never raises."""
-    text = response.content.decode("utf-8", errors="replace")
-    try:
-        body = json.loads(text)
-    except ValueError:
-        body = None
-    if not isinstance(body, dict):
-        return CreateRefusal(text or NO_REASON, None, False)
-    body = cast("dict[str, Any]", body)
-    code, message = refusal_message(body, text or NO_REASON)
-    code = code or None
-    worded = code is not None or own_message(body)
-    return CreateRefusal(message, code, worded)
-
-
-def with_code(text: str, code: str | None) -> str:
-    """``text``, naming the refusal's ``code`` when it has one."""
-    return f"{text} (code: {code})" if code else text
-
-
-def is_missing_fields(refusal: CreateRefusal) -> bool:
-    """True for the missing-mandatory-field refusal, and no other."""
-    if refusal.code is not None:
-        return refusal.code == MANDATORY_FIELDS_CODE
-    return refusal.message.strip().rstrip(".") == MISSING_FIELDS.rstrip(".")
-
-
-#: The key of ``POST experiments/``'s 201 body that carries the budget warning
-#: (backend#5361): a sentence, or null when the plan's estimate fits.
-BUDGET_WARNING_FIELD = "budget_warning"
-
-
-def budget_warning_from(content: Any) -> str | None:
-    """The backend's budget warning from a create answer, else ``None``.
-
-    An older backend sends no such key; anything but a non-empty string is
-    no warning, so this never raises on a 201 the server already accepted.
-    """
-    if not isinstance(content, dict):
-        return None
-    warning: object = cast("dict[str, Any]", content).get(BUDGET_WARNING_FIELD)
-    if isinstance(warning, str) and warning.strip():
-        return warning.strip()
-    return None
-
-
-class _FacadePrivates:
-    """Dotted accessor for :class:`LinkModelDataset`'s private attrs.
-
-    Attribute lookups on this proxy are rewritten to the facade's
-    ``_<name>`` form at access time (no name mangling since RFC-0348
-    D.3). This avoids scattering private names across
-    :class:`ExperimentSubmitter`.
-    Assignment is not supported — this is read-through only.
-    """
-
-    __slots__ = ("_facade",)
-    _facade: Any
-
-    def __init__(self, facade: Any) -> None:
-        object.__setattr__(self, "_facade", facade)
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._facade, f"_{name}")
-
-
-class _FacadeCoordinator:  # pyright: ignore[reportUnusedClass] - loss, lora_validation and summary subclass it
-    """Base for stateless facade coordinators (see docs/ARCHITECTURE.md).
-
-    A coordinator is intentionally coupled to :class:`LinkModelDataset`: it
-    holds only the facade reference plus a read-through :class:`_FacadePrivates`
-    shim and reads every private live at call time, so the facade can construct
-    it lazily. Subclasses (``LossFunctionConfig``, ``TrainingSummary``,
-    ``LoraValidator``) add methods but share this two-line constructor rather
-    than copying it — the duplication tripwire (scripts/check_duplication.py)
-    would otherwise flag the identical ``__init__`` bodies.
-    """
-
-    def __init__(self, facade: Any) -> None:
-        self._facade = facade
-        self._f = _FacadePrivates(facade)
-
-    def _clear_errors(self) -> None:
-        """Clear every accumulator key THIS coordinator's methods can record.
-
-        Each method reports under its own name as the key, so a coordinator's
-        helper (``__materialize_custom_loss_file``, ...) records its own key,
-        which the public setter's ``remove_error_method`` -- keyed by the
-        setter's name -- never cleared: a rejected custom loss then a valid one
-        left ``start()`` blocked on a valid plan.
-        Every method of the class is one setter's machinery, so a success
-        clears them all and nothing another setter recorded. Derived from the
-        class, so a new reporting helper needs no list kept in sync.
-        """
-        mine = {
-            v.__code__.co_name
-            for v in vars(type(self)).values()
-            if hasattr(v, "__code__")
-        }
-        errors = self._f.error_method
-        errors[:] = [key for key in errors if key not in mine]
-        if not errors:
-            self._facade._eligibility_passed = True
+from tracebloc.utils.constants import MULTICHANNEL, OBJECT_DETECTION
 
 
 class ExperimentSubmitter:
@@ -343,9 +226,14 @@ class ExperimentSubmitter:
 
         Prints exactly what it always printed, for notebook users. Any other
         response raises :class:`APIError` carrying the status and the
-        server's message (never the raw body) AFTER the printout and the
-        ``reset_training_plan()`` it always ran. A repeat call
-        on an already-started plan prints its refusal and returns ``None``.
+        server's message (never the raw body) after the printout, and keeps
+        the plan, so the next ``start()`` sends the same settings. Only a run
+        that exists, or may exist, resets the plan. A 201 whose body names no
+        run resets it, then raises, saying not to start it again. A create the
+        platform does not answer is asked for again without starting a second
+        run (:func:`create_experiment`); one it never settles resets the plan
+        and raises, saying the run may exist. A repeat call on an
+        already-started plan prints its refusal and returns ``None``.
         """
         f = self._f
         facade = self._facade
@@ -370,18 +258,21 @@ class ExperimentSubmitter:
                 "errors reported above before calling start()."
             )
 
-        self._prepare_submission(f, facade)
+        self._prepare_submission(f)
 
-        re = f.client.post(
-            "experiments/",
-            data=self.build_payload(include_data_per_edge=True),
-            raise_on_error=False,
-        )
+        payload = self.build_payload(include_data_per_edge=True)
+        try:
+            re = create_experiment(f.client, payload, f.use_cases_url)
+        except (OutcomeUnknownError, KeyboardInterrupt):
+            # The run may exist: a second start() on this plan sends nothing.
+            self._started = True
+            facade.reset_training_plan()
+            raise
 
         if re.status_code == 201:
             # The server already accepted the experiment — flip ``_started``
-            # immediately so a later raise in this branch (missing
-            # experiment key, JSON parse, ``get_training_plan`` failure)
+            # immediately so a later raise in this branch (an
+            # answer that names no run, ``get_training_plan`` failure)
             # can't let a second ``start()`` submit a duplicate. Letting the
             # user retry on a confusing local-side failure (#213's original
             # concern) is the lesser evil: ``reset_training_plan()`` still
@@ -390,19 +281,10 @@ class ExperimentSubmitter:
             self._started = True
             experiment_key = self._report_created(f, facade, re)
             return experiment_key
-        error = self._refusal_error(f, re)
-        facade.reset_training_plan()
-        raise error
+        raise self._refusal_error(f, re)
 
-    def _prepare_submission(self, f: _FacadePrivates, facade: Any) -> None:
-        """Name a custom learning rate, build the callbacks, warn on image size."""
-        # CUSTOM lr was stored as a callable earlier; resolve to its
-        # name now so the HTTP payload serializes cleanly.
-        if f.plan._learning_rate[TYPE] == CUSTOM:
-            f.plan._learning_rate["original"]["name"] = facade.get_function_name(
-                f.plan._learning_rate["original"]["name"]
-            )
-
+    def _prepare_submission(self, f: _FacadePrivates) -> None:
+        """Build the callbacks, warn on image size."""
         # Assemble the `callbacks` string from the populated slots.
         f.callbacks_cfg.build()
 
@@ -414,8 +296,11 @@ class ExperimentSubmitter:
 
     def _report_created(self, f: _FacadePrivates, facade: Any, re: Any) -> Any:
         """Print the created run and its plan, reset the plan; return the key."""
-        body_unicode = re.content.decode("utf-8")
-        content = json.loads(body_unicode)
+        try:
+            content = created_body(re, f.use_cases_url)
+        except APIError:
+            facade.reset_training_plan()
+            raise
         experiment_key = content["experiment_key"]
         say(
             colored(f"Experiment created with id:{experiment_key}", "green"),

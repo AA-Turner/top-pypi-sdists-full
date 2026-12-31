@@ -21,6 +21,13 @@ namespace tkv_stored {
 constexpr int64_t kRows = 64;      // query head rows of a work group
 constexpr int64_t kKeyBlock = 64;  // a sequence is cut into pieces at whole ones
 constexpr int64_t kMaxSplits = 16;
+// A step of a few rows, as a draft's verify is, has too few groups for a card's
+// SMs in kMaxSplits parts. It may be cut further while its partials hold no
+// more part rows than these, and into any count: a power of two seldom gives
+// every SM as many groups as the next.
+constexpr int64_t kFewRowsSplits = 128, kFewPartRows = 1024;
+// Such counts are offered for up to this many groups to an SM.
+constexpr int64_t kMostEven = 4;
 
 enum Form : int64_t {
     kOwn = 0,     // nothing is stored yet: the kernel over plain keys reads the step's own
@@ -138,6 +145,15 @@ inline void groups_of(const Ask& a, const int64_t* rows, const int64_t* keys, co
             add(kNoGroup, (given - up(head_rows, kRows)) * a.num_kv_heads);
         }
     }
+}
+
+// Work groups of one part.
+inline int64_t blocks_of(const Ask& a, const int64_t* rows)
+{
+    const int64_t gqa = std::max<int64_t>(1, a.num_q_heads / std::max<int64_t>(1, a.num_kv_heads));
+    int64_t blocks = 0;
+    for (int64_t b = 0; b < a.seqs; ++b) blocks += up(rows[b] * gqa, kRows);
+    return std::max<int64_t>(1, blocks * a.num_kv_heads);
 }
 
 // Part rows of a launch that hold something.
@@ -315,6 +331,8 @@ inline double time_us(const Ask& a, const Prices& p, const int64_t* rows, const 
     // Between pieces one partial holds what the earlier ones made.
     const int64_t parts = pieces > 1 ? splits + 1 : splits > 1 ? splits : 0;
     if (a.room_rows >= 0 && parts * step_rows > a.room_rows) return -1;
+    const bool usual = splits <= kMaxSplits && (splits & (splits - 1)) == 0;
+    if (!usual && splits != a.pinned && parts * step_rows > kFewPartRows) return -1;
     double us = 0;
     for (const Piece& piece : room.pieces) {
         if (form == kOnce)
@@ -346,8 +364,63 @@ inline Choice choose(const Ask& a, const Prices& p, const int64_t* rows, const i
         if (best.us >= 0) return best;
     }
     for (Form form : {kOwn, kOnce, kInLoop})
-        for (int64_t n = 1; n <= kMaxSplits; n *= 2) offer(form, n);
+        for (int64_t n = 1; n <= kFewRowsSplits; n *= 2) offer(form, n);
+    const int64_t blocks = blocks_of(a, rows);
+    for (Form form : {kOwn, kOnce, kInLoop})
+        for (int64_t each = 1; each <= kMostEven; ++each) {
+            const int64_t n = each * a.sms / blocks;
+            if (n > 1 && n <= kFewRowsSplits) offer(form, n);
+        }
     return best;
+}
+
+// The parts of a walk whose groups decode their own keys, for a launch a graph
+// replays with these rows over any keys up to `max_keys` a sequence. A group
+// finds its part on the card, and one past the keys holds nothing, so any count
+// is right at any length. This one is the best over all of them: each doubling
+// of the length weighs the same, and there the time over the best count's. The
+// price of a launch is every count's, so it is left out.
+inline int64_t replayed_splits(const Ask& ask, const Prices& prices, const int64_t* rows, int64_t max_keys)
+{
+    if (ask.whole || !prices.in_loop.known) return 1;
+    const int64_t most = up(max_keys, ask.key_tile);
+    int64_t step_rows = 0;
+    for (int64_t b = 0; b < ask.seqs; ++b) step_rows += rows[b];
+    const auto fits = [&](int64_t n) {
+        const bool usual = n <= kMaxSplits && (n & (n - 1)) == 0;
+        return n == 1
+               || (n <= most && (ask.room_rows < 0 || n * step_rows <= ask.room_rows)
+                   && (usual || n == ask.pinned || n * step_rows <= kFewPartRows));
+    };
+    if (ask.pinned > 0 && fits(ask.pinned)) return ask.pinned;
+    std::vector<int64_t> counts;
+    const auto offer = [&](int64_t n) {
+        if (n >= 1 && n <= kFewRowsSplits && fits(n) && std::find(counts.begin(), counts.end(), n) == counts.end())
+            counts.push_back(n);
+    };
+    for (int64_t n = 1; n <= kFewRowsSplits; n *= 2) offer(n);
+    const int64_t blocks = blocks_of(ask, rows);
+    for (int64_t each = 1; each <= kMostEven; ++each) offer(each * ask.sms / blocks);
+    if (counts.size() == 1) return 1;
+    Price price = prices.in_loop;
+    price.launch = 0;
+    Room room;
+    std::vector<double> us(counts.size()), over(counts.size(), 0.0);
+    std::vector<int64_t> keys((size_t)ask.seqs);
+    for (int64_t tiles = 1;; tiles = std::min(2 * tiles, most)) {
+        for (int64_t b = 0; b < ask.seqs; ++b)
+            keys[(size_t)b] = std::min(max_keys, std::max(rows[b], tiles * ask.key_tile));
+        double best = 0;
+        for (size_t i = 0; i < counts.size(); ++i) {
+            groups_of(ask, rows, keys.data(), {0, 0}, counts[i], room.groups);
+            us[i] = room.layout.us(price, ask.sms, room.groups);
+            if (counts[i] > 1) us[i] += merge_us(prices, (double)step_rows, live_rows(ask, room.groups));
+            if (i == 0 || us[i] < best) best = us[i];
+        }
+        for (size_t i = 0; i < counts.size(); ++i) over[i] += best > 0 ? us[i] / best : 1;
+        if (tiles >= most) break;
+    }
+    return counts[(size_t)(std::min_element(over.begin(), over.end()) - over.begin())];
 }
 
 struct Extent {  // the longest step of a layer, and the scratch its choices are made for
@@ -363,12 +436,15 @@ inline int64_t scratch_bytes(const Extent& e)
     const auto buffer = [&](int64_t bytes) { return up(bytes, e.align) * e.align; };
     const int64_t total = e.seqs * e.keys, held = std::min(e.room_keys, total);
     const int64_t tiles = up(e.keys, e.key_tile);
-    int64_t parts = 1;
-    while (2 * parts <= std::min(kMaxSplits, tiles)) parts *= 2;
-    parts = std::max(parts, e.pinned);
     // Between pieces one more holds what the earlier ones made.
-    if (total > e.room_keys && e.room_keys >= kKeyBlock) ++parts;
-    int64_t rows = parts > 1 ? parts * e.rows : 0;
+    const int64_t more = total > e.room_keys && e.room_keys >= kKeyBlock ? 1 : 0;
+    int64_t usual = 1;
+    while (2 * usual <= std::min(kMaxSplits, tiles)) usual *= 2;
+    const auto part_rows = [&](int64_t most) {
+        const int64_t parts = std::max(most, e.pinned) + more;
+        return parts > 1 ? parts * e.rows : 0;
+    };
+    int64_t rows = std::max(part_rows(usual), std::min(part_rows(std::min(kFewRowsSplits, tiles)), kFewPartRows));
     if (e.room_rows >= 0) rows = std::min(rows, e.room_rows);
     return 2 * buffer(held * e.num_kv_heads * e.head_dim * 2)
            + buffer(rows * e.num_q_heads * e.head_dim * 4) + buffer(rows * e.num_q_heads * 4);

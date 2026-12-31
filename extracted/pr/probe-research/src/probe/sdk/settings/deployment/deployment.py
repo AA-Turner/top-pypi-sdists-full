@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -37,6 +38,21 @@ _MAX_BYTES = 64 * BYTES_PER_KIB
 _MAX_SERVERS = 16
 
 
+#: What git may fetch for a server (`contracts` `_PluginUrl`: never `ext::`, which runs a command), or a folder here.
+_PLUGIN_URL = re.compile(r"((https?|ssh|file)://|git@[A-Za-z0-9][A-Za-z0-9.-]*:|/)[A-Za-z0-9@%:._~/+-]+")
+_PLUGIN_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/+-]*")
+_INDEX_URL = re.compile(r"https?://[A-Za-z0-9][A-Za-z0-9.-]*(:\d{1,5})?(/[A-Za-z0-9._~/-]*)?")
+
+
+@dataclass(frozen=True)
+class PluginSource:
+    """Where a self-hosted server's people take the agents' plugins from: a git address or a folder on this computer,
+    at `ref` (None: its main branch, or the folder as it is)."""
+
+    url: str
+    ref: str | None = None
+
+
 class DeploymentUnreachable(errors.TransportError):
     """The person's own server did not answer, and nothing it said before is saved."""
 
@@ -52,6 +68,9 @@ class Deployment:
     dashboard_url: str | None = None
     support_contact: str | None = None
     docs_url: str | None = None
+    #: Where the CLI and the SDK are installed from; None: where they always were.
+    python_index: str | None = None
+    plugins: PluginSource | None = None
 
 
 def load_deployment(server: str) -> Deployment | None:
@@ -62,15 +81,15 @@ def load_deployment(server: str) -> Deployment | None:
     return _read_document(server, entry.get("document")) if isinstance(entry, dict) else None
 
 
-def get_deployment(server: str) -> Deployment | None:
-    """What `server` says: the saved answer while it is fresh, else a new one, else the saved one when the server does
-    not answer. None for ours. Raises DeploymentUnreachable when there is neither."""
+def get_deployment(server: str, max_age_s: float | None = None) -> Deployment | None:
+    """What `server` says: the saved answer while it is fresh (`max_age_s`, else MAX_AGE_S), else a new one, else the
+    saved one when the server does not answer. None for ours. Raises DeploymentUnreachable when there is neither."""
     if is_our_address(server):
         return None
     entry = _load_servers().get(_get_server_key(server))
     entry = entry if isinstance(entry, dict) else None
     asked_at = entry.get("fetched_at") if entry else None
-    if isinstance(asked_at, (int, float)) and 0 <= time.time() - asked_at < MAX_AGE_S:
+    if isinstance(asked_at, (int, float)) and 0 <= time.time() - asked_at < (MAX_AGE_S if max_age_s is None else max_age_s):
         return _read_document(server, entry.get("document"))
     try:
         document = _fetch_document(server)
@@ -90,11 +109,11 @@ def get_deployment(server: str) -> Deployment | None:
     return _read_document(server, document)
 
 
-def update_deployment(server: str) -> Deployment | None:
+def update_deployment(server: str, max_age_s: float | None = None) -> Deployment | None:
     """`get_deployment` for a step that goes on without it (an install, a sign-in): the saved copy or None instead of
     a refusal."""
     try:
-        return get_deployment(server)
+        return get_deployment(server, max_age_s)
     except DeploymentUnreachable:
         return None
 
@@ -154,21 +173,23 @@ def _get_path() -> Path:
     return device_file().parent / FILENAME
 
 
-#: The file as last read: (path, its mtime, its servers). A list of links asks once a row.
-_read_last: tuple[Path, int, dict] | None = None
+#: The file as last read: (path, its version, its servers). A list of links asks once a row. The version is mtime and inode:
+#: two saves within one clock tick (4 ms) share a mtime, and each save makes a new file.
+_read_last: tuple[Path, tuple[int, int], dict] | None = None
 
 
 def _load_servers() -> dict:
     global _read_last
     path = _get_path()
     try:
-        changed_at = path.stat().st_mtime_ns
-        if _read_last is not None and _read_last[:2] == (path, changed_at):
+        info = path.stat()
+        version = (info.st_mtime_ns, info.st_ino)
+        if _read_last is not None and _read_last[:2] == (path, version):
             return _read_last[2]
         servers = _read_servers(path)
     except (OSError, ValueError, RecursionError):
         return {}
-    _read_last = (path, changed_at, servers)
+    _read_last = (path, version, servers)
     return servers
 
 
@@ -232,7 +253,20 @@ def _read_document(server: str, document: object) -> Deployment:
 
     return Deployment(server=server.rstrip("/"), is_self_hosted=document.get("operator") == SELF_HOSTED_OPERATOR,
                       mcp_url=read("mcp"), dashboard_url=read("dashboard"), support_contact=_read_support(document),
-                      docs_url=_read_docs(document))
+                      docs_url=_read_docs(document), **_read_clients(document))
+
+
+def _read_clients(document: Mapping) -> dict:
+    """`clients`: the index and the plugins, each only when it is an address and nothing a shell or git would run."""
+    clients = document.get("clients")
+    clients = clients if isinstance(clients, Mapping) else {}
+    index, plugins = clients.get("python_index"), clients.get("plugins")
+    plugins = plugins if isinstance(plugins, Mapping) else {}
+    url, ref = plugins.get("url"), plugins.get("ref")
+    is_source = isinstance(url, str) and _PLUGIN_URL.fullmatch(url) and (
+        ref is None or (isinstance(ref, str) and _PLUGIN_REF.fullmatch(ref)))
+    return {"python_index": index if isinstance(index, str) and _INDEX_URL.fullmatch(index) else None,
+            "plugins": PluginSource(url, ref) if is_source else None}
 
 
 def _read_docs(document: Mapping) -> str | None:

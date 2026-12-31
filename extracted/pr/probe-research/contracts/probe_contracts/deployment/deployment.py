@@ -1,6 +1,6 @@
 """DeploymentDocument: who runs a Probe server, its public addresses, its links and what is switched on.
 
-Public (no sign-in), so it never holds a version, a bucket, a key, a team or a customer name. An address is what the
+Public (no sign-in), so it never holds the server's version, a bucket, a key, a team or a customer name. An address is what the
 operator set, so an install used only from inside its cluster names its Service there; no other internal host is in it.
 None = the feature is hidden; a reader never puts one of Probe's hosted addresses in its place.
 """
@@ -10,7 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from ..compat import StrEnum
 
@@ -84,6 +84,30 @@ class PageSources(_Part):
     font: list[_SourceHost] = []
 
 
+#: An address git takes and no other kind (`ext::` runs a command), or an absolute folder.
+_PluginUrl = Annotated[
+    str, StringConstraints(pattern=r"^((https?|ssh|file)://|git@[A-Za-z0-9][A-Za-z0-9.-]*:|/)[A-Za-z0-9@%:._~/+-]+$")
+]
+_PluginRef = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._/+-]*$")]
+
+
+class PluginSource(_Part):
+    """Where the coding agents' plugins come from: a git address, or a folder on the person's computer (an absolute
+    path). `ref` is a tag, a branch or a commit; None = the address's main branch, or the folder as it is."""
+
+    url: _PluginUrl
+    ref: _PluginRef | None = None
+
+
+class DeploymentClients(_Part):
+    """The clients people here run. `command` is what every Probe command starts with, in a shell; `python_index` is
+    where the CLI and the SDK are installed from (None = pypi.org)."""
+
+    command: str
+    python_index: str | None = None
+    plugins: PluginSource
+
+
 class DeploymentDocument(_Part):
     """The body of `GET /v1/deployment`."""
 
@@ -93,5 +117,10 @@ class DeploymentDocument(_Part):
     links: DeploymentLinks
     sign_in: DeploymentSignIn
     switches: DeploymentSwitches
+    # When the research digest is cut, as a sentence says it ("9am Pacific"). None = an older server.
+    digest_time: str | None = None
     # None = the public list every client ships (`probe_contracts.overview_csp`).
     page_sources: PageSources | None = None
+    # Only a self-hosted server has it: left out, not null, so the hosted answer is unchanged. Without it a client
+    # takes the newest of everything from where it always did.
+    clients: DeploymentClients | None = Field(default=None, exclude_if=lambda clients: clients is None)

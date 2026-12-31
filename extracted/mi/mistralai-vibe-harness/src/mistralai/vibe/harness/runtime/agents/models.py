@@ -180,6 +180,7 @@ class ChildLineage(RuntimeModel):
     root_customization: dict[str, JsonValue] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    root_enabled_tools: tuple[str, ...] = Field(default=(), exclude_if=lambda value: not value)
     layers: tuple[ChildLayer, ...] = ()
 
     def then(self, *, config_name: str | None, instructions: str | None) -> "ChildLineage":

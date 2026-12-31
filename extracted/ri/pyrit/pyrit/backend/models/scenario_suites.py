@@ -9,7 +9,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from pyrit.backend.models.common import IdentifierStr
-from pyrit.models import PresetIssue, ScenarioSuite
+from pyrit.models import PresetIssue, ScenarioPresetLaunchDefaults, ScenarioSuite
 
 __all__ = [
     "ScenarioSuiteEntryStatus",
@@ -36,6 +36,10 @@ class ScenarioSuiteEntryStatus(BaseModel):
         default_factory=list,
         description="Advisory issues for this entry; never used to reject saving the suite",
     )
+    launch_defaults: ScenarioPresetLaunchDefaults | None = Field(
+        None,
+        description="The preset's fallbacks for launch-owned settings, or None when it sets none or is unresolved",
+    )
 
 
 class ScenarioSuiteResponse(BaseModel):
@@ -52,8 +56,8 @@ class ScenarioSuiteResponse(BaseModel):
     version: str | None = Field(
         ...,
         description=(
-            "Opaque version required to update a stored suite. None for a registered suite, "
-            "which has no document to guard."
+            "Opaque version required to update a stored suite and optionally sent to delete it. "
+            "None for a registered suite, which has no document to guard."
         ),
     )
     entry_statuses: list[ScenarioSuiteEntryStatus] = Field(

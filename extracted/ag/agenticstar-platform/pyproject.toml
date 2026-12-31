@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agenticstar-platform"
-version = "3.5.1"
+version = "3.6.2"
 description = "AGENTICSTAR Platform SDK - Enterprise AI Agent Infrastructure"
 readme = "README.md"
 license = "MIT"
@@ -95,17 +95,18 @@ all = [
     "azure-storage-blob>=12.19.0",
     "boto3>=1.34.0",
     "google-cloud-storage>=2.14.0",
-    "mem0ai>=2.0.0,<3.0.0",
+    "mem0ai>=2.0.7,<3.0.0",
     "aiohttp>=3.9.0",
     # security extra の依存（欠けていると [all] でも GCPSecurityClient が使えない）
     "google-cloud-dlp>=3.12.0",
-    "google-cloud-aiplatform>=1.60.0",
+    "google-genai>=1.20.0",
+    "google-cloud-aiplatform>=1.60.0",  # mem0 の Vertex AI の embedder が vertexai を import する
 ]
 security = [
     "httpx>=0.26.0",
     "google-cloud-dlp>=3.12.0",
     # Vertex AI Safety Filters (マーケットプレイス全リージョン対応 Content Safety, Refs #1952)
-    "google-cloud-aiplatform>=1.60.0",
+    "google-genai>=1.20.0",
 ]
 # AWSSecurityClient (Comprehend / Bedrock Guardrails) 用。
 # security 本体には入れない — desktop ビルドは boto3 を意図的に外して -30MB 削減しており
@@ -114,7 +115,8 @@ security-aws = [
     "boto3>=1.34.0",
 ]
 memory = [
-    "mem0ai>=2.0.0,<3.0.0",
+    "mem0ai>=2.0.7,<3.0.0",
+    "azure-identity>=1.15.0",  # mem0 の Azure OpenAI が import する (mem0ai の依存には無い)
 ]
 # WebhookEventHandler 用（events ハンドラの外部 webhook 配信に必須）
 webhook = [

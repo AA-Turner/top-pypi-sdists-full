@@ -93,16 +93,10 @@ def tq_buffer_pool_bytes(
     )
 
 
-#: First-touch floors for the prefill scratch, so the buffers cover
-#: small initial batches without a re-size the CG contract forbids.
-_PREFILL_MIN_NUM_SEQS = 64
-_PREFILL_MIN_MAX_PAGES = 1
-
-
 def tq_prefill_tiles(*, num_seqs: int, max_pages: int) -> tuple[TileSpec, ...]:
     "Return prefill scratch tiles in allocation order."
-    seqs = max(int(num_seqs), _PREFILL_MIN_NUM_SEQS)
-    pages = max(int(max_pages), _PREFILL_MIN_MAX_PAGES)
+    seqs = max(int(num_seqs), 1)
+    pages = max(int(max_pages), 1)
     return (
         TileSpec("prefill_cu_seqlens_k_i32", (seqs + 1,), "int32", "zeros"),
         TileSpec("prefill_block_table_i32", (seqs, pages), "int32", "zeros"),

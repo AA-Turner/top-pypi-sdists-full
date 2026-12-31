@@ -1,7 +1,6 @@
 from typing import Optional
 import time
 import asyncio
-from urllib.parse import urljoin
 
 import requests
 import aiohttp
@@ -10,17 +9,51 @@ import ssl
 from tusclient.uploader.baseuploader import BaseUploader
 
 from tusclient.exceptions import TusUploadFailed, TusCommunicationError
-from tusclient.request import TusRequest, AsyncTusRequest, catch_requests_error
+from tusclient.request import TusRequest, AsyncTusRequest, catch_requests_error, parse_offset
 
 
-def _verify_upload(request: TusRequest):
+def _verify_upload(request: TusRequest, old_offset: int):
     if 200 <= request.status_code < 300:
+        offset = parse_offset(request.response_headers)
+        if offset is None:
+            raise TusUploadFailed(
+                "Response has no valid Upload-Offset header",
+                request.status_code,
+                request.response_content,
+            )
+        if offset < old_offset or (
+            offset == old_offset
+            and request._content_length > 0
+            and request.upload_length is None
+        ):
+            raise TusUploadFailed(
+                "No progress at offset {}: the server stored nothing or the "
+                "file became shorter".format(offset),
+                request.status_code,
+                request.response_content,
+            )
         return True
     else:
         raise TusUploadFailed("", request.status_code, request.response_content)
 
 
 class Uploader(BaseUploader):
+    """
+    Synchronous uploader. Takes the arguments of BaseUploader and:
+
+    :Constructor Args:
+        - session (Optional[requests.Session]):
+            Session used for all requests, for example with custom adapters,
+            hooks or authentication. The uploader does not close it.
+            Its `verify` setting is used unless `verify_tls_cert` is False or
+            the path of a CA bundle.
+    """
+
+    def __init__(self, *args, session: Optional[requests.Session] = None, **kwargs):
+        if session is not None:
+            self.session = session
+        super().__init__(*args, **kwargs)
+
     def upload(self, stop_at: Optional[int] = None):
         """
         Perform file upload.
@@ -33,7 +66,7 @@ class Uploader(BaseUploader):
                 Determines at what offset value the upload should stop. If not specified this
                 defaults to the file size.
         """
-        self.stop_at = stop_at or self.get_file_size()
+        self.stop_at = self._limit_stop_at(stop_at)
 
         if not self.url:
             # Ensure the POST request is performed even for empty files.
@@ -41,8 +74,9 @@ class Uploader(BaseUploader):
             # only the POST request needs to be performed.
             self.set_url(self.create_url())
             self.offset = 0
+            self._offset_unknown = False
 
-        while self.offset < self.stop_at:
+        while self.stop_at is None or (self.offset < self.stop_at):
             self.upload_chunk()
 
     def upload_chunk(self):
@@ -56,9 +90,16 @@ class Uploader(BaseUploader):
         if not self.url:
             self.set_url(self.create_url())
             self.offset = 0
+            self._offset_unknown = False
 
-        self._do_request()
-        self.offset = int(self.request.response_headers.get("upload-offset"))
+        if self._offset_unknown:
+            self._resume()
+        else:
+            self._do_request()
+        self._advance_offset()
+        if self.upload_length_deferred and self.request.stream_eof:
+            # The server may have stored only a part of the last chunk.
+            self._set_final_length(self.request.upload_length)
 
     @catch_requests_error
     def create_url(self):
@@ -67,11 +108,14 @@ class Uploader(BaseUploader):
 
         Makes request to tus server to create a new upload url for the required file upload.
         """
-        resp = requests.post(
+        resp = self.session.post(
             self.client.url,
             headers=self.get_url_creation_headers(),
-            verify=self.verify_tls_cert,
+            verify=self._requests_verify,
             cert=self.client_cert,
+            # Also read the response if the session has stream=True. Otherwise,
+            # it could block the connection for the next request.
+            stream=False,
         )
         url = resp.headers.get("location")
         if url is None:
@@ -79,27 +123,44 @@ class Uploader(BaseUploader):
                 resp.status_code
             )
             raise TusCommunicationError(msg, resp.status_code, resp.content)
-        return urljoin(self.client.url, url)
+        return self._get_upload_url(url)
 
     def _do_request(self):
         self.request = TusRequest(self)
+        self._offset_unknown = True
         try:
             self.request.perform()
-            _verify_upload(self.request)
+            _verify_upload(self.request, self.offset)
         except TusUploadFailed as error:
             self._retry_or_cry(error)
+        else:
+            self.offset = parse_offset(self.request.response_headers)
+            self._offset_unknown = False
+
+    def _resume(self):
+        """
+        Continue after an interrupted request, of which the server may have
+        stored some data.
+        """
+        try:
+            self.offset = self.get_offset()
+        except TusCommunicationError as err:
+            self._retry_or_cry(
+                TusUploadFailed(err.args[0], err.status_code, err.response_content)
+            )
+        else:
+            self._offset_unknown = False
+            # Only the response may have been lost. Some servers reject a
+            # PATCH request for an upload which is already complete.
+            if self.stop_at is None or self.offset < self.stop_at:
+                self._do_request()
 
     def _retry_or_cry(self, error):
         if self.retries > self._retried:
             time.sleep(self.retry_delay)
 
             self._retried += 1
-            try:
-                self.offset = self.get_offset()
-            except TusCommunicationError as err:
-                self._retry_or_cry(err)
-            else:
-                self._do_request()
+            self._resume()
         else:
             raise error
 
@@ -107,6 +168,13 @@ class Uploader(BaseUploader):
 class AsyncUploader(BaseUploader):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+
+    async def _get_offset_in_thread(self):
+        # The request blocks, so it must not run on the event loop.
+        loop = asyncio.get_event_loop()
+        return await loop.run_in_executor(
+            None, self._request_offset, self.get_headers()
+        )
 
     async def upload(self, stop_at: Optional[int] = None):
         """
@@ -120,13 +188,14 @@ class AsyncUploader(BaseUploader):
                 Determines at what offset value the upload should stop. If not specified this
                 defaults to the file size.
         """
-        self.stop_at = stop_at or self.get_file_size()
+        self.stop_at = self._limit_stop_at(stop_at)
 
         if not self.url:
             self.set_url(await self.create_url())
             self.offset = 0
+            self._offset_unknown = False
 
-        while self.offset < self.stop_at:
+        while self.stop_at is None or (self.offset < self.stop_at):
             await self.upload_chunk()
 
     async def upload_chunk(self):
@@ -140,9 +209,16 @@ class AsyncUploader(BaseUploader):
         if not self.url:
             self.set_url(await self.create_url())
             self.offset = 0
+            self._offset_unknown = False
 
-        await self._do_request()
-        self.offset = int(self.request.response_headers.get("upload-offset"))
+        if self._offset_unknown:
+            await self._resume()
+        else:
+            await self._do_request()
+        self._advance_offset()
+        if self.upload_length_deferred and self.request.stream_eof:
+            # The server may have stored only a part of the last chunk.
+            self._set_final_length(self.request.upload_length)
 
     async def create_url(self):
         """
@@ -174,28 +250,47 @@ class AsyncUploader(BaseUploader):
                         raise TusCommunicationError(
                             msg, resp.status, await resp.content.read()
                         )
-                    return urljoin(self.client.url, url)
+                    return self._get_upload_url(url)
         except aiohttp.ClientError as error:
             raise TusCommunicationError(error)
+        except asyncio.TimeoutError as error:
+            raise TusCommunicationError("Request timed out") from error
 
     async def _do_request(self):
         self.request = AsyncTusRequest(self)
+        self._offset_unknown = True
         try:
             await self.request.perform()
-            _verify_upload(self.request)
+            _verify_upload(self.request, self.offset)
         except TusUploadFailed as error:
             await self._retry_or_cry(error)
+        else:
+            self.offset = parse_offset(self.request.response_headers)
+            self._offset_unknown = False
+
+    async def _resume(self):
+        """
+        Continue after an interrupted request, of which the server may have
+        stored some data.
+        """
+        try:
+            self.offset = await self._get_offset_in_thread()
+        except TusCommunicationError as err:
+            await self._retry_or_cry(
+                TusUploadFailed(err.args[0], err.status_code, err.response_content)
+            )
+        else:
+            self._offset_unknown = False
+            # Only the response may have been lost. Some servers reject a
+            # PATCH request for an upload which is already complete.
+            if self.stop_at is None or self.offset < self.stop_at:
+                await self._do_request()
 
     async def _retry_or_cry(self, error):
         if self.retries > self._retried:
             await asyncio.sleep(self.retry_delay)
 
             self._retried += 1
-            try:
-                self.offset = self.get_offset()
-            except TusCommunicationError as err:
-                await self._retry_or_cry(err)
-            else:
-                await self._do_request()
+            await self._resume()
         else:
             raise error

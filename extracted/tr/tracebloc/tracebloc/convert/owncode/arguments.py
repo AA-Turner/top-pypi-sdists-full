@@ -3,7 +3,8 @@
 Each value comes from the first of these that has it:
 
 1. the checkpoint's saved hyper-parameters;
-2. a YAML or JSON config in the repo, by a key matching the parameter;
+2. a YAML or JSON config in the repo, by a key matching the parameter; it
+   replaces a constructor's default only when the code reads that file;
 3. ``train.py``'s argparse defaults, read with ``ast`` and never run;
 4. the constructor's own default.
 
@@ -19,6 +20,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, cast
 
 from tracebloc.convert.interfaces import Provenance, SourcedValue, ValueSource
+from tracebloc.convert.owncode.config_reads import ConfigReads
 from tracebloc.convert.owncode.source_tree import SourceTree, dotted
 from tracebloc.convert.owncode.recording import reads_recording
 from tracebloc.convert.owncode.stored import stored_parameters, targets_of
@@ -103,6 +105,8 @@ class Sources:
     ):
         self.notes: list[str] = []
         self.ordered: list[tuple[Provenance, dict[str, list[Any]]]] = []
+        self.unread: set[str] = set()  # the configs no code in the tree reads
+        configs = ConfigReads(tree)
         if hyper_parameters:
             found: dict[str, list[Any]] = {}
             _flatten(hyper_parameters, found)
@@ -114,6 +118,8 @@ class Sources:
                 found = {}
                 _flatten(document, found)
                 detail = path.relative_to(tree.root).as_posix()
+                if not configs.reads(detail):
+                    self.unread.add(detail)
                 self.ordered.append((Provenance(ValueSource.REPO_FILE, detail), found))
         for path in tree.files((".py",), named="train.py"):
             for name, (value, line) in _argparse_defaults(path).items():
@@ -150,10 +156,23 @@ class Sources:
                     return SourcedValue(value, provenance)
         return None
 
+    def replacing(self, name: str) -> tuple[SourcedValue | None, list[SourcedValue]]:
+        """The value that replaces ``name``'s default, from the first source that
+        may, and the values passed over before it: a config no code reads says
+        nothing about the model."""
+        unread: list[SourcedValue] = []
+        for provenance, found in self.ordered:
+            unique, value = _unique(found, name)
+            if unique and provenance.detail not in self.unread:
+                return SourcedValue(value, provenance), unread
+            if unique:
+                unread.append(SourcedValue(value, provenance))
+        return None, unread
+
 
 def _argparse_defaults(path: Path) -> dict[str, tuple[Any, int]]:
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = ast.parse(path.read_text(encoding="utf-8-sig"))
     except (SyntaxError, UnicodeDecodeError):
         return {}
     found: dict[str, tuple[Any, int]] = {}
@@ -271,9 +290,11 @@ def head_layers(
     """``self.<layer>`` to the constructor parameter that sets the
     ``out_features`` of the ``Linear`` it ends in, for each layer ``__init__``
     builds so, directly or through ``self.<attr>`` it stores the parameter in
-    (:func:`stored_parameters`). The last top-level binding decides, and so does
-    every branch binding after it, since either can be the one that ran: a layer
-    they size with different parameters, or one that builds no ``Linear``, is no head."""
+    (:func:`stored_parameters`). A layer replaced inside another is named by its
+    module path (``net.fc``), until the outer one is bound again. The last top-level
+    binding decides, and so does every branch binding after it, since either can be
+    the one that ran: a layer they size with different parameters, or one that
+    builds no ``Linear``, is no head."""
     if init is None:
         return {}
     names = {p.name for p in parameters(init)}
@@ -305,19 +326,49 @@ def head_layers(
         for target in targets:
             single = not isinstance(target, (ast.Tuple, ast.List, ast.Starred))
             for leaf in _leaves(target):
-                parts = dotted(leaf)
-                if not (parts and len(parts) == 2 and parts[0] == "self"):
+                path = _layer_path(leaf)
+                if path is None:
                     continue
                 layer = sizing if single else None
+                inner = [k for k in bound if k.startswith(f"{path}.")]
                 if id(node) in top:
-                    bound[parts[1]] = [layer]
+                    bound[path] = [layer]
+                    for key in inner:  # the layers of the module this one replaced
+                        del bound[key]
                 else:
-                    bound.setdefault(parts[1], []).append(layer)
+                    bound.setdefault(path, []).append(layer)
+                    for key in inner:
+                        bound[key].append(None)
     return {
         layer: sizes[0]
         for layer, sizes in bound.items()
         if sizes[0] is not None and all(s == sizes[0] for s in sizes)
     }
+
+
+def _layer_path(target: ast.expr) -> str | None:
+    """The module path under ``self`` that ``target`` replaces: ``net.fc`` for
+    ``self.net.fc``, ``net.classifier.6`` for ``self.net.classifier[6]``. ``[-1]``
+    is the container's own path, since the container's last weight is that layer's.
+    ``None`` for any other index, or a target not rooted at ``self``."""
+    parts: list[str] = []
+    node = target
+    while isinstance(node, (ast.Attribute, ast.Subscript)):
+        if isinstance(node, ast.Attribute):
+            parts.append(node.attr)
+        else:
+            try:
+                index = ast.literal_eval(node.slice)
+            except _NOT_LITERAL:
+                return None
+            if type(index) is not int or index < -1 or (index == -1 and node is not target):
+                return None
+            if index >= 0:
+                parts.append(str(index))
+        node = node.value
+    if not (parts and isinstance(node, ast.Name) and node.id == "self"):
+        return None
+    return ".".join(reversed(parts))
 
 
 def _leaves(target: ast.expr) -> list[ast.expr]:
@@ -339,7 +390,9 @@ def class_count_parameter(
 
     A conventional name (:data:`CLASS_COUNT_PARAMETERS`) first; otherwise the
     parameter that sizes the one layer ``forward`` returns. A ``Linear`` that
-    ``forward`` does not return is never taken for the head.
+    ``forward`` does not return is never taken for the head. One replaced inside
+    the returned layer (``self.net.fc``) counts for a conventional name only: any
+    other parameter there may be a width in the middle of ``self.net``.
     """
     names = [p.name for p in parameters(init)]
     heads = head_layers(init, methods)
@@ -347,7 +400,9 @@ def class_count_parameter(
     if named is not None:
         sized = [k for k, v in heads.items() if v == named]
         # With a known return, a layer it does not return is no head.
-        picked = [k for k in sized if k in returned] or ([] if returned else sized)
+        picked = [k for k in sized if k in returned]
+        picked = picked or [k for k in sized if k.split(".")[0] in returned]
+        picked = picked or ([] if returned else sized)
         return named, picked[0] if picked else None
     if len(returned) == 1 and returned[0] in heads:
         sizing = heads[returned[0]]

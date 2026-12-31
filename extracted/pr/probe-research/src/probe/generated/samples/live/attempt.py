@@ -10,12 +10,13 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from probe.foundation.compat.compat import StrEnum
+from probe.generated.units import SECONDS_PER_WEEK
 from ..samples import MAX_KEY_CHARS
 
 #: The activity line, after the credential scrubber: `tool bash: pytest -x tests/test_io.py`.
 MAX_ACTIVITY_CHARS = 512
 #: The longest own phase limit a producer may send (7 days): a bigger one overflows the server's `ends_by`.
-MAX_PHASE_LIMIT_SECONDS = 7 * 24 * 3600
+MAX_PHASE_LIMIT_SECONDS = SECONDS_PER_WEEK
 
 
 class AttemptKind(StrEnum):

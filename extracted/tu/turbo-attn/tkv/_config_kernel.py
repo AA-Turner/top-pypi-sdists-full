@@ -104,9 +104,8 @@ KERNEL_FLAG_SPECS: dict[str, FlagSpec] = {
         "and an untuned call runs one warp per head. '1', '2' or '4' pins "
         "every build to that many heads per warp sharing each staged K/V "
         "element (numerically identical). '8' pins the tensor-core body "
-        "(see TKV_DECODE_MMA) where a build can run it. '1', '2' and '4' (the "
-        "SIMT body, being retired) are scheduled for removal (#1904): they "
-        "still work this release, and the next minor release refuses them.",
+        "(see TKV_DECODE_MMA) where a build can run it; '1', '2' and '4' are "
+        "the SIMT body.",
         _parse_str_stripped,
         choices=("", "1", "2", "4", "8"),
     ),
@@ -147,9 +146,7 @@ KERNEL_FLAG_SPECS: dict[str, FlagSpec] = {
         "Head-packed phase 1 for the single-token codec decode: one warp per "
         "split for all of a KV head's query heads. '1' on where the build "
         "qualifies, '0' (default) off. Numerically identical. A SIMT-body "
-        "variant, being retired with it. '1' is scheduled for removal "
-        "(#1904): it still works this release, and the next minor release "
-        "refuses it.",
+        "variant.",
         _parse_str_stripped,
         choices=("0", "1"),
     ),

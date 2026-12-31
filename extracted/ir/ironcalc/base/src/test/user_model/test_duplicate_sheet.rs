@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use crate::cf_types::{CfRuleInput, ValueOperator};
+use crate::model::DefinedNameEntry;
 use crate::test::user_model::util::new_empty_user_model;
 use crate::types::{Color, Dxf, Fill};
 
@@ -83,13 +84,13 @@ fn duplicate_handles_defined_names() {
     model.set_user_input(0, 1, 1, "5").unwrap();
 
     model
-        .new_defined_name("local_name", Some(0), "Sheet1!$A$1")
+        .new_defined_name(DefinedNameEntry::new("local_name", "Sheet1!$A$1").scope(0))
         .unwrap();
     model
-        .new_defined_name("from_source", None, "Sheet1!$A$1")
+        .new_defined_name(DefinedNameEntry::new("from_source", "Sheet1!$A$1"))
         .unwrap();
     model
-        .new_defined_name("from_other", None, "Other!$A$1")
+        .new_defined_name(DefinedNameEntry::new("from_other", "Other!$A$1"))
         .unwrap();
 
     model.duplicate_sheet(0).unwrap();
@@ -97,27 +98,27 @@ fn duplicate_handles_defined_names() {
     let names = model.get_defined_name_list();
 
     // Local name duplicated as local-to-copy and retargeted.
-    assert!(names
-        .iter()
-        .any(|(n, s, f)| n == "local_name" && *s == Some(copy) && f == "'Sheet1 (1)'!$A$1"));
+    assert!(names.iter().any(|dn| dn.name == "local_name"
+        && dn.scope == Some(copy)
+        && dn.formula == "'Sheet1 (1)'!$A$1"));
     // Original local name preserved.
     assert!(names
         .iter()
-        .any(|(n, s, f)| n == "local_name" && *s == Some(0) && f == "Sheet1!$A$1"));
+        .any(|dn| dn.name == "local_name" && dn.scope == Some(0) && dn.formula == "Sheet1!$A$1"));
 
     // Global name referencing the source becomes a local name on the copy.
-    assert!(names
-        .iter()
-        .any(|(n, s, f)| n == "from_source" && *s == Some(copy) && f == "'Sheet1 (1)'!$A$1"));
+    assert!(names.iter().any(|dn| dn.name == "from_source"
+        && dn.scope == Some(copy)
+        && dn.formula == "'Sheet1 (1)'!$A$1"));
     // Original global preserved.
     assert!(names
         .iter()
-        .any(|(n, s, _)| n == "from_source" && s.is_none()));
+        .any(|dn| dn.name == "from_source" && dn.scope.is_none()));
 
     // Global name not referencing the source is NOT duplicated onto the copy.
     assert!(!names
         .iter()
-        .any(|(n, s, _)| n == "from_other" && *s == Some(copy)));
+        .any(|dn| dn.name == "from_other" && dn.scope == Some(copy)));
 }
 
 #[test]
@@ -163,10 +164,10 @@ fn duplicate_undo_redo() {
     model.set_user_input(0, 1, 1, "10").unwrap();
     model.set_user_input(0, 1, 2, "=A1*2").unwrap();
     model
-        .new_defined_name("local_name", Some(0), "Sheet1!$A$1")
+        .new_defined_name(DefinedNameEntry::new("local_name", "Sheet1!$A$1").scope(0))
         .unwrap();
     model
-        .new_defined_name("from_source", None, "Sheet1!$A$1")
+        .new_defined_name(DefinedNameEntry::new("from_source", "Sheet1!$A$1"))
         .unwrap();
 
     let names_before = model.get_defined_name_list().len();

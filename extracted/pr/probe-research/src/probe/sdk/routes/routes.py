@@ -9,6 +9,8 @@ import uuid
 from dataclasses import dataclass
 from urllib.parse import quote, unquote
 
+from probe.generated.api_paths import INGEST_V1_RUNS, RUN_STEPS_BATCH
+
 from ...foundation.compat.compat import StrEnum
 from .. import errors
 
@@ -18,7 +20,7 @@ class WriteOp(StrEnum):
 
     METRICS = "metrics"  # POST /v1/runs/{run}/metrics: points, merged into one POST by the drain
     STEPS = "steps"  # POST /v1/runs/{run}/steps: one step record; many go as one /steps/batch
-    SPANS = "spans"  # POST /v1/runs/{run}/spans: NULs in span text are escaped, not refused
+    TIMELINE_EVENTS = "timeline_events"  # POST /v1/runs/{run}/timeline/events: NULs in event text are escaped, not refused
     SAMPLES = "samples"  # POST /v1/runs/{run}/samples/batch: RL samples, seals, plans; many ops go as one
     SAMPLE_POINTS = "sample_points"  # POST /v1/runs/{run}/samples/points: per-sample metrics; never merged with SAMPLES
     RUN_PATCH = "run_patch"  # PATCH /v1/runs/{run}: the run's row; a terminal status closes it
@@ -27,18 +29,18 @@ class WriteOp(StrEnum):
     WRITER_RELEASE = "writer_release"  # POST /v1/runs/{run}/writers/{session}/release: closes a `leases` run
     CHART_TITLE = "chart_title"
     KEY_METRICS = "key_metrics"  # PUT /v1/runs/{run}/key-metrics: the script's pinned metrics for its run type
-    INGEST_RUNS = "ingest_runs"  # /ingest/v1/runs: a batch of runs with their spans
+    INGEST_RUNS = "ingest_runs"  # /ingest/v1/runs: a batch of runs with their timeline_events
     INGEST = "ingest"  # any other /ingest route: sent with the ingest token
     OTHER = "other"
 
 
 #: The run writes a writer may build with `path_for`: their path is the run id and nothing else.
-BUILDABLE = frozenset({WriteOp.METRICS, WriteOp.STEPS, WriteOp.SPANS, WriteOp.SAMPLES, WriteOp.SAMPLE_POINTS,
+BUILDABLE = frozenset({WriteOp.METRICS, WriteOp.STEPS, WriteOp.TIMELINE_EVENTS, WriteOp.SAMPLES, WriteOp.SAMPLE_POINTS,
                        WriteOp.RUN_PATCH, WriteOp.KEY_METRICS, WriteOp.CHART_TITLE, WriteOp.EXECUTION_RECORD})
 _SUFFIX = {
     WriteOp.METRICS: "/metrics",
     WriteOp.STEPS: "/steps",
-    WriteOp.SPANS: "/spans",
+    WriteOp.TIMELINE_EVENTS: "/timeline/events",
     WriteOp.SAMPLES: "/samples/batch",
     WriteOp.SAMPLE_POINTS: "/samples/points",
     WriteOp.RUN_PATCH: "",
@@ -46,7 +48,7 @@ _SUFFIX = {
     WriteOp.CHART_TITLE: "/chart-title",
     WriteOp.EXECUTION_RECORD: "/execution-record",
 }
-_RUN_POSTS = {"metrics": WriteOp.METRICS, "steps": WriteOp.STEPS, "spans": WriteOp.SPANS}
+_RUN_POSTS = {"metrics": WriteOp.METRICS, "steps": WriteOp.STEPS}
 
 
 @dataclass(frozen=True)
@@ -69,7 +71,7 @@ def classify(method: str, path: str | None) -> Route:
     exact = trimmed == raw
     verb = (method or "").upper()
     if trimmed.startswith("/ingest"):
-        return Route(WriteOp.INGEST_RUNS if trimmed == "/ingest/v1/runs" else WriteOp.INGEST, None, exact)
+        return Route(WriteOp.INGEST_RUNS if trimmed == INGEST_V1_RUNS else WriteOp.INGEST, None, exact)
     parts = trimmed.split("/")
     if len(parts) >= 4 and parts[:3] == ["", "v1", "runs"] and parts[3]:
         run, tail = parts[3], parts[4:]
@@ -77,6 +79,8 @@ def classify(method: str, path: str | None) -> Route:
             op = WriteOp.RUN_PATCH if verb == "PATCH" else WriteOp.OTHER
         elif verb == "POST" and len(tail) == 1 and tail[0] in _RUN_POSTS:
             op = _RUN_POSTS[tail[0]]
+        elif verb == "POST" and tail == ["timeline", "events"]:
+            op = WriteOp.TIMELINE_EVENTS
         elif verb == "POST" and tail == ["samples", "batch"]:
             op = WriteOp.SAMPLES
         elif verb == "POST" and tail == ["samples", "points"]:
@@ -108,23 +112,23 @@ def batch_path(op: WriteOp, path: str) -> str:
     route = classify("POST", path)
     if op is not WriteOp.STEPS or route.op is not op or not route.exact:
         raise ValueError(f"no batch route for {op} at {path!r}")
-    return f"/v1/runs/{route.run}/steps/batch"
+    return RUN_STEPS_BATCH.format(run_ref=route.run)
 
 
 # -- the two readers that shape an op file's bytes ----------------------------------------------
 # Older drainers share the outbox, so these keep their exact old shapes (review of #3826): a NUL
-# escaped here is a span batch an older worker would have refused, and vice versa.
+# escaped here is an event batch an older worker would have refused, and vice versa.
 def is_metrics_post(method: str, path: str) -> bool:
     """A metrics POST whose unstorable points are dropped before queueing: a query is ignored,
     a fragment is not."""
     return classify(method, path).op is WriteOp.METRICS and "#" not in path.split("?", 1)[0]
 
 
-def is_span_batch(method: str, path: str) -> bool:
-    """A POST whose span text may carry escaped NULs: a run's spans or an ingest batch of runs,
+def is_timeline_batch(method: str, path: str) -> bool:
+    """A POST whose event text may carry escaped NULs: a run's timeline_events or an ingest batch of runs,
     with no query or fragment."""
-    spans = classify(method, path).op in (WriteOp.SPANS, WriteOp.INGEST_RUNS)
-    return (method or "").upper() == "POST" and spans and "?" not in path and "#" not in path
+    timeline_events = classify(method, path).op in (WriteOp.TIMELINE_EVENTS, WriteOp.INGEST_RUNS)
+    return (method or "").upper() == "POST" and timeline_events and "?" not in path and "#" not in path
 
 
 # -- the run a path addresses -------------------------------------------------------------------
@@ -242,9 +246,9 @@ def is_foreign_run(own_run: str | None, target: object) -> bool:
 ROUTE_WORDS = frozenset("""
     by-creation-key
     v1 ingest imports runs projects experiments artifacts uploads multipart parts confirm complete batch
-    many points samples steps spans span metrics metric key-metrics chart-title chart-settings
+    many points samples steps timeline import metrics metric key-metrics chart-title chart-settings
     writers release heartbeat beat log-chunks traces delivery-stalled writer-gone interruptions hardware
-    files file content groups grouped notes sub-notes team-note sessions workspaces workspace
+    files file content groups grouped notes sub-notes team-note span sessions workspaces workspace
     workspace-files manifests versions edges lineage catalog datasets
     environments evals panes visuals overview summary execution-record execution-records events messages transcript
     trajectory status title data series inputs outputs references citations citation-graph
@@ -252,8 +256,8 @@ ROUTE_WORDS = frozenset("""
     compute clusters machines nodes integrations wandb wandb-sources google-docs github accounts
     members teams team scopes scope-options tokens service-tokens enrollment-tokens enrollment-token credentials
     capture-credential companion-credential credential-attachment-grants access-groups
-    client-installations agents agent-actions-paused launches trials rules run-alerts unnamed-runs decisions
-    directions intent features capabilities deployment onboarding settings options me server
+    client-installations agents agent-actions-paused launches trials rules run-alerts subscriptions
+    unnamed-runs decisions directions intent features capabilities deployment onboarding settings options me server
     shared share unshare undelete restore retire retry revert revoke renew reopen reproduce fork move
     mark pins pin-impact claim cancel extend end refresh reconnect sync poll apply copied created
     counts current latest live default deletion download downloads export preview diff digest query read
@@ -281,7 +285,7 @@ _PATH_PREFIX = "workspace-files"
 
 
 def get_route_template(method: str, path: str | None) -> str:
-    """``"POST /v1/runs/{run}/spans"``: a route's shape with every id, slug and query gone, so
+    """``"POST /v1/runs/{run}/timeline/events"``: a route's shape with every id, slug and query gone, so
     telemetry can name it without a name or key. A segment stays only when it is one of the
     SDK's own route words (`ROUTE_WORDS`) and does not follow a collection; the one after
     `runs` is ``{run}``, any other ``{id}``, and every one after `workspace-files` ``{id}``."""

@@ -601,7 +601,7 @@ class QdrantManager:
             limit: 結果数上限（デフォルト: 10）
             score_threshold: スコア閾値 (Qdrant cosine: -1〜1、デフォルト: 0.4)
             filter_conditions: フィルタ条件 {"field": value} 形式（オプション）
-            ef: HNSW検索深度 (デフォルト: limit * 2)。大きいほど精度が上がるが遅くなる
+            ef: HNSW検索深度 (デフォルト: Qdrant の既定 = コレクションの ef_construct)。大きいほど精度が上がるが遅くなる
 
         Returns:
             Dict[str, Any]: 検索結果
@@ -656,7 +656,7 @@ class QdrantManager:
 
             # Search params
             search_params = SearchParams(
-                hnsw_ef=ef or (limit * 2),
+                hnsw_ef=ef or None,  # None = サーバーの既定 (コレクションの ef_construct)
                 exact=False,
             )
 
@@ -756,6 +756,29 @@ class QdrantManager:
                 "error_code": "QDRANT_DELETE_ERROR",
             }
 
+    def _count_content_types(self) -> Dict[str, int]:
+        """content_type ごとの件数。全件を数える。索引が無い・古い Qdrant (1.12 より前) では先頭の 1000 件から数える。"""
+        try:
+            hits = self.client.facet(
+                collection_name=self.collection_name, key="content_type", limit=1000, exact=True,
+            ).hits
+            total = self.client.count(collection_name=self.collection_name, exact=True).count
+            breakdown = {str(hit.value): hit.count for hit in hits}
+            rest = total - sum(breakdown.values())  # content_type が無い・文字列でない (keyword の索引に載らない) 点
+            if rest > 0:
+                breakdown["unknown"] = breakdown.get("unknown", 0) + rest
+            return breakdown
+        except Exception as e:
+            logger.warning(f"Content types counted from the first 1000 points only: {type(e).__name__}")
+        points, _ = self.client.scroll(
+            collection_name=self.collection_name, limit=1000, with_payload=["content_type"], with_vectors=False,
+        )
+        breakdown = {}
+        for point in points:
+            content_type = point.payload.get("content_type", "unknown")
+            breakdown[content_type] = breakdown.get(content_type, 0) + 1
+        return breakdown
+
     async def get_statistics(self) -> Dict[str, Any]:
         """
         コレクション統計情報を取得
@@ -793,21 +816,7 @@ class QdrantManager:
                 self.collection_name,
             )
 
-            # Content type breakdown (sample 1000 points)
-            scroll_result = await asyncio.to_thread(
-                self.client.scroll,
-                collection_name=self.collection_name,
-                limit=1000,
-                with_payload=["content_type"],
-                with_vectors=False,
-            )
-
-            content_type_breakdown = {}
-            for point in scroll_result[0]:
-                content_type = point.payload.get("content_type", "unknown")
-                content_type_breakdown[content_type] = (
-                    content_type_breakdown.get(content_type, 0) + 1
-                )
+            content_type_breakdown = await asyncio.to_thread(self._count_content_types)
 
             # qdrant-client >=1.16.0 で CollectionInfo.vectors_count が削除された。
             # 属性が無い場合は実データ数寄りの points_count にフォールバックする

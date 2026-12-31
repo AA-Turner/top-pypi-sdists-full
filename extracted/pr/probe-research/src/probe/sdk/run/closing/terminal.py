@@ -5,6 +5,8 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from probe.generated.api_paths import RUN_WRITER_RELEASE
+
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ... import errors
 from ...delivery.outbox.waiter.outcome import SET_ASIDE_WHY
@@ -145,7 +147,7 @@ class TerminalMixin:
                 session = self._lease["session_id"]
                 self._client.journal.append_http(
                     "POST",
-                    f"/v1/runs/{self.id}/writers/{session}/release",
+                    RUN_WRITER_RELEASE.format(run_ref=self.id, session_id=session),
                     self._release_body(status),
                     run_ref=self.id,
                     admitted=True,

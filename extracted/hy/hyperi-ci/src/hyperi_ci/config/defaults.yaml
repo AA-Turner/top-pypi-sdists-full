@@ -56,6 +56,15 @@ project:
 # an undeclared repo is never read as public OSS.
 classification: ""
 
+# The licence this repo takes, when its class lists more than one in
+# license-policy.yaml, such as MIT for general-oss. Empty keeps the one it has,
+# else the class's first. Moving a repo to another licence is a person's call,
+# so `licenses check` exits 3 on a change here.
+licensing:
+  license: ""
+  # What `licenses change` did, newest first. Never written by hand.
+  moves: []
+
 # Runner selection is NOT configured here. The reusable workflows read it from
 # the HYPERCI_RUNNERS org variable (docs/runtime/runners.md). A `runners:` block
 # in .hyperi-ci.yaml is read by nothing.
@@ -232,11 +241,10 @@ quality:
     # clippy again on beta Rust, so the next stable's lints show early. Opt in
     # with `warn`, which it never runs above. Scheduled runs on a free runner only.
     clippy_beta: disabled
-    # Every tracked Cargo.lock resolves under `cargo metadata --locked`. Ships
-    # `warn` per the ratchet, and goes blocking once the fleet is clean.
-    cargo_lock: warn
-    # Public-API break detector for library crates, on the release path only
-    # (issue #186). `warn` first per the ratchet; promote at zero violations.
+    # Every tracked Cargo.lock resolves under `cargo metadata --locked`.
+    cargo_lock: blocking
+    # Public-API break detector for library crates, at release and under
+    # `check --strict` (issue #186).
     # `warn` covers a break only: a run that reaches no verdict fails in CI
     # whatever the mode (issue #678).
     semver_checks: warn
@@ -276,8 +284,8 @@ quality:
     # Prepare release's `cargo package`, on a repo that releases a crate.
     # Blocking from the start: a failure here is a release that would fail.
     package: blocking
-    # `hyperi-ci run kani`: Kani proofs, for a repo with harnesses, on main
-    # and release runs. A failed proof blocks the release.
+    # `hyperi-ci run kani`, for a repo with Kani harnesses: compiled on a PR,
+    # proved on main and on release runs. A failed proof blocks the release.
     kani: blocking
     test_ignore:
       - clippy::unwrap_used
@@ -720,6 +728,9 @@ limits:
   download_retry_window_seconds: 600  # No retry starts later than this after the first try
   schema_fetch_seconds: 300           # One git call fetching kubeconform's schemas, 63 MB at most
   apt_update_attempts: 4
+  apt_stalled_attempts: 2             # Runs of an update or a download that hit the limits below
+  apt_update_seconds: 300             # apt gives up on a source that never answers in about 60
+  apt_download_seconds: 480           # Fetching the packages of one install. A second run resumes
   pgo_setup_seconds: 3600             # One run of `pgo.workload_setup_cmd`
   semgrep_rule_seconds: 30            # Per rule per file. 5 dropped rules on a 15K-line file
 

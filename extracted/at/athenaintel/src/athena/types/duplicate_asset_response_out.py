@@ -21,6 +21,11 @@ class DuplicateAssetResponseOut(UniversalBaseModel):
     ID of the newly duplicated asset
     """
 
+    older_versions_copied: typing.Optional[int] = pydantic.Field(default=None)
+    """
+    How many of the file's older versions the copy has. 0 unless include_older_versions was asked for and the file had any.
+    """
+
     parent_folder_id: typing.Optional[str] = pydantic.Field(default=None)
     """
     ID of the duplicated asset's parent folder

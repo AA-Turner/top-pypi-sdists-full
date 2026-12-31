@@ -298,6 +298,63 @@ def _refuse_unsafe_body(op: dict) -> None:
         raise errors.ValidationError("Queued HTTP payload failed local NUL validation", status=422)
 
 
+def _upgrade_queued_event_links(op: dict) -> dict:
+    """Translate journal records saved before the update. Only the current wire format leaves this SDK."""
+    if op["method"] != "POST" or not isinstance(op.get("body"), dict):
+        return op
+    route = re.fullmatch(r"(/v1/runs/[^/]+/)(spans|metrics|artifacts|samples/batch|traces)", op["path"])
+    if not route:
+        return op
+    prefix, kind = route.groups()
+    body = op["body"]
+    if kind in ("spans", "traces") and isinstance(body.get("spans"), list):
+        body = dict(body)
+        records = body.pop("spans")
+        if kind == "spans":
+            # Vendor trace imports keep their original payloads. Do not rewrite user attributes.
+            records = [_rename_saved_fields(row, {"span_type": "event_type", "parent_span_id": "parent_event_id"})
+                       for row in records]
+        elif body.get("source") == "generic":
+            names = {"span_type": "event_type", "span_id": "timeline_event_id", "parent_span_id": "parent_event_id"}
+            records = [_rename_saved_fields(row, names) for row in records]
+        body["timeline_events"] = records
+        path = prefix + ("timeline/events" if kind == "spans" else "timeline/import")
+        return {**op, "body": body, "path": path}
+    if kind == "artifacts" and "span_id" in body:
+        return {**op, "body": _rename_saved_fields(body, {"span_id": "timeline_event_id"})}
+    if kind in ("metrics", "samples/batch"):
+        field = "points" if kind == "metrics" else "samples"
+        upgraded = upgrade_queued_links(body, field)
+        if upgraded is not body:
+            return {**op, "body": upgraded}
+    return op
+
+
+def upgrade_queued_links(body: dict, field: str) -> dict:
+    """Restore event links from saved metric or sample batches, including merged retries."""
+    items = body.get(field)
+    if isinstance(items, list) and any(isinstance(row, dict) and (
+        "span_id" in row or "trace_span_id" in row or isinstance(row.get("environment"), dict)
+        and "span_id" in row["environment"]) for row in items):
+        return {**body, field: [_upgrade_queued_row(row) for row in items]}
+    return body
+
+
+def _rename_saved_fields(row: Any, keys: dict[str, str]) -> Any:
+    if not isinstance(row, dict):
+        return row
+    return {keys.get(key, key): value for key, value in row.items()}
+
+
+def _upgrade_queued_row(row: Any) -> Any:
+    if not isinstance(row, dict):
+        return row
+    fields = _rename_saved_fields(row, {"span_id": "timeline_event_id", "trace_span_id": "timeline_event_id"})
+    if isinstance(row.get("environment"), dict):
+        fields["environment"] = _rename_saved_fields(row["environment"], {"span_id": "timeline_event_id"})
+    return fields
+
+
 def _send_http(client, op: dict, run_ids: dict[str, str]) -> dict | None:
     """An http op: placed under its experiment when it is one's child write, else sent as queued
     (once more with its run's uuid when the server refused a queued petname)."""
@@ -305,6 +362,7 @@ def _send_http(client, op: dict, run_ids: dict[str, str]) -> dict | None:
         raise errors.ValidationError(
             f"op {op.get('op_id')} is missing method/path", status=422
         )
+    op = _upgrade_queued_event_links(op)
     # A queued metrics or samples POST may be acked once durable in the server's queue (I15d).
     queued_kind = routes.classify(op["method"], op["path"]).op
     is_queued = queued_kind in (routes.WriteOp.METRICS, routes.WriteOp.SAMPLES, routes.WriteOp.SAMPLE_POINTS)
@@ -538,7 +596,7 @@ def _send_upload(
             meta=upload.get("meta"),
             # An older client's op may carry `notes`: dropped, not sent (files carry no
             # notes now); the op replays as usual.
-            span_id=upload.get("span_id"),
+            timeline_event_id=upload.get("timeline_event_id", upload.get("span_id")),
             step_index=upload.get("step_index"),
             coords=upload.get("coords") or None,
             labels=upload.get("labels") or None,

@@ -41,7 +41,6 @@ stall count to the next attempt.
 import asyncio
 import contextlib
 import itertools
-import os
 import time
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
@@ -54,7 +53,6 @@ import temporalio.exceptions
 import temporalio.workflow
 from mistralai.workflows.core.config.config import config as workflows_config
 from pydantic import (
-    ConfigDict,
     Field,
     JsonValue,
     SerializerFunctionWrapHandler,
@@ -105,12 +103,14 @@ from ...completion.profile.stream_guard import (
 )
 from ...completion.request import render_completion_messages
 from ...completion.retry import (
-    RETRY_STOPPED_BY,
+    COMPLETION_MAX_ATTEMPTS,
+    COMPLETION_MAX_HTTP_500_ATTEMPTS,
     Http500Streak,
-    RetryStopReason,
     failure_after_retries,
     http_500_streak,
     http_500_streak_failure,
+    rerun_delay_seconds,
+    runs_again,
 )
 from ...completion.retry_notices import ModelCallRetry, ModelCallRetryReporter
 from ...completion.route_catalogue import record_refused_image_limit, refused_image_limit
@@ -138,7 +138,6 @@ from ...observability import (
     fan_out,
     model_attempt_started,
 )
-from ...session.actions.materialization import CALLER_RATE_LIMITED_REASON
 from ...session.events.completion import build_completion_delta_batch, restart_completion_events
 from ...session.events.model_retries import build_model_retry_batch
 from ...session.events.state import (
@@ -193,33 +192,7 @@ _STALL_EXIT_GRACE_SECONDS = 30.0
 _STREAM_CLOSE_TIMEOUT_SECONDS = 10.0
 # Live updates are a side channel: a slow events endpoint must not hold the model call.
 _LIVE_UPDATE_TIMEOUT_SECONDS = 5.0
-# The retry budget of the other failures, a temporary model failure included; a stall's
-# own retry comes on top of it. The Agents SDK declares the variable
-# (`AppSettings.completion_max_attempts`); it is read here, when the worker imports the
-# activity, because the activity's Temporal retry policy is fixed then. Read it as the SDK
-# does: in any casing, and of two casings the last one in the environment counts.
-_COMPLETION_MAX_ATTEMPTS_ENV = "AGENTS_SDK_COMPLETION_MAX_ATTEMPTS"
-
-
-def _worker_int_setting(name: str, *, ge: int, default: int) -> int:
-    """Read the worker setting `name` as the Agents SDK does: in any casing, and of two casings
-    the last one in the environment counts. Unset or empty, it is `default`."""
-    return TypeAdapter(Annotated[int, Field(ge=ge)], config=ConfigDict(title=name)).validate_python(
-        {key.upper(): value for key, value in os.environ.items()}.get(name) or default
-    )
-
-
-_COMPLETION_MAX_ATTEMPTS = _worker_int_setting(_COMPLETION_MAX_ATTEMPTS_ENV, ge=1, default=3)
 _HEARTBEAT_INTERVAL_SECONDS = 5
-# The activity attempts in a row the provider may fail with HTTP 500 before the call stops
-# being run again (`http_500_streak_failure`), even with budget left: a 500 that a request keeps
-# getting, as for a revived Session the provider cannot take, would otherwise spend the whole
-# budget. The Agents SDK declares the variable (`AppSettings.completion_max_http_500_attempts`);
-# it is read as `_COMPLETION_MAX_ATTEMPTS` is. 0 turns the check off.
-_COMPLETION_MAX_HTTP_500_ATTEMPTS_ENV = "AGENTS_SDK_COMPLETION_MAX_HTTP_500_ATTEMPTS"
-_COMPLETION_MAX_HTTP_500_ATTEMPTS = _worker_int_setting(
-    _COMPLETION_MAX_HTTP_500_ATTEMPTS_ENV, ge=0, default=3
-)
 # Live batch ids are unique across a call's attempts: an attempt numbers its batches from
 # its own block, far above what one attempt sends. An activity reset numbers from the first
 # block again, and may repeat the ids of the attempts before it.
@@ -291,7 +264,7 @@ class WorkflowCompletionActivityRequest(RuntimeModel):
         # The Host resolves the stream idle limit before the activity and sends it as
         # `stream_idle_timeout_seconds`; workers that predate the policy's stream fields
         # forbid them, so a custom default or ceiling stays off the activity payload. The
-        # sleep limit is read by the local Host only.
+        # sleep limits are read by the local Host only.
         data = handler(policy)
         if isinstance(data, dict):
             for name in _HOST_ONLY_POLICY_FIELDS:
@@ -396,11 +369,19 @@ class WorkflowCompletionActivityResult(RuntimeModel):
     """How long the attempt that returned this result ran in the activity."""
 
 
-class _TemporaryCompletionError(Exception):
+class _TemporaryCompletionError(temporalio.exceptions.ApplicationError):
     """A retryable model failure before any output a retry could not continue.
 
-    Temporal runs the call again.
+    Temporal runs the call again after `wait_seconds`, the wait the local host makes too.
     """
+
+    def __init__(self, message: str, *, wait_seconds: float) -> None:
+        super().__init__(
+            message,
+            # The type Temporal recorded when this was a plain exception.
+            type=self.__class__.__name__,
+            next_retry_delay=timedelta(seconds=wait_seconds),
+        )
 
 
 class _PublishCompletionDeltas(RestartableCompletionDeltaPublisher, ModelCallRetryReporter):
@@ -672,7 +653,7 @@ def _llm_rate_limit() -> workflows.RateLimit | None:
 
 @sealable_activity(
     name=COMPLETION_ACTIVITY_NAME,
-    retry_policy_max_attempts=_COMPLETION_MAX_ATTEMPTS + STALL_RETRIES,
+    retry_policy_max_attempts=COMPLETION_MAX_ATTEMPTS + STALL_RETRIES,
     start_to_close_timeout=_COMPLETION_TIMEOUT,
     heartbeat_timeout=_HEARTBEAT_TIMEOUT,
     rate_limit=_llm_rate_limit(),
@@ -962,7 +943,7 @@ async def _model_completion(
                 (effective_attempt() - 1) * (activity_request.completion_policy.stream_retries + 1)
                 + 1
             ).__next__,
-            on_finished=progress.record_finished,
+            on_finished=lambda usage, _final: progress.record_finished(usage),
             first_output_timeout_seconds=activity_request.first_output_timeout_seconds,
             idle_timeout_seconds=idle_seconds,
             call_deadline_seconds=_COMPLETION_DEADLINE_SECONDS,
@@ -988,31 +969,12 @@ async def _model_completion(
         temporary_failure = (
             outcome.failure
             if isinstance(outcome, CompletionExecutionFailed)
-            and outcome.failure.retryable
-            # A timeout is the call deadline's or a stall's, each already bounded above.
-            and outcome.failure.kind != "timeout"
-            # `details` is free-form JSON; the Mistral provider puts the gateway's reason there.
-            and not (
-                isinstance(outcome.failure.details, dict)
-                and outcome.failure.details.get("reason") == CALLER_RATE_LIMITED_REASON
+            and runs_again(
+                outcome.failure,
+                # The next attempt takes over the tool call entries shown, not the text.
+                cannot_continue_shown_output=delta_publisher.showed_text_output(),
+                provider_calls=progress.calls,
             )
-            # The provider's stream-open retries ran out on a rate limit, each after its
-            # Retry-After: running the call again would multiply those waits. Any other failure
-            # (a connection error, a 5xx, also with a Retry-After) runs again, after the
-            # activity's backoff.
-            and not (
-                outcome.failure.status_code == 429
-                and isinstance(outcome.failure.details, dict)
-                and "retry_after_seconds" in outcome.failure.details
-            )
-            # They spent the agent's total wait: running the call again would wait it again.
-            and not (
-                isinstance(outcome.failure.details, dict)
-                and outcome.failure.details.get(RETRY_STOPPED_BY) == RetryStopReason.MAX_TOTAL_WAIT
-            )
-            and not delta_publisher.showed_text_output()
-            # An attempt that retried in the call has spent the retries of its execution.
-            and progress.calls == 1
             and temporalio.activity.in_activity()
             else None
         )
@@ -1021,7 +983,7 @@ async def _model_completion(
         if temporary_failure is not None:
             http_500s = http_500_streak(temporary_failure, prior_http_500s, _activity_attempt())
             stopped = http_500_streak_failure(
-                temporary_failure, http_500s, _COMPLETION_MAX_HTTP_500_ATTEMPTS
+                temporary_failure, http_500s, COMPLETION_MAX_HTTP_500_ATTEMPTS
             )
             if stopped is not None:
                 # Another attempt would most likely fail the same way, after as long.
@@ -1038,7 +1000,7 @@ async def _model_completion(
         retried_failure = (
             temporary_failure
             if temporary_failure is not None
-            and effective_attempt() - prior_stalls < _COMPLETION_MAX_ATTEMPTS
+            and effective_attempt() - prior_stalls < COMPLETION_MAX_ATTEMPTS
             else None
         )
         if retried_failure is None:
@@ -1056,7 +1018,15 @@ async def _model_completion(
             # The next attempt reads the entries shown, and the HTTP 500s in a row, from the
             # last heartbeat.
             _heartbeat(prior_stalls, shown_entries(), hands_over=hands_over(), http_500s=http_500s)
-            raise _TemporaryCompletionError(retried_failure.message)
+            raise _TemporaryCompletionError(
+                retried_failure.message,
+                # Every attempt of the call counts, as for the budget: a replacement activity
+                # after a history-read fallback goes on from the attempts before it.
+                wait_seconds=rerun_delay_seconds(
+                    effective_attempt(),
+                    activity_request.completion_policy.temporary_failure_retry_delay_seconds,
+                ),
+            )
         if (refused := refused_image_limit(request.purpose, outcome)) is not None:
             record_refused_image_limit(activity_request.provider, refused)
         completed_result = WorkflowCompletionActivityResult(
@@ -1087,7 +1057,7 @@ async def _model_completion(
             raise
         budget_spent = (
             temporalio.activity.in_activity()
-            and effective_attempt() - prior_stalls >= _COMPLETION_MAX_ATTEMPTS
+            and effective_attempt() - prior_stalls >= COMPLETION_MAX_ATTEMPTS
         )
         if delta_publisher is not None and (
             delta_publisher.showed_text_output()

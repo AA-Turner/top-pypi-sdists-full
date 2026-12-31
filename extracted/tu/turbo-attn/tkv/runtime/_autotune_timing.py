@@ -474,6 +474,7 @@ def _time_decode_call(
                 tile_tokens=int(tile_tokens),
                 min_blocks_per_sm=min_blocks_per_sm,
                 hpw=hpw,
+                max_seq_len=seq_len,
                 **score_mods,
             )
         else:  # _VARIANT_SPLITK

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: stockstats
-Version: 0.6.18
+Version: 0.6.19
 Summary: DataFrame with inline stock statistics support.
 Author-email: Cedric Zhuang <jealous@163.com>
 License-Expression: BSD-3-Clause
@@ -86,6 +86,7 @@ df = wrap(yf.download('AAPL', multi_level_index=False))
 
 Your data should contain these columns (case-insensitive):
 
+* `open`: the opening price of the period (used by BOP and RVGI)
 * `close`: the close price of the period
 * `high`: the highest price of the interval
 * `low`: the lowest price of the interval

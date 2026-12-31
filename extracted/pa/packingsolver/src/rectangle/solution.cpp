@@ -161,7 +161,7 @@ void Solution::update_indicators(
             - bin.leftover_value);
     net_cost_ += bin.copies * (
             bin_type.cost
-            - instance().leftover_refund(bin.bin_type_id, bin.leftover_value));
+            - instance().leftover_refund(bin.leftover_value));
     this->staircase_dominated_area_ += bin.copies * staircase.area();
     if (bin_pos == (BinPos)this->bins_.size() - 1) {
         this->x_max_ = bin_x_max;
@@ -169,6 +169,18 @@ void Solution::update_indicators(
         this->area_ = this->bin_area_ - (bin_type.area() - used_area);
         this->leftover_value_ = bin.leftover_value;
         this->staircase_leftover_value_ = bin.staircase_leftover_value;
+    }
+
+    // Update number_of_infeasible_bin_copies_min_: the mandatory bins of the
+    // variable-sized bin packing objectives.
+    this->number_of_infeasible_bin_copies_min_ = 0;
+    if (is_variable_sized_bin_packing(instance().objective())) {
+        for (BinTypeId bin_type_id = 0;
+                bin_type_id < instance().number_of_bin_types();
+                ++bin_type_id) {
+            if (bin_copies_[bin_type_id] < instance().bin_type(bin_type_id).copies_min)
+                this->number_of_infeasible_bin_copies_min_++;
+        }
     }
 
     // Update number_of_infeasible_item_copies_min_ and item_copies_feasible_.
@@ -190,7 +202,8 @@ void Solution::update_indicators(
     feasible_ = item_copies_feasible_
         && callback_feasible_
         && resource_feasible_
-        && (number_of_infeasible_item_copies_min_ == 0);
+        && (number_of_infeasible_item_copies_min_ == 0)
+        && (number_of_infeasible_bin_copies_min_ == 0);
 }
 
 void Solution::append_bin(

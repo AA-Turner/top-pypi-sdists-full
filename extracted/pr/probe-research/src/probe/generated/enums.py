@@ -160,6 +160,7 @@ class AlertKind(StrEnum):
     code_not_tracked = 'code_not_tracked'
     node_silent = 'node_silent'
     node_restarted = 'node_restarted'
+    node_stopped = 'node_stopped'
     node_gpu_lost = 'node_gpu_lost'
     node_disk_low = 'node_disk_low'
     node_oom_kill = 'node_oom_kill'
@@ -223,6 +224,7 @@ class AlertKinds1Enum(StrEnum):
     code_not_tracked = 'code_not_tracked'
     node_silent = 'node_silent'
     node_restarted = 'node_restarted'
+    node_stopped = 'node_stopped'
     node_gpu_lost = 'node_gpu_lost'
     node_disk_low = 'node_disk_low'
     node_oom_kill = 'node_oom_kill'
@@ -259,60 +261,6 @@ class Id1(StrEnum):
     gpus_idle = 'gpus_idle'
     gpus_stalled = 'gpus_stalled'
     machine_offline = 'machine_offline'
-
-
-class AlertKindModel(StrEnum):
-    """
-    What happened. The one list: detectors, rules, emails, agents and subscriptions all name a kind from here.
-    """
-
-    run_failed = 'run_failed'
-    run_interrupted = 'run_interrupted'
-    run_finished = 'run_finished'
-    nan_inf = 'nan_inf'
-    out_of_range = 'out_of_range'
-    loss_spike = 'loss_spike'
-    loss_plateau = 'loss_plateau'
-    train_eval_divergence = 'train_eval_divergence'
-    lr_glitch = 'lr_glitch'
-    grad_norm_explosion = 'grad_norm_explosion'
-    step_time_regression = 'step_time_regression'
-    silent_gap = 'silent_gap'
-    gpu_thermal = 'gpu_thermal'
-    gpu_cold = 'gpu_cold'
-    gpu_memory_creep = 'gpu_memory_creep'
-    host_memory_pressure = 'host_memory_pressure'
-    gpu_idle = 'gpu_idle'
-    memory_limit = 'memory_limit'
-    oom_kill = 'oom_kill'
-    disk_filling = 'disk_filling'
-    killed_by_signal = 'killed_by_signal'
-    progress_stalled = 'progress_stalled'
-    writer_lost = 'writer_lost'
-    uploads_signed_out = 'uploads_signed_out'
-    uploads_access_ending = 'uploads_access_ending'
-    samples_hung = 'samples_hung'
-    unlinked_job = 'unlinked_job'
-    files_withheld = 'files_withheld'
-    code_not_tracked = 'code_not_tracked'
-    node_silent = 'node_silent'
-    node_restarted = 'node_restarted'
-    node_gpu_lost = 'node_gpu_lost'
-    node_disk_low = 'node_disk_low'
-    node_oom_kill = 'node_oom_kill'
-    node_job_ended = 'node_job_ended'
-    node_idle = 'node_idle'
-    gpus_idle = 'gpus_idle'
-    burst_node_idle = 'burst_node_idle'
-    gpus_stalled = 'gpus_stalled'
-    session_idle = 'session_idle'
-    session_crashed = 'session_crashed'
-    credits_100 = 'credits_100'
-    extra_limit = 'extra_limit'
-    storage_100 = 'storage_100'
-    payment_failed = 'payment_failed'
-    plan_ending = 'plan_ending'
-    storage_locked = 'storage_locked'
 
 
 class AnchorLevel(StrEnum):
@@ -732,6 +680,15 @@ class CheckoutPlan(StrEnum):
 
     pro = 'pro'
     storage = 'storage'
+
+
+class ChunkKind(StrEnum):
+    """
+    What a matched passage of a chat holds; every other document's passages are `content`.
+    """
+
+    content = 'content'
+    activity = 'activity'
 
 
 class ClaimDecision(StrEnum):
@@ -1339,9 +1296,13 @@ class EmailChoice(StrEnum):
     over_1h = 'over_1h'
     over_3h = 'over_3h'
     over_12h = 'over_12h'
+    every_time = 'every_time'
     after_30m = 'after_30m'
+    after_45m = 'after_45m'
     after_2h = 'after_2h'
+    after_3h = 'after_3h'
     after_12h = 'after_12h'
+    when_known = 'when_known'
     in_digest = 'in_digest'
     weekly = 'weekly'
     mwf = 'mwf'
@@ -1351,10 +1312,15 @@ class EmailChoice(StrEnum):
 class EmailKind(StrEnum):
     live_run = 'live_run'
     run_failed = 'run_failed'
+    run_quiet = 'run_quiet'
+    machine_taken_back = 'machine_taken_back'
+    machine_shut_down = 'machine_shut_down'
     metric_problem = 'metric_problem'
     machine_or_upload = 'machine_or_upload'
     machine_problem = 'machine_problem'
     idle_gpus = 'idle_gpus'
+    silent_gpus = 'silent_gpus'
+    threads = 'threads'
     digest = 'digest'
 
 
@@ -1576,6 +1542,7 @@ class FailureEvidence(StrEnum):
 
     exception = 'exception'
     memory = 'memory'
+    machine = 'machine'
     log_tail = 'log_tail'
     exit_code = 'exit_code'
     close = 'close'
@@ -1695,6 +1662,16 @@ class GoodbyeReason(StrEnum):
     ended = 'ended'
 
 
+class GpuStatus(StrEnum):
+    """
+    Whether a GPU is in use, by the machine's newest report. Worked out in `app/compute/gpu_cards.py`.
+    """
+
+    in_use = 'in_use'
+    no_workload = 'no_workload'
+    no_report = 'no_report'
+
+
 class GpuUnsupported(StrEnum):
     """
     Why a sample can hold no GPU readings at all, known up front (stored as the part's `extras.gpu_unsupported`).
@@ -1777,6 +1754,14 @@ class GuardRule(StrEnum):
     code_refused = 'code_refused'
     script_unclosed = 'script_unclosed'
     css_layer = 'css_layer'
+
+
+class HardwareRead(StrEnum):
+    """
+    What `POST /v1/series/latest` does with hardware.
+    """
+
+    per_run = 'per_run'
 
 
 class HierarchyEntityKind(StrEnum):
@@ -1896,6 +1881,7 @@ class InviteBatchStatus(StrEnum):
     """
 
     sent = 'sent'
+    link = 'link'
     held = 'held'
     already_member = 'already_member'
     invalid = 'invalid'
@@ -2080,6 +2066,15 @@ class LibrarySort(StrEnum):
     newest = 'newest'
     name = 'name'
     step = 'step'
+
+
+class LineSource(StrEnum):
+    """
+    Who sent the readings of a line.
+    """
+
+    run = 'run'
+    machine = 'machine'
 
 
 class LineageEntityType(StrEnum):
@@ -2414,6 +2409,7 @@ class MetricCoverage(StrEnum):
 class MetricDataSource(StrEnum):
     probe = 'probe'
     wandb = 'wandb'
+    machine = 'machine'
 
 
 class MetricExactness(StrEnum):
@@ -3054,6 +3050,20 @@ class PlanStageStatus(StrEnum):
     complete = 'complete'
 
 
+class PlanStageType(StrEnum):
+    """
+    The work that satisfies a step's completion criterion, independent of its position or progress.
+    """
+
+    setup = 'setup'
+    data = 'data'
+    training = 'training'
+    evaluation = 'evaluation'
+    analysis = 'analysis'
+    report = 'report'
+    other = 'other'
+
+
 class PlanState(StrEnum):
     draft = 'draft'
     approved = 'approved'
@@ -3171,6 +3181,7 @@ class ProjectRowStatus(StrEnum):
     running = 'running'
     completed = 'completed'
     failed = 'failed'
+    no_data = 'no_data'
     stopped = 'stopped'
     paused = 'paused'
 
@@ -3257,6 +3268,20 @@ class Readiness(StrEnum):
     ready = 'ready'
     pending = 'pending'
     unplaced = 'unplaced'
+
+
+class ReadingScope(StrEnum):
+    """
+    What one reading is measured on.
+    """
+
+    gpu = 'gpu'
+    machine = 'machine'
+    disk = 'disk'
+    card = 'card'
+    job = 'job'
+    job_gpu = 'job_gpu'
+    process = 'process'
 
 
 class ReadmeState(StrEnum):
@@ -3809,6 +3834,7 @@ class SenderKind(StrEnum):
     agent = 'agent'
     compute = 'compute'
     supervisor = 'supervisor'
+    thread = 'thread'
 
 
 class Smoothing(StrEnum):
@@ -3873,6 +3899,23 @@ class ShownSplit(StrEnum):
     train = 'train'
     eval = 'eval'
     sft = 'sft'
+    unknown = 'unknown'
+
+
+class SilenceReason(StrEnum):
+    """
+    Most specific first: the first one the evidence proves.
+    """
+
+    machine_released = 'machine_released'
+    taken_back = 'taken_back'
+    machine_shut_down = 'machine_shut_down'
+    machine_restarted = 'machine_restarted'
+    process_exited = 'process_exited'
+    still_running = 'still_running'
+    machine_quiet_too = 'machine_quiet_too'
+    left_gpu = 'left_gpu'
+    pod_unseen = 'pod_unseen'
     unknown = 'unknown'
 
 
@@ -3968,6 +4011,28 @@ class SubjectKind(StrEnum):
     session = 'session'
     project = 'project'
     team = 'team'
+    thread = 'thread'
+
+
+class SubscribedKind(StrEnum):
+    """
+    What a chat may subscribe to. A person: a thread.
+    """
+
+    project = 'project'
+    run = 'run'
+    machine = 'machine'
+    thread = 'thread'
+
+
+class SubscriptionOffReason(StrEnum):
+    """
+    Why nothing arrives although it is on.
+    """
+
+    threads_off = 'threads_off'
+    project_muted = 'project_muted'
+    agent_messages_off = 'agent_messages_off'
 
 
 class SummaryDetail(StrEnum):
@@ -4109,14 +4174,7 @@ class ThreadEventType(StrEnum):
     changed = 'changed'
     resolved = 'resolved'
     reopened = 'reopened'
-    attempt = 'attempt'
     comment = 'comment'
-
-
-class ThreadKind(StrEnum):
-    question = 'question'
-    problem = 'problem'
-    idea = 'idea'
 
 
 class ThreadLinkKind(StrEnum):
@@ -4129,7 +4187,7 @@ class ThreadLinkKind(StrEnum):
     episode = 'episode'
     task = 'task'
     sample = 'sample'
-    span = 'span'
+    timeline_event = 'timeline_event'
     metric = 'metric'
     view = 'view'
     comparison = 'comparison'
@@ -4219,7 +4277,7 @@ class TokenEndResult(StrEnum):
 
 class TraceSourceName(StrEnum):
     """
-    The framework whose raw spans a batch carries.
+    The framework whose raw events a batch carries.
     """
 
     mastra = 'mastra'

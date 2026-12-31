@@ -1,13 +1,14 @@
 """Streaming, batched voice activity detection."""
 
-import json
 from abc import abstractmethod
 from collections.abc import Iterable, Iterator
-from pathlib import Path
+from dataclasses import dataclass
 from typing import ClassVar, Literal, NamedTuple, Protocol, TypedDict, Unpack
 
 import numpy as np
 import numpy.typing as npt
+
+from onnx_asr.resolver import ModelFiles
 
 
 class SegmentationOptions(TypedDict, total=False):
@@ -128,11 +129,26 @@ class ProbabilityChunk(NamedTuple):
     last_chunk: npt.NDArray[np.bool_] | None = None
 
 
-class Vad(Protocol):
-    """VAD consuming successive chunks of a fixed batch of recordings."""
+@dataclass(frozen=True, kw_only=True)
+class VadModelInfo:
+    """Audio input requirements for voice activity detection."""
 
     supported_sample_rates: tuple[Literal[8_000, 16_000], ...] = (16_000,)
     """Accepted model rates, preferred rate first."""
+
+
+class Vad(Protocol):
+    """VAD consuming successive chunks of a fixed batch of recordings."""
+
+    default_model_info: ClassVar[VadModelInfo] = VadModelInfo()
+
+    @classmethod
+    def get_model_info(cls, model_files: ModelFiles) -> VadModelInfo:  # noqa: ARG003
+        """Return the input requirements of this model."""
+        return cls.default_model_info
+
+    model_info: VadModelInfo
+    """Information about the loaded model."""
 
     @abstractmethod
     def iter_probabilities(
@@ -209,9 +225,10 @@ class _Segmenter:
         if self.best_pause is None:
             end = sample
             next_start = None if self.silence_start is not None or probability < self.neg_threshold else sample
+            self.silence_start = None
         else:
+            # An ongoing silence belongs to the segment after this earlier pause.
             end, next_start = self.best_pause
-        self.silence_start = None
         result = self._accept(self.start, end)
         self.start = next_start
         self.best_pause = None
@@ -303,14 +320,10 @@ class WindowedVad(Vad):
     _context_frames: ClassVar[int]
     _minimum_samples: ClassVar[int]
 
-    def __init__(self, config_path: Path | None):
+    def __init__(self, model_files: ModelFiles):
         """Read the nominal window duration before creating inference sessions."""
-        if config_path is not None:
-            with config_path.open("rt", encoding="utf-8") as f:
-                config = json.load(f)
-        else:
-            config = {}
-        duration = config.get("window_duration_ms", 10_000)
+        self.model_info = self.get_model_info(model_files)
+        duration = model_files.config.get("window_duration_ms", 10_000)
         step_ms = self._step_samples // 16
         context_ms = 2 * self._context_frames * step_ms
         if type(duration) is not int or duration <= context_ms or duration % step_ms:

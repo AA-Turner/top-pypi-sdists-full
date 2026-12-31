@@ -6,7 +6,7 @@ from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import dataclass
 from typing import Protocol, cast, runtime_checkable
 
-from ...app_server.session import SandboxConfig
+from ...app_server.session import SandboxHarnessState
 from ...core import protocol as core_protocol
 from ..agents.models import RootSandboxReference
 from ..errors import HarnessTurnFailedError
@@ -55,6 +55,7 @@ from .definitions import (
     SandboxProvisioningIdentity,
     SandboxProvisioningStepStage,
     SandboxReplacementReason,
+    SandboxRuntimeFolders,
     SandboxUnnamedSignalExit,
     UnprovisionedSandbox,
 )
@@ -80,7 +81,7 @@ from .provisioning import (
     SandboxProvisioningStage,
     is_setup_script_failure,
 )
-from .recovery import ProcessReset
+from .recovery import ProcessReset, recovering_unstartable_commands
 
 logger = get_logger(__name__)
 
@@ -286,7 +287,7 @@ class SandboxResource:
         definition: SandboxDefinition,
         *,
         execution: SandboxExecution,
-        config: SandboxConfig | None = None,
+        config: SandboxHarnessState | None = None,
         restored: SandboxContinuation | None = None,
         host: SandboxHostPort | None = None,
         bash_max_timeout: DeclaredBashMaxTimeout,
@@ -337,7 +338,7 @@ class SandboxResource:
         definition: SandboxDefinition,
         *,
         execution: SandboxExecution,
-        config: SandboxConfig | None = None,
+        config: SandboxHarnessState | None = None,
         restored: SandboxContinuation | None = None,
         host: SandboxHostPort | None = None,
         bash_max_timeout: DeclaredBashMaxTimeout,
@@ -371,7 +372,7 @@ class SandboxResource:
         definition: SandboxDefinition,
         *,
         execution: SandboxExecution,
-        config: SandboxConfig | None = None,
+        config: SandboxHarnessState | None = None,
         restored: SandboxContinuation | None = None,
         host: SandboxHostPort | None = None,
         bash_max_timeout: DeclaredBashMaxTimeout,
@@ -452,6 +453,7 @@ class SandboxResource:
             bash_guard=bash_guard,
             command_environment=resource.command_environment,
             calls=execution,
+            runtime_folders=_runtime_folders(sandbox),
         ).handlers
         return resource
 
@@ -528,12 +530,12 @@ class SandboxResource:
         return self._definition
 
     @property
-    def config(self) -> SandboxConfig | None:
+    def config(self) -> SandboxHarnessState | None:
         if isinstance(self._definition, NoSandboxDefinition):
             return None
         if isinstance(self._definition, CustomSandboxDefinition):
             return self._config
-        return SandboxConfig(
+        return SandboxHarnessState(
             type="local",
             options={"definition": self._definition.model_dump(mode="json")},
         )
@@ -775,8 +777,9 @@ class SandboxResource:
             return
         if self._provisioning is None:
             # The task copies the context: a first command that shows partial results must not
-            # hand its target to the provisioning commands it starts.
-            with show_command_partial_results_at(None):
+            # hand its target to the provisioning commands it starts, nor its recovery of the
+            # commands the sandbox cannot start, which provisioning does not read.
+            with show_command_partial_results_at(None), recovering_unstartable_commands(False):
                 self._provisioning = asyncio.create_task(self._provision())
             self._provisioning.add_done_callback(_consume_provisioning_result)
         task = self._provisioning
@@ -1189,6 +1192,7 @@ class SandboxResource:
             replace_sandbox=self.replace_unhealthy,
             sandbox_generation=lambda: self.current_generation,
             unnamed_signal_exits=isinstance(self._driver, SandboxUnnamedSignalExit),
+            runtime_folders=_runtime_folders(self._driver),
         ).handlers
 
     def _process_reset(self) -> ProcessReset:
@@ -1362,6 +1366,13 @@ def _refuse_bash_max_above_ceiling(sandbox: object, declared: DeclaredBashMaxTim
             holder=ceiling.holder,
             reason=ceiling.reason,
         )
+
+
+def _runtime_folders(sandbox: object) -> tuple[str, ...]:
+    """The folders a ``SandboxRuntimeFolders`` sandbox runs from, each checked as a sandbox root."""
+    if not isinstance(sandbox, SandboxRuntimeFolders):
+        return ()
+    return tuple(normalized_sandbox_root(folder) for folder in sandbox.runtime_folders)
 
 
 def _changes_sandbox(request: SandboxExecuteRequest) -> bool:

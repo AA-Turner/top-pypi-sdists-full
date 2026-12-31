@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import io
 import os
 import re
 import shutil
@@ -39,6 +40,7 @@ from tracebloc.convert.interfaces import (
 )
 from tracebloc.convert.heads import collapse, fresh_head
 from tracebloc.convert.training_versions import refuse_code_failure
+from tracebloc.convert.zip_sources import top_level_sources
 from tracebloc.exceptions import ModelValidationError
 from tracebloc.validation.rewriter import ModelFileRewriter
 
@@ -187,7 +189,7 @@ def place_header(source: str, header: Mapping[str, SourcedValue]) -> str:
         if not (docstring or future):
             break
         after = node.end_lineno or after
-    lines = source.splitlines(keepends=True)
+    lines = list(io.StringIO(source))  # split on "\n" alone, as ast counts lines
     if after and not lines[after - 1].endswith("\n"):
         lines[after - 1] += "\n"
     head = "".join(lines[:after])
@@ -251,9 +253,7 @@ def python_sources(
         return [model_file]
     sources: list[Path] = []
     with zipfile.ZipFile(model_file) as archive:
-        for member in sorted(archive.namelist()):
-            if "/" in member or not member.endswith(".py"):
-                continue
+        for member in top_level_sources(archive):
             target = into / member
             target.write_bytes(archive.read(member))
             sources.append(target)

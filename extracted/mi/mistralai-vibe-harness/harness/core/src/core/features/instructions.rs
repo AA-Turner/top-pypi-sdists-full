@@ -433,6 +433,7 @@ fn no_room_for_summary(
     ));
     if minimum_replacement_fits(
         live,
+        None,
         generated_system,
         resolved_tools.top_level_tools(),
         budget,

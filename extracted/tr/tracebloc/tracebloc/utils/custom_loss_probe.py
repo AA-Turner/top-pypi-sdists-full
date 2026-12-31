@@ -31,10 +31,10 @@ _ROW_COUNTS = (7, 13)
 
 
 def _run_at_row_counts(
-    run_at_rows: RunAtRows, validate: Callable[[Any, int], None], row_counts: Iterable[int]
+    run_at_rows: RunAtRows, validate: Callable[[Any, str], None], row_counts: Iterable[int]
 ) -> None:
     """Run ``run_at_rows(n)`` at each row count and hand each result to
-    ``validate(result, n)``; a raise is reported as a shape-coupling failure.
+    ``validate(result, batch)``; a raise is reported as a shape-coupling failure.
 
     Core shared by the torch entry points — only ``validate`` (what a valid
     loss value looks like) differs between them.
@@ -50,18 +50,19 @@ def _run_at_row_counts(
                 f"than the upload smoke-train, so a shape-coupled loss that "
                 f"passes upload would crash on the edge."
             ) from e
-        validate(result, n)
+        validate(result, f"{n}-row")
 
 
-def _assert_scalar_finite(result: Any, n: int) -> None:
-    """Reject a loss value that is not a finite scalar tensor."""
+def assert_scalar_finite(result: Any, batch: str) -> None:
+    """Reject a loss value that is not a finite scalar tensor; ``batch`` names the
+    batch it came from in the message (``7-row``)."""
     import torch
 
     if not (torch.is_tensor(result) and result.dim() == 0):
         shape = tuple(result.shape) if torch.is_tensor(result) else None
         raise ValueError(
             f"loss_function: the custom loss must return a scalar tensor for "
-            f"any input shape; on a {n}-row batch it returned "
+            f"any input shape; on a {batch} batch it returned "
             f"{type(result).__name__}"
             + (f" of shape {shape}" if shape is not None else "")
             + "."
@@ -69,7 +70,7 @@ def _assert_scalar_finite(result: Any, n: int) -> None:
     if not torch.isfinite(result):
         raise ValueError(
             f"loss_function: the custom loss returned a non-finite value "
-            f"({result.item()}) on a valid {n}-row batch. A loss that is "
+            f"({result.item()}) on a valid {batch} batch. A loss that is "
             f"NaN/Inf trains the model to garbage on every site — fix the loss "
             f"so it is finite for normal inputs."
         )
@@ -106,7 +107,7 @@ def assert_custom_loss_robust(
     ``run_at_rows(n)`` must build the loss inputs for an ``n``-row batch to match
     the handler's training-loop contract and return ``loss_fn(...)``.
     """
-    _run_at_row_counts(run_at_rows, _assert_scalar_finite, row_counts)
+    _run_at_row_counts(run_at_rows, assert_scalar_finite, row_counts)
 
 
 # --- standard CV loss contracts ------------------------------------------

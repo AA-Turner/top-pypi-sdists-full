@@ -9,6 +9,7 @@ from pathlib import Path
 import time
 
 from probe.foundation.durable.durable import SYNC_NONE, file_lock, fsync_directory, now_iso, write_text_atomic
+from probe.generated.units import BYTES_PER_MIB
 
 #: Dead letters status.json remembers (plan 1.7), and how much of each error.
 _RECENT_DEAD_LETTERS = 32
@@ -16,7 +17,7 @@ _RECENT_DEAD_LETTERS = 32
 #: about 4,300 one-point `log()` writes. Parsed, an op takes 4-7x its file size; uncapped,
 #: 20k queued one-point ops held 58 MB in a long-lived exporter on the training node, with
 #: this cap 12.4 MB (5,000 twenty-point ops: 8.2 MB). Ops past it are parsed again each pass.
-SCAN_CACHE_MAX_BYTES = 2 * 1024 * 1024
+SCAN_CACHE_MAX_BYTES = 2 * BYTES_PER_MIB
 
 
 #: A dead letter's read failing with one of these is this process's state (no file handle
@@ -182,6 +183,7 @@ class FailuresMixin:
             auth_blocked_since=None,
             refused_fingerprints={},
             scope_refused_fingerprints={},
+            refused_key_variables={},
             held=0,
             close_held=0,
             scope_held=0,

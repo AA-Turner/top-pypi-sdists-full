@@ -9,6 +9,25 @@ import time
 from typing import Any
 from urllib.parse import quote
 
+from probe.generated.api_paths import (
+    COMPUTE_CLUSTERS,
+    COMPUTE_CLUSTERS_MACHINES,
+    COMPUTE_CLUSTERS_QUEUE_ACCESS,
+    COMPUTE_CLUSTER_MACHINES,
+    COMPUTE_ENROLLMENT_TOKEN,
+    COMPUTE_ENROLLMENT_TOKENS,
+    COMPUTE_IDLE_ACTION,
+    COMPUTE_IDLE_ALERTS,
+    COMPUTE_INSIGHTS,
+    COMPUTE_NODE,
+    COMPUTE_NODES,
+    COMPUTE_NODE_SERIES,
+    COMPUTE_QUEUE,
+    COMPUTE_QUEUE_JOB_RUNS,
+    RUN_GPUS,
+    RUN_MACHINE_CURVES,
+)
+
 from probe.generated.enums import EnrollmentTokenKind, IdleActionKind
 
 from .... import errors
@@ -39,21 +58,21 @@ class ComputeMixin:
         """``GET /v1/compute/nodes``: the team's nodes, each with its cluster, GPUs and last report."""
         query = {key: value for key, value in (("state", state), ("capacity", capacity),
                                                 ("provider", provider), ("cluster", cluster)) if value}
-        return get_items(self.transport.get("/v1/compute/nodes", params=query or None), "nodes")
+        return get_items(self.transport.get(COMPUTE_NODES, params=query or None), "nodes")
 
     def get_compute_node(self, node_id: str) -> dict[str, Any]:
         """``GET /v1/compute/nodes/{id}``: one node, each GPU with who is on it."""
-        answer = self.transport.get(f"/v1/compute/nodes/{_quote(node_id)}")
+        answer = self.transport.get(COMPUTE_NODE.format(node_id=_quote(node_id)))
         return dict(answer.get("node", answer)) if isinstance(answer, Mapping) else {}
 
     def list_compute_clusters(self) -> list[dict[str, Any]]:
         """``GET /v1/compute/clusters``."""
-        return get_items(self.transport.get("/v1/compute/clusters"), "clusters")
+        return get_items(self.transport.get(COMPUTE_CLUSTERS), "clusters")
 
     def list_cluster_machines(self, cluster: str, *, status: str | None = None) -> list[dict[str, Any]]:
         """``GET /v1/compute/clusters/{id or key}/machines``: the machines Probe expects there, with status."""
         query = {"status": status} if status else None
-        return get_items(self.transport.get(f"/v1/compute/clusters/{_quote(cluster)}/machines", params=query),
+        return get_items(self.transport.get(COMPUTE_CLUSTER_MACHINES.format(cluster_ref=_quote(cluster)), params=query),
                          "machines")
 
     def get_compute_queue(
@@ -66,7 +85,7 @@ class ComputeMixin:
         query = {key: value for key, value in (("cluster", cluster), ("run", run)) if value}
         if is_mine:
             query["mine"] = "true"
-        return _get_object(self.transport.get("/v1/compute/queue", params=query or None))
+        return _get_object(self.transport.get(COMPUTE_QUEUE, params=query or None))
 
     def find_job_runs(self, lookups: list[dict[str, Any]], *, timeout: float = 10.0) -> list[dict[str, Any]]:
         """``POST /v1/compute/queue/job-runs``: the run behind each job, by the key its scheduler gives Probe
@@ -74,7 +93,7 @@ class ComputeMixin:
         ``{key, match: found|none|ambiguous|hidden, run: {id, name, write_epoch, session_id, last_save_step, ...},
         owner_name}``. A read sent as POST (a list); at most 100 lookups."""
         with deadline_scope(time.monotonic() + timeout):
-            answer = self.transport.request("POST", "/v1/compute/queue/job-runs", json_body={"jobs": list(lookups)},
+            answer = self.transport.request("POST", COMPUTE_QUEUE_JOB_RUNS, json_body={"jobs": list(lookups)},
                                             timeout=timeout, idempotent=True)
         return get_items(answer.json() if answer.content else {}, "jobs")
 
@@ -82,13 +101,13 @@ class ComputeMixin:
         """``GET /v1/compute/idle-alerts``: open idle alerts (a whole machine or some GPUs unused), or all.
         A bare 404 means idle alerts are off for this server."""
         query = {"include_cleared": "true"} if should_include_cleared else None
-        return get_items(self.transport.get("/v1/compute/idle-alerts", params=query), "alerts")
+        return get_items(self.transport.get(COMPUTE_IDLE_ALERTS, params=query), "alerts")
 
     def get_idle_action(self) -> dict[str, Any]:
         """``GET /v1/compute/idle-action``: what you hear when a machine goes idle: `email` (after
         `after_minutes`), `digest` (stalled jobs are still emailed) or `off`. `digest_available` False under `digest`:
         no digest reaches you, so you are emailed. `settings_url`: where you change it."""
-        return _get_object(self.transport.get("/v1/compute/idle-action"))
+        return _get_object(self.transport.get(COMPUTE_IDLE_ACTION))
 
     def get_compute_usage(
         self,
@@ -102,7 +121,7 @@ class ComputeMixin:
         and the estimated cost of priced GPU-hours. Times are ISO 8601; default the last 7 days."""
         query = {key: value for key, value in (("from", from_at), ("to", to_at), ("bucket", bucket),
                                                 ("cluster", cluster)) if value}
-        return _get_object(self.transport.get("/v1/compute/insights", params=query or None))
+        return _get_object(self.transport.get(COMPUTE_INSIGHTS, params=query or None))
 
     def get_node_history(
         self,
@@ -124,29 +143,29 @@ class ComputeMixin:
             query["from"] = from_at
         if to_at:
             query["to"] = to_at
-        return _get_object(self.transport.get(f"/v1/compute/nodes/{_quote(node_id)}/series",
+        return _get_object(self.transport.get(COMPUTE_NODE_SERIES.format(node_id=_quote(node_id)),
                                               params=query or None))
 
     def list_run_gpus(self, run: str) -> list[dict[str, Any]]:
         """``GET /v1/runs/{id or slug}/gpus``: each stint of the run on one GPU, with its machine. 404 when the
         run does not exist or you cannot read it."""
-        return get_items(self.transport.get(f"/v1/runs/{_quote(run)}/gpus"), "stints")
+        return get_items(self.transport.get(RUN_GPUS.format(run_ref=_quote(run))), "stints")
 
     def get_run_machine_curves(self, run: str, *, max_points: int = 60) -> dict[str, Any]:
         """``GET /v1/runs/{id or slug}/machine-curves``: the run's GPU, RAM and power as its machines measured them, for
         the metrics it did not send itself: ``curves``, each with its ``node``, ``key``, ``gpu_index``, ``min``, ``mean``,
         ``max``, at most ``max_points`` ``points`` and a ``note`` of what else is in it."""
-        return _get_object(self.transport.get(f"/v1/runs/{_quote(run)}/machine-curves",
+        return _get_object(self.transport.get(RUN_MACHINE_CURVES.format(run_ref=_quote(run)),
                                               params={"max_points": str(int(max_points))}))
 
     def register_cluster_machines(self, page: Mapping[str, Any]) -> dict[str, Any]:
         """``POST /v1/compute/clusters/machines``: one page of a connected cluster's machine list (T7)."""
-        return dict(self.transport.post("/v1/compute/clusters/machines", dict(page)) or {})
+        return dict(self.transport.post(COMPUTE_CLUSTERS_MACHINES, dict(page)) or {})
 
     def save_queue_access(self, access: Mapping[str, Any]) -> None:
         """``PUT /v1/compute/clusters/queue-access``: where people reach a cluster's scheduler server and how they
         sign in, as connect set it up (T7)."""
-        self.transport.put("/v1/compute/clusters/queue-access", dict(access))
+        self.transport.put(COMPUTE_CLUSTERS_QUEUE_ACCESS, dict(access))
 
     def create_enrollment_token(
         self,
@@ -180,17 +199,17 @@ class ComputeMixin:
             body["runs_submit_key_id"] = str(runs_submit_key_id)
         if is_for_jobs:
             body["is_for_jobs"] = True
-        return dict(self.transport.post("/v1/compute/enrollment-tokens", body) or {})
+        return dict(self.transport.post(COMPUTE_ENROLLMENT_TOKENS, body) or {})
 
     def list_enrollment_tokens(self) -> list[dict[str, Any]]:
         """``GET /v1/compute/enrollment-tokens``: the team's tokens, never their secrets."""
-        return get_items(self.transport.get("/v1/compute/enrollment-tokens"), "tokens")
+        return get_items(self.transport.get(COMPUTE_ENROLLMENT_TOKENS), "tokens")
 
     def revoke_enrollment_token(self, token_id: str, *, should_revoke_nodes: bool = False) -> None:
         """``DELETE /v1/compute/enrollment-tokens/{id}``: no new node joins with it; joined nodes stay, unless
         ``should_revoke_nodes`` (``?revoke_nodes=true``), which revokes the nodes it enrolled too."""
         query = {"revoke_nodes": "true"} if should_revoke_nodes else None
-        self.transport.request("DELETE", f"/v1/compute/enrollment-tokens/{_quote(token_id)}", params=query,
+        self.transport.request("DELETE", COMPUTE_ENROLLMENT_TOKEN.format(token_id=_quote(token_id)), params=query,
                                idempotent=True)
 
 

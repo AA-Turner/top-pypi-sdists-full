@@ -127,6 +127,8 @@ def json_date_time_encode(obj, primitives=False):
 				('microseconds', obj.microseconds)])
 	else:
 		return obj
+	if isinstance(obj, (datetime, time)) and obj.fold:
+		dct['fold'] = obj.fold
 	return dct
 
 
@@ -362,26 +364,74 @@ def _pandas_column_key(name, primitives):
 	return name
 
 
+def _pandas_series_name(name):
+	from math import isfinite
+	from numpy import bool_, floating, integer
+	if isinstance(name, (bool_, floating, integer)):
+		# A `longdouble` stays as it is, so it is stored as text.
+		name = name.item()
+	if name is None or isinstance(name, int) or (isinstance(name, float) and isfinite(name)):
+		return name
+	return str(name)
+
+
+def _check_pandas_dtypes(dtypes):
+	from pandas import CategoricalDtype, PeriodDtype
+	for dtype in dtypes:
+		values = dtype.categories.dtype if isinstance(dtype, CategoricalDtype) else dtype
+		if isinstance(values, PeriodDtype):
+			raise TypeError('pandas data of type {} could not be encoded, its values would be lost'.format(values))
+
+
+def _pandas_categories(dtype):
+	"""
+	Describe the categories of a categorical column, `None` for other columns.
+	"""
+	from pandas import CategoricalDtype
+	from pandas.api.types import pandas_dtype
+	if not isinstance(dtype, CategoricalDtype):
+		return None
+	type_name = str(dtype.categories.dtype)
+	try:
+		pandas_dtype(type_name)
+	except TypeError:
+		raise TypeError('pandas categories of type {} could not be encoded, the type could not be loaded'.format(type_name))
+	nanoseconds = getattr(dtype.categories, 'nanosecond', getattr(dtype.categories, 'nanoseconds', None))
+	if nanoseconds is not None and (nanoseconds != 0).any():
+		# The values are stored in microseconds, so they would not match their category.
+		raise ValueError('pandas categories with nanoseconds could not be encoded, their values would be lost')
+	return hashodict((
+		('values', tuple(dtype.categories.values)),
+		('type', type_name),
+		('ordered', bool(dtype.ordered)),
+	))
+
+
 def pandas_encode(obj, primitives=False):
 	from pandas import DataFrame, Series
+	if isinstance(obj, (DataFrame, Series)) and not primitives:
+		_check_pandas_dtypes(obj.dtypes if isinstance(obj, DataFrame) else (obj.dtype,))
 	if isinstance(obj, DataFrame):
 		repr = hashodict()
 		columns = tuple(obj.columns)
-		index_in_meta = not primitives and 'index' in columns
+		has_index_column = 'index' in columns
 		if not primitives:
 			repr['__pandas_dataframe__'] = hashodict((
 				('column_order', columns),
 				('types', tuple(str(dt) for dt in obj.dtypes)),
 			))
-			if index_in_meta:
+			categories = tuple(_pandas_categories(dt) for dt in obj.dtypes)
+			if any(categories):
+				repr['__pandas_dataframe__']['categories'] = categories
+			if has_index_column:
 				# a column named 'index' would clash with the index key, so store the index in the metadata
 				repr['__pandas_dataframe__']['index'] = tuple(obj.index.values)
-		if not index_in_meta:
+		if not has_index_column:
 			repr['index'] = tuple(obj.index.values)
 		for k, name in enumerate(columns):
 			# JSON object keys are strings; keep the original labels in column_order.
 			key = _pandas_column_key(name, primitives)
-			if not primitives and key in repr:
+			if key in repr:
 				raise ValueError('Duplicate DataFrame column key: {}'.format(key))
 			repr[key] = tuple(obj.iloc[:, k].values)
 		return repr
@@ -389,9 +439,12 @@ def pandas_encode(obj, primitives=False):
 		repr = hashodict()
 		if not primitives:
 			repr['__pandas_series__'] = hashodict((
-				('name', str(obj.name)),
+				('name', _pandas_series_name(obj.name)),
 				('type', str(obj.dtype)),
 			))
+			categories = _pandas_categories(obj.dtype)
+			if categories:
+				repr['__pandas_series__']['categories'] = categories
 		repr['index'] = tuple(obj.index.values)
 		repr['data'] = tuple(obj.values)
 		return repr
@@ -439,6 +492,10 @@ def numpy_encode(obj, primitives=False, properties=None):
 			# elements from which compact storage is used.
 			if isinstance(use_compact, int) and not isinstance(use_compact, bool):
 				use_compact = obj.size >= use_compact
+			if obj.dtype.hasobject:
+				# The memory of an object array only holds pointers, so its contents
+				# can only be stored as text.
+				use_compact = False
 			if use_compact:
 				# If the overall json file is compressed, then don't compress the array.
 				data_json = _ndarray_to_bin_str(obj, do_compress=not json_compression, store_endianness=store_endianness)
@@ -474,6 +531,9 @@ def _ndarray_to_bin_str(array, do_compress, store_endianness):
 	if store_endianness != 'suppress':
 		byteorder = '<' if (store_endianness or sys.byteorder) == 'little' else '>'
 		array = array.astype(array.dtype.newbyteorder(byteorder), copy=False)
+	# NumPy cannot expose datetime64 or timedelta64 directly through the buffer protocol.
+	if array.dtype.kind in 'Mm':
+		array = array.view('int64')
 	data = array.data
 	if do_compress:
 		small = gzip_compress(data, compresslevel=9)

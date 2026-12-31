@@ -10,7 +10,7 @@
 #                                                                  #
 ####################################################################
 
-"""Module containing classes and functions for the <lines> primitive."""
+"""Classes and functions for <lines> and <linestrips> primitives."""
 
 import numpy
 
@@ -56,6 +56,8 @@ class LineSet(primitive.Primitive):
     lines. The LineSet object is read-only. To modify a LineSet, create a new
     instance using :meth:`collada.geometry.Geometry.createLineSet`.
 
+    Loaded line strips are exposed as their individual line segments.
+
     * If ``L`` is an instance of :class:`collada.lineset.LineSet`, then ``len(L)``
       returns the number of lines in the set. ``L[i]`` returns the i\\ :sup:`th`
       line in the set."""
@@ -80,7 +82,7 @@ class LineSet(primitive.Primitive):
         self.index = index
         self.indices = self.index
         self.nindices = max_offset + 1
-        self.index.shape = (-1, 2, self.nindices)
+        self.index = self.index.reshape((-1, 2, self.nindices))
         self.nlines = len(self.index)
 
         if len(self.index) > 0:
@@ -125,10 +127,9 @@ class LineSet(primitive.Primitive):
             self.xmlnode = xmlnode
             """ElementTree representation of the line set."""
         else:
-            self.index.shape = (-1)
+            self.index = self.index.reshape((-1))
             txtindices = ' '.join(map(str, self.index.tolist()))
-            self.index.shape = (-1, 2, self.nindices)
-
+            self.index = self.index.reshape((-1, 2, self.nindices))
             self.xmlnode = E.lines(count=str(self.nlines))
             if self.material is not None:
                 self.xmlnode.set('material', self.material)
@@ -162,23 +163,30 @@ class LineSet(primitive.Primitive):
 
     @staticmethod
     def load(collada, localscope, node):
-        indexnode = node.find(collada.tag('p'))
+        indexnodes = node.findall(collada.tag('p'))
+        is_strip = node.tag == collada.tag('linestrips')
         input_tag = collada.tag('input')
-        if indexnode is None:
+        if not indexnodes and not is_strip:
             raise DaeIncompleteError('Missing index in line set')
 
         source_array = primitive.Primitive._getInputs(collada, localscope, node.findall(input_tag))
 
+        stride = 1 + max((input[0] for inputs in source_array.values()
+                          for input in inputs), default=0)
+        indexlist = []
         try:
-            if indexnode.text is None or indexnode.text.isspace():
-                index = numpy.array([], dtype=numpy.int32)
-            else:
-                try:
+            for indexnode in indexnodes if is_strip else indexnodes[:1]:
+                if indexnode.text is None or indexnode.text.isspace():
+                    index = numpy.array([], dtype=numpy.int32)
+                else:
                     index = numpy.fromstring(indexnode.text, dtype=numpy.int32, sep=' ')
-                except ValueError:
-                    raise DaeMalformedError("Failed to parse lineset index integers")
-            index[numpy.isnan(index)] = 0
-        except BaseException:
+                if is_strip:
+                    vertices = index.reshape((-1, stride))
+                    # Keep each <p> independent: strips must not be joined.
+                    index = numpy.stack((vertices[:-1], vertices[1:]), axis=1).ravel()
+                indexlist.append(index)
+            index = numpy.concatenate(indexlist) if indexlist else numpy.array([], dtype=numpy.int32)
+        except (ValueError, TypeError):
             raise DaeMalformedError('Corrupted index in line set')
 
         lineset = LineSet(source_array, node.get('material'), index, node)
@@ -212,9 +220,7 @@ class BoundLineSet(primitive.BoundPrimitive):
         self._vertex = None
         if ls._vertex is not None:
             self._vertex = numpy.asarray(ls._vertex * M[:3, :3]) + matrix[:3, 3]
-        self._normal = None
-        if ls._normal is not None:
-            self._normal = numpy.asarray(ls._normal * M[:3, :3])
+        self._normal = self._transformNormals(ls._normal, matrix)
         self._texcoordset = ls._texcoordset
         matnode = materialnodebysymbol.get(ls.material)
         if matnode:

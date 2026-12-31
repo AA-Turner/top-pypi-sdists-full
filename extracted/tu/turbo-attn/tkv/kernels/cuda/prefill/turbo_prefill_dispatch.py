@@ -43,6 +43,7 @@ from tkv.kernels.cuda.prefill.split_scratch import (  # noqa: F401 — re-export
     get_split_scratch as _get_split_scratch,
 )
 from tkv.kernels.cuda.prefill.tree_mask import tree_mask_3d
+from tkv.kernels.cuda.prefill.window_bounds import stated_window
 from tkv.kernels.cute import to_cute_tensor
 from tkv.kernels.loaders import (
     BypassLoader,
@@ -1665,6 +1666,7 @@ def turbo_prefill(
 
     if not isinstance(loader, PrefillLoader):
         raise TypeError(f"turbo_prefill requires loader=PrefillLoader, got {type(loader)!r}")
+    window_size_left, window_size_right = stated_window(causal, window_size_left, window_size_right)
     # The format registration is the only thing that knows this loader's
     # geometry, constraints, cache key and launch ABI; an unregistered class
     # stops here, before any tensor work.

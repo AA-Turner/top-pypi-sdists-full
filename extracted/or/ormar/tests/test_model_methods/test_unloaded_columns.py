@@ -488,6 +488,27 @@ async def test_load_all_excluding_own_field_leaves_it_unloaded() -> None:
         assert await book_row() == {**FULL_ROW, "title": "X"}
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fields, unloaded",
+    [
+        pytest.param(["id", "title", "rank"], NO_FIELDS, id="kept-value"),
+        pytest.param(["id", "title"], {"rank"}, id="never-loaded"),
+    ],
+)
+async def test_load_all_excluding_not_null_field_keeps_its_load_state(
+    fields: list[str], unloaded: set[str]
+) -> None:
+    async with base_ormar_config.database:
+        await seed()
+        book = await Book.objects.fields(fields).get(id=1)
+        await book.load_all(exclude=["rank", "author"])
+        assert book._unloaded_fields() == {"author"} | unloaded
+        book.title = "X"
+        await book.update()
+        assert await book_row() == {**FULL_ROW, "title": "X"}
+
+
 COPIES: dict[str, Callable[[Book], Book]] = {
     "pickle": lambda book: pickle.loads(pickle.dumps(book)),
     "copy": copy.copy,
@@ -683,6 +704,38 @@ async def test_pickled_nested_model_keeps_unloaded_columns(case: str) -> None:
         assert await stored_row(nested) == row
 
 
+RELOADED_RELATED: dict[str, tuple] = {
+    "foreign_key": (Book, "author__bio", lambda book: book.author, {"bio"}),
+    "reverse": (
+        Author,
+        ["books__year", "books__rank"],
+        lambda author: author.books[0],
+        {"year", "rank"},
+    ),
+    "many_to_many": (Post, "tags__color", lambda post: post.tags[0], {"color"}),
+    "through": (
+        Post,
+        "tags__posttag__weight",
+        lambda post: post.tags[0].posttag,
+        {"weight", "post", "tag"},
+    ),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", RELOADED_RELATED)
+async def test_load_all_leaves_excluded_columns_of_related_unloaded(case: str) -> None:
+    model, exclude, related_of, unloaded = RELOADED_RELATED[case]
+    async with base_ormar_config.database:
+        await seed_nested()
+        loaded = await model.objects.get(id=1)
+        related = related_of(await loaded.load_all(exclude=exclude))
+        assert related._unloaded_fields() == unloaded
+        row = await stored_row(related)
+        await related.update()
+        assert await stored_row(related) == row
+
+
 @pytest.mark.asyncio
 async def test_pickled_nested_model_with_changed_key_moves_its_row() -> None:
     async with base_ormar_config.database:
@@ -814,20 +867,24 @@ async def test_pickled_unsaved_parents_keep_states_of_their_children() -> None:
 
 
 @pytest.mark.asyncio
-async def test_pickled_children_rebuilt_differently_keep_no_state() -> None:
+@pytest.mark.parametrize("excluded", [["year"], ["year", "author"], []])
+async def test_pickled_list_with_a_row_twice_keeps_the_first_model(
+    excluded: list[str],
+) -> None:
     async with base_ormar_config.database:
         await seed()
-        books = await Book.objects.exclude_fields("author").order_by("id").all()
-        for book in books:
-            book.pk = None
-        author = Author(id=9, name="H", books=books)
-        # equal dicts in the dump are rebuilt as one book
-        books[1].title, books[1].year = books[0].title, books[0].year
-        books[1].note, books[1].rank = books[0].note, books[0].rank
-        restored = pickled(author)
-        assert [
-            (book.persisted, book._orm_persisted_key) for book in restored.books
-        ] == [(False, None)]
+        author = await Author.objects.get(id=1)
+        first = await Book.objects.exclude_fields(excluded).get(id=1)
+        # listed by hand, ``append()`` keeps a row once
+        list.append(author.books, first)
+        list.append(author.books, await Book.objects.get(id=1))
+        row = await stored_row(first)
+        (book,) = pickled(author).books
+        assert book._unloaded_fields() == set(excluded) - {"author"}
+        assert book.persisted
+        await book.update()
+        # NULL is not written to columns the first model was loaded without
+        assert await stored_row(book) == row
 
 
 @pytest.mark.asyncio

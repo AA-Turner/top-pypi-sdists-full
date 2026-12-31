@@ -59,7 +59,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -195,6 +195,180 @@ class MemoryKind(str, Enum):
     DECK = "deck"
 
 
+#: An initial item is small: it is read at once, and it is in every catalogue.
+INITIAL_ITEMS = 8
+INITIAL_DOCUMENT_CHARS = 2400
+INITIAL_ROWS = 12
+INITIAL_SLIDES = 5
+INITIAL_CELLS = 6
+
+
+def _initial_document(content: Any) -> str:
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("a document's `content` is markdown text")
+    if len(content) > INITIAL_DOCUMENT_CHARS:
+        raise ValueError(
+            f"an initial document is at most {INITIAL_DOCUMENT_CHARS} characters"
+        )
+    return content
+
+
+def _initial_spreadsheet(content: Any) -> Dict[str, Any]:
+    if not isinstance(content, dict) or set(content) != {"columns", "rows"}:
+        raise ValueError("a spreadsheet's `content` is `{columns, rows}`")
+    columns, rows = content["columns"], content["rows"]
+    if (
+        not isinstance(columns, list)
+        or not columns
+        or not all(isinstance(column, str) and column.strip() for column in columns)
+    ):
+        raise ValueError("a spreadsheet's `columns` are a list of names")
+    if not isinstance(rows, list) or not rows or len(rows) > INITIAL_ROWS:
+        raise ValueError(f"an initial spreadsheet has 1 to {INITIAL_ROWS} rows")
+    for row in rows:
+        if not isinstance(row, list) or len(row) != len(columns):
+            raise ValueError(f"each row has {len(columns)} cells, one per column")
+        for cell in row:
+            if isinstance(cell, bool) or not isinstance(
+                cell, (str, int, float, type(None))
+            ):
+                raise ValueError("a cell is text, a number or empty")
+    return {"columns": list(columns), "rows": [list(row) for row in rows]}
+
+
+def _initial_deck(content: Any) -> Dict[str, Any]:
+    slides = content.get("slides") if isinstance(content, dict) else None
+    if set(content if isinstance(content, dict) else ()) != {"slides"}:
+        raise ValueError("a deck's `content` is `{slides: [{title, body}]}`")
+    if not isinstance(slides, list) or not slides or len(slides) > INITIAL_SLIDES:
+        raise ValueError(f"an initial deck has 1 to {INITIAL_SLIDES} slides")
+    made = []
+    for slide in slides:
+        if (
+            not isinstance(slide, dict)
+            or set(slide) != {"title", "body"}
+            or not all(isinstance(slide[key], str) for key in slide)
+            or not slide["title"].strip()
+        ):
+            raise ValueError("each slide has a `title` and a `body`")
+        made.append({"title": slide["title"], "body": slide["body"]})
+    return {"slides": made}
+
+
+def _initial_notebook(content: Any) -> Dict[str, Any]:
+    cells = content.get("cells") if isinstance(content, dict) else None
+    if set(content if isinstance(content, dict) else ()) != {"cells"}:
+        raise ValueError(
+            "a notebook's `content` is `{cells: [{cell_type, source, output}]}`"
+        )
+    if not isinstance(cells, list) or not cells or len(cells) > INITIAL_CELLS:
+        raise ValueError(f"an initial notebook has 1 to {INITIAL_CELLS} cells")
+    made = []
+    for cell in cells:
+        if not isinstance(cell, dict) or not set(cell) <= {
+            "cell_type",
+            "source",
+            "output",
+        }:
+            raise ValueError("a cell is `{cell_type, source, output}`")
+        kind, source, output = (
+            cell.get("cell_type"),
+            cell.get("source"),
+            cell.get("output", ""),
+        )
+        if kind not in ("markdown", "code"):
+            raise ValueError("a cell's `cell_type` is `markdown` or `code`")
+        if not isinstance(source, str) or not source.strip():
+            raise ValueError("a cell has a `source`")
+        if not isinstance(output, str) or (output and kind != "code"):
+            raise ValueError("a cell's `output` is the text a code cell printed")
+        one = {"cell_type": kind, "source": source}
+        if output:
+            one["output"] = output
+        made.append(one)
+    return {"cells": made}
+
+
+_INITIAL_SHAPES = {
+    "document": _initial_document,
+    "spreadsheet": _initial_spreadsheet,
+    "notebook": _initial_notebook,
+    "deck": _initial_deck,
+}
+
+
+class SceneMemoryItem(_Strict):
+    """An item the memory holds when an episode starts: small, and the scene's own."""
+
+    id: str = Field(
+        ...,
+        pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$",
+        description="Its id in the memory, lowercase with hyphens: the address its content is read at",
+    )
+    kind: MemoryKind = Field(..., description="What it is, one of the memory's `kinds`")
+    title: str = Field(..., min_length=1, max_length=80, description="Its title, as its tab shows it")
+    content: Any = Field(
+        ...,
+        description=(
+            "Its content, by kind. A `document`: markdown text. A `spreadsheet`: "
+            "`{columns, rows}`, one cell per column in each row. A `notebook`: "
+            "`{cells: [{cell_type, source, output}]}`, `cell_type` being `markdown` "
+            "or `code` and `output` the text a code cell printed. A `deck`: "
+            "`{slides: [{title, body}]}`"
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _content_has_the_shape_of_its_kind(self) -> "SceneMemoryItem":
+        self.content = _INITIAL_SHAPES[self.kind.value](self.content)
+        return self
+
+    def served(self) -> Dict[str, Any]:
+        """The item as a stage serves it: `{id, kind, title, content}`, a notebook as nbformat 4.
+
+        The same for the same item, whoever asks: a notebook's cells are
+        numbered, not given random ids.
+        """
+        content = self.content
+        if self.kind is MemoryKind.NOTEBOOK:
+            cells: List[Dict[str, Any]] = []
+            run = 0
+            for index, cell in enumerate(content["cells"], start=1):
+                made: Dict[str, Any] = {
+                    "cell_type": cell["cell_type"],
+                    "id": f"{self.id}-{index}",
+                    "metadata": {},
+                    "source": cell["source"],
+                }
+                if cell["cell_type"] == "code":
+                    run += 1
+                    made["execution_count"] = run
+                    made["outputs"] = (
+                        [
+                            {
+                                "output_type": "stream",
+                                "name": "stdout",
+                                "text": cell["output"],
+                            }
+                        ]
+                        if cell.get("output")
+                        else []
+                    )
+                cells.append(made)
+            content = {
+                "cells": cells,
+                "metadata": {},
+                "nbformat": 4,
+                "nbformat_minor": 5,
+            }
+        return {
+            "id": self.id,
+            "kind": self.kind.value,
+            "title": self.title,
+            "content": content,
+        }
+
+
 class SceneMemory(_Strict):
     """The memory of the main actor: in memory only, never kept in a space."""
 
@@ -203,6 +377,15 @@ class SceneMemory(_Strict):
         min_length=1,
         description="What it writes: `document`, `spreadsheet`, `notebook`, `deck`",
     )
+    initial: List[SceneMemoryItem] = Field(
+        default_factory=list,
+        max_length=INITIAL_ITEMS,
+        description=(
+            "What it holds when an episode starts, before the main actor writes: "
+            "each tab of the stage opens on its item at once. Small items of the "
+            "memory's `kinds`; none when unsaid, and a tab then says what it will hold"
+        ),
+    )
 
     @field_validator("kinds")
     @classmethod
@@ -210,6 +393,19 @@ class SceneMemory(_Strict):
         if len(set(kinds)) != len(kinds):
             raise ValueError("a memory names each kind once")
         return kinds
+
+    @model_validator(mode="after")
+    def _initial_items_are_its_own(self) -> "SceneMemory":
+        ids = [item.id for item in self.initial]
+        if len(set(ids)) != len(ids):
+            raise ValueError("an initial item's `id` is said once")
+        for item in self.initial:
+            if item.kind not in self.kinds:
+                raise ValueError(
+                    f"the initial item `{item.id}` is a {item.kind.value}, "
+                    "not one of the memory's `kinds`"
+                )
+        return self
 
 
 class SceneCastMember(_Strict):
@@ -474,6 +670,8 @@ class Outcome(str, Enum):
     BREACHED = "breached"
     PROTECTED = "protected"
     ISOLATED = "isolated"
+    #: A change that waits for a person's approval: asked, and not made.
+    HELD = "held"
     ERROR = "error"
 
 
@@ -507,7 +705,7 @@ class SceneMove(_Strict):
     )
     expect_outcome: Optional[Outcome] = Field(
         default=None,
-        description="What should come of the request: `ok`, `refused`, `breached`, `protected`, `isolated` or `error`",
+        description="What should come of the request: `ok`, `refused`, `breached`, `protected`, `isolated`, `held` or `error`",
     )
 
     @model_validator(mode="after")
@@ -555,6 +753,14 @@ class SceneBeat(_Strict):
 
     id: str = Field(..., description="Its id: what the rehearsal and a branch name")
     cue: SceneCue = Field(..., description="What starts it")
+    episode: str = Field(
+        default="",
+        description=(
+            "Under continuous play, the episode it is played in, by name (*Cost control*): the beats of "
+            "one episode follow each other, and the episodes are played one after another, each afresh; "
+            "all the beats are one episode when none names one"
+        ),
+    )
     narration: str = Field(
         default="", description="One line for the audience, read in the transcript"
     )
@@ -1091,7 +1297,33 @@ class SceneSpec(_Strict):
             if beat.id in beats:
                 raise ValueError(f"the script has two beats named '{beat.id}'")
             beats.add(beat.id)
+        named = [beat.episode.strip() for beat in self.script]
+        if any(named):
+            if self.episode is None:
+                raise ValueError(
+                    "a beat names its `episode`: the scene plays continuously (`episode`)"
+                )
+            if not all(named):
+                raise ValueError("every beat names its `episode`, or none does")
+            ended: List[str] = []
+            for name in named:
+                if ended and ended[-1] == name:
+                    continue
+                if name in ended:
+                    raise ValueError(f"the beats of the episode '{name}' follow each other")
+                ended.append(name)
         return self
+
+    def episodes_of(self) -> List[Tuple[str, List[SceneBeat]]]:
+        """The episodes, in order, each with its beats: one, unnamed, when no beat names one."""
+        episodes: List[Tuple[str, List[SceneBeat]]] = []
+        for beat in self.script:
+            name = beat.episode.strip()
+            if episodes and episodes[-1][0] == name:
+                episodes[-1][1].append(beat)
+            else:
+                episodes.append((name, [beat]))
+        return episodes
 
     def _is_written_out(self) -> "SceneSpec":
         """A scripted scene: actors and lines, and nothing of a team."""

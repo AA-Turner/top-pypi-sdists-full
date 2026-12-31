@@ -127,6 +127,20 @@ def test_issue107_runwayunits():
 
 
 @pytest.mark.parametrize(
+    "rvr, units, expected",
+    [
+        ("R28L/M0600VP6000FT", None, "from less than 600 to greater than 6000 feet"),
+        ("R28L/1500V1800U", "KM", "from 1.5 to 1.8 km, increasing"),
+        ("R28L/1500V1800", None, "from 1500 to 1800 meters"),
+    ],
+)
+def test_variable_runway_visual_range(rvr, units, expected):
+    """Format both limits consistently and show the unit once."""
+    report = Metar.Metar("METAR KPIT 091955Z 22015KT 1200 " + rvr)
+    assert report.runway_visual_range(units) == "on runway 28L, " + expected
+
+
+@pytest.mark.parametrize(
     "suffix, text",
     [("U", "increasing"), ("D", "decreasing"), ("N", "no distinct tendency")],
 )
@@ -226,6 +240,18 @@ def test_030_parseTime_legal():
         assert report.time.month == today.month
     if today.month > 1 or today.day > 10:
         assert report.time.year == today.year
+
+
+@pytest.mark.parametrize(
+    "hour, minute, cycle",
+    [(23, 44, 23), (23, 45, 0), (0, 0, 0), (0, 44, 0), (0, 45, 1)],
+)
+def test_midnight_cycle(hour, minute, cycle):
+    """The observation cycle wraps to zero without changing the timestamp."""
+    report = Metar.Metar(f"KEWR 31{hour:02d}{minute:02d}Z", month=12, year=2020)
+    assert report.time == datetime(2020, 12, 31, hour, minute)
+    assert report.cycle == cycle
+    assert f"cycle {cycle}" in report.report_type()
 
 
 def test_031_parseTime_specify_year():
@@ -420,6 +446,11 @@ def test_141_parseWind_nonstd():
     assert report("VRBOOK").wind() == "calm"
 
     assert report("///00KT").wind() == "calm"
+    assert report("///05KT").wind() == "missing direction at 5 knots"
+    assert (
+        report("///15G25KT").wind()
+        == "missing direction at 15 knots, gusting to 25 knots"
+    )
     assert report("/////KT").wind() == "missing"
     assert report("000//KT").wind() == "missing"
     assert report("/////").wind() == "missing"
@@ -430,6 +461,8 @@ def test_141_parseWind_nonstd():
     assert report("09010G7KT").wind_gust.value() == 7
 
     assert report("MMM00KT").wind() == "calm"
+    assert report("MMM05KT").wind() == "missing direction at 5 knots"
+    assert report("VRB05KT").wind() == "variable at 5 knots"
     assert report("MMMMMKT").wind() == "missing"
     assert report("000MMKT").wind() == "missing"
     assert report("MMMMM").wind() == "missing"
@@ -541,6 +574,34 @@ def test_150_parseVisibility():
     assert report("P6000").visibility() == "greater than 6000 meters"
 
 
+def test_fractional_visibility_mile_aliases():
+    report = Metar.Metar(
+        "KJFK 121200Z 00000KT M1/4SM FG VV002 02/02 A3000",
+        month=4,
+        year=2024,
+        strict=True,
+    )
+    assert report.vis.value("MI") == 0.25
+    assert report.vis.value("FT") == pytest.approx(1320)
+    assert report.visibility("SM") == "less than 1/4 miles"
+    assert report.visibility("MI") == "less than 1/4 miles"
+
+
+def test_issue212_missing_visibility():
+    """Check that a missing visibility group (////) is not read as 10000 meters."""
+
+    def report(vis_group):
+        """(Macro) Return Metar object for a report with the vis group."""
+        return Metar.Metar("LIMY 151255Z AUTO VRB02KT " + vis_group + " 21/14 Q1012")
+
+    assert report("////").vis is None
+    assert report("////").visibility() == "missing"
+    assert report("////NDV").vis is None
+    assert report("1000 ////").vis.value() == 1000
+    assert report("1000 ////").max_vis is None
+    assert report("9999").visibility() == "greater than 10000 meters"
+
+
 def test_151_parseVisibility_direction():
     """Check parsing of compass headings visibility groups."""
 
@@ -608,6 +669,41 @@ def test_290_ranway_state():
     assert report("R01R/SNOCLO ").remarks() == ""
 
 
+def test_295_sea_surface():
+    """Check that sea-surface temperature and state groups are accepted."""
+
+    def report(sea_group):
+        """(Macro) Return Metar object for a report given a sea-surface group."""
+        return Metar.Metar(sta_time + "28044KT 9999 BKN024/// 08/03 Q0987 " + sea_group)
+
+    for sea_group in [
+        "W10/S5",
+        "W10/H17",
+        "W12/H75",
+        "W10/H120",
+        "WM01/S6",
+        "W12/S/",
+        "W///S6",
+        "W///H31",
+        "W09///",
+        "W///H///",
+    ]:
+        m = report(sea_group)
+        assert m.decode_completed
+        assert m.press.value() == 987
+        assert m.weather == []
+        assert m.remarks() == ""
+
+    # Between the recent weather and the trend, as in ICAO Annex 3
+    m = report("RESHRA W09/S6 TEMPO 3000 SHRA")
+    assert m.recent == [("", "SH", "RA", None, None)]
+    assert m.trend() == "TEMPO 3000 SHRA"
+
+    for invalid in ["W10", "W10/", "W10/17", "W10/X5"]:
+        with pytest.raises(Metar.ParserError):
+            report(invalid)
+
+
 def test_300_parseTrend():
     """Check parsing of trend forecasts."""
 
@@ -632,6 +728,30 @@ def test_300_parseTrend():
 
     assert report("TEMPO 0306 RMK 402500072").trend() == "TEMPO 0306"
     assert report("TEMPO 0306 RMK 402500072").max_temp_24hr.value() == 25.0
+
+
+@pytest.mark.parametrize(
+    "trend",
+    [
+        "FM2200 15008KT CAVOK",
+        "FM1830 20010KT 4000 SHRA BKN010 FM1915 18012KT 8000 SHRA SCT015",
+        "FM1830 20010KT 9999 TEMPO FM1900 TL2000 4000 SHRA",
+    ],
+)
+def test_issue75_trend_starting_with_fm(trend):
+    """A trend can start with its FM time group, without BECMG or TEMPO."""
+    code = f"METAR YMML 221830Z 22013KT 9999 FEW009 BKN011 11/08 Q1027 {trend}"
+    m = Metar.Metar(code + " RMK AO2")
+    assert m.decode_completed
+    assert m.trend() == trend
+    assert m.remarks() == "Automated station (type 2)"
+
+    # The forecast must not change the observed values.
+    assert m.wind() == "SW at 13 knots"
+    assert m.vis.value() == 10000
+    assert m.press.value("HPA") == 1027
+    assert m.present_weather() == ""
+    assert len(m.sky) == 2
 
 
 def test_snowdepth():
@@ -719,6 +839,29 @@ def test_slp_outside_remarks():
     m = Metar.Metar(code, year=2007)
     m.press_sea_level.value() == 1016.2
 
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("KSUX 301552Z 31013KT 10SM CLR M21/M24 A3091 RMK AO2 SLP500", 1050.0),
+        # Bering Sea low on 31 December 2020
+        ("PASY 312159Z 13007KT 2SM OVC014 02/02 A2730 RMK AO2A SLP248", 924.8),
+        ("PASY 311018Z 10052G65KT 3SM OVC007 00/00 A2802 RMK AO2 SLP492", 949.2),
+        ("PADK 310056Z 00000KT 10SM SCT070 01/M03 A2954 RMK AO2 SLP002", 1000.2),
+        # Montana high on 22 December 2022
+        ("KGTF 220053Z 21008KT 3SM OVC025 M33/M35 A3056 RMK AO2 SLP495", 1049.5),
+        ("KGTF 221353Z 22014KT 10SM SCT025 M33/M36 A3066 RMK AO2 SLP540", 1054.0),
+        # without an altimeter setting
+        ("KGTF 221353Z 22014KT 10SM SCT025 M33/M36 RMK AO2 SLP490", 1049.0),
+        ("KGTF 221353Z 22014KT 10SM SCT025 M33/M36 RMK AO2 SLP540", 954.0),
+    ],
+)
+def test_issue12_extreme_sea_level_pressure(code, expected):
+    """Test SLP values that need the altimeter setting to be decoded."""
+    report = Metar.Metar(code, month=12, year=2022)
+    assert report.press_sea_level.value("HPA") == pytest.approx(expected)
+
+
 def test_wind_after_sky():
     """
     Test parsing of a METAR that lists wind after the sky groups
@@ -735,6 +878,51 @@ def test_wind_after_sky():
 
 def test_issue136_temperature():
     raisesParserError("METAR EDDM 022150Z 26006KT CAVOK 201/16")
+
+
+@pytest.mark.parametrize(
+    ("temperature_group", "expected_temp", "expected_dewpt"),
+    [
+        # A bare M means missing; M followed by digits remains a negative value.
+        ("32/M", 32.0, None),
+        ("M/32", None, 32.0),
+        ("M/M", None, None),
+        ("M05/M02", -5.0, -2.0),
+        ("M05/M", -5.0, None),
+        ("M/M02", None, -2.0),
+        ("M///", None, None),
+        ("///M", None, None),
+        ("MM/XX", None, None),
+    ],
+)
+def test_issue146_m_missing(temperature_group, expected_temp, expected_dewpt):
+    report = Metar.Metar(
+        "METAR KSMF 270400Z 18005KT 50SM CLR %s A2968" % temperature_group
+    )
+    assert report.decode_completed
+    assert (
+        report.temp.value() if report.temp is not None else None
+    ) == expected_temp
+    assert (
+        report.dewpt.value() if report.dewpt is not None else None
+    ) == expected_dewpt
+
+
+def test_issue146_original_report():
+    report = Metar.Metar(
+        "KSMF 270400Z 18005KT 50SM CLR 32/M A2968 RMK SLPNO T0322////"
+    )
+    assert report.decode_completed
+    assert report.temp.value() == 32.0
+    assert report.dewpt is None
+
+
+@pytest.mark.parametrize("temperature_group", ["M//", "//M"])
+def test_issue146_m_missing_rejects_incomplete_groups(temperature_group):
+    # Truncated missing markers should not be accepted as complete groups.
+    raisesParserError(
+        "METAR KSMF 270400Z 18005KT 50SM CLR %s A2968" % temperature_group
+    )
 
 
 def test_windshear_runway_identifier():
@@ -848,3 +1036,90 @@ def test_issue167_impossible_day_still_raises(monkeypatch):
     _fixed_now(monkeypatch, datetime(2026, 1, 15, 12, 0))
     with pytest.raises(Metar.ParserError):
         Metar.Metar("KUAO 320053Z AUTO 31009KT 10SM -RA FEW046 BKN055 OVC070 05/00")
+
+
+@pytest.mark.parametrize(
+    "remark, present, absent",
+    [
+        ("21012", "6-hour min temp: -1.2 C", "6-hour max temp"),
+        ("10011", "6-hour max temp: 1.1 C", "6-hour min temp"),
+    ],
+)
+def test_string_reports_6hr_temps_independently(remark, present, absent):
+    """The 6-hour max and min remark groups are reported on their own."""
+    report = Metar.Metar(
+        "METAR KEWR 111851Z 31015KT 10SM FEW050 M03/M17 A3020 RMK AO2 " + remark
+    )
+    mstring = report.string()
+    assert present in mstring
+    assert absent not in mstring
+
+
+@pytest.mark.parametrize(
+    "remark, attr",
+    [
+        ("P0000", "precip_1hr"),
+        ("60000", "precip_6hr"),
+        ("70000", "precip_24hr"),
+    ],
+)
+def test_issue34_trace_precip_remarks(remark, attr):
+    """A precipitation remark of all zeros is decoded as a trace."""
+    report = Metar.Metar(
+        "METAR KDOV 041158Z 23004KT 3SM -SN BR OVC006 M01/M01 A3015 RMK AO2 "
+        + remark
+    )
+    precip = getattr(report, attr)
+    assert precip.istrace()
+    assert precip.value() == 0
+    assert precip.string() == "Trace"
+    assert report.string().count("Trace") == 1
+
+
+def test_issue34_measurable_precip_is_not_trace():
+    """A measurable amount is still reported as a number."""
+    report = Metar.Metar(
+        "METAR KDOV 041158Z 23004KT 3SM -SN BR OVC006 M01/M01 A3015 RMK AO2 "
+        "P0001 60012"
+    )
+    assert not report.precip_1hr.istrace()
+    assert report.precip_1hr.string() == "0.01in"
+    assert report.precip_6hr.string() == "0.12in"
+
+
+def test_present_weather_plus_fc_is_tornado():
+    """+FC is a tornado or waterspout, not a heavy funnel cloud."""
+    report = Metar.Metar("METAR KOKC 121856Z 27015KT 10SM +FC FEW050 20/10 A2992")
+    assert report.present_weather() == "tornado"
+    report = Metar.Metar("METAR KOKC 121856Z 27015KT 10SM FC FEW050 20/10 A2992")
+    assert report.present_weather() == "funnel cloud"
+
+
+@pytest.mark.parametrize(
+    "code, expected",
+    [
+        ("METAR EKCH 121150Z AUTO 33009KT 9999 NCD 01/M04 Q1012", "clear"),
+        ("METAR ENBL 121150Z 00000KT 9999 FEW/// M03/M04 Q1011", "a few clouds"),
+        (
+            "METAR EGHC 121150Z 26010KT 0050 -RADZ FG VV/// 12/12 Q1019",
+            "indefinite ceiling",
+        ),
+        (
+            "METAR EGPF 121150Z AUTO VRB02KT 3100 RA OVC007/// //////TCU 03/03 Q1010",
+            "overcast at 700 feet; towering cumulus",
+        ),
+        (
+            "METAR EGPF 121150Z AUTO VRB02KT 3100 RA FEW///CB 03/03 Q1010",
+            "a few cumulonimbus",
+        ),
+        (
+            "METAR EGPF 121150Z AUTO VRB02KT 3100 RA ///TCU 03/03 Q1010",
+            "towering cumulus",
+        ),
+    ],
+)
+def test_sky_conditions_without_height(code, expected):
+    """NCD and layers with a /// height are described without a height."""
+    report = Metar.Metar(code)
+    assert report.sky_conditions() == expected
+    assert "None" not in report.string()

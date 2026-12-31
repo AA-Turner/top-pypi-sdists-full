@@ -105,6 +105,7 @@ pub(crate) fn next_turn_compaction_unfit(
     ));
     Ok(plan_compaction(
         messages,
+        None,
         generated_system,
         "",
         compaction_inputs(settings, tools, measurements.correction),

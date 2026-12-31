@@ -550,9 +550,7 @@ fn binding_argument<'s, T: serde::de::DeserializeOwned>(
     args: &v8::FunctionCallbackArguments<'s>,
 ) -> Option<T> {
     let text = strict_v8_string(scope, args.get(0)).ok()?;
-    let mut value = serde_json::from_str::<Value>(&text).ok()?;
-    restore_v8_number_representations(&mut value);
-    serde_json::from_value(value).ok()
+    serde_json::from_str(&text).ok()
 }
 
 fn return_json<'s>(
@@ -1036,6 +1034,7 @@ fn reject_invalid_pending_tools(
             function: function.clone(),
             error,
             content: Vec::new(),
+            unknown: Default::default(),
         };
         result.rejected_any = true;
     }
@@ -1542,7 +1541,7 @@ fn execute(
                     ));
                 }
             };
-            let mut value = match serde_json::from_str::<Value>(&serialized) {
+            let value = match serde_json::from_str::<Value>(&serialized) {
                 Ok(value) => value,
                 Err(_) => {
                     return Ok(error_result(
@@ -1551,7 +1550,6 @@ fn execute(
                     ));
                 }
             };
-            restore_v8_number_representations(&mut value);
             Ok(
                 serde_json::from_value::<TypeScriptRunResult>(value).unwrap_or_else(|error| {
                     error_result(
@@ -1571,41 +1569,6 @@ fn strict_v8_string<'s>(
     let utf16 = deno_core::serde_v8::from_v8::<deno_core::serde_v8::U16String>(scope, value)
         .map_err(|error| format!("expected a string result: {error}"))?;
     String::from_utf16(&utf16).map_err(|_| "serialized result contains invalid Unicode".to_string())
-}
-
-fn restore_v8_number_representations(value: &mut Value) {
-    match value {
-        Value::Number(number) => {
-            // serde_v8 classifies integer-valued JavaScript numbers as u32 or i32
-            // when possible and as f64 otherwise. Preserve that representation so
-            // strict JSON parsing does not change valid evaluator results.
-            let is_v8_integer = number
-                .as_u64()
-                .is_some_and(|value| u32::try_from(value).is_ok())
-                || number
-                    .as_i64()
-                    .is_some_and(|value| i32::try_from(value).is_ok());
-            if !is_v8_integer {
-                *number = serde_json::Number::from_f64(
-                    number
-                        .as_f64()
-                        .expect("a parsed JSON number is representable as f64"),
-                )
-                .expect("a finite JSON number remains finite as f64");
-            }
-        }
-        Value::Array(values) => {
-            for value in values {
-                restore_v8_number_representations(value);
-            }
-        }
-        Value::Object(fields) => {
-            for value in fields.values_mut() {
-                restore_v8_number_representations(value);
-            }
-        }
-        Value::Null | Value::Bool(_) | Value::String(_) => {}
-    }
 }
 
 fn error_result(name: &str, message: impl Into<String>) -> TypeScriptRunResult {
@@ -3062,6 +3025,7 @@ mod tests {
                         function,
                         error: json!({ "code": "permission_denied", "message": "denied" }),
                         content: Vec::new(),
+                        unknown: Default::default(),
                     },
                     settled => settled,
                 })
@@ -3168,6 +3132,7 @@ mod tests {
                         function,
                         result: values.next().cloned().expect("missing resolved value"),
                         content: Vec::new(),
+                        unknown: Default::default(),
                     },
                     state => state,
                 })
@@ -3244,10 +3209,18 @@ async function main(): Promise<number> {
             .unwrap()
             .into_block(),
         );
-        restored.tool_state[0]
-            .unknown
-            .operation
-            .insert("saved_by_newer_build".to_string(), json!(1));
+        let javascript = serde_json::to_value(&restored).unwrap();
+        let first = &mut restored.tool_state[0];
+        first.unknown.insert("extra".into(), json!("operation"));
+        let ToolState::Resolved {
+            function, unknown, ..
+        } = &mut first.state
+        else {
+            panic!("expected a resolved operation");
+        };
+        function.unknown.insert("extra".into(), json!("function"));
+        unknown.insert("extra".into(), json!("execution"));
+        assert_eq!(serde_json::to_value(&restored).unwrap(), javascript);
 
         let replayed = pending(run(&restored, &tools, "run"));
 
@@ -3256,7 +3229,7 @@ async function main(): Promise<number> {
         };
         assert_eq!(first, &restored.tool_state[0]);
         assert!(matches!(second.state, ToolState::Pending { .. }));
-        assert!(second.unknown.operation.is_empty());
+        assert!(second.unknown.is_empty());
     }
 
     #[test]
@@ -3568,7 +3541,7 @@ async function main() {
             "combining": "e\u{301}",
             "controls": "\0\u{8}\t\n\u{c}\r",
             "replacement_character": "�",
-            "large_number": 1_700_000_000_000.0,
+            "large_number": 1_700_000_000_000_u64,
             "nested": [true, null, {"number": 42.5}],
         });
         let first = pending(run(&partial(source), &[tool("echo")], "run"));
@@ -3605,6 +3578,125 @@ async function main() {
                 },
             }
         );
+    }
+
+    #[test]
+    fn preserves_large_integers_and_keeps_floats_across_the_v8_boundary() {
+        let source = r#"
+async function main() {
+  const payload = {
+    positive: 5000000000,
+    two_pow_53: 9007199254740992,
+    large_int: 1e17,
+    negative: -5000000000,
+    fraction: 42.5,
+    above_u64_decimal: 1e20,
+    above_u64_exp: 1e25,
+  };
+  const echoed = await tools.test.echo(payload);
+  return { sent: payload, echoed };
+}
+"#;
+        let assert_numbers = |value: &Value| {
+            assert_eq!(value["positive"].as_u64(), Some(5_000_000_000));
+            assert_eq!(value["two_pow_53"].as_u64(), Some(1_u64 << 53));
+            assert_eq!(value["large_int"].as_u64(), Some(100_000_000_000_000_000));
+            assert_eq!(value["negative"].as_i64(), Some(-5_000_000_000));
+            for (key, expected) in [
+                ("fraction", 42.5),
+                ("above_u64_decimal", 1e20),
+                ("above_u64_exp", 1e25),
+            ] {
+                assert!(
+                    value[key].is_f64() && !value[key].is_i64() && !value[key].is_u64(),
+                    "{key} should stay f64, got {}",
+                    value[key]
+                );
+                assert_eq!(value[key].as_f64(), Some(expected));
+            }
+            let wire = serde_json::to_string(value).unwrap();
+            assert!(wire.contains("\"positive\":5000000000"), "{wire}");
+            assert!(wire.contains("\"negative\":-5000000000"), "{wire}");
+        };
+
+        let first = pending(run(&partial(source), &[tool("echo")], "run"));
+        let [ToolState::Pending { function, .. }] = first.tool_state.states().as_slice() else {
+            panic!("expected one pending tool call");
+        };
+        assert_numbers(&function.arguments);
+
+        let resolved = resolve_all(first, &[json!({"ok": true})]);
+        let TypeScriptRunResult::CodeResult {
+            result: CodeResult::Success { value },
+            ..
+        } = run(&resolved, &[tool("echo")], "run")
+        else {
+            panic!("expected successful program result");
+        };
+        assert_numbers(&value["sent"]);
+    }
+
+    #[test]
+    fn replays_saved_large_numbers_without_rewriting_saved_bytes() {
+        let source = r#"
+async function main() {
+  const first = await tools.test.first({ id: 5000000000 });
+  const second = await tools.test.second({ id: first.id });
+  return second.id;
+}
+"#;
+        let tools = [tool("first"), tool("second")];
+        for saved_id in [json!(5_000_000_000.0), json!(5_000_000_000_u64)] {
+            let mut restored = resolve_all(
+                pending(run(&partial(source), &tools, "run")),
+                &[json!({"id": saved_id})],
+            );
+            let ToolState::Resolved {
+                function, result, ..
+            } = &mut restored.tool_state[0].state
+            else {
+                panic!("expected resolved first operation");
+            };
+            function.arguments = json!({"id": saved_id});
+            *result = json!({"id": saved_id});
+            let first_saved_bytes = serde_json::to_string(&restored.tool_state[0]).unwrap();
+
+            let replayed = pending(run(&restored, &tools, "run"));
+            let [first_op, second_op] = replayed.tool_state.as_slice() else {
+                panic!("expected two operations, got {:?}", replayed.tool_state);
+            };
+            assert_eq!(serde_json::to_string(first_op).unwrap(), first_saved_bytes);
+            let ToolState::Pending { function, .. } = &second_op.state else {
+                panic!("expected pending second operation");
+            };
+            assert_eq!(function.arguments["id"].as_u64(), Some(5_000_000_000));
+
+            let opposite_result = if saved_id.is_f64() {
+                json!({"id": 5_000_000_000_u64})
+            } else {
+                json!({"id": 5_000_000_000.0})
+            };
+            let finished_partial = resolve_all(replayed, &[opposite_result]);
+            let second_saved_bytes =
+                serde_json::to_string(&finished_partial.tool_state[1]).unwrap();
+            let TypeScriptRunResult::CodeResult {
+                tool_state,
+                result: CodeResult::Success { value },
+                ..
+            } = run(&finished_partial, &tools, "run")
+            else {
+                panic!("expected finished program result");
+            };
+            assert_eq!(
+                serde_json::to_string(&tool_state[0]).unwrap(),
+                first_saved_bytes
+            );
+            assert_eq!(
+                serde_json::to_string(&tool_state[1]).unwrap(),
+                second_saved_bytes
+            );
+            assert_eq!(value.as_u64(), Some(5_000_000_000));
+        }
     }
 
     #[test]
@@ -3728,6 +3820,7 @@ async function main(): Promise<number> {{
                             function,
                             result,
                             content: Vec::new(),
+                            unknown: Default::default(),
                         }
                     }
                     state => state,
@@ -4296,6 +4389,7 @@ async function main() {
                 function,
                 error: json!({"name": "ToolError", "message": "boom"}),
                 content: Vec::new(),
+                unknown: Default::default(),
             }
             .into(),
         );
@@ -4349,6 +4443,7 @@ async function main() {
                     "details": {"server": "search"},
                 }),
                 content: Vec::new(),
+                unknown: Default::default(),
             }
             .into(),
         );
@@ -4393,6 +4488,7 @@ async function main() {
                 function,
                 error: json!({"name": "tool_failed", "message": "disk full"}),
                 content: Vec::new(),
+                unknown: Default::default(),
             }
             .into(),
         );
@@ -4440,6 +4536,7 @@ async function main() {
                     "structuredContent": {"policy": "read-only"},
                 }),
                 content: Vec::new(),
+                unknown: Default::default(),
             }
             .into(),
         );
@@ -4487,6 +4584,7 @@ async function main() {
                     "argumentsValidationErrors": [],
                 }),
                 content: Vec::new(),
+                unknown: Default::default(),
             }
             .into(),
         );
@@ -5592,7 +5690,7 @@ async function main() {
                 },
                 "any": "1970-01-01T00:00:01.000Z",
                 "anyIsDate": true,
-                "performanceNow": determinism().time_unix_ms as f64,
+                "performanceNow": determinism().time_unix_ms,
                 "raced": "1970-01-01T00:00:00.000Z",
                 "racedIsDate": true,
                 "raceError": {

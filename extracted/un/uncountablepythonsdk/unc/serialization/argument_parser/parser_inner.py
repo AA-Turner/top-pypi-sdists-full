@@ -214,19 +214,22 @@ def _invoke_fallback_parsers[T](
 ) -> T:
     exceptions = []
 
-    for parser in arg_parsers:
-        if parser is NONE_IDENTITY_PARSER and value is not None:
-            continue
-        try:
-            return parser(value)
-        except Exception as e:
-            exceptions.append(e)
-            continue
-    raise ParserError(
-        f"Unhandled value {value} cannot be cast to a member of {original_type}",
-        value=value,
-        expected_type=original_type,
-    ) from ExceptionGroup("Fallback Parser Exception", exceptions)
+    try:
+        for parser in arg_parsers:
+            if parser is NONE_IDENTITY_PARSER and value is not None:
+                continue
+            try:
+                return parser(value)
+            except Exception as e:
+                exceptions.append(e)
+                continue
+        raise ParserError(
+            f"Unhandled value {value} cannot be cast to a member of {original_type}",
+            value=value,
+            expected_type=original_type,
+        ) from ExceptionGroup("Fallback Parser Exception", exceptions)
+    finally:
+        del exceptions
 
 
 def _invoke_membership_parser[T](

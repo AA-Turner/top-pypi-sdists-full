@@ -8,18 +8,19 @@ use crate::{
     formatter::format::parse_date,
     locale::Locale,
     number_format::to_excel_precision,
+    types::DateSystem,
 };
 
 /// If `s` looks like a date literal in the given locale, return its Excel
 /// serial number as `f64`. Pure numeric strings are rejected here because the
 /// numeric branch in `build_criteria` handles them already, and date parsing
 /// must not shadow the simpler number path.
-fn parse_date_criterion(s: &str, locale: &Locale) -> Option<f64> {
+fn parse_date_criterion(s: &str, locale: &Locale, date_system: DateSystem) -> Option<f64> {
     let trimmed = s.trim();
     if trimmed.is_empty() || parse_finite_number(trimmed).is_some() {
         return None;
     }
-    parse_date(trimmed, locale)
+    parse_date(trimmed, locale, date_system)
         .ok()
         .map(|(serial, _)| serial as f64)
 }
@@ -43,10 +44,7 @@ fn error_sort_rank(e: &Error) -> u8 {
 pub(crate) fn values_are_equal(left: &CalcResult, right: &CalcResult) -> bool {
     match (left, right) {
         (CalcResult::Number(value1), CalcResult::Number(value2)) => {
-            if (value2 - value1).abs() < f64::EPSILON {
-                return true;
-            }
-            false
+            (value2 - value1).abs() < f64::EPSILON
         }
         (CalcResult::String(value1), CalcResult::String(value2)) => {
             let value1 = value1.to_uppercase();
@@ -63,6 +61,22 @@ pub(crate) fn values_are_equal(left: &CalcResult, right: &CalcResult) -> bool {
 // In Excel there are two ways of comparing cell values.
 // The old school comparison valid in formulas like D3 < D4 or HLOOKUP,... cast empty cells into empty strings or 0
 // For the new formulas like XLOOKUP or SORT an empty cell is always larger than anything else.
+
+/// The comparison of the new lookup functions (XLOOKUP, XMATCH). An empty
+/// cell or an omitted argument is a blank: it equals only another blank, and
+/// it is larger than anything else. So `XLOOKUP(A1,…)` with A1 empty finds
+/// only empty cells, not 0, FALSE or empty text, and `""` does not find an
+/// empty cell. Everything else compares as in [`compare_values`].
+pub(crate) fn compare_values_blanks_last(left: &CalcResult, right: &CalcResult) -> i32 {
+    let is_blank =
+        |value: &CalcResult| matches!(value, CalcResult::EmptyCell | CalcResult::EmptyArg);
+    match (is_blank(left), is_blank(right)) {
+        (true, true) => 0,
+        (true, false) => 1,
+        (false, true) => -1,
+        (false, false) => compare_values(left, right),
+    }
+}
 
 // ..., -2, -1, 0, 1, 2, ..., A-Z, FALSE, TRUE;
 pub(crate) fn compare_values(left: &CalcResult, right: &CalcResult) -> i32 {
@@ -163,11 +177,11 @@ pub(crate) fn from_wildcard_to_regex(
     // 8. Put back the '\\~\\~'  as '\\~'
     let reg = &reg.replace("??", "\\~");
 
-    // And we have a valid Perl regex! (As Kim Kardashian said before me: "I know, right?")
+    // Excel wildcards also match line breaks inside a cell.
     if exact {
-        return regex::Regex::new(&format!("^{reg}$"));
+        return regex::Regex::new(&format!("(?s)^{reg}$"));
     }
-    regex::Regex::new(reg)
+    regex::Regex::new(&format!("(?s){reg}"))
 }
 
 // NUMBERS ///
@@ -177,12 +191,7 @@ pub(crate) fn from_wildcard_to_regex(
 // In the rest of the cases calc_result needs to be a number (cannot be the string "23", for instance)
 fn result_is_equal_to_number(calc_result: &CalcResult, target: f64) -> bool {
     match calc_result {
-        CalcResult::Number(f) => {
-            if (f - target).abs() < f64::EPSILON {
-                return true;
-            }
-            false
-        }
+        CalcResult::Number(f) => (f - target).abs() < f64::EPSILON,
         CalcResult::String(s) => {
             if let Some(f) = parse_finite_number(s) {
                 if (f - target).abs() < f64::EPSILON {
@@ -226,12 +235,7 @@ fn result_is_greater_or_equal_than_number(calc_result: &CalcResult, target: f64)
 
 fn result_is_not_equal_to_number(calc_result: &CalcResult, target: f64) -> bool {
     match calc_result {
-        CalcResult::Number(f) => {
-            if (f - target).abs() > f64::EPSILON {
-                return true;
-            }
-            false
-        }
+        CalcResult::Number(f) => (f - target).abs() > f64::EPSILON,
         _ => true,
     }
 }
@@ -268,12 +272,7 @@ pub(crate) fn result_matches_regex(calc_result: &CalcResult, reg: &regex::Regex)
 
 fn result_is_equal_to_string(calc_result: &CalcResult, target: &str) -> bool {
     match calc_result {
-        CalcResult::String(s) => {
-            if target == s.to_lowercase() {
-                return true;
-            }
-            false
-        }
+        CalcResult::String(s) => target == s.to_lowercase(),
         CalcResult::EmptyCell => target.is_empty(),
         _ => false,
     }
@@ -281,12 +280,7 @@ fn result_is_equal_to_string(calc_result: &CalcResult, target: &str) -> bool {
 
 fn result_is_not_equal_to_string(calc_result: &CalcResult, target: &str) -> bool {
     match calc_result {
-        CalcResult::String(s) => {
-            if target != s.to_lowercase() {
-                return true;
-            }
-            false
-        }
+        CalcResult::String(s) => target != s.to_lowercase(),
         _ => false,
     }
 }
@@ -302,7 +296,7 @@ fn result_is_less_or_equal_than_string(calc_result: &CalcResult, target: &str) -
     match calc_result {
         CalcResult::String(s) => {
             let lower_case = &s.to_lowercase();
-            target.cmp(lower_case) == std::cmp::Ordering::Less || lower_case == target
+            target.cmp(lower_case) == std::cmp::Ordering::Greater || lower_case == target
         }
         _ => false,
     }
@@ -319,7 +313,7 @@ fn result_is_greater_or_equal_than_string(calc_result: &CalcResult, target: &str
     match calc_result {
         CalcResult::String(s) => {
             let lower_case = &s.to_lowercase();
-            target.cmp(lower_case) == std::cmp::Ordering::Greater || lower_case == target
+            target.cmp(lower_case) == std::cmp::Ordering::Less || lower_case == target
         }
         _ => false,
     }
@@ -345,18 +339,8 @@ fn result_is_not_equal_to_error(calc_result: &CalcResult, target: &str) -> bool 
 // EMPTY ///
 //*******///
 
-// Note that these two are not inverse of each other.
-// In particular, you can never match an empty cell.
-
 fn result_is_not_equal_to_empty(calc_result: &CalcResult) -> bool {
     !matches!(calc_result, CalcResult::EmptyCell)
-}
-
-fn result_is_equal_to_empty(calc_result: &CalcResult) -> bool {
-    match calc_result {
-        CalcResult::Number(f) => (f - 0.0).abs() < f64::EPSILON,
-        _ => false,
-    }
 }
 
 /// This returns a function (closure) of signature fn(&CalcResult) -> bool
@@ -372,8 +356,12 @@ fn result_is_equal_to_empty(calc_result: &CalcResult) -> bool {
 pub(crate) fn build_criteria<'a>(
     value: &'a CalcResult,
     locale: &'a Locale,
+    date_system: DateSystem,
 ) -> Box<dyn Fn(&CalcResult) -> bool + 'a> {
     match value {
+        // A bare "=" matches only empty cells. An empty string also matches
+        // formulas that return empty text.
+        CalcResult::String(s) if s == "=" => Box::new(|x| matches!(x, CalcResult::EmptyCell)),
         CalcResult::String(s) => {
             if let Some(v) = s.strip_prefix("<=") {
                 // TODO: I am not implementing <= ERROR or <= BOOLEAN
@@ -381,7 +369,7 @@ pub(crate) fn build_criteria<'a>(
                     Box::new(move |x| result_is_less_or_equal_than_number(x, f))
                 } else if v.is_empty() {
                     Box::new(move |_x| false)
-                } else if let Some(f) = parse_date_criterion(v, locale) {
+                } else if let Some(f) = parse_date_criterion(v, locale, date_system) {
                     Box::new(move |x| result_is_less_or_equal_than_number(x, f))
                 } else {
                     Box::new(move |x| result_is_less_or_equal_than_string(x, &v.to_lowercase()))
@@ -392,7 +380,7 @@ pub(crate) fn build_criteria<'a>(
                     Box::new(move |x| result_is_greater_or_equal_than_number(x, f))
                 } else if v.is_empty() {
                     Box::new(move |_x| false)
-                } else if let Some(f) = parse_date_criterion(v, locale) {
+                } else if let Some(f) = parse_date_criterion(v, locale, date_system) {
                     Box::new(move |x| result_is_greater_or_equal_than_number(x, f))
                 } else {
                     Box::new(move |x| result_is_greater_or_equal_than_string(x, &v.to_lowercase()))
@@ -412,7 +400,7 @@ pub(crate) fn build_criteria<'a>(
                     }
                 } else if v.is_empty() {
                     Box::new(result_is_not_equal_to_empty)
-                } else if let Some(f) = parse_date_criterion(v, locale) {
+                } else if let Some(f) = parse_date_criterion(v, locale, date_system) {
                     Box::new(move |x| result_is_not_equal_to_number(x, f))
                 } else {
                     Box::new(move |x| result_is_not_equal_to_string(x, &v.to_lowercase()))
@@ -423,7 +411,7 @@ pub(crate) fn build_criteria<'a>(
                     Box::new(move |x| result_is_less_than_number(x, f))
                 } else if v.is_empty() {
                     Box::new(move |_x| false)
-                } else if let Some(f) = parse_date_criterion(v, locale) {
+                } else if let Some(f) = parse_date_criterion(v, locale, date_system) {
                     Box::new(move |x| result_is_less_than_number(x, f))
                 } else {
                     Box::new(move |x| result_is_less_than_string(x, &v.to_lowercase()))
@@ -434,7 +422,7 @@ pub(crate) fn build_criteria<'a>(
                     Box::new(move |x| result_is_greater_than_number(x, f))
                 } else if v.is_empty() {
                     Box::new(move |_x| false)
-                } else if let Some(f) = parse_date_criterion(v, locale) {
+                } else if let Some(f) = parse_date_criterion(v, locale, date_system) {
                     Box::new(move |x| result_is_greater_than_number(x, f))
                 } else {
                     Box::new(move |x| result_is_greater_than_string(x, &v.to_lowercase()))
@@ -457,7 +445,7 @@ pub(crate) fn build_criteria<'a>(
                     } else {
                         Box::new(move |_| false)
                     }
-                } else if let Some(f) = parse_date_criterion(v, locale) {
+                } else if let Some(f) = parse_date_criterion(v, locale, date_system) {
                     Box::new(move |x| result_is_equal_to_number(x, f))
                 } else {
                     Box::new(move |x| result_is_equal_to_string(x, &v.to_lowercase()))
@@ -471,7 +459,12 @@ pub(crate) fn build_criteria<'a>(
             Box::new(move |x| result_is_equal_to_error(x, &error.to_string()))
         }
         CalcResult::Range { left: _, right: _ } => Box::new(move |_x| false),
-        CalcResult::Array(_) | CalcResult::Lambda(_) => Box::new(move |_x| false),
-        CalcResult::EmptyCell | CalcResult::EmptyArg => Box::new(result_is_equal_to_empty),
+        CalcResult::Array(_) | CalcResult::Lambda(_) | CalcResult::Union(_) => {
+            Box::new(move |_x| false)
+        }
+        // A reference to a blank criterion means numeric zero, including "0".
+        CalcResult::EmptyCell | CalcResult::EmptyArg => {
+            build_criteria(&CalcResult::Number(0.0), locale, date_system)
+        }
     }
 }

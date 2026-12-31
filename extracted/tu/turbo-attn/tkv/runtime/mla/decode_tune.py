@@ -221,8 +221,9 @@ def _table_for(fp: tuple) -> dict:
     hit = _TABLES.get(fp)
     if hit is None:
         from tkv.runtime._autotune_cache import _load_cached_table, _stream_capturing
+        from tkv.runtime._autotune_first_use import first_use_refused
 
-        if _stream_capturing():
+        if _stream_capturing() or first_use_refused("mla " + " ".join(map(str, fp[1:-1]))):
             return {}
         hit = _load_cached_table(fp) or {}
         _TABLES[fp] = hit

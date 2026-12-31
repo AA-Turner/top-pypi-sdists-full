@@ -1,9 +1,14 @@
+use std::sync::Arc;
+
 use crate::core::checkpoint::Checkpoint;
 use crate::core::config::{ContextSettings, HarnessConfig};
 use crate::core::conversation::ConversationSeed;
 use crate::core::error::{CoreError, RestoreError};
+use crate::core::features::compaction::{CompactionBudgets, CompactionImageOmission};
 use crate::core::features::programmatic_tool_calling::{ApplyClock, HostStepClock, RoundClock};
 use crate::core::features::usage::CommittedTokenUsage;
+#[cfg(any(test, feature = "python-binding"))]
+use crate::core::older_images::images_held;
 use crate::core::state::{ActivePhase, ActiveTurn, HarnessState, StateInspection, TurnState};
 use crate::core::step_protocol::Action;
 use crate::core::step_protocol::{
@@ -79,7 +84,7 @@ impl HarnessSession {
             messages.iter().map(|item| item.message.clone()).collect()
         });
         let mut state = initial_state_with_history(config, initial_history)?;
-        state.committed_token_usage = token_usage;
+        state.committed_token_usage = token_usage.map(Into::into);
         if let Some(imported) = imported {
             let mut messages = state.context.messages().to_vec();
             messages.retain(StoredMessage::is_generated_system);
@@ -152,6 +157,73 @@ impl HarnessSession {
         self.state.exact_request_tokens = None;
         self.delivery = StepDelivery::resumed(self.delivery.last_input_id())?;
         Ok(())
+    }
+
+    /// Replaces the bytes of each image in the conversation with a note, oldest first, keeping
+    /// the newest `keep_latest`, for a Runtime whose saved state is over its host's size limit.
+    /// The running Turn's input and the context waiting for the next Turn keep theirs. The
+    /// images are chosen once, on the conversation: a compaction in progress drops the same
+    /// ones from the history it summarizes, its request refitted, so both keep the same images.
+    /// Returns how many images it replaced in all; the next model input then replaces the
+    /// whole conversation. If refitting the compaction returns an error or no request fits, it
+    /// changes nothing; the latter returns zero.
+    pub(crate) fn omit_older_images(&mut self, keep_latest: usize) -> Result<usize, String> {
+        let compiled = Arc::clone(&self.state.compiled);
+        let budget = CompactionBudgets::from_settings(
+            &compiled.config().settings.context,
+            self.state.estimate_correction,
+        )
+        .request;
+        let older = self.state.context.older_images(keep_latest);
+        let refitted = match self.state.pending_compaction() {
+            Some(pending) => pending
+                .projection()
+                .without_older_images(
+                    &older,
+                    self.state.context.messages(),
+                    compiled.resolved_tools().top_level_tools(),
+                    budget,
+                    &compiled.config().settings.prompts.compaction,
+                )
+                .map_err(|error| {
+                    format!("the pending compaction could not drop its older images: {error}")
+                })?,
+            None => CompactionImageOmission::Unchanged,
+        };
+        let mut omitted = 0;
+        match refitted {
+            CompactionImageOmission::Unchanged => {}
+            CompactionImageOmission::TooLarge => return Ok(0),
+            CompactionImageOmission::Refitted {
+                projection,
+                omitted: in_compaction,
+            } => {
+                if let Some(pending) = self.state.pending_compaction_mut() {
+                    pending.replace_projection(projection);
+                    self.state.context.mark_projection_replacement();
+                    omitted += in_compaction;
+                }
+            }
+        }
+        omitted += self.state.context.omit_images_chosen(&older);
+        if omitted > 0 {
+            // Both describe the conversation that still held the images.
+            self.state.last_reported_context_tokens = None;
+            self.state.exact_request_tokens = None;
+        }
+        Ok(omitted)
+    }
+
+    /// How many images in the canonical conversation still hold their bytes. Images in a
+    /// pending compaction's copies are not counted again, and source images hold no bytes.
+    #[cfg(any(test, feature = "python-binding"))]
+    pub(crate) fn held_image_count(&self) -> usize {
+        self.state
+            .context
+            .messages()
+            .iter()
+            .map(|message| images_held(&message.message))
+            .sum()
     }
 
     /// Restores like [`Self::restore_moved_from`], without a move.

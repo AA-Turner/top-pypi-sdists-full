@@ -1486,15 +1486,24 @@ class LiveSession:
 
     # --- what its code says, in the conversation ----------------------------------
 
-    def _said_by_person(self, text: str, message_id: str = "") -> None:
+    def _said_by_person(
+        self, text: str, message_id: str = "", *, for_others: bool = False
+    ) -> None:
         """The person's words, in the conversation, stamped with the turn's
         author (`sessions.authors`); saved as the turn ends.
+
+        One for other agents alone (``for_others``) is kept quoted, as
+        another agent's post is (`_kept_for_others`): its own agent's model
+        reads it, at its later turns, as data that asks nothing of it;
+        people read it as it was said.
         """
         said = ModelRequest(
             parts=[UserPromptPart(text)],
             metadata={"id": message_id or _new_id(), "agent": self.agent_spec},
         )
         stamp_asked([said])
+        if for_others:
+            _kept_for_others(said, text)
         self.history.messages.append(said)
         self._unsaved = True
 
@@ -1792,10 +1801,8 @@ class LiveSession:
             if not ended and self._queue is queue and self._task is not None:
                 self._task.cancel()
 
-    def _may_go_on(self) -> None:
-        """Refuse a turn of a session that is paused or ended, being paused,
-        or whose turn runs.
-        """
+    def _may_be_acted_in(self) -> None:
+        """Refuse what is done in a session that is paused or ended, or being paused."""
         if self._pausing:
             raise SessionRefused(
                 409, f"Session {self.uid} is being paused: resume it to go on."
@@ -1809,6 +1816,12 @@ class LiveSession:
                 409,
                 f"Session {self.uid} ended; an ended session is not resumed — clone it to go on from it.",
             )
+
+    def _may_go_on(self) -> None:
+        """Refuse a turn of a session that is paused or ended, being paused,
+        or whose turn runs.
+        """
+        self._may_be_acted_in()
         if self.turn in ("running", "waiting"):
             raise SessionRefused(
                 409,
@@ -1816,6 +1829,83 @@ class LiveSession:
                 + ("answering" if self.turn == "running" else "waiting for an answer")
                 + ": wait, or stop it.",
             )
+
+    def _enter_turn(
+        self,
+        author: Any,
+        remembering: str,
+        token: str,
+        *,
+        woken_by: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Enter the session in the context under way: its record, who posts,
+        whose memory, what the conversation switched, a visitor's limits.
+
+        What a turn's task does first (`_start_turn`), and what a person does
+        in the session outside a turn (`acted_in`): both are decided as the
+        session's, by the same rules.
+        """
+        from agent_runtimes.agents.callers import is_host_visitor
+        from agent_runtimes.agents.memory import remember_for
+        from agent_runtimes.agents.switches import enter_conversation_switches
+        from agent_runtimes.agents.visitors import (
+            enter_battle_run,
+            enter_visitor_run,
+            use_turn_token,
+        )
+
+        host_visitor = is_host_visitor(self.opened_by)
+        visitor = self.opened_by.kind == "visitor" and not host_visitor
+        enter_posting(author)
+        # Every turn runs in its session, the first and each one after:
+        # what reads the run's session — its memory above all — has it,
+        # an agent with no record of its own in its run too. The turn that
+        # opens a session a trigger woke says so here: this is where the
+        # session's record begins.
+        self.recorder.start(self.uid, woken_by=woken_by, facts=self.facts())
+        # It remembers for whoever opened the session, each person apart,
+        # a visitor not signed in nothing — a turn the agent's owner posts
+        # after joining in the opener's memories, with the opener's token.
+        remember_for(self.opened_by, remembering)
+        # What this conversation switched, for its turn alone: never the
+        # agent's, which every conversation with it shares.
+        enter_conversation_switches(self.agent_id, self.switches)
+        # A visitor's turn is marked as one, and reads only; its models
+        # are called as the deployment's principal, its owner paying.
+        use_turn_token(token if visitor else "")
+        # A visitor's turn of a catalogue Battle reaches its books with
+        # the Battle's key, its token naming the Battle.
+        enter_battle_run(self.opened_by.battle if visitor else "")
+        # An embed's visitor is nobody the platform knows: their turn
+        # only reads, and asks nobody, as a visitor's.
+        if self.opened_by.kind == "embed":
+            enter_visitor_run(f"embed:{self.opened_by.visit}")
+        # A host's visitor too: only reading, an approval refused
+        # in the visitor's sentence rather than addressed to anybody.
+        if host_visitor:
+            enter_visitor_run(f"host:{self.opened_by.visit}:{self.opened_by.uid}")
+
+    async def acted_in(self, work: Callable[[], Awaitable[Any]]) -> Any:
+        """What a person does in the session outside a turn, done as the
+        session's: an MCP App's tool call (`mcp.apps`).
+
+        ``work`` runs in a task of its own with the session entered
+        (`_enter_turn`), so what decides a tool call of a turn decides it the
+        same way. No turn is taken and nothing is streamed: a session that is
+        answering is acted in too. Refused in a session that is paused, ended
+        or being paused.
+        """
+        self._may_be_acted_in()
+        # The caller's token, set by the route, as a turn reads it.
+        token = get_request_user_jwt() or ""
+        remembering = self.memory_token(token)
+        author = author_of(request_poster(self))
+
+        async def entered() -> Any:
+            self._enter_turn(author, remembering, token)
+            return await work()
+
+        return await asyncio.get_running_loop().create_task(entered())
 
     def _start_turn(
         self,
@@ -1875,42 +1965,7 @@ class LiveSession:
 
         async def runner() -> None:
             """The turn, framed, its failure said on the stream."""
-            from agent_runtimes.agents.memory import remember_for
-            from agent_runtimes.agents.switches import enter_conversation_switches
-            from agent_runtimes.agents.visitors import (
-                enter_battle_run,
-                enter_visitor_run,
-                use_turn_token,
-            )
-
-            enter_posting(author)
-            # Every turn runs in its session, the first and each one after:
-            # what reads the run's session — its memory above all — has it,
-            # an agent with no record of its own in its run too. The turn that
-            # opens a session a trigger woke says so here: this is where the
-            # session's record begins.
-            self.recorder.start(self.uid, woken_by=woken_by, facts=self.facts())
-            # It remembers for whoever opened the session, each person apart,
-            # a visitor not signed in nothing — a turn the agent's owner posts
-            # after joining in the opener's memories, with the opener's token.
-            remember_for(self.opened_by, remembering)
-            # What this conversation switched, for its turn alone: never the
-            # agent's, which every conversation with it shares.
-            enter_conversation_switches(self.agent_id, self.switches)
-            # A visitor's turn is marked as one, and reads only; its models
-            # are called as the deployment's principal, its owner paying.
-            use_turn_token(token if visitor else "")
-            # A visitor's turn of a catalogue Battle reaches its books with
-            # the Battle's key, its token naming the Battle.
-            enter_battle_run(self.opened_by.battle if visitor else "")
-            # An embed's visitor is nobody the platform knows: their turn
-            # only reads, and asks nobody, as a visitor's.
-            if self.opened_by.kind == "embed":
-                enter_visitor_run(f"embed:{self.opened_by.visit}")
-            # A host's visitor too: only reading, an approval refused
-            # in the visitor's sentence rather than addressed to anybody.
-            if host_visitor:
-                enter_visitor_run(f"host:{self.opened_by.visit}:{self.opened_by.uid}")
+            self._enter_turn(author, remembering, token, woken_by=woken_by)
             cancelled = False
             failed = ""
             try:
@@ -2717,8 +2772,17 @@ class LiveSession:
         assert self.session is not None
         session = self.session
         said = self.history.messages[-1] if self.history.messages else None
-        if said is not None and asks(said):
-            self._relay_mentions(text, _id_of(said))
+        if (
+            said is not None
+            and asks(said)
+            and await self._for_others(text, _id_of(said))
+        ):
+            # For other agents alone: its code is not given it, and it is
+            # kept in the conversation quoted, as every model is to read it.
+            _kept_for_others(said, text)
+            self._unsaved = True
+            self._say_for_others(_id_of(said))
+            return
         spoken = heard_input()
         if spoken is not None and self.host.app.handler("audio") is not None:
             # Said on the page and heard there — in the browser or by
@@ -3486,7 +3550,7 @@ class LiveSession:
         )
         self._name_from_turn(asked)
         self.recorder.start(self.uid, facts=self.facts())
-        answered = ""
+        answered: Optional[str] = ""
         run = {
             "state": None,
             "tools": [],
@@ -3500,7 +3564,8 @@ class LiveSession:
         completed = False
         try:
             answered = await self.forward(run, bearer=bearer, instructions=told)
-            completed = True
+            # A message for other agents alone is no turn of this agent's.
+            completed = answered is not None
         finally:
             if completed or answered:
                 # Kept at once, with nothing awaited first: a prompt that
@@ -3508,7 +3573,7 @@ class LiveSession:
                 # and may stop its runtime with it. A turn cut before its
                 # answer leaves none.
                 self.recorder.start(self.uid, facts=self.facts())
-                self.recorder.turned(asked, answered)
+                self.recorder.turned(asked, answered or "")
                 self.recorder.keep(self.uid)
 
     # --- a chat over a protocol route ----------------------------------------------
@@ -3598,7 +3663,11 @@ class LiveSession:
             logger.warning(
                 "Session %s was not brought up to date: %s", self.uid, refused.reason
             )
-        if self.turns > turn.turns_before and self.kind == "runtime-agent":
+        if (
+            self.turns > turn.turns_before
+            and self.kind == "runtime-agent"
+            and not turn.for_others
+        ):
             # Its agent was made with no record of an agent: the session
             # keeps the turn, as `_agent_turn` does.
             answered = "\n\n".join(
@@ -3649,40 +3718,117 @@ class LiveSession:
             )
         return token
 
-    def _relay_mentions(
+    async def _for_others(
         self,
         text: str,
         message_id: str,
         turn: Optional["asyncio.Task[Any]"] = None,
-    ) -> None:
-        """The agents a person's new message names run beside the turn
-        (`agent_teams.mentions.relay.relay_mentions`): their answers are posted here once
-        it is over. The one way a mention is relayed, called by each way a
-        turn runs: an AG-UI run (`forward`, in the request's task: its
-        ``turn``), a chat over a protocol's adapter (`ChatTurn.stream`), an
-        agent written in Python (`_code_message`). Never fails, nor holds
-        up, the turn.
+    ) -> bool:
+        """Send a person's new message to the agents it names, and say whether
+        it is for other agents alone: its own agent is then not run.
+
+        The agents a message mentions answer it; the session's own agent
+        answers one that mentions nobody, or that names it, alone or with
+        others (`agent_runtimes.sessions.team_sends.addressed`). The one way
+        a message is sent to them (`_send_to_named`), called by each way a turn
+        runs before its agent is: an AG-UI run (`forward`, in the request's
+        task: its ``turn``), a chat over a protocol's adapter
+        (`ChatTurn.stream`), an agent written in Python (`_code_message`).
+
+        A text with no name in it, or with its own agent's, is answered
+        from the text alone. Any other reads the session's members, once,
+        before its agent is run, and the send is handed what was read.
+        When the members are not read, nobody is run: no model turn is
+        spent on a message that names agents, and its poster alone is told
+        what failed (`team_sends.addressed`).
+
+        Once a message of the session named somebody, its own agent is told
+        what it is typed as with each turn (`sessions.capability.tell_team`),
+        from what was read anyway.
+
+        Parameters
+        ----------
+        text : str
+            What the person said.
+        message_id : str
+            The message's id in the conversation.
+        turn : asyncio.Task, optional
+            The task of a turn the session does not hold as its own.
+
+        Returns
+        -------
+        bool
+            True when the agents it names answer it and its own agent does not.
         """
-        from agent_teams.mentions.relay import relay_mentions
+        from agent_teams.mentions.envelope import own_agent_told
+
+        from agent_runtimes.sessions.capability import tell_team
+        from agent_runtimes.sessions.team_sends import OWN_AGENT, addressed
 
         try:
-            relay_mentions(self, text, request_poster(self), message_id, turn=turn)
+            read = await addressed(self, text, request_poster(self))
         except Exception as error:  # noqa: BLE001 - a mention never fails the turn
             logger.warning(
-                "Session %s: its mentions were not relayed: %s",
+                "Session %s: who its message is for was not read: %s",
+                self.uid,
+                redact(str(error)),
+            )
+            read = OWN_AGENT
+        # What its own agent is typed as, told to its model as an instruction
+        # of this turn: read with who the message is for, nothing more.
+        tell_team(own_agent_told(read.own))
+        # A message with no id is sent to nobody: its own agent answers it.
+        self._send_to_named(text, message_id, turn, read)
+        return read.elsewhere and bool(message_id)
+
+    def _say_for_others(self, message_id: str) -> None:
+        """Say, in the run, that its message is for other agents alone
+        (`agent_teams.mentions.contract.FOR_OTHERS_EVENT`): what reads the
+        run knows its agent was not run, and waits for no answer of it.
+        """
+        from ag_ui.core import CustomEvent
+        from agent_teams.mentions.contract import FOR_OTHERS_EVENT
+
+        self.emit(CustomEvent(name=FOR_OTHERS_EVENT, value={"message_id": message_id}))
+
+    def _send_to_named(
+        self,
+        text: str,
+        message_id: str,
+        turn: Optional["asyncio.Task[Any]"] = None,
+        read: Any = None,
+    ) -> None:
+        """The members a person's new message names are asked beside the turn,
+        through the team tools (`agent_runtimes.sessions.team_sends.send`):
+        their answers are posted here once it is over. ``read`` is what
+        `_for_others` read to say who the message is for: the members are
+        not read again. Never fails, nor holds up, the turn.
+        """
+        from agent_runtimes.sessions.team_sends import send
+
+        try:
+            send(self, text, request_poster(self), message_id, turn=turn, read=read)
+        except Exception as error:  # noqa: BLE001 - a mention never fails the turn
+            logger.warning(
+                "Session %s: its message was not sent to the agents it names: %s",
                 self.uid,
                 redact(str(error)),
             )
 
     async def forward(
         self, body: Dict[str, Any], *, bearer: str, instructions: str = ""
-    ) -> str:
+    ) -> Optional[str]:
         """Run the agent on an AG-UI input, its events streamed: the session's
         conversation is held by the store for the run (the AG-UI adapter
         loads it, takes the client's new turn, and saves what the run added),
         so the run's messages are the new turn alone. What it answered, in
         words, is returned — for the record of a turn — and `history` is
         loaded again as the turn ends.
+
+        A person's new message that mentions only other agents is theirs to
+        answer (`_for_others`): it is kept in the conversation, the run is
+        framed with nothing in it, the agent is not run — no model is called
+        — and ``None`` is returned: no turn of the agent's to record.
 
         ``instructions`` are told to the agent for this run besides its own —
         the modes the person is in: set by the runtime, never read
@@ -3707,11 +3853,28 @@ class LiveSession:
         messages = body.get("messages") or []
         last = messages[-1] if messages else None
         if isinstance(last, Mapping) and last.get("role") == "user":
-            self._relay_mentions(
-                _text_of(last.get("content")),
-                str(last.get("id") or ""),
-                asyncio.current_task(),
-            )
+            asked = _text_of(last.get("content"))
+            if await self._for_others(
+                asked, str(last.get("id") or ""), asyncio.current_task()
+            ):
+                from ag_ui.core import RunFinishedEvent, RunStartedEvent
+
+                # Kept as the adapter would have kept it, saved and told to
+                # everybody as the turn ends (`_start_turn`).
+                self._said_by_person(asked, str(last.get("id") or ""), for_others=True)
+                self.emit(RunStartedEvent(thread_id=self.uid, run_id=self._run_id))
+                self._say_for_others(str(last.get("id") or ""))
+                self.emit(RunFinishedEvent(thread_id=self.uid, run_id=self._run_id))
+                return None
+        else:
+            # Its turn goes on: its agent is told what the session holds it
+            # is typed as, nothing read.
+            from agent_teams.mentions.envelope import own_agent_told
+
+            from agent_runtimes.sessions.capability import tell_team
+            from agent_runtimes.sessions.team_sends import own_names
+
+            tell_team(own_agent_told(own_names(self)))
         persons = bearer
         bearer = self.run_token(bearer)
         raw = json.dumps(body).encode("utf-8")
@@ -4076,6 +4239,9 @@ class ChatTurn:
     before: Set[str] = field(default_factory=set)
     #: Whether the session cancelled it (`stop`): stopped, interrupted, ended.
     stopped: bool = field(default=False, init=False)
+    #: Whether its message was for other agents alone (`LiveSession._for_others`):
+    #: the adapter was not run, and no turn of the agent's is recorded.
+    for_others: bool = field(default=False, init=False)
     _ended: bool = field(default=False, init=False, repr=False)
     #: The task the adapter's run is read in (`stream`), while it runs.
     _run: Optional["asyncio.Task[None]"] = field(default=None, init=False, repr=False)
@@ -4150,8 +4316,6 @@ class ChatTurn:
             _SAVING_ELSEWHERE.set(True)
             # What the person asked is its poster's, whatever the client said.
             enter_posting(self.author)
-            # The agents its message names run beside it (`_relay_mentions`).
-            self.live._relay_mentions(self.asked, self.run_id)
             # The run is in its session, as any turn's is (`_start_turn`):
             # what reads the run's session — its memory above all — has it,
             # on the chat's second request as on its first.
@@ -4159,9 +4323,20 @@ class ChatTurn:
             # It remembers for whoever opened the session, as any turn does.
             remember_for(self.live.opened_by, self.remembering)
             try:
-                async for chunk in body:
-                    failed = failed or _stream_error(chunk)
-                    await said.put(chunk)
+                # The agents its message names run beside it, or in its
+                # agent's place when it names only them (`_for_others`).
+                if await self.live._for_others(self.asked, self.run_id):
+                    self.for_others = True
+                    # Kept here, the adapter not run: in the store before
+                    # the turn's end loads the conversation again.
+                    self.live._said_by_person(self.asked, self.run_id, for_others=True)
+                    await self.live._sync()
+                    for chunk in _empty_chat_stream(_new_id()):
+                        await said.put(chunk)
+                else:
+                    async for chunk in body:
+                        failed = failed or _stream_error(chunk)
+                        await said.put(chunk)
             except asyncio.CancelledError:
                 cancelled = True
             except Exception as error:  # noqa: BLE001 - said in the turn's event, raised to the response as it was
@@ -4201,6 +4376,32 @@ class ChatTurn:
 
 #: How many chunks of a chat's stream are read ahead of the response.
 _CHAT_CHUNKS_AHEAD = 64
+
+
+def _empty_chat_stream(message_id: str) -> List[str]:
+    """A Vercel AI stream that says nothing: started, finished, done. What a
+    chat reads when its message was for other agents alone
+    (`LiveSession._for_others`): its turn ended, with no answer of the
+    session's own agent.
+    """
+    from pydantic_ai.ui.vercel_ai.response_types import (
+        DoneChunk,
+        FinishChunk,
+        StartChunk,
+    )
+
+    return [
+        f"data: {chunk.encode(_VERCEL_AI_SDK)}\n\n"
+        for chunk in (
+            StartChunk(message_id=message_id),
+            FinishChunk(finish_reason="stop"),
+            DoneChunk(),
+        )
+    ]
+
+
+#: The Vercel AI SDK version the chunks of `_empty_chat_stream` are written for.
+_VERCEL_AI_SDK = 5
 
 
 @dataclass(frozen=True)
@@ -4285,6 +4486,41 @@ def _id_of(message: Any) -> str:
     return str((getattr(message, "metadata", None) or {}).get("id") or "")
 
 
+def _kept_for_others(said: ModelRequest, text: str) -> None:
+    """Keep, in place, a person's message for other agents alone as every
+    model reading the conversation is to read it: quoted under who posted it
+    and for which agents (`agent_teams.mentions.envelope.quoted_post`), as
+    another agent's post is, its metadata naming the agents
+    (`agent_teams.mentions.contract.FOR_AGENTS_KEY`). People read it as it
+    was said (`_said_words`).
+    """
+    from agent_teams.mentions.contract import FOR_AGENTS_KEY
+    from agent_teams.mentions.envelope import quoted_post
+    from agent_teams.mentions.names import named_in
+
+    names = named_in(text)
+    said.parts = [UserPromptPart(quoted_post(author_said(said) or {}, text, to=names))]
+    said.metadata = {**(said.metadata or {}), FOR_AGENTS_KEY: names}
+
+
+def _said_words(message: Any) -> str:
+    """What a person's or an agent's message says, as people read it: one
+    kept quoted for every model that reads it — another agent's post
+    (`agent_runtimes.sessions.team_sends`), a person's message for other agents alone
+    (`_kept_for_others`) — with its quote taken away.
+    """
+    from agent_teams.mentions.contract import FOR_AGENTS_KEY
+    from agent_teams.mentions.envelope import unquoted_post
+
+    words = _words_of(message)
+    metadata = getattr(message, "metadata", None) or {}
+    if (author_said(message) or {}).get("kind") == "agent" or metadata.get(
+        FOR_AGENTS_KEY
+    ):
+        return unquoted_post(words)
+    return words
+
+
 def _words_of(message: Any) -> str:
     """What a message says: a request's user prompts, a response's text."""
     if isinstance(message, ModelRequest):
@@ -4338,13 +4574,9 @@ def _snapshot(messages: Sequence[Any]) -> List[Any]:
             # Who said it (`sessions.authors`): AG-UI's own ``name``, and the
             # whole author beside it; none for a message kept before.
             author = author_said(message)
-            words = _words_of(message)
-            if (author or {}).get("kind") == "agent":
-                # Kept quoted, for every model that reads it (`agent_teams.mentions.relay`):
-                # people read what the agent said.
-                from agent_teams.mentions.envelope import unquoted_post
-
-                words = unquoted_post(words)
+            # Kept quoted, for every model that reads it: people read what
+            # was said.
+            words = _said_words(message)
             shown.append(
                 UserMessage(
                     id=message_id,
@@ -4699,6 +4931,7 @@ async def new_session(
     name: str = "",
     runs_on: Optional[Mapping[str, Any]] = None,
     locality: str = "",
+    mode: str = "",
 ) -> LiveSession:
     """A session of the agent an agent extends on this runtime, opened in
     the agent's store and held by uid.
@@ -4706,13 +4939,15 @@ async def new_session(
     ``user`` is the user the host's server signed, embedded
     (`host_user_of`): verified before it is made. ``locality`` says what
     the session is when it is not the agent's own (a cloud session
-    transferred to a local agent).
+    transferred to a local agent). ``mode`` is its mode, ``team`` or
+    ``session``, fixed for its life: ``team`` when none is said.
 
     Raises
     ------
     SessionRefused
         For a uid that is not a ULID, or is taken (held, or kept in the
-        store); settings its inputs refuse; an agent that keeps no sessions.
+        store); a mode that is none; settings its inputs refuse; an agent
+        that keeps no sessions.
     """
     sessions = sessions_of(agent_id)
     if sessions is None:
@@ -4759,6 +4994,7 @@ async def new_session(
             name=name,
             session_uid=uid,
             locality=locality or None,
+            mode=mode or None,
         )
         history = await sessions.conversation(uid)
     except SessionsRefused as refused:

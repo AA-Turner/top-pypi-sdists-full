@@ -20,7 +20,10 @@ import os
 import re
 import smtplib
 import types
+import copy
 import email.utils as Utils
+from email.generator import BytesGenerator
+from io import BytesIO
 
 import pwd
 
@@ -47,6 +50,61 @@ def exit_with(stderr,errmsg):
     stderr.flush()
     os.fsync(stderr.fileno())
     os._exit(127)
+
+class _MultipartAsTextGenerator(BytesGenerator):
+    """Write the body of a multipart message without parts like a text body.
+
+    If the parser finds no boundary, it keeps the body as a string.
+    BytesGenerator can not write it, if there are non-ASCII bytes in it."""
+    def _handle_multipart(self, msg):
+        if isinstance(msg.get_payload(), str):
+            self._handle_text(msg)
+        else:
+            super()._handle_multipart(msg)
+
+def send_message_unmangled(server, msg, from_addr, to_addrs):
+    """Like smtplib.SMTP.send_message(), but body lines starting with "From "
+    are not turned into ">From ": smtplib's BytesGenerator always mangles them
+    (the mbox convention), which is wrong for SMTP/LMTP."""
+    server.ehlo_or_helo_if_needed()
+    if to_addrs is None:
+        # same Resent- handling as send_message()
+        resent = msg.get_all('Resent-Date')
+        if resent is None or len(resent) == 0:
+            header_prefix = ''
+        elif len(resent) == 1:
+            header_prefix = 'Resent-'
+        else:
+            raise ValueError(
+                "message has more than one 'Resent-' header block")
+        addr_fields = [f for f in (msg[header_prefix + 'To'],
+                                   msg[header_prefix + 'Bcc'],
+                                   msg[header_prefix + 'Cc'])
+                       if f is not None]
+        to_addrs = [a[1] for a in Utils.getaddresses(addr_fields)]
+    msg = copy.copy(msg)    # so we can delete the Bcc headers
+    del msg['Bcc']
+    del msg['Resent-Bcc']
+    policy = msg.policy.clone(mangle_from_=False, linesep='\r\n')
+    mail_options = ()
+    try:
+        ''.join([from_addr, *to_addrs]).encode('ascii')
+    except UnicodeEncodeError:
+        if not server.has_extn('smtputf8'):
+            raise smtplib.SMTPNotSupportedError(
+                'One or more source or delivery addresses require'
+                ' internationalized email support, but the server does not'
+                ' advertise the required SMTPUTF8 capability'
+            )
+        policy = policy.clone(utf8=True)
+        mail_options = ('SMTPUTF8', 'BODY=8BITMIME')
+    try:
+        data = msg.as_bytes(policy=policy)
+    except UnicodeEncodeError:
+        f = BytesIO()
+        _MultipartAsTextGenerator(f, policy=policy).flatten(msg)
+        data = f.getvalue()
+    return server.sendmail(from_addr, to_addrs, data, mail_options)
 
 #######################################
 class DeliverySkeleton(ConfigurableBase):
@@ -721,7 +779,8 @@ class MDA_lmtp(DeliverySkeleton):
 
     def __send(self, msg, sender, recipient, _retrying=False):
         try:
-            rcpt = self.server.send_message(msg, sender, recipient)
+            rcpt = send_message_unmangled(
+                self.server, msg, sender, recipient)
         except (smtplib.SMTPServerDisconnected, smtplib.SMTPSenderRefused) as err:
             if _retrying:
                 raise
@@ -797,7 +856,8 @@ class MDA_smtp(DeliverySkeleton):
 
     def __send(self, msg, sender, recipient, _retrying=False):
         try:
-            rcpt = self.server.send_message(msg, sender, recipient)
+            rcpt = send_message_unmangled(
+                self.server, msg, sender, recipient)
         except (smtplib.SMTPServerDisconnected, smtplib.SMTPSenderRefused) as err:
             if _retrying:
                 raise

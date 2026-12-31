@@ -595,7 +595,7 @@ impl Publisher {
                     .filter(|_| table.mode == WriteMode::Recreate);
                 let adapter = sql_adapter(table.spec.warehouse);
                 let build = adapter.staging_relation_name(&table.spec.destination, &id);
-                let rebuilt = rebuild_definition(&destination, &table.spec, differing).await?;
+                let rebuilt = rebuild_definition(&destination, &table, differing).await?;
                 let definition = shape
                     .as_ref()
                     .map(|shape| shape.definition.as_str())
@@ -751,6 +751,7 @@ impl Publisher {
                         live: &children.live,
                         ids: given,
                         roots: rooted.then_some(given),
+                        nonfinite: spec.flatten.json_nonfinite(spec.warehouse),
                     },
                     &mut children.choices,
                 )
@@ -793,7 +794,7 @@ impl Publisher {
             Some(roots) => with_root_rows(batch, roots)?,
             None => batch,
         };
-        self.table.checked_integers(&batch)?;
+        let batch = self.table.narrowed_values(batch)?;
         let adopted = adopts(&self.table.spec, self.table.live.as_deref());
         let batch = match (self.builds, adopted, self.direct) {
             (true, _, _) | (false, true, true) => {
@@ -1983,6 +1984,7 @@ fn selected_query(
                 columns: &table.read_columns,
                 filter: filter.as_deref(),
                 filtered: table.spec.row_filter.is_some(),
+                nonfinite: table.spec.flatten.nonfinite,
             },
         )),
         _ => select_query(&unload_request(table, filter.as_deref()))

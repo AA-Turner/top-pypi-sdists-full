@@ -8,6 +8,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..compat import StrEnum
+from ..units import BYTES_PER_KIB
 from .compute import (
     ENV_ALLOWLIST,
     MAX_GPUS_PER_NODE,
@@ -183,7 +184,7 @@ class ReportFeature(StrEnum):
 
 
 #: The largest spin-down scan a node may attach to an idle alert (`POST /v1/nodes/{id}/idle-scan`).
-MAX_IDLE_SCAN_BYTES = 256 * 1024
+MAX_IDLE_SCAN_BYTES = 256 * BYTES_PER_KIB
 
 
 class IdleScanRequest(BaseModel):

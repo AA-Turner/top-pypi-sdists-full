@@ -8212,6 +8212,35 @@ def _print_run(run: dict) -> None:
             console.print(_console_safe(_run_step_line(step)), markup=False)
     if run.get("end_note") and run.get("status") != "done":
         console.print(f"  {_console_safe(str(run['end_note']))[:300]}", markup=False)
+    _print_standing(run)
+
+
+def _print_standing(run: dict) -> None:
+    """The run page's standing in text (WFL1-03): each named phase's count,
+    the step the run is at and what to do next, the ways back taken. Read from
+    the route's ``standing``, so the command and the page cannot disagree."""
+    st = run.get("standing") or {}
+    labels = {s.get("id"): s.get("label") or s.get("id") for s in st.get("steps") or []}
+    phases = [p for p in st.get("phases") or [] if p.get("label")]
+    if phases:
+        console.print(_console_safe("  " + " | ".join(
+            f"{p['label']} {p.get('passed', 0)} of {p.get('total', 0)}" for p in phases)), markup=False)
+    nxt = st.get("next")
+    if nxt:
+        where = f"step {nxt.get('number')} ({nxt.get('label')})" if nxt.get("step") else ""
+        if nxt.get("action") == "retry":
+            text = f"Next: run it again from {where}: agntspace workflow retry {run.get('id')}"
+        elif nxt.get("action") == "deciding":
+            text = "Next: the supervisor is choosing the next step" + (f"; {where} is next in order" if where else "")
+        else:
+            text = f"Now: {where}"
+        # soft_wrap: a command the person copies must not be broken across lines.
+        console.print(_console_safe(text), markup=False, soft_wrap=True)
+    for way in st.get("ways_back") or []:
+        if way.get("taken"):
+            console.print(_console_safe(
+                f"  way back {labels.get(way['from'], way['from'])} -> {labels.get(way['to'], way['to'])}: "
+                f"taken {way['taken']} time{'s' if way['taken'] != 1 else ''}"), markup=False)
 
 
 def _http_problem(exc) -> str:  # noqa: ANN001
@@ -16256,6 +16285,53 @@ def workspace_cat(
             console.print(f"[dim]…truncated (file is {data.get('size', '?')} bytes)[/dim]")
     else:
         console.print(_console_safe(str(data)), markup=False)
+
+
+@app.command("rea")
+def rea_cli(
+    action: str = typer.Argument("status", help="status, check, launch, inspect, folder, open, units or decompile"),
+    file: str = typer.Option("", help="Filename in the REA Inputs folder for open"),
+    index: int = typer.Option(0, help="First unit to list"),
+    unit: str = typer.Option("", help="JEB code unit path"),
+    item: str = typer.Option("", help="Address or name to decompile"),
+    kind: str = typer.Option("method", help="method or type"),
+    confirm: bool = typer.Option(False, "--confirm", help="Approve this one local action"),
+) -> None:
+    """Inspect or operate the local REA installation through the owner-only API."""
+    import json
+    from urllib.parse import urlsplit
+
+    import httpx
+
+    base = urlsplit(_get_base_url())
+    if (base.scheme not in ("http", "https") or base.hostname not in ("localhost", "127.0.0.1", "::1")
+            or base.username is not None or base.path or base.query or base.fragment):
+        raise typer.BadParameter("Use the local AgntSpace server.")
+    # This direct-owner API must never route through a proxy or use a saved remote token.
+    host = "[::1]" if base.hostname == "::1" else base.hostname
+    origin = f"{base.scheme}://{host}" + (f":{base.port}" if base.port else "")
+    try:
+        if action == "status":
+            response = httpx.get(f"{origin}/api/rea/status", trust_env=False, timeout=10)
+        else:
+            if not confirm:
+                raise typer.BadParameter("Review the action and add --confirm to run it.")
+            payload: dict = {"action": action}
+            if action == "open":
+                payload["file"] = file
+            elif action == "units":
+                payload["index"] = index
+            elif action == "decompile":
+                payload.update(item=item, unit=unit, kind=kind)
+            response = httpx.post(f"{origin}/api/rea/action", json=payload, timeout=70,
+                                  trust_env=False, headers={"X-Contract-Confirmed": "true"})
+        response.raise_for_status()
+        data = response.json()
+    except httpx.HTTPError as exc:
+        status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else "offline"
+        typer.echo(f"REA request failed ({status}). Check the server and open /rea for details.", err=True)
+        raise typer.Exit(1) from None
+    typer.echo(json.dumps(data, indent=2))
 
 
 @app.command("run")

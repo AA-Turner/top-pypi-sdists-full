@@ -1,10 +1,15 @@
 """Helpers for ONNX."""
 
-from collections.abc import Callable, Sequence
-from pathlib import Path
-from typing import Any, ClassVar, Literal, TypeAlias, TypedDict
+from __future__ import annotations
 
-import onnxruntime as rt
+from collections.abc import Callable, Sequence
+from inspect import signature
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypeAlias, TypedDict
+
+if TYPE_CHECKING:
+    import numpy.typing as npt
+    import onnxruntime as rt
 
 Provider: TypeAlias = Literal[
     "CPUExecutionProvider",
@@ -74,14 +79,18 @@ class TensorRtOptions:
         """Generate graph-specific shape options for the selected TensorRT providers.
 
         Unspecified profile fields use the current global defaults, or the
-        given 16 kHz waveform range for durations. Explicit provider options
-        take precedence over generated shape options.
+        given 16 kHz waveform range for durations. Transforms may request the
+        profile point (min, opt, max) with a named point parameter.
+        Explicit provider options take precedence over generated shape options.
         """
+        if not set(get_onnx_providers(onnx_options)).intersection(cls.get_provider_names()):
+            return onnx_options
+
         overrides = profile if profile is not None else {}
-        dimensions = {
-            "min": {**cls.profile_min_shapes, **overrides.get("min", {})},
-            "opt": {**cls.profile_opt_shapes, **overrides.get("opt", {})},
-            "max": {**cls.profile_max_shapes, **overrides.get("max", {})},
+        dimensions: dict[str, dict[str, int]] = {
+            "min": dict(cls.profile_min_shapes, **overrides.get("min", {})),
+            "opt": dict(cls.profile_opt_shapes, **overrides.get("opt", {})),
+            "max": dict(cls.profile_max_shapes, **overrides.get("max", {})),
         }
         prefixes = {"TensorrtExecutionProvider": "trt", "NvTensorRTRTXExecutionProvider": "nv"}
         if waveform_samples is not None:
@@ -100,7 +109,22 @@ class TensorRtOptions:
             for point, duration in (("min", min_ms), ("opt", opt_ms), ("max", max_ms)):
                 dimensions[point]["waveform_len_ms"] = duration
 
-        shapes = {point: transform_shapes(**dims) for point, dims in dimensions.items()}
+        for key in ("batch", "waveform_len_ms"):
+            lower, upper = dimensions["min"][key], dimensions["max"][key]
+            if not 0 < lower <= upper:
+                msg = f"TensorRT profile requires 0 < min.{key} <= max.{key}, got {lower} and {upper}."
+                raise ValueError(msg)
+            opt = dimensions["opt"][key]
+            if key in overrides.get("opt", {}) and not lower <= opt <= upper:
+                msg = f"TensorRT profile opt.{key} must be between {lower} and {upper}, got {opt}."
+                raise ValueError(msg)
+            dimensions["opt"][key] = min(upper, max(lower, opt))
+
+        with_point = "point" in signature(transform_shapes).parameters
+        shapes = {
+            point: transform_shapes(point=point, **dims) if with_point else transform_shapes(**dims)
+            for point, dims in dimensions.items()
+        }
         return update_onnx_providers(
             onnx_options,
             default_options={
@@ -186,6 +210,8 @@ def create_onnx_session(
     waveform_samples: tuple[int, int] | None = None,
 ) -> rt.InferenceSession:
     """Create a session using only ONNX Runtime options and graph-specific shapes."""
+    import onnxruntime as rt  # noqa: PLC0415
+
     options = onnx_options.copy()
     profile = options.pop("tensorrt_profile", None)
     if transform_shapes is not None:
@@ -195,8 +221,24 @@ def create_onnx_session(
     return rt.InferenceSession(model, **options)
 
 
+def create_ort_value(array: npt.NDArray[Any], device_type: str = "cpu", device_id: int = 0) -> rt.OrtValue:
+    """Create an ONNX Runtime value from a NumPy array on the selected device."""
+    import onnxruntime as rt  # noqa: PLC0415
+
+    return rt.OrtValue.ortvalue_from_numpy(array, device_type, device_id)
+
+
 def get_onnx_device(session: rt.InferenceSession) -> tuple[str, int]:
     """Get onnxruntime device type and id from session."""
+    if hasattr(session, "get_output_memory_infos"):
+        info = session.get_output_memory_infos()[0]
+        # Plugin allocator names can differ from the device types accepted by IO binding.
+        name = info.name.lower()
+        device_type = {"webgpu_buf": "webgpu", "tensorrtrtx": "cuda"}.get(name, name)
+        if device_type in {"cuda", "dml", "cann", "webgpu"}:
+            return device_type, info.device_id
+        return "cpu", 0
+
     provider = session.get_providers()[0]
     match provider:
         case "CUDAExecutionProvider" | "ROCMExecutionProvider":
@@ -204,6 +246,6 @@ def get_onnx_device(session: rt.InferenceSession) -> tuple[str, int]:
         case "DmlExecutionProvider":
             device_type = "dml"
         case _:
-            device_type = "cpu"
+            return "cpu", 0
 
     return device_type, int(session.get_provider_options()[provider].get("device_id", 0))

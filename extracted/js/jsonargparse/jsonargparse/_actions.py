@@ -1,7 +1,6 @@
 """Collection of useful actions to define arguments."""
 
 import inspect
-import os
 import re
 import sys
 from argparse import SUPPRESS, _HelpAction, _VersionAction
@@ -20,20 +19,22 @@ from ._common import (
     parser_context,
 )
 from ._loaders_dumpers import get_loader_exceptions, load_value
-from ._namespace import Namespace
-from ._optionals import _get_config_read_mode, ruamel_support
-from ._paths import change_to_path_dir
+from ._namespace import Namespace, copy_provenance
+from ._optionals import install_extra_hint, ruamel_support
+from ._paths import cwd_relative_path
 from ._type_checking import ArgumentParser
 from ._util import (
+    ComposedConfig,
     Path,
     argument_error,
+    config_file_context,
     default_config_option_help,
+    get_config_path,
     get_import_path,
     import_object,
     indent_text,
     iter_to_or_str,
     iter_to_set_str,
-    load_config_path_context,
     merge_config,
     parse_value_or_config,
 )
@@ -118,21 +119,6 @@ class ActionConfigFile(Action):
         if isinstance(action, ActionConfigFile) and getattr(container, "_print_config", None) is not None:
             if "%s" in container._print_config:
                 container._print_config = container._print_config % action.dest
-            elif (
-                container._print_config == "--print_config"
-                and action.dest != "config"
-                and os.getenv("JSONARGPARSE_DEPRECATION_WARNINGS", "").lower() == "all"
-            ):
-                from ._deprecated import deprecation_warning
-
-                deprecation_warning(
-                    "print_config_default_name",
-                    "From v5.0.0 the print config argument will by default reuse the name of the config "
-                    'argument as "--print_%s". The current default is always "--print_config", but in v5.0.0 '
-                    f'with a config argument named "{action.dest}" it will become "--print_{action.dest}". '
-                    'To keep the current name set print_config="--print_config" explicitly.',
-                    stacklevel=2,
-                )
             assert container._print_config.startswith("--")
             container.add_argument(container._print_config, action=_ActionPrintConfig)
 
@@ -142,23 +128,34 @@ class ActionConfigFile(Action):
 
         with parser_context(single_subcommand=False), previous_config_context(cfg), skip_apply_links():
             kwargs = {"env": False, "defaults": False, "_skip_validation": True, "_fail_no_subcommand": False}
+            cfg_path: Path | None
+            selector: str | None = None
             try:
-                cfg_path: Path | None = Path(value, mode=_get_config_read_mode())
+                cfg_path, selector = get_config_path(value)
             except TypeError as ex_path:
                 try:
-                    if isinstance(load_value(value), str):
+                    try:
+                        loaded = load_value(value)
+                    except get_loader_exceptions() as ex_load:
+                        if value.strip()[:1] in {"[", "{"}:  # clearly not intended as a path
+                            raise ex_load
+                        errors = f"- {ex_path}\n- {indent_text(str(ex_load), first_line=False)}"
+                        raise TypeError(f"Not a valid path nor a config string:\n{errors}") from ex_load
+                    if isinstance(loaded, str):
                         raise ex_path
                     cfg_path = None
                     cfg_file = parser.parse_string(value, **kwargs)
                 except (TypeError, ValueError) + get_loader_exceptions() as ex_str:
-                    raise TypeError(f'Parser key "{dest}": {ex_str}') from ex_str
+                    raise TypeError(f'Parser key "{dest}": {indent_text(str(ex_str), first_line=False)}') from ex_str
             else:
                 cfg_file = parser.parse_path(value, **kwargs)
             cfg_merged = merge_config(parser, cfg_file, cfg)
             cfg.__dict__.update(cfg_merged.__dict__)
+            copy_provenance(cfg_merged, cfg)
             if cfg.get(dest) is get_parsing_setting("unset_sentinel"):
                 cfg[dest] = []
-            cfg[dest].append(cfg_path)
+            config_path = None if cfg_path is None else cwd_relative_path(cfg_path)
+            cfg[dest].append(f"{config_path}#{selector}" if selector else config_path)
 
     def completer(self, prefix, **kwargs):
         from ._completions import get_files_completer
@@ -198,28 +195,31 @@ class _ActionPrintConfig(NonParsingAction):
             help=(
                 "Print the configuration after applying all other arguments and exit. The optional "
                 "flags customizes the output and are one or more keywords separated by comma. The "
-                "supported flags are:%s skip_default, skip_unset."
-            )
-            % (" comments," if ruamel_support else ""),
+                "supported flags are: comments, provenance, skip_default, skip_unset."
+            ),
         )
 
     def __call__(self, parser, namespace, value, option_string=None):
-        from ._deprecated import deprecated_skip_null, deprecated_valid_flags
-
         kwargs = {"subparser": parser, "key": None, "skip_unset": False, "skip_validation": False}
-        valid_flags = {"": None, "skip_default": "skip_default", "skip_unset": "skip_unset"} | deprecated_valid_flags
-        if ruamel_support:
-            valid_flags["comments"] = "with_comments"
+        valid_flags = {
+            "": None,
+            "comments": "with_comments",
+            "provenance": "_with_provenance",
+            "skip_default": "skip_default",
+            "skip_unset": "skip_unset",
+        }
         flags = value[0].split(",")
         invalid_flags = [f for f in flags if f not in valid_flags]
         if len(invalid_flags) > 0:
             raise argument_error(f'Invalid option "{invalid_flags[0]}" for {option_string}')
+        ruamel_flags = [f for f in flags if f in {"comments", "provenance"}]
+        if ruamel_flags and not ruamel_support:
+            raise argument_error(
+                f'{option_string} flag "{ruamel_flags[0]}" requires the ruamel.yaml package, '
+                f"{install_extra_hint('ruamel')}"
+            )
         for flag in [f for f in flags if f != ""]:
-            mapped = valid_flags[flag]
-            if deprecated_skip_null(flag):
-                kwargs["skip_unset"] = True
-            else:
-                kwargs[mapped] = True
+            kwargs[valid_flags[flag]] = True
         while hasattr(parser, "parent_parser"):
             kwargs["key"] = parser.subcommand if kwargs["key"] is None else parser.subcommand + "." + kwargs["key"]
             parser = parser.parent_parser
@@ -294,6 +294,10 @@ class _ActionConfigLoad(Action):
 
         if self.basetype is None or not is_subclasses_disabled(self.basetype):
             return value
+        if isinstance(value, ComposedConfig):
+            value.own = self.resolve_subclass_spec(value.own)
+            value.includes = [(self.resolve_subclass_spec(layer), path) for layer, path in value.includes]
+            return value
 
         def resolve_class(class_path):
             try:
@@ -328,10 +332,12 @@ class _ActionConfigLoad(Action):
             if cfg is value:
                 cfg, cfg_path = parse_value_or_config(value)
                 cfg = self.resolve_subclass_spec(cfg)
-            if not isinstance(cfg, (dict, Namespace)):
+            if not isinstance(cfg, (dict, Namespace, ComposedConfig)):
                 raise TypeError(f'Parser key "{self.dest}": Unable to load config "{value}"')
-            with load_config_path_context(cfg_path), change_to_path_dir(cfg_path):
+            with config_file_context(cfg_path, parser.parser_mode):
                 cfg = parser._apply_actions(cfg, parent_key=self.dest)
+            if cfg_path is not None:
+                cfg["__path__"] = cfg_path
             return cfg
         except (SubclassesDisabledError, ImportDenied) as ex:
             raise TypeError(f'Parser key "{self.dest}":\n{indent_text(str(ex))}') from ex
@@ -432,6 +438,8 @@ class _ActionHelpClassPath(NonParsingAction):
         if partial_skip_args:
             sub_add_kwargs.setdefault("skip", set()).update(partial_skip_args)
         subparser.add_class_arguments(val_class, dest, **sub_add_kwargs)
+        if subparser._accepted_kwargs[dest] is True:
+            subparser.epilog = "Extra keyword arguments are accepted through dict_kwargs."
         subparser._inner_parser = True
         remove_actions(subparser, (_HelpAction, _ActionPrintConfig, _ActionConfigLoad))
         args = self.get_args_after_opt(parser.args)
@@ -473,7 +481,7 @@ class ActionFail(Action):
             super().__init__(**kwargs)
 
     def __call__(self, *args, **kwargs):
-        """Always fails with given message."""
+        """Always fails with the given message."""
         if len(args) == 0:
             kwargs["_message"] = self._message
             return ActionFail(**kwargs)
@@ -484,12 +492,12 @@ class ActionFail(Action):
 class ActionYesNo(Action):
     """Paired options ``--[yes_prefix]opt``, ``--[no_prefix]opt`` to set ``True`` or ``False`` respectively."""
 
-    def __init__(self, yes_prefix: str = "", no_prefix: str = "no_", **kwargs):
+    def __init__(self, yes_prefix: str = "", no_prefix: str | None = "no_", **kwargs):
         """Initializer for ActionYesNo instance.
 
         Args:
-            yes_prefix: Prefix for yes option.
-            no_prefix: Prefix for no option.
+            yes_prefix: Prefix of the option that sets ``True``.
+            no_prefix: Prefix of the option that sets ``False``, ``None`` to not add it.
 
         Raises:
             ValueError: If a parameter is invalid.
@@ -498,8 +506,8 @@ class ActionYesNo(Action):
             self._yes_prefix = yes_prefix
             self._no_prefix = no_prefix
         else:
-            self._yes_prefix = kwargs.pop("_yes_prefix") if "_yes_prefix" in kwargs else ""
-            self._no_prefix = kwargs.pop("_no_prefix") if "_no_prefix" in kwargs else "no_"
+            self._yes_prefix = kwargs.pop("_yes_prefix", "")
+            self._no_prefix = kwargs.pop("_no_prefix", "no_")
             if len(kwargs["option_strings"]) == 0:
                 raise ValueError(f"{type(self).__name__} not intended for positional arguments  ({kwargs['dest']}).")
             opt_name = kwargs["option_strings"][0]
@@ -522,7 +530,7 @@ class ActionYesNo(Action):
             super().__init__(**kwargs)
 
     def __call__(self, *args, **kwargs):
-        """Sets the corresponding key to True or False depending on the option string used."""
+        """Sets the corresponding key to ``True`` or ``False`` depending on the option string used."""
         if len(args) == 0:
             kwargs["_yes_prefix"] = self._yes_prefix
             kwargs["_no_prefix"] = self._no_prefix
@@ -561,7 +569,7 @@ class ActionYesNo(Action):
 
 
 class ActionParser:
-    """Action to parse option with a given parser optionally loading from file if string value."""
+    """Action to parse an option with a given parser, its value being a config or a path to a config file."""
 
     def __init__(
         self,

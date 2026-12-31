@@ -3,7 +3,7 @@ references, downloads, the Shared folder (twins: app/files/artifacts, app/files/
 
 from __future__ import annotations
 import builtins
-from ....generated.models import AgentSessionsOut, ArtifactDetailOut, ArtifactOut, ArtifactTreeLevel
+from ....generated.sdk_models import AgentSessionsOut, ArtifactDetailOut, ArtifactOut, ArtifactTreeLevel
 from ..resource import Resource
 import os
 from contextlib import nullcontext
@@ -17,6 +17,7 @@ from ... import errors
 from ...artifact.listing import read_artifact_rows
 from ...artifact.filetype import name_with_extension
 from ...artifact.hashing import fingerprint
+from ...delivery.link_life import LinkLife
 from ...artifact.kept_coordinates import get_journal_dir, note_kept_coordinates
 # scanning disabled: from .secret_gate import ArtifactRedactedWarning, check_upload, freeze_upload, prepare_upload
 from ...secret_gate import InspectionResult, PreparedUpload, freeze_upload
@@ -28,7 +29,7 @@ from ...artifact.anchors import Anchor, refuse_team_file_write  # noqa: E402
 
 
 #: Anchors whose upload body is a ``ScopedUploadRequest``. That model is declared
-#: ``extra="forbid"``, so a run-only field (``kind``, ``meta``, ``span_id``,
+#: ``extra="forbid"``, so a run-only field (``kind``, ``meta``, ``timeline_event_id``,
 #: ``step_index``) sent to one of these is a 422 — silently ignored is NOT what
 #: happens, which is why the client rejects it up front with a readable message.
 _SCOPED_ANCHORS = frozenset({Anchor.EXPERIMENT, Anchor.PROJECT, Anchor.WORKSPACE, Anchor.SHARED})
@@ -138,12 +139,12 @@ class ArtifactsMixin:
         kind: str | None = None,
         meta: dict | None = None,
         notes: str | None = None,
-        span_id: str | None = None,
+        timeline_event_id: str | None = None,
         step_index: int | None = None,
     ) -> dict:
         """Upload a local file to any anchor: fingerprint -> presign -> PUT -> confirm.
 
-        ``kind``/``meta``/``span_id``/``step_index`` are run-only. Passing them with a
+        ``kind``/``meta``/``timeline_event_id``/``step_index`` are run-only. Passing them with a
         non-run anchor raises here rather than letting the server 422, because
         ``ScopedUploadRequest`` forbids extras and the resulting error does not say
         which field was the problem.
@@ -180,7 +181,7 @@ class ArtifactsMixin:
         run_only = {
             "kind": kind,
             "meta": meta,
-            "span_id": span_id,
+            "timeline_event_id": timeline_event_id,
             "step_index": step_index,
         }
         if _is_project_preview(anchor, name):
@@ -213,7 +214,7 @@ class ArtifactsMixin:
                 content_type=content_type,
                 kind=kind,
                 meta=meta,
-                span_id=span_id,
+                timeline_event_id=timeline_event_id,
                 step_index=step_index,
             )
 
@@ -229,7 +230,7 @@ class ArtifactsMixin:
         kind: str | None = None,
         meta: dict | None = None,
         notes: str | None = None,
-        span_id: str | None = None,
+        timeline_event_id: str | None = None,
         step_index: int | None = None,
         direct: bool = False,
         coords: dict | None = None,
@@ -262,7 +263,7 @@ class ArtifactsMixin:
                 content_hash=digest,
                 size_bytes=size,
                 content_type=content_type,
-                span_id=span_id,
+                timeline_event_id=timeline_event_id,
                 step_index=step_index,
                 kind=kind,
                 meta=meta or None,
@@ -293,7 +294,7 @@ class ArtifactsMixin:
         kind: str | None = None,
         meta: dict | None = None,
         notes: str | None = None,
-        span_id: str | None = None,
+        timeline_event_id: str | None = None,
         step_index: int | None = None,
         direct: bool = False,
         coords: dict | None = None,
@@ -311,21 +312,34 @@ class ArtifactsMixin:
 
         warn_notes_ignored(notes, FILE_NOTES_REMOVED, stacklevel=4)
         anchor = Anchor(anchor)
-        presign = self.presign_upload(
-            anchor,
-            anchor_id,
-            name,
-            digest=digest,
-            size=size,
-            content_type=content_type,
-            kind=kind,
-            meta=meta,
-            span_id=span_id,
-            step_index=step_index,
-            direct=direct,
-            coords=coords,
-            labels=labels,
-        )
+
+        def ask(*, is_direct: bool) -> dict:
+            return self.presign_upload(
+                anchor,
+                anchor_id,
+                name,
+                digest=digest,
+                size=size,
+                content_type=content_type,
+                kind=kind,
+                meta=meta,
+                timeline_event_id=timeline_event_id,
+                step_index=step_index,
+                direct=is_direct,
+                coords=coords,
+                labels=labels,
+            )
+
+        def put(presign: dict) -> None:
+            self.transport.put_file(
+                presign["upload_url"],
+                path,
+                content_type=content_type or "application/octet-stream",
+                headers=presign.get("upload_headers") or presign.get("headers"),
+            )
+
+        presign = ask(is_direct=direct)
+        life = LinkLife.start(presign.get("upload_expires_in"))
         # `have` means the server already holds these bytes (content-addressed dedup),
         # so there is nothing to PUT. For a file anchor the swap to live also already
         # happened, in its own transaction.
@@ -336,16 +350,15 @@ class ArtifactsMixin:
 
             try:
                 with upload_many.hold_upload_slot():  # one cap per process (D10)
-                    self.transport.put_file(
-                        presign["upload_url"],
-                        path,
-                        content_type=content_type or "application/octet-stream",
-                        headers=presign.get("upload_headers") or presign.get("headers"),
-                    )
+                    if life.is_old():  # the wait for a slot was long
+                        presign = ask(is_direct=direct)
+                        life = LinkLife.start(presign.get("upload_expires_in"))
+                    if not presign.get("have"):
+                        put(presign)
             except (errors.UploadRefused, errors.TransportError) as exc:
-
-                unreachable = direct and upload_many._direct_unreachable(
-                    self, presign["upload_url"], exc
+                # An old link's refusal says nothing about this machine's way to the store.
+                unreachable = (
+                    direct and not life.is_old() and upload_many._direct_unreachable(self, presign["upload_url"], exc)
                 )
                 if unreachable:
                     # A direct link this machine cannot use (an egress allowlist,
@@ -357,29 +370,10 @@ class ArtifactsMixin:
                 # A presigned link lives minutes: one that expired before its PUT,
                 # or that the store no longer takes as signed, gets ONE fresh
                 # presign. A second refusal stands.
-                presign = self.presign_upload(
-                    anchor,
-                    anchor_id,
-                    name,
-                    digest=digest,
-                    size=size,
-                    content_type=content_type,
-                    kind=kind,
-                    meta=meta,
-                    span_id=span_id,
-                    step_index=step_index,
-                    direct=direct and not unreachable,
-                    coords=coords,
-                    labels=labels,
-                )
+                presign = ask(is_direct=direct and not unreachable)
                 if not presign.get("have"):
                     with upload_many.hold_upload_slot():
-                        self.transport.put_file(
-                            presign["upload_url"],
-                            path,
-                            content_type=content_type or "application/octet-stream",
-                            headers=presign.get("upload_headers") or presign.get("headers"),
-                        )
+                        put(presign)
         # Confirmed unconditionally, including on the `have` path: the server's confirm
         # returns an already-complete row unchanged (uploads_router.py `_confirm_pending_row`
         # is explicitly idempotent), so this costs one call and buys a single uniform

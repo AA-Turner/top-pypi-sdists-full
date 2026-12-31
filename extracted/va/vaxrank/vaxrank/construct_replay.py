@@ -95,6 +95,35 @@ def resolved_saved_design(args, config, dataset, *, state=None):
                 key = {'5p_utr': 'utr_5p', '3p_utr': 'utr_3p'}.get(key, key)
                 if key in values:
                     values[key] = getattr(cli, attribute)
+        if modality == 'peptide':
+            from .spps_manufacturability import (
+                apply_process_profile_overrides,
+                extract_cli_process_profile_overrides,
+            )
+            cli_profile = (
+                getattr(cli, 'peptide_process_profile', None)
+                if 'peptide_process_profile' in explicit
+                else None
+            )
+            cli_overrides = extract_cli_process_profile_overrides(
+                cli, explicit_attrs=explicit
+            )
+            cli_max_fail = cli_overrides.pop('max_failure_probability', None)
+            if cli_profile is not None or cli_overrides:
+                base_prof = cli_profile if cli_profile is not None else values.get('process_profile')
+                values['process_profile'] = apply_process_profile_overrides(
+                    base_prof, **cli_overrides
+                )
+            if cli_max_fail is not None:
+                values['max_failure_probability'] = cli_max_fail
+            if (
+                'peptide_manufacturability_rules' in explicit
+                and getattr(cli, 'peptide_manufacturability_rules', None) is not None
+            ):
+                from .manufacturability import resolve_manufacturability_rules
+                values['manufacturability_rules'] = list(
+                    resolve_manufacturability_rules(getattr(cli, 'peptide_manufacturability_rules'))
+                )
         if modality == 'mrna':
             if 'mrna_cds_synthesis_safe' in explicit and getattr(cli, 'mrna_cds_synthesis_safe', False):
                 from .mrna_cds import MRNACDSOptimizationPolicy
@@ -447,6 +476,10 @@ def _assembly_identity(args, ranked, options, context, *, legacy_names=False, so
         configuration.pop('junction_rank_kind')
     if configuration.get('num_pools', 1) == 1:
         configuration.pop('num_pools', None)
+    if configuration.get('process_profile') is None:
+        configuration.pop('process_profile', None)
+    if configuration.get('max_failure_probability') is None:
+        configuration.pop('max_failure_probability', None)
     from .peptide_pools import PeptidePoolPolicy
     resolved_pool = PeptidePoolPolicy.resolve(configuration.get('pool_partition'))
     if resolved_pool == PeptidePoolPolicy():
@@ -556,6 +589,13 @@ def _assembly_identity(args, ranked, options, context, *, legacy_names=False, so
         epitopes.pop('cta_target_policy', None)
     if 'epitopes' in policy:
         policy['epitopes'] = epitopes
+    if isinstance(policy.get('manufacturability'), dict):
+        mfg_policy = dict(policy['manufacturability'])
+        if mfg_policy.get('process_profile') is None:
+            mfg_policy.pop('process_profile', None)
+        if mfg_policy.get('max_failure_probability') is None:
+            mfg_policy.pop('max_failure_probability', None)
+        policy['manufacturability'] = mfg_policy
     dataset = _state_dataset(args, state)
     definition = (graph, configuration, context, policy)
     if dataset is not None and dataset.host_reference is not None:

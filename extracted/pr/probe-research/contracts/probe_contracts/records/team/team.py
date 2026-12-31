@@ -10,6 +10,7 @@ from pydantic import Field
 from ..field_facts import OPEN_FIELD, Column, FieldFacts, Unit, ValueType, Worked
 from ..file import FileStorage
 from ..records import Record
+from .vocabulary import Tier
 
 
 class Team(Record):
@@ -17,13 +18,13 @@ class Team(Record):
 
     table: ClassVar[str] = "customers"
 
-    customer_id: Annotated[str, FieldFacts("ID", ValueType.TEXT)]
+    customer_id: Annotated[str, FieldFacts("Team", ValueType.TEXT)]
     display_name: Annotated[str, FieldFacts("Name", ValueType.NAME)]
     status: Annotated[str, FieldFacts("State", ValueType.STATUS)]
-    plan: Annotated[str | None, FieldFacts("Plan", ValueType.CHOICE, home=Column("plan", table="entitlements"))] = None
-    seats: Annotated[int | None, FieldFacts("Seats", ValueType.COUNT, home=Column("seats", table="entitlements"))] = None
-    retention_days: Annotated[int | None, FieldFacts("Days data is kept", ValueType.COUNT, home=Column("retention_days", table="entitlements"))] = None
-    trial_ends_at: Annotated[datetime | None, FieldFacts("Trial ends", ValueType.TIME, home=Column("trial_ends_at", table="entitlements"))] = None
+    plan: Annotated[Tier | None, FieldFacts("Plan", ValueType.CHOICE, home=Column("tier", table="org_tiers"))] = None
+    seats: Annotated[int | None, FieldFacts("Seats", ValueType.COUNT, home=Column("seats", table="org_tiers"))] = None
+    retention_days: Annotated[int | None, FieldFacts("Days data is kept", ValueType.COUNT, home=Column("retention_days", table="tier_entitlements"))] = None
+    trial_ends_at: Annotated[datetime | None, FieldFacts("Trial ends", ValueType.TIME, home=Worked("app.accounts.billing.entitlements:resolve"))] = None
     limits: Annotated[dict | None, FieldFacts("Limits", ValueType.BLOCK, home=Worked("app.accounts.billing.entitlements:resolve"))] = None
     billing_status: Annotated[str | None, FieldFacts("Billing", ValueType.STATUS, home=Column("status", table="billing_accounts"))] = None
     current_period_end: Annotated[datetime | None, FieldFacts("Renews", ValueType.TIME, home=Column("current_period_end", table="billing_accounts"))] = None
@@ -36,4 +37,4 @@ class Team(Record):
     generation_enabled: Annotated[bool | None, FieldFacts("Probe writes summaries", ValueType.YES_NO, home=Column("generation_enabled", table="tenant_settings"))] = None
     file_storage: Annotated[FileStorage | None, FieldFacts("Files kept in", ValueType.CHOICE, home=Column("file_storage", table="tenant_settings"))] = None
     preferences: Annotated[dict, OPEN_FIELD] = Field(default_factory=dict)
-    created_at: Annotated[datetime, FieldFacts("Created", ValueType.TIME)]
+    created_at: Annotated[datetime, FieldFacts("Joined", ValueType.TIME)]

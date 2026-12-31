@@ -272,7 +272,7 @@ def parse_args():
         action=argparse.BooleanOptionalAction,
         default=None,
         help=(
-            "Also bake the s8-ring decode builds (TQ_RING, the `_rg1` .so's) beside "
+            "Also bake the s8-ring decode builds (TQ_RING, the `_rg1` and `_rg2` .so's) beside "
             "the ring-off ones, for a deployment that attaches a ring "
             "(tkv.kernels.loaders.ring): a ring-on boot then JITs nothing. Layers "
             "without a ring (a drafter's) still load the ring-off builds. Unset "
@@ -828,6 +828,7 @@ def _bake_prefill_turbo_attn_int8(args, head_dims: set[int] | None = None) -> No
     flags = tkv_flags()
     if not flags.prefill_int8:
         return
+    from tkv.kernels._precompile_sparse_index import declares_sparse_indexer
     from tkv.kernels.cuda.prefill.turbo_attn_int8 import (
         HEAD_DIMS,
         _module,
@@ -846,6 +847,7 @@ def _bake_prefill_turbo_attn_int8(args, head_dims: set[int] | None = None) -> No
     model = getattr(args, "model", None)
     softcap, alibi = attention_score_mods(model) if model else (0.0, False)
     relbias = attention_rel_bias(model) if model else False
+    sparse = declares_sparse_indexer(model) if model else False
     # Only the head dims this model's attention layers have: a launch is
     # named by its head dim, so another dim's module is never requested.
     served_dims = [d for d in HEAD_DIMS if head_dims is None or d in head_dims]
@@ -856,7 +858,8 @@ def _bake_prefill_turbo_attn_int8(args, head_dims: set[int] | None = None) -> No
     entries = [
         (
             f"  prefill turbo_attn_int8 D{head_dim} {combo.tag} "
-            f"{'+'.join(k for k in ('vref', 'predec', 'ring') if tile.get(k)) or 'default'} "
+            f"{'+'.join(k for k in ('sparse', 'vref', 'predec', 'ring') if tile.get(k)) or 'default'} "
+            f"m{tile['tile_m']} "
             f"g{tile['seqgrid']} dec{k_dec}{v_dec}",
             partial(_module, head_dim, combo.k_bits, combo.v_bits, tile, k_dec=k_dec, v_dec=v_dec),
             None,
@@ -872,7 +875,9 @@ def _bake_prefill_turbo_attn_int8(args, head_dims: set[int] | None = None) -> No
             alibi=alibi,
             relbias=relbias,
             ring=_bakes_ring(args),
+            head_dim=head_dim,
             overrides=_p_over,
+            sparse=sparse,
         )
     ]
 
@@ -1070,6 +1075,9 @@ def main():
     # The model's own logit soft-cap / ALiBi: build parameters of every decode
     # and verify kernel below, named only where the model has them.
     score_mod = score_mod_build_kwargs(args.model)
+    from tkv.kernels._precompile_sparse_index import declares_sparse_indexer
+
+    _page_mask = declares_sparse_indexer(args.model)
     # A relative-bias model serves its bias in two forms (factors and a table, or per-distance values), each a
     # build of its own: every decode and verify build below is baked in both, because a deployment warms both.
     score_forms = (
@@ -1135,7 +1143,7 @@ def main():
             # from decode_variant_grid, which takes them from the sweep's
             # ladder and the dispatch's resolvers. Any selectable variant
             # missing here compiles on its first request.
-            from tkv.kernels.decode_variant_grid import decode_pick_axes
+            from tkv.kernels.decode_variant_grid import cell_ring_builds, decode_pick_axes
             from tkv.kernels.turbo_attn_decode import (
                 resolve_decode_variant_flags,
                 swa_decode_variant_flags,
@@ -1173,6 +1181,7 @@ def main():
                     (
                         f"  unified-split-K (full) g{gqa_ratio} v{vec_size} "
                         f"k{k_bw} v{v_bw} m1 tt{tt} mb{mb} hpw{hpw} ({tag})"
+                        + (" [window ring]" if _rb == 2 else "")
                         + ("" if mods else " [tuning core, no score mod]"),
                         partial(
                             _get_unified_splitk_module,
@@ -1191,7 +1200,7 @@ def main():
                             prefetch=_pf,
                             vq_mode_k=vq_k,
                             vq_mode_v=vq_v,
-                            ring=rg,
+                            ring=_rb,
                             logical_head_dim=_logical,
                             **mods,
                         ),
@@ -1201,6 +1210,18 @@ def main():
                     for tt, mb, hpw in decode_pick_axes(
                         vec_size, gqa_ratio=gqa_ratio, emit_aging_scores=bool(ag)
                     )
+                    for _rb in cell_ring_builds(
+                        rg,
+                        gqa_ratio,
+                        vec_size,
+                        k_bw,
+                        v_bw,
+                        tile_tokens=int(tt),
+                        hpw=int(hpw),
+                        smem_half=_sh,
+                        fuse_q_rot=fusion.fuse_q_rot,
+                        emit_aging_scores=bool(ag),
+                    )
                 ]
                 pending.extend(_entries)
 
@@ -1209,6 +1230,7 @@ def main():
                 # it for the no-aging arm. fuse_q_rot fans
                 # out so runtime requests don't miss the cache.
                 if not ag and bake_swa and head_dim in swa_dims:
+                    from tkv.kernels._swa_direct_gate import swa_direct_baked
                     from tkv.kernels.turbo_attn_decode import _RANGE_SWA
 
                     for swa_tt, swa_mb, swa_hpw in decode_pick_axes(
@@ -1238,13 +1260,43 @@ def main():
                                     prefetch=_swa_pf,
                                     vq_mode_k=vq_k,
                                     vq_mode_v=vq_v,
-                                    ring=rg,
+                                    ring=_rb,
                                     logical_head_dim=_logical,
                                     **_form,
+                                    **_direct,
                                 ),
                                 fusion,
                             )
                             for _form in score_forms
+                            for _rb in cell_ring_builds(
+                                rg,
+                                gqa_ratio,
+                                vec_size,
+                                k_bw,
+                                v_bw,
+                                tile_tokens=int(swa_tt),
+                                hpw=int(swa_hpw),
+                                smem_half=_swa_sh,
+                                fuse_q_rot=fusion.fuse_q_rot,
+                            )
+                            for _direct in (
+                                ({}, {"swa_direct": True})
+                                if swa_direct_baked(
+                                    gqa_ratio=gqa_ratio,
+                                    vec_size=vec_size,
+                                    k_bit_width=k_bw,
+                                    v_bit_width=v_bw,
+                                    vq_mode_k=vq_k,
+                                    vq_mode_v=vq_v,
+                                    ring=_rb,
+                                    **fusion._asdict(),
+                                    tile_tokens=int(swa_tt),
+                                    hpw=int(swa_hpw),
+                                    logical_head_dim=_logical,
+                                    **_form,
+                                )
+                                else ({},)
+                            )
                         )
 
                 # ── Split-K MTP (block_m = 1 + num_spec_tokens) ──────────────
@@ -1334,6 +1386,7 @@ def main():
                                     logical_head_dim=_logical or head_dim,
                                     score_mod=bool(mods),
                                     oscar_out=bool(_oo),
+                                    page_mask=_page_mask,
                                 )
                             ]
                             for _fq, _oo, _sk, _sk_i8, _sk_rt in _builds:

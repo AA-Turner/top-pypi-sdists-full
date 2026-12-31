@@ -6,6 +6,8 @@ from guardianhub.config.settings import settings
 # Lazy import to avoid circular imports
 HealthCheckFilter = None
 
+LINE_MARK = " ⏎ "   # where a message had a line break
+
 
 class LoggerFactory:
     """Factory class for creating and managing logger instances with consistent configuration."""
@@ -77,6 +79,19 @@ def get_logger(name: str) -> logging.Logger:
     return LoggerFactory.get_logger(name)
 
 
+class OneLineFormatter(logging.Formatter):
+    """One message, one line. A log collector stores each line as an entry of its own, so the later lines of a message
+    lose its level: an agent's INFO note with "- DB::NetException: 1" in it was read as an error of that agent and
+    opened an incident (30 Dec 2026). A traceback keeps its own lines: the error is found by them."""
+
+    def formatMessage(self, record: logging.LogRecord) -> str:
+        text, trace, rest = str(record.message).partition("Traceback (most recent call last):")   # may be in the message
+        if "\n" in text or "\r" in text:
+            text = LINE_MARK.join(line.strip() for line in text.splitlines() if line.strip())
+            record.message = f"{text}\n{trace}{rest}" if trace else text
+        return super().formatMessage(record)
+
+
 class TraceContextFilter(logging.Filter):
     """Adds ` trace_id=<32 hex>` to records logged inside an active span (empty otherwise)."""
 
@@ -122,7 +137,7 @@ def setup_logging():
 
     # 1. Define a standard Python Formatter
     service_name = getattr(getattr(settings, 'service', None), 'name', 'guardianhub')
-    standard_formatter = logging.Formatter(
+    standard_formatter = OneLineFormatter(
         # Format: [2025-10-12 00:50:20] INFO: service_name.module_name - message trace_id=<32 hex> (inside a span)
         fmt=f"[%(asctime)s] %(levelname)s: {service_name}.%(name)s - %(message)s%(trace_suffix)s",
         datefmt="%Y-%m-%d %H:%M:%S"

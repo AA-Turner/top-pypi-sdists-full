@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: fasta2a
-Version: 2.1.4
+Version: 2.1.5
 Summary: Convert an AI Agent into a A2A server! ✨
 Project-URL: Homepage, https://github.com/datalayer/fasta2a
 Project-URL: Source, https://github.com/datalayer/fasta2a
@@ -33,6 +33,8 @@ Requires-Dist: eval-type-backport>=0.2.2; python_version <= '3.9'
 Requires-Dist: opentelemetry-api>=1.28.0
 Requires-Dist: pydantic>=2.10
 Requires-Dist: starlette>0.29.0
+Provides-Extra: grpc
+Requires-Dist: a2a-sdk[grpc]<2,>=1.4.1; (python_version >= '3.10') and extra == 'grpc'
 Provides-Extra: logfire
 Requires-Dist: logfire>=2.3; extra == 'logfire'
 Provides-Extra: pydantic-ai
@@ -60,7 +62,7 @@ The library is designed to be used with any agentic framework, and is not exclus
 pip install fasta2a  # or `uv add fasta2a`
 ```
 
-The only dependencies are:
+The core dependencies are:
 
 - [starlette](https://www.starlette.io): to expose the A2A server as an [ASGI application](https://asgi.readthedocs.io/en/latest/)
 - [pydantic](https://pydantic.dev): to validate the request/response messages
@@ -183,6 +185,28 @@ closed — `failed` when the run raised — so a worker that only writes storage
 
 The Pydantic AI bridge publishes `working` when it starts, the model's text as chunks of the
 answer's artifact while it is written, and the whole artifact as the last chunk.
+
+## Serving over gRPC
+
+On Python 3.10+, run `pip install 'fasta2a[grpc]'` and pass a `GrpcServer` to the
+app from the [usage example](#usage):
+
+```python
+from fasta2a.grpc import GrpcServer
+
+app = FastA2A(
+    storage=storage,
+    broker=broker,
+    lifespan=lifespan,
+    grpc_server=GrpcServer('127.0.0.1:50051'),
+)
+```
+
+With Pydantic AI, install `fasta2a[grpc,pydantic-ai]` and pass the same `grpc_server=` to
+`agent_to_a2a`.
+
+The listener uses plaintext by default. **Starlette middleware does not protect gRPC calls.**
+Pass `credentials=grpc.ssl_server_credentials(...)` for TLS and `interceptors=` for authentication.
 
 ## Extensions
 

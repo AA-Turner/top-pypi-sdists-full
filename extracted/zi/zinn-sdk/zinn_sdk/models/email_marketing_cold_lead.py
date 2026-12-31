@@ -36,6 +36,10 @@ class EmailMarketingColdLead:
         verification (EmailMarketingColdLeadVerification | Unset): The address check with the org's own ZeroBounce key.
             Empty = not checked yet; unchecked = asked, the vendor gave no verdict. An invalid lead is never sent to.
         verified_at (datetime.datetime | None | Unset):
+        agreement_required (bool | Unset): The lead was saved from an email message in Gmail. No sequence writes to it
+            until `agreed_at` is set.
+        agreed_at (datetime.datetime | None | Unset): When the customer confirmed that this person agreed to receive
+            emails.
     """
 
     id: UUID
@@ -51,6 +55,8 @@ class EmailMarketingColdLead:
     import_id: None | Unset | UUID = UNSET
     verification: EmailMarketingColdLeadVerification | Unset = UNSET
     verified_at: datetime.datetime | None | Unset = UNSET
+    agreement_required: bool | Unset = UNSET
+    agreed_at: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -96,6 +102,16 @@ class EmailMarketingColdLead:
         else:
             verified_at = self.verified_at
 
+        agreement_required = self.agreement_required
+
+        agreed_at: None | str | Unset
+        if isinstance(self.agreed_at, Unset):
+            agreed_at = UNSET
+        elif isinstance(self.agreed_at, datetime.datetime):
+            agreed_at = self.agreed_at.isoformat()
+        else:
+            agreed_at = self.agreed_at
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -123,6 +139,10 @@ class EmailMarketingColdLead:
             field_dict["verification"] = verification
         if verified_at is not UNSET:
             field_dict["verified_at"] = verified_at
+        if agreement_required is not UNSET:
+            field_dict["agreement_required"] = agreement_required
+        if agreed_at is not UNSET:
+            field_dict["agreed_at"] = agreed_at
 
         return field_dict
 
@@ -197,6 +217,25 @@ class EmailMarketingColdLead:
 
         verified_at = _parse_verified_at(d.pop("verified_at", UNSET))
 
+        agreement_required = d.pop("agreement_required", UNSET)
+
+        def _parse_agreed_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                agreed_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return agreed_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        agreed_at = _parse_agreed_at(d.pop("agreed_at", UNSET))
+
         email_marketing_cold_lead = cls(
             id=id,
             email=email,
@@ -211,6 +250,8 @@ class EmailMarketingColdLead:
             import_id=import_id,
             verification=verification,
             verified_at=verified_at,
+            agreement_required=agreement_required,
+            agreed_at=agreed_at,
         )
 
         email_marketing_cold_lead.additional_properties = d

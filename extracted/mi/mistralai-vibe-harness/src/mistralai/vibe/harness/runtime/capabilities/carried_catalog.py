@@ -199,6 +199,25 @@ def _same_json(left: Any, right: Any) -> bool:
     """Whether two JSON values read back the same. Python's `==` holds for `1`, `1.0` and `True`,
     which JSON keeps apart: a schema's `1.0` must not come back as its listing's `1`."""
 
+    kind = type(left)
+    if kind is not type(right):
+        return False
+    if kind is str:
+        return left == right
+    if kind is dict:
+        if len(left) != len(right):
+            return False
+        for key, value in left.items():
+            if key not in right or not _same_json(value, right[key]):
+                return False
+        return True
+    if kind is list:
+        return len(left) == len(right) and all(map(_same_json, left, right))
+    if kind is float:
+        # `-0.0 == 0.0`, but JSON writes them apart.
+        return repr(left) == repr(right)
+    if kind is int or kind is bool or left is None:
+        return left == right
     return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
 
 

@@ -216,6 +216,23 @@ impl PyHarnessSession {
         .map_err(PyValueError::new_err)
     }
 
+    /// Replaces the bytes of each image in the conversation with a note, oldest first,
+    /// keeping the newest `keep_latest`. Returns how many images it replaced.
+    fn omit_older_images(&self, py: Python<'_>, keep_latest: usize) -> PyResult<usize> {
+        let engine = Arc::clone(&self.engine);
+        let handle = self.required_handle()?;
+        py.detach(move || engine.omit_older_images(handle, keep_latest))
+            .map_err(PyValueError::new_err)
+    }
+
+    /// How many images in the canonical conversation still hold their bytes.
+    fn held_image_count(&self, py: Python<'_>) -> PyResult<usize> {
+        let engine = Arc::clone(&self.engine);
+        let handle = self.required_handle()?;
+        py.detach(move || engine.held_image_count(handle))
+            .map_err(PyValueError::new_err)
+    }
+
     fn close(&mut self, py: Python<'_>) -> PyResult<()> {
         let Some(handle) = self.handle.take() else {
             return Ok(());

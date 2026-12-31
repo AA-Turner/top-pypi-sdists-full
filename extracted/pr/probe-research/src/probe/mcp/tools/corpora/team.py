@@ -3,12 +3,16 @@
 from __future__ import annotations
 from typing import Any
 from ....shared.reads.search_contract import (
+    MATCHED_COMMAND,
     BackendCorpus,
     Channel,
     ChannelError,
     EntityType,
     MatchMode)
-from probe.mcp.tools.shaping.people import to_people_cards
+from probe.generated.enums import ChunkKind
+from probe.mcp.generated.views import View
+from probe.mcp.tools.shaping.people import to_people_cards, to_person_card
+from probe.mcp.tools.view import _supported_views
 from probe.sdk.reads import links
 
 
@@ -206,12 +210,66 @@ def _read_github_author(row: dict) -> str | None:
     return author.strip()
 
 
+def _read_session(row: dict) -> dict | None:
+    """The chat a semantic hit is, or None. An older server sends no `session`, only the id."""
+    session = row.get("session")
+    if isinstance(session, dict) and session.get("id"):
+        return session
+    session_id = row.get("session_id")
+    return {"id": session_id} if isinstance(session_id, str) and session_id else None
+
+
+def _make_session_result(session: dict, row: dict, why_matched: dict) -> dict:
+    """A chat in the tool's result shape: `entity(refs=["session:<id>"], view="transcript")` opens it, at `card.line`.
+    `row` is its semantic hit, empty for a chat found by its name alone."""
+    chunks = [chunk for chunk in row.get("chunks") or [] if isinstance(chunk, dict)]
+    best = chunks[0] if chunks else {}
+    people = to_people_cards(row.get("people"), show_id=False)
+    card = {
+        # Beside a name only: without one it is the result's name.
+        "opening_message": session.get("opening_message") if session.get("name") else None,
+        "owner": to_person_card(session.get("owner"), show_id=False) or (people[0] if people else None),
+        "last_active_at": session.get("last_active_at") or row.get("updated_at"),
+        "source_url": session.get("url") or row.get("source_url"),
+        # The server names a conversation line only; a command-only match opens at the command.
+        "line": session.get("line") or best.get("line"),
+        "snippet": row.get("snippet"),
+        "matched": MATCHED_COMMAND if best.get("kind") == ChunkKind.activity else None,
+    }
+    name = session.get("label") or row.get("title")
+    return {
+        "entity_type": EntityType.SESSION,
+        "id": session["id"],
+        **({"name": name} if name else {}),
+        "card": {key: value for key, value in card.items() if value not in (None, "")},
+        "why_matched": why_matched,
+        "resource": None,
+    }
+
+
+def get_named_sessions(response: Any) -> list[tuple[dict, dict]]:
+    """The chats whose NAME matched, as the other channels' (result, row) pairs. No row stands behind one."""
+    cards = response.get("sessions") if isinstance(response, dict) else None
+    return [
+        (_make_session_result(card, {}, _why_matched(MatchMode.EXACT, Channel.EXACT)), {})
+        for card in (cards if isinstance(cards, list) else [])
+        if isinstance(card, dict) and card.get("id")
+    ]
+
+
+def get_offered_views(kind: str) -> list[str]:
+    """The views a search answer offers for a kind. A chat's card says nothing its result does not: read it instead."""
+    return [View.TRANSCRIPT.value] if kind == EntityType.SESSION else _supported_views(kind)
+
+
 def _semantic_result(row: dict, *, keyword: bool = False, api_base_url: str | None = None) -> dict:
     """A semantic-channel document hit (engine) in the tool's result shape. A hit
     resolved to a run, experiment, project or saved paper carries its dashboard
     page as `url` (as the exact channel's does); a document hit has no page and none.
     A paper hit (ref kind `paper`) carries `id`, so `entity(refs=["paper:<id>"])`
     opens it; it has no `research://` resource.
+
+    A transcript hit is a chat, `entity_type: "session"` (`_make_session_result`), never a document.
 
     `keyword` labels a hit the backend's keyword search found (BM25, no model):
     same card, `why_matched` says `keyword` so it is never read as a meaning match.
@@ -224,6 +282,14 @@ def _semantic_result(row: dict, *, keyword: bool = False, api_base_url: str | No
     `get_entity` route -- see #112's contract notes) and `card.doc_id` is their
     one address. Collapse/dedupe is unaffected: `_collapse_experiments` only
     keys experiment/run rows, which still carry `id`."""
+    why_matched = _why_matched(
+        MatchMode.KEYWORD if keyword else MatchMode.SEMANTIC,
+        Channel.KEYWORD if keyword else Channel.SEMANTIC,
+        score=row.get("score"),
+        reason=_chunk_reason(row),
+    )
+    if (session := _read_session(row)) is not None:
+        return _make_session_result(session, row, why_matched)
     ref = row.get("ref") or {}
     kind = ref.get("kind") if isinstance(ref, dict) else None
     entity_id = ref.get("id") if isinstance(ref, dict) else None
@@ -260,8 +326,6 @@ def _semantic_result(row: dict, *, keyword: bool = False, api_base_url: str | No
             # apart from a transcript meant parsing a doc id.
             "updated_at",
             "corpus",
-            # A transcript hit's whole session id: the engine's title holds only 8 hex characters of it.
-            "session_id",
         )
         if row.get(key) is not None
     }
@@ -277,26 +341,37 @@ def _semantic_result(row: dict, *, keyword: bool = False, api_base_url: str | No
         "entity_type": kind or EntityType.DOCUMENT,
         **({"id": entity_id} if kind else {}),
         "card": card,
-        "why_matched": _why_matched(
-            MatchMode.KEYWORD if keyword else MatchMode.SEMANTIC,
-            Channel.KEYWORD if keyword else Channel.SEMANTIC,
-            score=row.get("score"),
-            reason=_chunk_reason(row),
-        ),
+        "why_matched": why_matched,
         "resource": resource,
         **({"url": url} if url else {}),
     }
 
 
-def _interleave(first: list[dict], second: list[dict]) -> list[dict]:
+def _merge_by_turns(*channels: list) -> list:
     """Fair round-robin merge — the backend returns per-channel sections with no
-    merged ranking, so neither channel gets to starve the other."""
-    merged: list[dict] = []
-    for index in range(max(len(first), len(second))):
-        if index < len(first):
-            merged.append(first[index])
-        if index < len(second):
-            merged.append(second[index])
+    merged ranking, so no channel gets to starve another."""
+    return [
+        channel[index]
+        for index in range(max(map(len, channels), default=0))
+        for channel in channels
+        if index < len(channel)
+    ]
+
+
+def merge_channels(
+    exact: list[tuple[dict, dict]], semantic: list[tuple[dict, dict]], named: list[tuple[dict, dict]]
+) -> list[tuple[dict, dict]]:
+    """The three channels' (result, row) pairs in one order. A chat found by its name AND by what was said is one
+    result: at the better of its two places, carrying the passage."""
+    said = {hit["id"]: (hit, row) for hit, row in semantic if hit["entity_type"] == EntityType.SESSION}
+    merged: list[tuple[dict, dict]] = []
+    seen: set[str] = set()
+    for hit, row in _merge_by_turns(exact, semantic, [said.get(hit["id"], (hit, row)) for hit, row in named]):
+        if hit["entity_type"] == EntityType.SESSION:
+            if hit["id"] in seen:
+                continue
+            seen.add(hit["id"])
+        merged.append((hit, row))
     return merged
 
 
@@ -324,6 +399,8 @@ def get_collapse_key(row: dict) -> Any:
         EntityType.PROJECT,
         EntityType.EXPERIMENT,
         EntityType.RUN,
+        # Already one result a chat; keyed here so a later page knows it whichever channel finds it.
+        EntityType.SESSION,
     ):
         return None  # never deduped, never dropped
     return (row.get("entity_type"), row.get("id"))

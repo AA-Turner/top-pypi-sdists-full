@@ -9,7 +9,7 @@ from __future__ import annotations
 CORE_DESTINATIONS: tuple[str, ...] = (
     "artifacts",
     "metrics",
-    "span",
+    "timeline",
     "notes",
     "lineage",
     "workspace",

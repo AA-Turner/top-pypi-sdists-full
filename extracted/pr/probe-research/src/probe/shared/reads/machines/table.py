@@ -7,8 +7,12 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from probe.generated.units import BYTES_PER_GIB, format_byte_rate
+
+from .readings import format_measurement
+
 NO_READING = "no reading"
-_GIB = 1024**3
+_GIB = BYTES_PER_GIB
 
 
 @dataclass(frozen=True)
@@ -58,18 +62,14 @@ def format_percent(value: float | None, *, is_estimated: bool = False) -> str:
     return f"{value:.0f}%" + (" (estimated)" if is_estimated else "")
 
 
-def format_reading(value: float | None, unit: str) -> str:
-    return NO_READING if value is None else f"{value:.0f} {unit}"
+def format_reading(value: float | None, key: str) -> str:
+    """`88 °C`: a whole number in the reading's unit."""
+    return NO_READING if value is None else format_measurement(key, round(value)) or NO_READING
 
 
 def format_rate(value: float | None) -> str:
     """Bytes a second: `410 MB/s`."""
-    if value is None:
-        return NO_READING
-    for size, unit in ((1e9, "GB/s"), (1e6, "MB/s")):
-        if value >= size:
-            return f"{value / size:.1f} {unit}"
-    return f"{value / 1e3:.0f} kB/s"
+    return NO_READING if value is None else format_byte_rate(value)
 
 
 def format_span(seconds: float | None) -> str:

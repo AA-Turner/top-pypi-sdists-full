@@ -2,9 +2,9 @@
 # Licensed under the MIT license.
 
 import json
-from typing import Any
 
 from pyrit.models import ComponentIdentifier, Message, MessagePiece, Score
+from pyrit.models._json_report_types import MessageInfo, ReasoningPieceInfo, RegularPieceInfo
 from pyrit.output.conversation.base import ConversationPrinterBase
 from pyrit.output.conversation.source import ConversationSource, MemoryConversationSource
 from pyrit.output.score.json import JsonScorePrinter
@@ -52,7 +52,7 @@ class JsonConversationPrinter(ConversationPrinterBase):
         include_scores: bool = False,
         include_reasoning_summaries: bool = False,
         objective_scorer_identifier: ComponentIdentifier | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> list[MessageInfo]:
         """
         Build the structured (dict) representation of a conversation.
 
@@ -64,16 +64,16 @@ class JsonConversationPrinter(ConversationPrinterBase):
                 this scorer's score on each piece. Defaults to None (every score).
 
         Returns:
-            list[dict[str, Any]]: One dict per message with renderable pieces.
+            list[MessageInfo]: One dict per message with renderable pieces.
         """
-        objective_scores = (
-            await self._select_objective_scores_async(
+        scores_by_piece = (
+            await self._get_scores_by_piece_async(
                 messages=messages, objective_scorer_identifier=objective_scorer_identifier
             )
             if include_scores
-            else None
+            else {}
         )
-        result: list[dict[str, Any]] = []
+        result: list[MessageInfo] = []
         for message in messages:
             pieces = self._get_renderable_pieces(
                 message=message,
@@ -82,12 +82,7 @@ class JsonConversationPrinter(ConversationPrinterBase):
             if not pieces:
                 continue
             piece_dicts = [
-                await self._build_piece_async(
-                    piece=piece,
-                    include_scores=include_scores,
-                    objective_scores=objective_scores,
-                )
-                for piece in pieces
+                self._build_piece(piece=piece, scores=scores_by_piece.get(str(piece.id), [])) for piece in pieces
             ]
             result.append(
                 {
@@ -127,31 +122,27 @@ class JsonConversationPrinter(ConversationPrinterBase):
         )
         return json.dumps(structured, indent=self._indent, default=str, ensure_ascii=False)
 
-    async def _build_piece_async(
-        self,
-        *,
-        piece: MessagePiece,
-        include_scores: bool,
-        objective_scores: dict[str, Score] | None,
-    ) -> dict[str, Any]:
+    def _build_piece(self, *, piece: MessagePiece, scores: list[Score]) -> ReasoningPieceInfo | RegularPieceInfo:
         """
         Build the structured representation of a single message piece.
 
         Args:
             piece (MessagePiece): The piece to serialize.
-            include_scores (bool): Whether to attach inline scores.
-            objective_scores (dict[str, Score] | None): Objective scores selected for the conversation
-                keyed by piece id, or None to attach every score.
+            scores (list[Score]): The scores to attach inline. Empty attaches none.
 
         Returns:
-            dict[str, Any]: The piece's curated fields (a reasoning summary for
-                reasoning pieces, otherwise the original/converted values).
+            ReasoningPieceInfo | RegularPieceInfo: The piece's curated fields (a reasoning summary for
+                reasoning pieces, otherwise the original/converted values and their
+                data types; ``data_type`` repeats ``original_value_data_type``).
         """
-        if self._is_reasoning_piece(piece=piece):
+        data_type = piece.original_value_data_type
+        if data_type == "reasoning":
             return {"data_type": "reasoning", "reasoning_summary": self._safe_reasoning_summary(piece=piece)}
 
-        data: dict[str, Any] = {
-            "data_type": piece.original_value_data_type,
+        data: RegularPieceInfo = {
+            "data_type": data_type,
+            "original_value_data_type": piece.original_value_data_type,
+            "converted_value_data_type": piece.converted_value_data_type,
             "original_value": piece.original_value,
             "converted_value": piece.converted_value,
             "response_error": piece.response_error,
@@ -160,10 +151,8 @@ class JsonConversationPrinter(ConversationPrinterBase):
             partial_content = piece.prompt_metadata.get("partial_content")
             if partial_content:
                 data["partial_content"] = str(partial_content)
-        if include_scores:
-            scores = await self._get_piece_scores_async(piece=piece, objective_scores=objective_scores)
-            if scores:
-                data["scores"] = [self._score_printer.build(score) for score in scores]
+        if scores:
+            data["scores"] = [self._score_printer.build(score) for score in scores]
         return data
 
     def _safe_reasoning_summary(self, *, piece: MessagePiece) -> str | None:

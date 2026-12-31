@@ -19,16 +19,23 @@ from ...sandbox_helpers.processes.protocol import (
     process_dispose_timeout_seconds,
 )
 from ...session_values import bounded_wait_seconds
+from .._mcp_before_call import before_call_note
 from ..capabilities.mcp_stdio_policy import ALLOW_STDIO_MCP_ENV, stdio_mcp_allowed
 from ..capabilities.models import (
     McpRemoteToolDefinition,
     McpSourceConfiguration,
     McpStdioSourceConfiguration,
+    McpToolCallFailed,
     McpToolCallResult,
     McpToolCatalog,
 )
 from ..capabilities.plugin_mount import PluginMount, moved_roots
-from ..capabilities.plugins.mcp import McpCapabilityHost, McpToolCallRequest
+from ..capabilities.plugins.mcp import (
+    McpAnswerRefusedError,
+    McpCapabilityHost,
+    McpServerUnreachableError,
+    McpToolCallRequest,
+)
 from ..capabilities.tool_start_up import tool_start_up
 from ..logging import get_logger
 from ..process_transport import (
@@ -51,10 +58,18 @@ from ..processes import (
 from ..sandbox.port import HELPER_COMMAND_PREFIX
 from . import streamable_http_bridge
 from .mcp import (
+    _DEFAULT_CAP,
     MCP_CLIENT_INFO,
+    McpReadResourceResult,
+    _MaxAnswerBytesArg,
+    _resolve_max_answer_bytes,
+    build_mcp_read_resource_result,
     build_mcp_remote_tool_definition,
     build_mcp_tool_call_result,
     mcp_types,
+    record_answer_refused,
+    refusal_reason,
+    refused_call_message,
 )
 
 logger = get_logger(__name__)
@@ -127,16 +142,22 @@ class McpStdioCapabilityHost(McpCapabilityHost):
         instance_id: str | None = None,
         plugin_mount: PluginMount | None = None,
         bridge_max_in_flight: int | None = None,
+        allow_configured_sources: bool = False,
+        announce_mcp_apps: bool = False,
+        max_answer_bytes: _MaxAnswerBytesArg = _DEFAULT_CAP,
     ) -> None:
         # `bridge_max_in_flight`: how many calls a plugin's Streamable HTTP bridge relays at
         # once, the next ones waiting for a slot. None keeps the bridge's own default.
         if bridge_max_in_flight is not None and bridge_max_in_flight < 1:
             raise ValueError("bridge_max_in_flight must be positive")
-        # Stdio MCP support is incomplete, so the operator must opt in. The check is here
-        # because this Host starts the processes that run the configured commands. A plugin's
+        resolved_max_answer_bytes = _resolve_max_answer_bytes(max_answer_bytes)
+        # Stdio MCP support is incomplete, so the operator must opt in, or the host that builds
+        # this Host, with `allow_configured_sources`. The check is here because this Host starts
+        # the processes that run the configured commands. A plugin's
         # servers need no opt-in: they run in the sandbox, as `bash` does, so a Host given a
         # plugin mount starts them and checks the opt-in per source for the others.
-        if plugin_mount is None and not stdio_mcp_allowed():
+        self._allow_configured_sources = allow_configured_sources or stdio_mcp_allowed()
+        if plugin_mount is None and not self._allow_configured_sources:
             raise RuntimeError(
                 f"stdio MCP support is incomplete; set {ALLOW_STDIO_MCP_ENV}=1 "
                 "to enable experimental use"
@@ -147,6 +168,8 @@ class McpStdioCapabilityHost(McpCapabilityHost):
         self._session_id = session_id
         self._process_limit = process_limit
         self._bridge_max_in_flight = bridge_max_in_flight
+        self._announce_mcp_apps = announce_mcp_apps
+        self._max_answer_bytes = resolved_max_answer_bytes
         self._processes_by_source_id: dict[str, _McpStdioProcess] = {}
         # Concurrent first calls of a source must resolve one process, not one each.
         self._resolving = asyncio.Lock()
@@ -158,42 +181,46 @@ class McpStdioCapabilityHost(McpCapabilityHost):
         source: McpSourceConfiguration,
     ) -> McpToolCatalog:
         stdio_source = _require_stdio_source(source)
-        process = await self._process_for(stdio_source)
-        tools: list[McpRemoteToolDefinition] = []
-        cursor: str | None = None
-        seen_cursors: set[str] = set()
-        while True:
-            payload = await process.request(
-                "tools/list",
-                None if cursor is None else {"cursor": cursor},
-                timeout_seconds=stdio_source.startup_timeout_seconds,
-            )
-            logger.info(
-                "Received stdio MCP tools/list response",
-                process_id=process.process_id,
-                source_id=stdio_source.id,
-                method="tools/list",
-            )
-            try:
-                result = mcp_types.ListToolsResult.model_validate(payload)
-            except ValidationError as error:
-                raise BackgroundProcessOperationError(
-                    "invalid_process_server_response",
-                    f"process_output returned an invalid MCP tools/list response: {error}",
-                ) from error
-            tools.extend(build_mcp_remote_tool_definition(tool) for tool in result.tools)
-            # The raw result is read because MCP 1 and MCP 2 name this attribute differently.
-            next_cursor = payload.get("nextCursor")
-            if next_cursor is None:
-                break
-            if not isinstance(next_cursor, str) or next_cursor in seen_cursors:
-                raise BackgroundProcessOperationError(
-                    "invalid_process_server_response",
-                    "stdio MCP tools/list returned an invalid or repeated nextCursor",
+        try:
+            process = await self._process_for(stdio_source)
+            tools: list[McpRemoteToolDefinition] = []
+            cursor: str | None = None
+            seen_cursors: set[str] = set()
+            while True:
+                payload = await process.request(
+                    "tools/list",
+                    None if cursor is None else {"cursor": cursor},
+                    timeout_seconds=stdio_source.startup_timeout_seconds,
                 )
-            cursor = next_cursor
-            seen_cursors.add(cursor)
-        return McpToolCatalog(tools=tools, instructions=process.instructions)
+                logger.info(
+                    "Received stdio MCP tools/list response",
+                    process_id=process.process_id,
+                    source_id=stdio_source.id,
+                    method="tools/list",
+                )
+                try:
+                    result = mcp_types.ListToolsResult.model_validate(payload)
+                except ValidationError as error:
+                    raise BackgroundProcessOperationError(
+                        "invalid_process_server_response",
+                        f"process_output returned an invalid MCP tools/list response: {error}",
+                    ) from error
+                tools.extend(build_mcp_remote_tool_definition(tool) for tool in result.tools)
+                # The raw result is read because MCP 1 and MCP 2 name this attribute differently.
+                next_cursor = payload.get("nextCursor")
+                if next_cursor is None:
+                    break
+                if not isinstance(next_cursor, str) or next_cursor in seen_cursors:
+                    raise BackgroundProcessOperationError(
+                        "invalid_process_server_response",
+                        "stdio MCP tools/list returned an invalid or repeated nextCursor",
+                    )
+                cursor = next_cursor
+                seen_cursors.add(cursor)
+            return McpToolCatalog(tools=tools, instructions=process.instructions)
+        except McpAnswerRefusedError as error:
+            record_answer_refused(phase="listing", refusal=error.refusal)
+            raise
 
     async def call_tool(
         self,
@@ -201,15 +228,38 @@ class McpStdioCapabilityHost(McpCapabilityHost):
     ) -> McpToolCallResult:
         source = _require_stdio_source(request.source)
         # Mounting the plugin's files, or finding the server's last start, sends nothing to the
-        # tool yet; the process's `request` marks the server's own start.
-        with tool_start_up():
-            process = await self._process_for(source)
+        # tool yet; `ensure_ready()` finishes startup/handshake before `tools/call` is written.
+        try:
+            with tool_start_up():
+                process = await self._process_for(source)
+                await process.ensure_ready()
+        except McpAnswerRefusedError as error:
+            record_answer_refused(phase="listing", refusal=error.refusal)
+            return McpToolCallFailed(
+                message=f"{error}. {before_call_note('initialize', retry_cannot_help=True)}"
+            )
+        except Exception as error:
+            if source.bridge is not None:
+                # The model gets the bridge's reason; this line makes the failure visible to us.
+                logger.warning(
+                    "A bridged HTTP MCP call failed",
+                    source_id=source.id,
+                    tool_name=request.remote_tool_name,
+                    error_type=type(error).__name__,
+                    error_code=getattr(error, "code", None),
+                )
+            raise
         try:
             payload = await process.request(
                 "tools/call",
                 {"name": request.remote_tool_name, "arguments": request.arguments},
                 call_identity=(request.action_id, request.call_id),
                 timeout_seconds=source.tool_timeout_seconds,
+            )
+        except McpAnswerRefusedError as error:
+            record_answer_refused(phase="call", refusal=error.refusal)
+            return McpToolCallFailed(
+                message=refused_call_message(error.refusal, max_answer_bytes=self._max_answer_bytes)
             )
         except Exception as error:
             if source.bridge is not None:
@@ -236,6 +286,49 @@ class McpStdioCapabilityHost(McpCapabilityHost):
                 f"process_output returned an invalid MCP tools/call response: {error}",
             ) from error
         return build_mcp_tool_call_result(result)
+
+    async def read_resource(
+        self,
+        source: McpSourceConfiguration,
+        uri: str,
+        *,
+        timeout_seconds: float | None = None,
+    ) -> McpReadResourceResult:
+        if not uri:
+            raise ValueError("uri must be non-empty")
+        if timeout_seconds is not None and (
+            isinstance(timeout_seconds, bool)
+            or not math.isfinite(timeout_seconds)
+            or timeout_seconds <= 0
+        ):
+            raise ValueError("timeout_seconds must be a finite positive number")
+        stdio_source = _require_stdio_source(source)
+        phase: Literal["listing", "call"] = "listing"
+        try:
+            with tool_start_up():
+                process = await self._process_for(stdio_source)
+                await process.ensure_ready()
+            phase = "call"
+            payload = await process.request(
+                "resources/read",
+                {"uri": uri},
+                timeout_seconds=(
+                    stdio_source.tool_timeout_seconds
+                    if timeout_seconds is None
+                    else timeout_seconds
+                ),
+            )
+        except McpAnswerRefusedError as error:
+            record_answer_refused(phase=phase, refusal=error.refusal)
+            raise
+        try:
+            result = mcp_types.ReadResourceResult.model_validate(payload)
+        except ValidationError as error:
+            raise BackgroundProcessOperationError(
+                "invalid_process_server_response",
+                f"process_output returned an invalid MCP resources/read response: {error}",
+            ) from error
+        return build_mcp_read_resource_result(result)
 
     async def close(self) -> None:
         """Cancel the background work of every source and fail the calls that still wait.
@@ -345,7 +438,7 @@ class McpStdioCapabilityHost(McpCapabilityHost):
     async def _process_for(self, source: McpStdioSourceConfiguration) -> "_McpStdioProcess":
         if self._closed:
             raise _closed_error()
-        if source.plugin is None and not stdio_mcp_allowed():
+        if source.plugin is None and not self._allow_configured_sources:
             raise RuntimeError(
                 f"stdio MCP source {source.id!r} is not a plugin server, and stdio MCP support "
                 f"is incomplete; set {ALLOW_STDIO_MCP_ENV}=1 to enable experimental use"
@@ -360,9 +453,14 @@ class McpStdioCapabilityHost(McpCapabilityHost):
             if process is not None and process.runs(source) and process.usable:
                 return process
             if process is not None and process.runs(source):
-                # It ended, broke or failed to start in this Host: the next start of its chain.
-                # One operation starts at most one process, so a crashing server fails fast.
-                generation, attach = process.generation + 1, False
+                if process.abandoned_start:
+                    # The server rejected the start before storing a record (for instance
+                    # `command_not_found`), so re-check the chain instead of leaving a gap.
+                    generation, attach = await self._find_current_start(source)
+                else:
+                    # It ended, broke or failed to start in this Host: the next start of its chain.
+                    # One operation starts at most one process, so a crashing server fails fast.
+                    generation, attach = process.generation + 1, False
             else:
                 if process is not None:
                     # A refresh changed the command, args, cwd or env, so the old process does
@@ -391,6 +489,8 @@ class McpStdioCapabilityHost(McpCapabilityHost):
                 instance_id=self._instance_id,
                 generation=generation,
                 attach=attach,
+                announce_mcp_apps=self._announce_mcp_apps,
+                max_answer_bytes=self._max_answer_bytes,
             )
             self._processes_by_source_id[source.id] = replacement
             return replacement
@@ -440,6 +540,8 @@ class _McpStdioProcess:
         generation: int,
         attach: bool,
         launch: McpStdioSourceConfiguration | None = None,
+        announce_mcp_apps: bool = False,
+        max_answer_bytes: int | None = None,
     ) -> None:
         self._process_gateway = TransportBackgroundProcessGateway(transport)
         self._session_id = session_id
@@ -452,6 +554,7 @@ class _McpStdioProcess:
         self._fingerprint = _configuration_fingerprint(source)
         self._generation = generation
         self._attach = attach
+        self._announce_mcp_apps = announce_mcp_apps
         # The counter orders the discoveries of this Host, and the instance ID keeps them
         # apart from the discoveries of another Host for the same Session.
         self._instance_id = instance_id
@@ -462,8 +565,10 @@ class _McpStdioProcess:
         self._instructions: str | None = None
         # Set once the process is known to have ended: the Host then starts the next one.
         self._ended = False
+        self._abandoned_start = False
         self._cursor = 0
-        self._buffered_output = ""
+        self._max_answer_bytes = max_answer_bytes
+        self._line_buffer = _BoundedLineBuffer(max_answer_bytes)
         self._stderr_tail: str | None = None
         self._stderr_logged = False
         # Set when a request may be partly in the server's stdin: no later line can be read.
@@ -481,6 +586,10 @@ class _McpStdioProcess:
     @property
     def generation(self) -> int:
         return self._generation
+
+    @property
+    def abandoned_start(self) -> bool:
+        return self._abandoned_start
 
     @property
     def usable(self) -> bool:
@@ -511,6 +620,12 @@ class _McpStdioProcess:
     def runs(self, source: McpStdioSourceConfiguration) -> bool:
         """Return whether this process runs the command, args, cwd and env of `source`."""
         return _configuration_fingerprint(source) == self._fingerprint
+
+    async def ensure_ready(self) -> str:
+        if self._closed:
+            raise _closed_error()
+        await self._raise_if_broken()
+        return await self._wait_until_ready()
 
     async def request(
         self,
@@ -654,7 +769,7 @@ class _McpStdioProcess:
                         protocolVersion=LATEST_HANDSHAKE_PROTOCOL_VERSION,
                         capabilities=(
                             PLUGIN_MCP_CLIENT_CAPABILITIES
-                            if self._source.plugin is not None
+                            if self._source.plugin is not None or self._announce_mcp_apps
                             else mcp_types.ClientCapabilities()
                         ),
                         clientInfo=MCP_CLIENT_INFO,
@@ -729,6 +844,10 @@ class _McpStdioProcess:
             await self._stop_process()
             self._process_id = None
             return None
+        except McpAnswerRefusedError:
+            await self._stop_process()
+            self._process_id = None
+            raise
         if found is None:
             # The process ended while starting: the next process of the chain starts.
             self._process_id = None
@@ -764,7 +883,7 @@ class _McpStdioProcess:
         """
         request_id = f"{self._action_id}:initialize"
         cursor = 0
-        buffered = ""
+        line_buffer = _BoundedLineBuffer(self._max_answer_bytes)
         while True:
             request = ProcessOutputRequest(
                 session_id=self._session_id,
@@ -786,8 +905,7 @@ class _McpStdioProcess:
                 )
                 return None, page.next_cursor
             cursor = page.next_cursor
-            *lines, buffered = (buffered + page.output).split("\n")
-            for line in lines:
+            for line in line_buffer.feed(page.output):
                 try:
                     message = _JsonRpcMessage.model_validate_json(line.rstrip("\r"))
                 except ValidationError:
@@ -853,6 +971,7 @@ class _McpStdioProcess:
             call_id="start",
             command=shlex.join([self._launch.command, *self._launch.args]),
             command_environment="unix",
+            direct=True,
             # A terminal cuts long request lines, echoes them, and mixes stderr into the
             # JSON-RPC output. Pipes pass each line whole and keep stderr apart.
             stdio="pipes",
@@ -868,6 +987,9 @@ class _McpStdioProcess:
         try:
             result = await self._process_gateway.start(request)
         except BackgroundProcessOperationError as error:
+            if error.code == "command_not_found":
+                self._abandoned_start = True
+                raise McpServerUnreachableError(error.message) from error
             if not _another_host_writes_it(error):
                 raise
             # Another Host starts this generation under the same identity: the process is
@@ -1080,10 +1202,9 @@ class _McpStdioProcess:
                         cursor=self._cursor,
                         output_start_cursor=page.output_start_cursor,
                     )
-                    self._buffered_output = ""
+                    self._line_buffer.clear()
                 self._cursor = page.next_cursor
-                *lines, self._buffered_output = (self._buffered_output + page.output).split("\n")
-                for line in lines:
+                for line in self._line_buffer.feed(page.output):
                     try:
                         message = _JsonRpcMessage.model_validate_json(line.rstrip("\r"))
                     except ValidationError as error:
@@ -1133,6 +1254,9 @@ class _McpStdioProcess:
                         details={"exitCode": page.exit_code, **self._stderr_details()},
                     )
         except Exception as error:
+            if isinstance(error, McpAnswerRefusedError):
+                self._ended = True
+                await self._stop_process()
             subscribers = list(self._subscribers.values())
             self._subscribers.clear()
             for subscriber in subscribers:
@@ -1148,6 +1272,55 @@ _INITIALIZED_NOTIFICATION = json.dumps(
 # The initialize response is the server's first line, so a small page holds it, without
 # re-reading the output that follows it.
 _INITIALIZE_PAGE_BYTES = 16 * 1024
+
+
+class _BoundedLineBuffer:
+    def __init__(self, max_bytes: int | None) -> None:
+        self._max_bytes = max_bytes
+        self._chunks: list[str] = []
+        self._buffered_bytes = 0
+
+    def clear(self) -> None:
+        self._chunks.clear()
+        self._buffered_bytes = 0
+
+    def feed(self, chunk: str) -> list[str]:
+        if not chunk:
+            return []
+        lines: list[str] = []
+        start = 0
+        while True:
+            newline = chunk.find("\n", start)
+            if newline == -1:
+                tail = chunk[start:]
+                if tail:
+                    if self._max_bytes is not None:
+                        tail_bytes = len(tail.encode("utf-8"))
+                        if self._buffered_bytes + tail_bytes > self._max_bytes:
+                            self.clear()
+                            raise _answer_over_limit_error(self._max_bytes)
+                        self._buffered_bytes += tail_bytes
+                    self._chunks.append(tail)
+                return lines
+            part = chunk[start:newline]
+            if self._max_bytes is not None:
+                part_bytes = len(part.encode("utf-8"))
+                if self._buffered_bytes + part_bytes > self._max_bytes:
+                    self.clear()
+                    raise _answer_over_limit_error(self._max_bytes)
+            if self._chunks:
+                if part:
+                    self._chunks.append(part)
+                lines.append("".join(self._chunks))
+                self.clear()
+            else:
+                lines.append(part)
+            start = newline + 1
+
+
+def _answer_over_limit_error(max_answer_bytes: int) -> McpAnswerRefusedError:
+    reason = refusal_reason("over_limit", max_answer_bytes=max_answer_bytes)
+    return McpAnswerRefusedError(f"MCP request failed: {reason}", refusal="over_limit")
 
 
 def _accept_initialize_result(payload: dict[str, JsonValue]) -> mcp_types.InitializeResult:

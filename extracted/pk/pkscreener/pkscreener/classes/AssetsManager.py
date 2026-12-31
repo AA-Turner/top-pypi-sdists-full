@@ -113,6 +113,11 @@ class PKAssetsManager:
     _freshCacheVerdicts = set()  # see loadStockData: skips re-unpickling just to check freshness
     _stock_code_cache = {}
     _stock_code_cache_time = {}
+    _encrypted_manifest_cache = None
+    _encrypted_manifest_time = 0.0
+    _encrypted_data_cache = {} 
+    # (isIntraday, latest_date, is_trial, has_paid_key) -> {symbol: split_dict}
+     
     
     fetcher = Fetcher.screenerStockDataFetcher()
     configManager = ConfigManager.tools()
@@ -822,6 +827,57 @@ class PKAssetsManager:
         
         return default_timezone.localize(datetime.now())
 
+
+    @staticmethod
+    def _enforce_free_plan_cutoff(stockDict):
+        """For Free/Trial users, strip any rows from the current/latest trading date (T)
+        so only T-1 and earlier sessions are ever visible, regardless of data source."""
+        if not stockDict:
+            return stockDict
+        try:
+            from pkscreener.classes.PKUserRegistration import PKUserRegistration
+            if PKUserRegistration.isTrustedRunner() or (
+                PKUserRegistration.sessionValidated()
+                and not PKUserRegistration.isTrialMode()
+                and PKUserRegistration.hasPaidPlan()
+            ):
+                return stockDict
+        except Exception:
+            return stockDict
+
+        latest_td = PKDateUtilities.tradingDate()
+        cutoff_exclude_str = (
+            latest_td.strftime("%Y-%m-%d")
+            if hasattr(latest_td, "strftime")
+            else str(latest_td)[:10]
+        )
+        trimmed_symbols = 0
+        for sym, entry in list(stockDict.items()):
+            if isinstance(entry, dict) and "index" in entry and "data" in entry:
+                idx_list = entry.get("index") or []
+                rows = entry.get("data") or []
+                if len(idx_list) == len(rows) and idx_list:
+                    kept_idx = []
+                    kept_rows = []
+                    for idx, row in zip(idx_list, rows):
+                        if str(idx)[:10] < cutoff_exclude_str:
+                            kept_idx.append(idx)
+                            kept_rows.append(row)
+                    if len(kept_idx) != len(idx_list):
+                        entry["index"] = kept_idx
+                        entry["data"] = kept_rows
+                        trimmed_symbols += 1
+            elif isinstance(entry, pd.DataFrame) and not entry.empty:
+                mask = pd.to_datetime(entry.index, errors="coerce").strftime("%Y-%m-%d") < cutoff_exclude_str
+                if not mask.all():
+                    stockDict[sym] = entry.loc[mask]
+                    trimmed_symbols += 1
+        if trimmed_symbols > 0:
+            default_logger().info(
+                f"Free/Trial T-1 cutoff enforced: stripped rows >= {cutoff_exclude_str} for {trimmed_symbols} symbols."
+            )
+        return stockDict
+
     @staticmethod
     def _apply_fresh_ticks_to_data(stockDict, stockCodes=None):
         """
@@ -839,6 +895,19 @@ class PKAssetsManager:
         import threading
         
         if not stockDict:
+            return stockDict
+        try:
+            from pkscreener.classes.PKUserRegistration import PKUserRegistration
+            if not PKUserRegistration.isTrustedRunner() and (
+                PKUserRegistration.isTrialMode()
+                or not PKUserRegistration.sessionValidated()
+                or not PKUserRegistration.hasPaidPlan()
+            ):
+                default_logger().debug(
+                    "Skipping live data merge in Free/Trial or unvalidated session (T-1 data only)."
+                )
+                return stockDict
+        except Exception:
             return stockDict
         isTrading = PKDateUtilities.isTradingTime() and (PKDateUtilities.wasTradedOn() or not PKDateUtilities.isTodayHoliday()[0])
         if not isTrading:
@@ -957,11 +1026,18 @@ class PKAssetsManager:
                 existing_rows = stock_data.get('data', [])
                 columns = stock_data.get('columns', [])
                 
-                # Build today_row with Adj Close if needed
+                # Build today_row matching all columns (Adj Close + any extra fundamental columns)
                 today_row = tick_info['row'].copy()
-                if len(columns) == 6:
-                    today_row.append(tick_info['row'][3])
-                
+                if len(columns) > len(today_row):
+                    prev_row = existing_rows[-1] if existing_rows else None
+                    for col_idx in range(len(today_row), len(columns)):
+                        col_name = str(columns[col_idx]).strip().lower()
+                        if col_name == 'adj close':
+                            today_row.append(tick_info['row'][3])
+                        elif prev_row is not None and col_idx < len(prev_row):
+                            today_row.append(prev_row[col_idx])
+                        else:
+                            today_row.append(None)
                 # Check if today's date exists (using date string comparison)
                 tick_date = tick_info['date']
                 has_today = False
@@ -1894,6 +1970,214 @@ class PKAssetsManager:
         # default_logger().debug(f"Attempted fresh download of {len(stockCodes)} stocks and downloaded {len(processedStocks)} stocks. {len(leftOutStocks)} stocks remaining/ignored.")
         return stockDict, leftOutStocks
 
+    @staticmethod
+    def _fetch_datakeys_turso_http():
+        """Query latest (baseKey, paidKey) from Turso over HTTPS (works in frozen binaries without libsql)."""
+        try:
+            from PKDevTools.classes.Environment import PKEnvironment
+            secrets = PKEnvironment().allSecrets or {}
+            tdu = (os.environ.get("TDU") or secrets.get("TDU") or "").strip().strip("'\"")
+            tat = (os.environ.get("TAT") or secrets.get("TAT") or "").strip().strip("'\"")
+            if not tdu or not tat:
+                return None, None
+            http_url = tdu.replace("libsql://", "https://").rstrip("/") + "/v2/pipeline"
+            payload = {
+                "requests": [
+                    {
+                        "type": "execute",
+                        "stmt": {
+                            "sql": "SELECT baseKey, paidKey FROM datakeys ORDER BY keyDate DESC LIMIT 1"
+                        },
+                    },
+                    {"type": "close"},
+                ]
+            }
+            resp = requests.post(
+                http_url,
+                json=payload,
+                headers={"Authorization": f"Bearer {tat}", "Content-Type": "application/json"},
+                timeout=15,
+            )
+            if resp.status_code != 200:
+                return None, None
+            rows = resp.json().get("results", [{}])[0].get("response", {}).get("result", {}).get("rows", [])
+            if rows and len(rows[0]) >= 2:
+                return rows[0][0].get("value"), rows[0][1].get("value")
+        except Exception as exc:
+            default_logger().debug(f"Turso HTTP datakeys lookup failed: {exc}")
+        return None, None
+
+    @staticmethod
+    def _resolve_session_data_keys():
+        """Return (baseKey, paidKey, is_trial) from in-memory user PDF or DBManager (CI runner)."""
+        from pkscreener.classes.PKUserRegistration import PKUserRegistration
+        if PKUserRegistration.isTrustedRunner():
+            env_base = os.environ.get("PK_DATA_BASE_KEY")
+            env_paid = os.environ.get("PK_DATA_PAID_KEY")
+            if env_base or env_paid:
+                return env_base, env_paid, False
+            try:
+                from PKDevTools.classes.DBManager import DBManager
+                keys = DBManager().getDataKeys() or {}
+                if keys.get("baseKey") or keys.get("paidKey"):
+                    return keys.get("baseKey"), keys.get("paidKey"), False
+            except Exception:
+                pass
+            base_k, paid_k = PKAssetsManager._fetch_datakeys_turso_http()
+            return base_k, paid_k, False
+        base_k, paid_k = PKUserRegistration.getDataKeys()
+        return base_k, paid_k, PKUserRegistration.isTrialMode()
+
+    @staticmethod
+    def _fetch_encrypted_blob(filename: str, forceRedownload: bool = False) -> bytes:
+        """Cache and return encrypted .pkl.enc bytes from actions-data-download (never plaintext)."""
+        data_dir = Archiver.get_user_data_dir()
+        local_enc = os.path.join(data_dir, filename)
+        if os.path.exists(local_enc) and not forceRedownload and os.path.getsize(local_enc) > 64:
+            with open(local_enc, "rb") as f:
+                return f.read()
+        url = f"https://raw.githubusercontent.com/pkjmesra/PKScreener/actions-data-download/actions-data-download/{filename}"
+        resp = requests.get(url, timeout=60)
+        if resp.status_code != 200 or len(resp.content) <= 64:
+            return b""
+        tmp_path = local_enc + ".tmp"
+        with open(tmp_path, "wb") as f:
+            f.write(resp.content)
+        os.replace(tmp_path, local_enc)
+        return resp.content
+
+    @staticmethod
+    def _decrypt_day_payloads(base_blob: bytes, delta_blob: bytes, latest_date: str,
+                              base_key: str, paid_key: str, is_trial: bool) -> dict:
+        """Decrypt Base (T-1) and optionally Paid Delta (T) strictly in memory."""
+        from PKDevTools.classes.PKDataCrypto import PKDataCrypto
+        base_dict = PKDataCrypto.decryptPickle(
+            base_blob, base_key, aad=f"{latest_date}:base".encode("utf-8")
+        )
+        if paid_key and not is_trial and delta_blob:
+            delta_dict = PKDataCrypto.decryptPickle(
+                delta_blob, paid_key, aad=f"{latest_date}:delta".encode("utf-8")
+            )
+            return PKDataCrypto.mergeBaseAndDelta(base_dict, delta_dict)
+        return base_dict
+
+    @staticmethod
+    def _load_encrypted_market_data(stockDict, isIntraday=False, forceRedownload=False,
+                                    stockCodes=None, isTrading=False):
+        """Download and decrypt Base+Delta (daily) or Intraday .pkl.enc strictly in memory."""
+        try:
+            from PKDevTools.classes.PKDataCrypto import PKDataCrypto
+            base_key, paid_key, is_trial = PKAssetsManager._resolve_session_data_keys()
+            if not base_key and not paid_key:
+                return stockDict, False
+            now = time.time()
+            if (
+                not forceRedownload
+                and PKAssetsManager._encrypted_manifest_cache is not None
+                and (now - PKAssetsManager._encrypted_manifest_time) < 300
+            ):
+                manifest = PKAssetsManager._encrypted_manifest_cache
+            else:
+                manifest_url = "https://raw.githubusercontent.com/pkjmesra/PKScreener/actions-data-download/actions-data-download/data_manifest.json"
+                mr = requests.get(manifest_url, timeout=30)
+                if mr.status_code != 200:
+                    return stockDict, False
+                manifest = mr.json()
+                PKAssetsManager._encrypted_manifest_cache = manifest
+                PKAssetsManager._encrypted_manifest_time = now
+            latest_date = manifest.get("latest_date", "")
+            target_dmy = manifest.get("target_date_dmy", "")
+            cache_key = (bool(isIntraday), latest_date, bool(is_trial), bool(paid_key))
+            cached_normalized = None if forceRedownload else PKAssetsManager._encrypted_data_cache.get(cache_key)
+            if cached_normalized is not None:
+                requested = set(stockCodes) if stockCodes else None
+                for stock, split_dict in cached_normalized.items():
+                    if requested is None or stock in requested:
+                        stockDict[stock] = split_dict
+                if isTrading and not isIntraday and paid_key and not is_trial and len(stockDict) > 0:
+                    stockDict = PKAssetsManager._apply_fresh_ticks_to_data(stockDict, stockCodes=stockCodes)
+                return stockDict, len(stockDict) > 0
+            if isIntraday:
+                if not paid_key or is_trial:
+                    OutputControls().printOutput(
+                        colorText.WARN
+                        + "\n  [!] Intraday data requires an active Paid subscription."
+                        + colorText.END
+                    )
+                    return stockDict, False
+                enc_name = f"intraday_stock_data_{target_dmy}.pkl.enc"
+                blob = PKAssetsManager._fetch_encrypted_blob(enc_name, forceRedownload=forceRedownload)
+                if not blob:
+                    blob = PKAssetsManager._fetch_encrypted_blob("intraday_1m_candles.pkl.enc", forceRedownload=forceRedownload)
+                if not blob:
+                    return stockDict, False
+                raw = PKDataCrypto.decryptBytes(blob, paid_key, aad=f"{latest_date}:intraday:minute".encode("utf-8"))
+                stockData = pickle.loads(raw)
+            else:
+                if not base_key:
+                    return stockDict, False
+                base_blob = PKAssetsManager._fetch_encrypted_blob(manifest["base_file"], forceRedownload=forceRedownload)
+                if not base_blob:
+                    return stockDict, False
+                delta_blob = b""
+                if paid_key and not is_trial and manifest.get("delta_file"):
+                    delta_blob = PKAssetsManager._fetch_encrypted_blob(manifest["delta_file"], forceRedownload=forceRedownload)
+                stockData = PKAssetsManager._decrypt_day_payloads(
+                    base_blob, delta_blob, latest_date, base_key, paid_key, is_trial
+                )
+                if is_trial or not paid_key:
+                    prev_session_str = f"before {latest_date}"
+                    try:
+                        for _df in stockData.values():
+                            if isinstance(_df, pd.DataFrame) and not _df.empty:
+                                prev_session_str = pd.to_datetime(_df.index).max().strftime("%d %b %Y (%Y-%m-%d)")
+                                break
+                    except Exception:
+                        pass
+                    OutputControls().printOutput(
+                        colorText.WARN
+                        + f"\n  [!] Free Plan: Showing scan results up to previous trading session ({prev_session_str})."
+                        + f"\n      Today's ({latest_date}) scan results are available only for Premium/Paid users."
+                        + colorText.END
+                    )
+
+            if not stockData:
+                return stockDict, False
+            normalized_all = {}
+            ohlcv_cols = ["open", "high", "low", "close", "volume"]
+            for stock, df_or_dict in stockData.items():
+                if str(stock).isdigit():
+                    continue
+                if isinstance(df_or_dict, pd.DataFrame):
+                    clean_df = pd.DataFrame(index=df_or_dict.index)
+                    for col in ohlcv_cols:
+                        lo, up = col, col.capitalize()
+                        lo_s = (df_or_dict[lo].iloc[:, 0] if isinstance(df_or_dict[lo], pd.DataFrame) else df_or_dict[lo]) if lo in df_or_dict.columns else None
+                        up_s = (df_or_dict[up].iloc[:, 0] if isinstance(df_or_dict[up], pd.DataFrame) else df_or_dict[up]) if up in df_or_dict.columns else None
+                        if lo_s is not None and up_s is not None:
+                            clean_df[col] = lo_s.fillna(up_s)
+                        elif lo_s is not None:
+                            clean_df[col] = lo_s
+                        elif up_s is not None:
+                            clean_df[col] = up_s
+                    for col in df_or_dict.columns:
+                        if col.lower() not in ohlcv_cols and col not in clean_df.columns:
+                            clean_df[col] = df_or_dict[col]
+                    df_or_dict = clean_df.to_dict("split")
+                normalized_all[stock] = df_or_dict
+            PKAssetsManager._encrypted_data_cache[cache_key] = normalized_all
+            requested = set(stockCodes) if stockCodes else None
+            for stock, split_dict in normalized_all.items():
+                if requested is None or stock in requested:
+                    stockDict[stock] = split_dict
+            if isTrading and not isIntraday and paid_key and not is_trial and len(stockDict) > 0:
+                stockDict = PKAssetsManager._apply_fresh_ticks_to_data(stockDict, stockCodes=stockCodes)
+            return stockDict, len(stockDict) > 0
+        except Exception as exc:
+            default_logger().debug(f"Encrypted market data load fallback: {exc}")
+            return stockDict, False
+
+
     @track_performance("PKAssetsManager_loadStockData")
     @PKHalo(text='  [+] Downloading fresh instruments and their data from Data Providers...', spinner='dots')
     def loadStockData(
@@ -2024,10 +2308,18 @@ class PKAssetsManager:
             f"Stock data cache file:{cache_file} exists ->{str(exists)}"
         )
         stockDataLoaded = False
+        # Prefer encrypted Base (T-1) + Paid Delta (T) payloads decrypted strictly in memory
+        stockDict, stockDataLoaded = PKAssetsManager._load_encrypted_market_data(
+            stockDict,
+            isIntraday=isIntraday,
+            forceRedownload=forceRedownload,
+            stockCodes=stockCodes,
+            isTrading=isTrading,
+        )
         # copyFilePath = os.path.join(Archiver.get_user_data_dir(), f"copy_{cache_file}")
         # if os.path.exists(copyFilePath):
         #     shutil.copy(copyFilePath,srcFilePath) # copy is the saved source of truth
-        if os.path.exists(srcFilePath) and not forceRedownload:
+        if not stockDataLoaded and os.path.exists(srcFilePath) and not forceRedownload:
             # Check if local cache is stale OR has insufficient data before loading
             is_local_stale = False
             has_insufficient_data = False
@@ -2209,7 +2501,8 @@ class PKAssetsManager:
                     filtered_final[code] = stockDict[code]
             stockDict = filtered_final
             default_logger().debug(f"Final filter: returning {len(stockDict)} of {len(stockCodes)} requested stocks")
-        
+        # Enforce T-1 data cutoff for Free/Trial users across all data-loading paths
+        stockDict = PKAssetsManager._enforce_free_plan_cutoff(stockDict)
         # start_backup()
         return stockDict
 

@@ -7,6 +7,8 @@ import os
 import threading
 import time
 from typing import Any
+
+from probe.generated.api_paths import ME
 from ..settings import settings as config_module
 from ..settings.hosted import is_same_service
 from ..settings.key_home import get_saved_server
@@ -193,6 +195,9 @@ class CredentialsMixin:
         ingest_fingerprint = credential_fingerprint(None, ingest)
         if ingest_fingerprint:
             stamp["ingest_fingerprint"] = ingest_fingerprint
+        # Which of them a shell must set to send these writes (`get_own_key_variables`): told now, by value, as the login
+        # may be another by the time a message says so. [] too: without it the write is an older client's.
+        stamp["own_keys"] = self._list_own_keys(source, stored)
         # A per-run token's run: the journal refuses this client's writes for any other run
         # (`Journal._base_op`), which the server would answer 404. Read off the credential `/v1`
         # sends: a team key that outranks a run token on `token` may write any run.
@@ -218,6 +223,21 @@ class CredentialsMixin:
             stamp["customer_id"] = str(recorded["customer_id"])
             stamp["user_id"] = str(recorded["user_id"])
         return stamp
+
+    def _list_own_keys(self, source: CredentialSource, stored: dict) -> list[str]:
+        """The variables of the keys this job had for itself: not those of the login ``stored`` for this server."""
+        from ..delivery import outbox as outbox_worker
+
+        token, ingest = self.settings.token, self.settings.ingest_token
+        is_login = source == CredentialSource.CONFIG
+        login = stored if is_login or is_same_service(get_saved_server(stored), self.settings.base_url) else {}
+        own = []
+        if token and not is_login and token != login.get(config_module.TOKEN_KEY):
+            own.append(config_module.TOKEN_ENV)
+        is_copy = outbox_worker.is_copied_login(credential_fingerprint(None, ingest))
+        if ingest and not is_copy and ingest != login.get(config_module.INGEST_TOKEN_KEY):
+            own.append(config_module.INGEST_TOKEN_ENV)
+        return own
 
     def _get_bearer_run_id(self, token: str | None) -> str | None:
         """The run this client's writes are restricted to with ``token`` as its login: the run of
@@ -444,7 +464,7 @@ class CredentialsMixin:
         probe_transport.settings = copy.copy(self.settings)
         probe_transport.settings.token = token
         probe_transport.max_retries = 0
-        response = probe_transport.request("GET", "/v1/me", idempotent=True, timeout=5.0)
+        response = probe_transport.request("GET", ME, idempotent=True, timeout=5.0)
         who = response.json() if response.content else {}
         record_role(token, self.settings.base_url, who)
         if seen is not None and isinstance(who.get("scopes"), list):

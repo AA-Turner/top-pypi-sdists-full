@@ -61,6 +61,9 @@ class Domain:
             privacy_enabled (bool | Unset):
             dnssec_enabled (bool | Unset):
             site_id (None | Unset | UUID): The site this domain points at, if any.
+            renews_with_us (bool | Unset): Whether the platform renews this domain, so `auto_renew` and `expires_at` are its
+                own. True for a registered domain and for a `connected` .id domain held in our managed account; false for a
+                domain that renews at another registrar.
             transfer_sent_at (datetime.datetime | None | Unset): While a transfer-in is open (`ownership_mode` =
                 `transferring_in`), when the registrar accepted the transfer request ("with the registrar since" a date).
                 Rewritten when a retry sends a new request. Null on every other domain, and on a transfer sent before this was
@@ -108,6 +111,7 @@ class Domain:
     privacy_enabled: bool | Unset = UNSET
     dnssec_enabled: bool | Unset = UNSET
     site_id: None | Unset | UUID = UNSET
+    renews_with_us: bool | Unset = UNSET
     transfer_sent_at: datetime.datetime | None | Unset = UNSET
     delegation_state: None | str | Unset = UNSET
     site_serves: bool | Unset = UNSET
@@ -192,6 +196,8 @@ class Domain:
         else:
             site_id = self.site_id
 
+        renews_with_us = self.renews_with_us
+
         transfer_sent_at: None | str | Unset
         if isinstance(self.transfer_sent_at, Unset):
             transfer_sent_at = UNSET
@@ -266,6 +272,8 @@ class Domain:
             field_dict["dnssec_enabled"] = dnssec_enabled
         if site_id is not UNSET:
             field_dict["site_id"] = site_id
+        if renews_with_us is not UNSET:
+            field_dict["renews_with_us"] = renews_with_us
         if transfer_sent_at is not UNSET:
             field_dict["transfer_sent_at"] = transfer_sent_at
         if delegation_state is not UNSET:
@@ -426,6 +434,8 @@ class Domain:
 
         site_id = _parse_site_id(d.pop("site_id", UNSET))
 
+        renews_with_us = d.pop("renews_with_us", UNSET)
+
         def _parse_transfer_sent_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
                 return data
@@ -515,6 +525,7 @@ class Domain:
             privacy_enabled=privacy_enabled,
             dnssec_enabled=dnssec_enabled,
             site_id=site_id,
+            renews_with_us=renews_with_us,
             transfer_sent_at=transfer_sent_at,
             delegation_state=delegation_state,
             site_serves=site_serves,

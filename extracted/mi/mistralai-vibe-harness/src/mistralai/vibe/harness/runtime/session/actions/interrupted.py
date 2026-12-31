@@ -8,11 +8,11 @@ or may not have taken effect. Every Host builds that result here.
 from collections.abc import Iterable, Mapping
 
 from ....core import protocol as core_protocol
+from ...tools.models import TOOL_EXECUTION_INTERRUPTED_CODE
 from ...tools.sandbox import builtin_tool_retry_mode
 from ..state import PendingAction, PendingHostAction
 from .models import ActionExecutionResult
 
-TOOL_EXECUTION_INTERRUPTED_CODE = "tool_execution_interrupted"
 OUTCOME_UNKNOWN_ADVICE = (
     "It may or may not have taken effect, inspect the current state before retrying."
 )
@@ -131,7 +131,6 @@ def _tool_name(
 
 __all__ = [
     "OUTCOME_UNKNOWN_ADVICE",
-    "TOOL_EXECUTION_INTERRUPTED_CODE",
     "TOOL_EXECUTION_INTERRUPTED_MESSAGE",
     "interrupted_hook_call_result",
     "interrupted_on_restore",

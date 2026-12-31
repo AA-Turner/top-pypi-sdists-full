@@ -15,7 +15,7 @@ ACEs at every start (one read each) and adds what is missing - as him, who may c
 A start is CreateProcessWithLogonW as that user, suspended, into a job of its own (spawn._OWN), then let go: on a window station and
 desktop of its own, so it cannot read his clipboard or send a key or a message to his windows.
 """
-import ctypes, ctypes.wintypes as W, os, secrets, subprocess, sys, threading, time
+import ctypes, ctypes.wintypes as W, os, secrets, shutil, subprocess, sys, threading, time
 from pathlib import Path
 from .sandbox import NOT_YET
 
@@ -147,21 +147,24 @@ INHERIT, INHERIT_ONLY, ROOT_OK = 3, 0x8, 0x80 | 0x20 | 0x100000    # SUB_CONTAIN
 def aces(path, mode: int, mask: int) -> list:
     "[(mode, mask, inheritance)] the one place carries for the agents' user - a denied folder two (above), anything else one."
     d = os.path.isdir(path)
-    if mode == DENY and d: return [(DENY, ALL, INHERIT | INHERIT_ONLY), (DENY, mask & ~ROOT_OK, 0)]
+    if mask == ROOT_OK: return [(mode, mask, 0)]                                 # ...a folder on the way (ways): itself, nothing under it
+    if mode == DENY and d: return [(DENY, ALL, INHERIT | INHERIT_ONLY), (DENY, mask & ~ROOT_OK, 0), (GRANT, ROOT_OK, 0)]
     return [(mode, mask, INHERIT if d else 0)]
 
 def has(path, s, want: list) -> bool:
     """Does `path` carry, as ACEs of its OWN (not inherited) for SID `s`, each of `want` (aces()): an allow or a deny, inherit-only or not, and
     a deny's exact mask - so a wall set up before (a DENY ALL on the folder itself) is mended to today's shape."""
     got = _own(path, s)
-    return all(any(t == (1 if m == DENY else 0) and f == (i & INHERIT_ONLY) and (m != DENY or k == mask) for t, k, f in got) for m, mask, i in want)
+    return all(any(t == (1 if m == DENY else 0) and f == (i & INHERIT_ONLY) and (k == mask if m == DENY else mask == ROOT_OK or k != ROOT_OK)
+               for t, k, f in got) for m, mask, i in want)
 
 def serves(path, s, want: list) -> bool:
     """Does the wall `path` carries already do what `want` (aces()) asks, if not in today's shape - each deny there, shutting at least as much,
     each grant there? Then a start need not wait while it is mended (the owner's live app, 2026-12-08: a narrower deny on Taskuary's home
     held every agent for the minutes Windows took to walk the folder again, under a wall that shut more than the new one)."""
     got = _own(path, s)
-    return all(any(t == (1 if m == DENY else 0) and f == (i & INHERIT_ONLY) and k & mask == mask for t, k, f in got) for m, mask, i in want)
+    return all(any(t == (1 if m == DENY else 0) and f == (i & INHERIT_ONLY) and k & mask == mask for t, k, f in got) for m, mask, i in want
+               if m == DENY or not any(x[0] == DENY for x in want))
 
 def _own(path, s) -> list:
     "[(0 allow | 1 deny, mask, inherit-only bit)] of SID `s`'s ACEs on `path` that are its own, not inherited."
@@ -231,10 +234,18 @@ def holds(d, policy: dict) -> bool:
     d = os.path.join(os.path.normcase(os.path.abspath(d)), '')
     return any(os.path.normcase(os.path.abspath(b)).startswith(d) for b, _ in policy['back'])
 
+def ways(policy: dict) -> list:
+    """The folders of his profile above each part the agents reach, by name: Node looks at every folder on the way to what it runs, and until his
+    profile's grant had walked that far - minutes, on a computer in use - AppData refused even that look, so Codex died as it started (a new
+    machine, 2026-12-30: "EPERM: operation not permitted, lstat ...AppData"). Looked at and passed through, never listed."""
+    home, own = Path.home(), {os.path.normcase(str(p)) for p in (*policy['deny'], *(b for b, _ in policy['back']), policy['home'])}
+    up = {str(d) for b in (*(b for b, _ in policy['back']), policy['home']) for d in Path(b).parents if home in d.parents}
+    return sorted(d for d in up if os.path.normcase(d) not in own)
+
 def places(policy: dict) -> list:
-    "[(path, mode, mask)] the wall is made of, in the order they go on: his profile, the denies, what comes back, the agent home."
+    "[(path, mode, mask)] the wall is made of, in the order they go on: his profile, the denies, the folders on the way, what comes back, the agent home."
     return [(str(Path.home()), GRANT, MODIFY), *((d, DENY, ALL & ~LIST if holds(d, policy) else ALL) for d in policy['deny']),
-            *((b, GRANT, MODIFY if w else READ) for b, w in policy['back']), (policy['home'], GRANT, ALL)]
+            *((d, GRANT, ROOT_OK) for d in ways(policy)), *((b, GRANT, MODIFY if w else READ) for b, w in policy['back']), (policy['home'], GRANT, ALL)]
 
 # NO PLACE MENDED TWICE (a real-data replay, 2026-12-09: two agents started together on a fresh home each read every place as unwalled and
 # each walked it - 35 s, "9 place(s) mended" on both): a place is mended under its own lock, looked at again inside it, so a start that came
@@ -379,10 +390,14 @@ def install(policy: dict = None, pw: str = None) -> dict:
     return {'user': name, 'sid': sid_str(s), 'acl': done, 'acl_secs': round(w - acl_t, 2), 'profile_secs': round(time.monotonic() - w, 2),
             'secs': round(time.monotonic() - t, 2)}
 
+def end_all(name: str):
+    "Every program the agents' user still runs, ended: Windows keeps a user, and its folder, for as long as one of its programs is open."
+    subprocess.run(['taskkill', '/F', '/FI', f'USERNAME eq {name}'], capture_output=True, creationflags=0x08000000, timeout=30)
+
 def uninstall(policy: dict = None) -> dict:
     "Take it all back (elevated): our ACEs off every place, the user and its profile gone, the key deleted."
     from . import sandbox
-    policy, name = policy or sandbox.policy(), user_name()
+    policy, name, left = policy or sandbox.policy(), user_name(), []
     if (s := sid(name)):
         # ...EACH PLACE'S OWN ACE ONLY, NEVER A WALK (a fresh-machine uninstall, 2026-12-21: past his admin yes it stood at "Uninstalling
         # Taskuary..." - taking the profile's inherited ACE back rewrote every file of his profile): the user goes next, and an ACE left on a
@@ -391,12 +406,23 @@ def uninstall(policy: dict = None) -> dict:
             if os.path.lexists(p):
                 try: set_ace(p, s, REVOKE, walk=False)
                 except OSError: pass
-        ss = sid_str(s)
-        _dll('netapi32').NetUserDel(None, name)
-        _dll('userenv').DeleteProfileW(ss, None, None)
+        # ...AND SAYS WHAT STAYED (the owner, 2026-12-30: "when unistalls it keeps those users why???"): both answers were dropped, and an agent's
+        # program still running holds the profile. The profile goes FIRST, while its user still names it, and is asked for again until it lets go
+        # ...and they are ENDED, not waited for (the owner, 2026-12-30: "just make unisntall remove everything like a normal company"): a Codex sign-in
+        # left open held the user past the wait, and he was told to remove it himself
+        ss, end = sid_str(s), time.monotonic() + 60
+        while True:
+            end_all(name)
+            if (gone := bool(_dll('userenv').DeleteProfileW(ss, None, None))) or ctypes.get_last_error() in (2, 3) or time.monotonic() > end: break
+            time.sleep(1)
+        code = _dll('netapi32').NetUserDel(None, name)
+        if code not in (0, 2221): left.append(f'Windows kept the user {name} (error {code})')
+        home = os.path.join(os.environ.get('SystemDrive', 'C:') + '\\', 'Users', name)
+        if os.path.isdir(home): shutil.rmtree(home, ignore_errors=True)
+        if os.path.isdir(home): left.append(f'its folder stays, something still uses it: {home}')
     _hide(name, False)
     _key_file().unlink(missing_ok=True); _KEY.clear()
-    return {'user': name, 'removed': bool(s)}
+    return {'user': name, 'removed': bool(s), 'left': left}
 
 # --- the desktop -------------------------------------------------------------------------------------------------------------------
 class _SA(ctypes.Structure): _fields_ = [('n', W.DWORD), ('sd', ctypes.c_void_p), ('inherit', W.BOOL)]
@@ -541,7 +567,7 @@ def main(argv) -> int:
     for o in ('--user', '--profile', '--home', '--agent-home'): ap.add_argument(o, required=True)
     a = ap.parse_args(argv)
     os.environ.update(USERNAME=a.user, USERPROFILE=a.profile, HOME=a.profile, TASKUARY_HOME=a.home, TASKUARY_AGENT_HOME=a.agent_home)
-    try: print(json.dumps((install if a.act == 'install' else uninstall)())); return 0
+    try: print(json.dumps(r := (install if a.act == 'install' else uninstall)())); return 3 if r.get('left') else 0
     except OSError as e: print(json.dumps({'error': str(e)})); return 1
 
 if __name__ == '__main__': sys.exit(main(sys.argv[1:]) if os.name == 'nt' else 'the Windows wall is Windows only')

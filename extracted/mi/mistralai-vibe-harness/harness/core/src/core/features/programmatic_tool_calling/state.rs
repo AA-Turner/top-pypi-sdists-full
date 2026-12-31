@@ -8,7 +8,7 @@ use crate::core::features::permissions::GrantKey;
 use crate::core::features::programmatic_tool_calling::ProgrammaticName;
 use crate::core::features::programmatic_tool_calling::execution::serialized_len;
 use crate::core::features::programmatic_tool_calling::model::{
-    OperationUnknown, PartialEvaluation, ToolFunction, ToolKind, ToolState, ToolStateItem,
+    PartialEvaluation, ToolFunction, ToolKind, ToolState, ToolStateItem,
 };
 use crate::core::features::programmatic_tool_calling::time_budget::{
     ProgramClock, is_shortened_sleep, shortened_sleep_result, sleep_seconds,
@@ -83,53 +83,50 @@ impl ProgramContinuation {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ProgramFunctionRecord {
-    pub(crate) name: String,
-    pub(crate) arguments: Value,
-}
-
-#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ProgramOperationRecord {
     InternalResolved {
+        unknown: UnknownFields,
         id: String,
         value: Value,
     },
     InternalRejected {
+        unknown: UnknownFields,
         id: String,
         error: Value,
     },
     ExternalPending {
         id: String,
-        function: ProgramFunctionRecord,
+        function: ToolFunction,
         pending: Box<PendingProgramOperation>,
     },
     ExternalResolved {
+        unknown: UnknownFields,
         id: String,
-        function: ProgramFunctionRecord,
+        function: ToolFunction,
         value: Value,
         content: Vec<ContentBlock>,
     },
     ExternalRejected {
+        unknown: UnknownFields,
         id: String,
-        function: ProgramFunctionRecord,
+        function: ToolFunction,
         error: Value,
         content: Vec<ContentBlock>,
     },
 }
 
-/// A program operation record with the fields a newer build wrote on its
-/// checkpoint object. The fields sit beside the record.
+/// The operation and its own checkpoint fields, independent of its current state.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ProgramOperation {
     pub(crate) record: ProgramOperationRecord,
-    pub(crate) unknown: OperationUnknown,
+    pub(crate) unknown: UnknownFields,
 }
 
 impl From<ProgramOperationRecord> for ProgramOperation {
     fn from(record: ProgramOperationRecord) -> Self {
         Self {
             record,
-            unknown: OperationUnknown::default(),
+            unknown: UnknownFields::new(),
         }
     }
 }
@@ -190,7 +187,7 @@ impl PendingProgramOperation {
             external: PendingExternalCall::awaiting_approval(
                 call,
                 grant_key,
-                ApprovalName::Programmatic(programmatic_name),
+                ApprovalName::programmatic(programmatic_name),
             ),
             requested_sleep_seconds: None,
         }
@@ -215,7 +212,6 @@ pub(super) fn resolve_tool_state(
         unreachable!();
     };
     operation.state = settled_tool_state(kind, id, function, result);
-    operation.unknown.forget_stage();
     Ok(())
 }
 
@@ -268,6 +264,7 @@ fn settled_tool_state(
             function,
             error: tool_rejection(error, structured_content),
             content: retained_program_content(content),
+            unknown: UnknownFields::new(),
         },
         ToolResult::Success {
             content,
@@ -281,6 +278,7 @@ fn settled_tool_state(
                 function,
                 result,
                 content: retained_program_content(content),
+                unknown: UnknownFields::new(),
             }
         }
     }
@@ -493,10 +491,7 @@ impl ProgramExecution {
     ) -> Result<Action, CoreError> {
         let operation = self.awaiting_pre_hook_operation_mut(hook_action_id)?;
         operation.requested_sleep_seconds = sleep_seconds(effective_call);
-        let call_id = operation.external.call.call_id.clone();
-        let action = operation.external.send(sent_call, now_unix_ms, turn_id);
-        self.forget_stage(&call_id);
-        Ok(action)
+        Ok(operation.external.send(sent_call, now_unix_ms, turn_id))
     }
 
     pub(super) fn await_approval_after_pre_hook(
@@ -508,25 +503,12 @@ impl ProgramExecution {
         turn_id: &str,
     ) -> Result<Action, CoreError> {
         let operation = self.awaiting_pre_hook_operation_mut(hook_action_id)?;
-        let call_id = operation.external.call.call_id.clone();
-        let action = operation.external.await_approval(
+        Ok(operation.external.await_approval(
             effective_call,
             grant_key,
-            ApprovalName::Programmatic(programmatic_name),
+            ApprovalName::programmatic(programmatic_name),
             turn_id,
-        );
-        self.forget_stage(&call_id);
-        Ok(action)
-    }
-
-    /// The operation `call_id` moved to its next stage, which keeps none of the fields a newer
-    /// build wrote on the stage that ended.
-    fn forget_stage(&mut self, call_id: &str) {
-        for item in &mut self.partial_evaluation.tool_state {
-            if matches!(&item.state, ToolState::Pending { id, .. } if id == call_id) {
-                item.unknown.forget_stage();
-            }
-        }
+        ))
     }
 
     fn awaiting_pre_hook_operation_mut(
@@ -566,9 +548,7 @@ impl ProgramExecution {
             Err(result) => return Some(Err(*result)),
         };
         operation.requested_sleep_seconds = sleep_seconds(&operation.external.call);
-        let call_id = operation.external.call.call_id.clone();
         let action = operation.external.send(sent_call, now_unix_ms, turn_id);
-        self.forget_stage(&call_id);
         self.sync_clock(now_unix_ms);
         Some(Ok(action))
     }
@@ -592,12 +572,10 @@ impl ProgramExecution {
             .iter_mut()
             .find(|operation| operation.external.awaits_tool(action_id))
             .ok_or_else(|| CoreError::invariant("program tool operation was not found"))?;
-        let call_id = operation.external.call.call_id.clone();
         let action =
             operation
                 .external
                 .await_post_hook(hook_binding_ids, result, duration_ms, turn_id);
-        self.forget_stage(&call_id);
         Ok(action)
     }
 
@@ -674,11 +652,10 @@ impl ProgramExecution {
                             pending.external.call.call_id
                         ));
                     }
-                    let function = ProgramFunctionRecord::from(function);
-                    validate_pending_program_operation(id, &function, pending)?;
+                    validate_pending_program_operation(id, function, pending)?;
                     ProgramOperationRecord::ExternalPending {
                         id: id.clone(),
-                        function,
+                        function: function.clone(),
                         pending: Box::new(pending.clone()),
                     }
                 }
@@ -688,12 +665,14 @@ impl ProgramExecution {
                     function,
                     result,
                     content,
+                    unknown,
                 } => {
                     validate_unique_operation_id(&mut operation_ids, id)?;
                     match kind {
                         ToolKind::Internal => {
                             validate_internal_operation(id, function, content)?;
                             ProgramOperationRecord::InternalResolved {
+                                unknown: unknown.clone(),
                                 id: id.clone(),
                                 value: result.clone(),
                             }
@@ -701,8 +680,9 @@ impl ProgramExecution {
                         ToolKind::External => {
                             validate_external_function(function)?;
                             ProgramOperationRecord::ExternalResolved {
+                                unknown: unknown.clone(),
                                 id: id.clone(),
-                                function: function.into(),
+                                function: function.clone(),
                                 value: result.clone(),
                                 content: content.clone(),
                             }
@@ -715,12 +695,14 @@ impl ProgramExecution {
                     function,
                     error,
                     content,
+                    unknown,
                 } => {
                     validate_unique_operation_id(&mut operation_ids, id)?;
                     match kind {
                         ToolKind::Internal => {
                             validate_internal_operation(id, function, content)?;
                             ProgramOperationRecord::InternalRejected {
+                                unknown: unknown.clone(),
                                 id: id.clone(),
                                 error: error.clone(),
                             }
@@ -728,8 +710,9 @@ impl ProgramExecution {
                         ToolKind::External => {
                             validate_external_function(function)?;
                             ProgramOperationRecord::ExternalRejected {
+                                unknown: unknown.clone(),
                                 id: id.clone(),
-                                function: function.into(),
+                                function: function.clone(),
                                 error: error.clone(),
                                 content: content.clone(),
                             }
@@ -766,7 +749,7 @@ impl ProgramExecution {
         let mut pending_operations = Vec::new();
         for ProgramOperation { record, unknown } in operations {
             let state = match record {
-                ProgramOperationRecord::InternalResolved { id, value } => {
+                ProgramOperationRecord::InternalResolved { id, value, unknown } => {
                     validate_unique_operation_id(&mut operation_ids, &id)?;
                     ToolState::Resolved {
                         kind: ToolKind::Internal,
@@ -774,9 +757,10 @@ impl ProgramExecution {
                         function: internal_step_function(),
                         result: value,
                         content: Vec::new(),
+                        unknown,
                     }
                 }
-                ProgramOperationRecord::InternalRejected { id, error } => {
+                ProgramOperationRecord::InternalRejected { id, error, unknown } => {
                     validate_unique_operation_id(&mut operation_ids, &id)?;
                     ToolState::Rejected {
                         kind: ToolKind::Internal,
@@ -784,6 +768,7 @@ impl ProgramExecution {
                         function: internal_step_function(),
                         error,
                         content: Vec::new(),
+                        unknown,
                     }
                 }
                 ProgramOperationRecord::ExternalPending {
@@ -792,13 +777,13 @@ impl ProgramExecution {
                     pending,
                 } => {
                     validate_unique_operation_id(&mut operation_ids, &id)?;
-                    validate_external_function_record(&function)?;
+                    validate_external_function(&function)?;
                     validate_pending_program_operation(&id, &function, &pending)?;
                     pending_operations.push(*pending);
                     ToolState::Pending {
                         kind: ToolKind::External,
                         id,
-                        function: function.into(),
+                        function,
                     }
                 }
                 ProgramOperationRecord::ExternalResolved {
@@ -806,15 +791,17 @@ impl ProgramExecution {
                     function,
                     value,
                     content,
+                    unknown,
                 } => {
                     validate_unique_operation_id(&mut operation_ids, &id)?;
-                    validate_external_function_record(&function)?;
+                    validate_external_function(&function)?;
                     ToolState::Resolved {
                         kind: ToolKind::External,
                         id,
-                        function: function.into(),
+                        function,
                         result: value,
                         content,
+                        unknown,
                     }
                 }
                 ProgramOperationRecord::ExternalRejected {
@@ -822,15 +809,17 @@ impl ProgramExecution {
                     function,
                     error,
                     content,
+                    unknown,
                 } => {
                     validate_unique_operation_id(&mut operation_ids, &id)?;
-                    validate_external_function_record(&function)?;
+                    validate_external_function(&function)?;
                     ToolState::Rejected {
                         kind: ToolKind::External,
                         id,
-                        function: function.into(),
+                        function,
                         error,
                         content,
+                        unknown,
                     }
                 }
             };
@@ -873,6 +862,7 @@ fn replay_input() -> Value {
 
 fn internal_step_function() -> ToolFunction {
     ToolFunction {
+        unknown: Default::default(),
         name: INTERNAL_STEP_FUNCTION.to_string(),
         arguments: Value::Object(serde_json::Map::new()),
     }
@@ -910,10 +900,6 @@ fn validate_internal_operation(
 }
 
 fn validate_external_function(function: &ToolFunction) -> Result<(), String> {
-    validate_external_function_record(&ProgramFunctionRecord::from(function))
-}
-
-fn validate_external_function_record(function: &ProgramFunctionRecord) -> Result<(), String> {
     if function.name.trim().is_empty() || function.name == INTERNAL_STEP_FUNCTION {
         return Err("external program function name is invalid".to_string());
     }
@@ -944,7 +930,7 @@ fn validate_pending_call(id: &str, call: &ExternalToolCall) -> Result<(), String
 
 fn validate_pending_program_operation(
     id: &str,
-    function: &ProgramFunctionRecord,
+    function: &ToolFunction,
     pending: &PendingProgramOperation,
 ) -> Result<(), String> {
     let call = &pending.external.call;
@@ -973,6 +959,7 @@ fn validate_pending_program_operation(
         ExternalCallStage::AwaitingPreHook {
             hook_action_id,
             hook_binding_ids,
+            ..
         } => {
             validate_pending_hook(
                 call,
@@ -1072,24 +1059,6 @@ fn retained_program_content(content: Vec<ContentBlock>) -> Vec<ContentBlock> {
         .collect()
 }
 
-impl From<&ToolFunction> for ProgramFunctionRecord {
-    fn from(function: &ToolFunction) -> Self {
-        Self {
-            name: function.name.clone(),
-            arguments: function.arguments.clone(),
-        }
-    }
-}
-
-impl From<ProgramFunctionRecord> for ToolFunction {
-    fn from(function: ProgramFunctionRecord) -> Self {
-        Self {
-            name: function.name,
-            arguments: function.arguments,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -1150,7 +1119,8 @@ mod tests {
                 arguments: arguments.clone(),
             },
         };
-        let function = ProgramFunctionRecord {
+        let function = ToolFunction {
+            unknown: Default::default(),
             name: "read_file".to_string(),
             arguments,
         };
@@ -1173,7 +1143,7 @@ mod tests {
 
         assert!(
             restore(
-                ProgramFunctionRecord {
+                ToolFunction {
                     name: "write_file".to_string(),
                     ..function.clone()
                 },
@@ -1197,6 +1167,7 @@ mod tests {
                 "async function main() {}".to_string(),
                 vec![
                     ProgramOperationRecord::InternalResolved {
+                        unknown: Default::default(),
                         id: "step-1".to_string(),
                         value: Value::Null,
                     }
@@ -1257,7 +1228,8 @@ mod tests {
                 vec![
                     ProgramOperationRecord::ExternalPending {
                         id: operation_id.to_string(),
-                        function: ProgramFunctionRecord {
+                        function: ToolFunction {
+                            unknown: Default::default(),
                             name: "sleep".to_string(),
                             arguments: json!({"seconds": 30}),
                         },
@@ -1311,7 +1283,8 @@ mod tests {
                 vec![
                     ProgramOperationRecord::ExternalPending {
                         id: operation_id.to_string(),
-                        function: ProgramFunctionRecord {
+                        function: ToolFunction {
+                            unknown: Default::default(),
                             name: "read_file".to_string(),
                             arguments: arguments.clone(),
                         },

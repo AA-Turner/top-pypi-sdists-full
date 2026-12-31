@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Literal, Required, TextIO, TypedDict, cast
 
 from . import (
+    command_guard,
     filesystem,
     images,
     line_endings,
@@ -33,6 +34,7 @@ from . import (
     path_policy,
     process_tree,
     running_calls,
+    text_encodings,
 )
 from ._bundle import (
     compute_bundle_digest as compute_bundle_digest,
@@ -68,7 +70,7 @@ from .workspace import (
 if TYPE_CHECKING:
     from .processes.windows import ProcessTreeJob
 
-BUNDLE_DIGEST = "sha256:e22937425e7b604fbe89950cc85572e0aec670d82c7c8aaf09b4fdab87938bec"
+BUNDLE_DIGEST = "sha256:d8c9509b457a97ae6e0349dc695678edf162e5551bebc5aa3e53762b3e637409"
 FILE_DIFF_PREVIEW_BLOCKS_ANNOTATION_KEY = "mistralai.vibe.harness.file_diff_preview_blocks"
 # The exact text a write or an edit replaced, so a reader can restore the file.
 # Not exact on hosts that redact secrets from tool output: the mask replaces them.
@@ -100,6 +102,9 @@ class SandboxHelperRequest(TypedDict, total=False):
     # Set by a Host that runs the helper in a sandbox rather than on the
     # user's machine: a new file's line ending then comes from nearby files.
     sandbox: bool
+    # The folders, besides the helper's own, that the sandbox runs from, which the file tools
+    # never reach. Set by the Host from its sandbox.
+    runtime_folders: list[str]
     # Trusted host-only authorization from one explicit local approval answer; never from the model.
     allow_outside_default_scope: bool
     authorized_path: str
@@ -288,17 +293,16 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--request-base64 or --request-file is required for tool operations")
 
     request = _decode_request(encoded_request)
+    if os.name != "nt":
+        # Only `bash` waits for a command it can stop and still answer for; any other
+        # operation stops at once, so a cancelled write, edit, or process-server startup
+        # unwinds its cleanup and does not go on.
+        signal.signal(signal.SIGTERM, _request_stop if arguments.operation == "bash" else _stop_now)
     if arguments.operation in PROCESS_OPERATIONS:
         from .processes import execute as execute_process
 
         response = execute_process(arguments.operation, request)
     else:
-        if os.name != "nt":
-            # Only `bash` waits for a command it can stop and still answer for; any other
-            # operation stops at once, so a cancelled write or edit does not go on.
-            signal.signal(
-                signal.SIGTERM, _request_stop if arguments.operation == "bash" else _stop_now
-            )
         started_at = time.monotonic()
         try:
             response = execute(arguments.operation, cast(SandboxToolRequest, request))
@@ -349,12 +353,13 @@ def _decode_request(encoded: str) -> dict[str, object]:
 
 def _read_file_window(
     target: Path,
-    encoding: str,
+    encoding: text_encodings.TextEncoding,
     *,
     offset: int,
     limit: int | None,
-) -> tuple[list[str], int, int, bool]:
-    """One candidate's window: parts, UTF-8 bytes, lines read, truncated.
+) -> tuple[list[str], int, int, bool, int]:
+    """One candidate's window: parts, UTF-8 bytes, lines read, truncated, and
+    the bytes that are not valid UTF-8 it shows as U+FFFD.
 
     Raises `UnicodeDecodeError` when the file is not text in ``encoding``, so
     the caller tries the next candidate with no state carried over.
@@ -363,28 +368,33 @@ def _read_file_window(
     returned_bytes = 0
     lines_read = 0
     was_truncated = False
-    with target.open("r", encoding=encoding, errors="strict", newline="") as handle:
+    escaped = 0
+    with target.open("r", encoding=encoding.codec, errors=encoding.errors, newline="") as handle:
         for line_index, line in enumerate(handle):
             if line_index < offset:
                 continue
             if limit is not None and lines_read >= limit:
                 was_truncated = True
                 break
-            encoded = line.encode("utf-8")
+            shown_line, line_escaped = text_encodings.shown_with_count(line)
+            encoded = shown_line.encode("utf-8")
             remaining = MAX_FILE_BYTES - returned_bytes
             if len(encoded) <= remaining:
-                parts.append(line)
+                parts.append(shown_line)
                 returned_bytes += len(encoded)
                 lines_read += 1
+                escaped += line_escaped
                 continue
             cut = encoded[:remaining].decode("utf-8", errors="ignore")
             if cut:
                 parts.append(cut)
                 returned_bytes += len(cut.encode("utf-8"))
                 lines_read += 1
+                if line_escaped:
+                    escaped += text_encodings.count_escaped(line[: len(cut)])
             was_truncated = True
             break
-    return parts, returned_bytes, lines_read, was_truncated
+    return parts, returned_bytes, lines_read, was_truncated, escaped
 
 
 def _read_file(request: Mapping[str, object]) -> tuple[JsonValue, list[JsonValue] | None]:
@@ -393,6 +403,7 @@ def _read_file(request: Mapping[str, object]) -> tuple[JsonValue, list[JsonValue
     resolved = path_policy.resolve_file_tool_path(
         workspace,
         requested_path,
+        runtime_folders=path_policy.trusted_runtime_folders(request),
         extra_roots=path_policy.get_trusted_extra_roots(request),
         allow_outside_default_scope=request.get("allow_outside_default_scope") is True,
         authorized_path=path_policy.optional_authorized_path(request),
@@ -424,14 +435,18 @@ def _read_file(request: Mapping[str, object]) -> tuple[JsonValue, list[JsonValue
                     size = max(os.fstat(handle.fileno()).st_size, len(data))
                     raise images.image_too_large(requested_path, size)
                 return images.image_read(str(target), data, mime_type)
+            sample = prefix + handle.read(line_endings.MAX_NEWLINE_SNIFF_BYTES - len(prefix))
+            lookahead = (
+                handle.read(3) if len(sample) == line_endings.MAX_NEWLINE_SNIFF_BYTES else b""
+            )
     except PermissionError as error:
         raise build_permission_denied(target) from error
     if images.is_binary(prefix):
         raise images.binary_file(requested_path)
 
     file_size_bytes = target.stat().st_size
-    for encoding in filesystem.candidate_encodings(prefix):
-        if b"\x00" in prefix and not encoding.startswith(("utf-16", "utf-32")):
+    for encoding in text_encodings.candidate_encodings(sample, lookahead=lookahead):
+        if b"\x00" in prefix and not encoding.codec.startswith(("utf-16", "utf-32")):
             raise images.binary_file(requested_path)
         try:
             attempt = _read_file_window(target, encoding, offset=offset, limit=limit)
@@ -439,19 +454,17 @@ def _read_file(request: Mapping[str, object]) -> tuple[JsonValue, list[JsonValue
             raise build_permission_denied(target) from error
         except UnicodeDecodeError:
             continue
-        parts, returned_bytes, lines_read, was_truncated = attempt
+        parts, returned_bytes, lines_read, was_truncated, escaped = attempt
         # Only the single-byte fallbacks get the control-character guard: a
         # UTF-8 or UTF-16 read keeps control characters, so a log with
         # terminal colours still reads, while a binary that decodes as
         # cp1252/latin-1 garble with C1 controls is refused.
-        if not encoding.lower().startswith(("utf-8", "utf-16", "utf-32")) and any(
-            character not in "\t\n\r\v\f\x1c\x1d\x1e\x85"
-            and (ord(character) < 32 or 127 <= ord(character) <= 159)
-            for character in "".join(parts)
-        ):
+        if not encoding.is_unicode and filesystem.has_control_characters("".join(parts)):
             raise images.binary_file(requested_path)
         break
     else:
+        if b"\x00" in prefix:
+            raise images.binary_file(requested_path)
         raise SandboxToolError(
             "invalid_encoding",
             f"Could not decode text file with supported encodings: {requested_path}",
@@ -467,6 +480,17 @@ def _read_file(request: Mapping[str, object]) -> tuple[JsonValue, list[JsonValue
         "lines_read": lines_read,
         "was_truncated": was_truncated,
     }
+    if not encoding.is_unicode:
+        output["warnings"] = [
+            f"the file is not UTF-8 and reads as {encoding.codec}; edit and"
+            " write_file keep that encoding"
+        ]
+    elif escaped:
+        output["warnings"] = [
+            f"the file has bytes that are not valid UTF-8 ({escaped} in this read):"
+            " they read as U+FFFD, and edit keeps each one where new_string keeps"
+            " its U+FFFD"
+        ]
     return output, None
 
 
@@ -493,6 +517,7 @@ def _write_file(
     resolved = path_policy.resolve_file_tool_path(
         workspace,
         requested_path,
+        runtime_folders=path_policy.trusted_runtime_folders(request),
         extra_roots=path_policy.get_trusted_extra_roots(request),
         allow_outside_default_scope=allow_outside,
         authorized_path=path_policy.optional_authorized_path(request),
@@ -546,7 +571,18 @@ def _write_file(
         workspace=workspace if resolved.is_temporary or allow_outside else resolved.root,
     )
     content_text = line_endings.from_lf(line_endings.to_lf(content_text), newline)
-    content = content_text.encode("utf-8")
+    encoding = filesystem.existing_encoding(target) if file_existed else text_encodings.UTF8
+    if encoding.bom:
+        content_text = content_text.removeprefix("\ufeff")
+    warnings: list[JsonValue] = []
+    try:
+        content = encoding.encode(content_text)
+    except UnicodeEncodeError as error:
+        content = content_text.encode("utf-8")
+        warnings.append(
+            f"the file was {encoding.codec}, which cannot hold"
+            f" {text_encodings.unencodable(error)!r}, so it was written as UTF-8"
+        )
     previous_mode: int | None = None
     previous_status: os.stat_result | None = None
     previous_text: str | None = None
@@ -562,7 +598,7 @@ def _write_file(
             ):
                 previous_raw = target.read_bytes()
                 previous_content = filesystem.replaced_file_text(target, previous_raw)
-                previous_text = previous_raw.decode("utf-8")
+                previous_text = previous_raw.decode(encoding.codec, errors="replace")
             if previous_status.st_size + len(content) <= filesystem.MAX_FILE_DIFF_PREVIEW_BYTES:
                 preview_base = previous_text
     preview_blocks = (
@@ -599,15 +635,14 @@ def _write_file(
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(temporary_path)
 
-    return (
-        {
-            "path": str(target.resolve(strict=True)),
-            "bytes_written": len(content),
-            "file_existed": file_existed,
-        },
-        preview_blocks,
-        previous_content,
-    )
+    output: dict[str, object] = {
+        "path": str(target.resolve(strict=True)),
+        "bytes_written": len(content),
+        "file_existed": file_existed,
+    }
+    if warnings:
+        output["warnings"] = warnings
+    return output, preview_blocks, previous_content
 
 
 _TEMPORARY_FILE_FLAGS = (
@@ -681,38 +716,55 @@ def _bash(request: Mapping[str, object]) -> SandboxToolResponse:
             timeout_seconds=timeout_seconds,
         )
     with contextlib.ExitStack() as files:
+        pending_fds: list[int] = []
+        readers: dict[int, BinaryIO] = {}
+        files.callback(_close_pipe_fds, pending_fds, readers)
         with _starting_command():
             stdout_file, stderr_file = _output_files(files)
-            pipes = None if os.name == "nt" else (os.pipe(), os.pipe())
-            process = subprocess.Popen(  # noqa: S602
-                command,
-                shell=isinstance(command, str),  # nosec B602 - the model's command, in its sandbox
-                cwd=workspace,
-                stdin=subprocess.DEVNULL,
-                env=_command_environment(),
-                stdout=stdout_file if pipes is None else pipes[0][1],
-                stderr=stderr_file if pipes is None else pipes[1][1],
-                start_new_session=os.name != "nt",
-                # `shell=True` hid the console window; an argument list needs the flag, as
-                # background processes pass it, or a helper without a console flashes one.
-                creationflags=process_tree.windows_creation_flags() if os.name == "nt" else 0,
-            )
-        job = _contain_windows_command(process) if os.name == "nt" else None
-        readers: dict[int, BinaryIO] = {}
-        # The call is recorded from just after its command starts until the command ends or is
-        # stopped; a stop in between finds the call. It is written inside the `try`, so a failure
-        # or a SIGTERM while it is written still stops the command.
-        call_record = contextlib.ExitStack()
+            if os.name != "nt":
+                pending_fds.extend(os.pipe())
+                pending_fds.extend(os.pipe())
+            process: subprocess.Popen[bytes] | command_guard.GuardedCommand
+            if not pending_fds:
+                process = subprocess.Popen(  # noqa: S602
+                    command,
+                    shell=isinstance(command, str),  # nosec B602 - the model's command
+                    cwd=workspace,
+                    stdin=subprocess.DEVNULL,
+                    env=_command_environment(),
+                    stdout=stdout_file,
+                    stderr=stderr_file,
+                    # `shell=True` hid the console window; an argument list needs the flag, as
+                    # background processes pass it, or a helper without a console flashes one.
+                    creationflags=process_tree.windows_creation_flags(),
+                )
+            else:
+                # The guard records the call while its command runs, and stops the command at its
+                # limit, even once this helper is killed.
+                process = command_guard.start(
+                    cast(str, command),
+                    cwd=str(workspace),
+                    env=_command_environment(),
+                    stdout=pending_fds[1],
+                    stderr=pending_fds[3],
+                    timeout_seconds=timeout_seconds,
+                    call_key=call_key,
+                )
+        job = (
+            None
+            if isinstance(process, command_guard.GuardedCommand)
+            else _contain_windows_command(process)
+        )
         try:
             if command_groups is not None:
                 _record_command_group(command_groups, process.pid)
-            call_record.enter_context(running_calls.recorded(call_key, process.pid))
-            if pipes is not None:
-                for (read_end, write_end), output in zip(
-                    pipes, (stdout_file, stderr_file), strict=True
-                ):
+            if pending_fds:
+                for output in (stdout_file, stderr_file):
+                    read_end, write_end = pending_fds[0], pending_fds[1]
+                    pending_fds.remove(write_end)
                     os.close(write_end)
                     os.set_blocking(read_end, False)
+                    pending_fds.remove(read_end)
                     readers[read_end] = output
             forwarder = (
                 partial_result_frames.OutputForwarder(
@@ -726,7 +778,8 @@ def _bash(request: Mapping[str, object]) -> SandboxToolResponse:
             )
             _wait(
                 process,
-                timeout_seconds,
+                # A guarded command's guard owns its time limit.
+                None if isinstance(process, command_guard.GuardedCommand) else timeout_seconds,
                 forwarder,
                 (stdout_file, stderr_file),
                 readers,
@@ -749,10 +802,16 @@ def _bash(request: Mapping[str, object]) -> SandboxToolResponse:
             _stop_process_tree(process, job)
             raise
         finally:
-            call_record.close()
             if job is not None:
                 with contextlib.suppress(OSError):
                     job.close()
+        if isinstance(process, command_guard.GuardedCommand):
+            timed_out = timed_out or process.timed_out
+            if process.stopped and not output_limit_reached:
+                # A stop by the call's key reached the guard: answer and exit as when told to stop.
+                stopped = True
+                if signal.getsignal(signal.SIGTERM) is _request_stop:
+                    _request_stop(signal.SIGTERM, None)
         writers_left = _discard_leftover_output(readers, write_errors)
 
         stdout, stdout_truncated = _read_output(stdout_file, max_output_bytes)
@@ -815,8 +874,8 @@ def _starting_command() -> Iterator[None]:
 
 
 def _wait(
-    process: subprocess.Popen[bytes],
-    timeout_seconds: int,
+    process: "subprocess.Popen[bytes] | command_guard.GuardedCommand",
+    timeout_seconds: int | None,
     forwarder: partial_result_frames.OutputForwarder | None,
     outputs: tuple[BinaryIO, ...],
     readers: dict[int, BinaryIO],
@@ -824,13 +883,13 @@ def _wait(
 ) -> None:
     """Wait for ``process``, copying ``readers`` into their files and forwarding them when asked.
 
-    Raises ``subprocess.TimeoutExpired`` once ``timeout_seconds`` have passed, and
+    Raises ``subprocess.TimeoutExpired`` once ``timeout_seconds``, if any, have passed, and
     ``_OutputLimitError`` once one of ``outputs`` holds more than
     ``MAX_BASH_CAPTURED_OUTPUT_BYTES``.
     """
 
     pipes = bool(readers)
-    deadline = time.monotonic() + timeout_seconds
+    deadline = time.monotonic() + timeout_seconds if timeout_seconds is not None else float("inf")
     next_frame = time.monotonic() + partial_result_frames.FRAME_INTERVAL_SECONDS
     while True:
         if _stop_requested:
@@ -892,8 +951,8 @@ def _copy_output(
             except BlockingIOError:
                 break
             if not data:
-                os.close(read_end)
                 del readers[read_end]
+                os.close(read_end)
                 break
             given += len(data)
             if os.fstat(output.fileno()).st_size <= MAX_BASH_CAPTURED_OUTPUT_BYTES:
@@ -1053,9 +1112,11 @@ def _discard_leftover_output(readers: dict[int, BinaryIO], write_errors: set[str
             readers, write_errors, timeout=_OUTPUT_CHECK_INTERVAL_SECONDS, limit=_PIPE_DRAIN_BYTES
         )
     left = list(readers)
-    if left:
-        from .processes.backend import helper_python_command  # noqa: PLC0415
+    if not left:
+        return False
+    from .processes.backend import helper_python_command  # noqa: PLC0415
 
+    try:
         subprocess.Popen(  # noqa: S603
             helper_python_command("-c", _DISCARD_SOURCE, *map(str, left)),
             stdin=subprocess.DEVNULL,
@@ -1064,10 +1125,18 @@ def _discard_leftover_output(readers: dict[int, BinaryIO], write_errors: set[str
             pass_fds=left,
             start_new_session=True,
         )
-    for read_end in left:
-        os.close(read_end)
-    readers.clear()
-    return bool(left)
+    finally:
+        _close_pipe_fds([], readers)
+    return True
+
+
+def _close_pipe_fds(pending_fds: list[int], readers: dict[int, BinaryIO]) -> None:
+    while pending_fds:
+        with contextlib.suppress(OSError):
+            os.close(pending_fds.pop())
+    while readers:
+        with contextlib.suppress(OSError):
+            os.close(readers.popitem()[0])
 
 
 _DISCARD_SOURCE = """
@@ -1092,18 +1161,18 @@ def _contain_windows_command(process: subprocess.Popen[bytes]) -> "ProcessTreeJo
 
 
 def _stop_process_tree(
-    process: subprocess.Popen[bytes], job: "ProcessTreeJob | None" = None
+    process: "subprocess.Popen[bytes] | command_guard.GuardedCommand",
+    job: "ProcessTreeJob | None" = None,
 ) -> None:
+    if isinstance(process, command_guard.GuardedCommand):
+        process.stop()
+        return
     if process.poll() is not None and job is None:
         return
-    if os.name == "nt":
-        # `kill` alone ends only the shell: the command's own processes would keep running.
-        process_tree.stop_windows_tree(process.pid, job)
-        with contextlib.suppress(OSError):
-            process.kill()
-    else:
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+    # `kill` alone ends only the shell: the command's own processes would keep running.
+    process_tree.stop_windows_tree(process.pid, job)
+    with contextlib.suppress(OSError):
+        process.kill()
     with contextlib.suppress(subprocess.TimeoutExpired):
         process.wait(timeout=5)
 

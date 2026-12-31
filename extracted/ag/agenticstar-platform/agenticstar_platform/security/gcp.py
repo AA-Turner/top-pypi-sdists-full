@@ -30,7 +30,7 @@ Example:
         project_id="my-project",
         content_safety_backend="vertex_ai_safety",
         vertex_ai_location="global",
-        vertex_judge_model="gemini-2.5-flash",
+        vertex_judge_model="gemini-3.5-flash-lite",
         vertex_harm_thresholds={
             "HARM_CATEGORY_HATE_SPEECH": "BLOCK_MEDIUM_AND_ABOVE",
             "HARM_CATEGORY_HARASSMENT": "BLOCK_MEDIUM_AND_ABOVE",
@@ -93,24 +93,14 @@ except ImportError:
     google = None
     GOOGLE_AUTH_AVAILABLE = False
 
-# vertexai availability check (Vertex AI Safety Filters + Gemini judge, Refs #1952)
+# google-genai availability check (Vertex AI Safety Filters + Gemini judge, Refs #1952)
 try:
-    import vertexai
-    from vertexai.generative_models import (
-        GenerativeModel,
-        GenerationConfig,
-        HarmBlockThreshold,
-        HarmCategory,
-        SafetySetting,
-    )
+    from google import genai
+    from google.genai import types as genai_types
     VERTEX_AI_AVAILABLE = True
 except ImportError:
-    vertexai = None
-    GenerativeModel = None
-    GenerationConfig = None
-    HarmBlockThreshold = None
-    HarmCategory = None
-    SafetySetting = None
+    genai = None
+    genai_types = None
     VERTEX_AI_AVAILABLE = False
 
 # Model Armor カテゴリ → ContentCategory マッピング
@@ -143,6 +133,21 @@ _VERTEX_PROBABILITY_SCORE = {
     "LOW": 2,
     "MEDIUM": 4,
     "HIGH": 6,
+}
+
+# Gemini judge の返事の形
+_JUDGE_RESPONSE_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "is_injection": {"type": "BOOLEAN"},
+        "confidence": {"type": "NUMBER"},
+        "attack_type": {
+            "type": "STRING",
+            "enum": ["prompt_injection", "jailbreak", "system_prompt_extraction", "none"],
+        },
+        "reason": {"type": "STRING"},
+    },
+    "required": ["is_injection", "confidence", "attack_type", "reason"],
 }
 
 # 設定 JSON の閾値文字列 → Vertex AI HarmBlockThreshold enum 名
@@ -227,9 +232,8 @@ class GCPSecurityClient(SecurityClientBase):
         self._dlp_client = None
         self._http_client: Optional[Any] = None
         self._credentials = None
-        # Vertex AI Safety Filters 用 (Refs #1952)
-        self._vertex_safety_model: Optional[Any] = None
-        self._vertex_judge_model: Optional[Any] = None
+        # Vertex AI Safety Filters + Gemini judge 用 (Refs #1952)
+        self._genai_client: Optional[Any] = None
 
         # Cloud DLP クライアント初期化
         if GCP_DLP_AVAILABLE:
@@ -263,7 +267,7 @@ class GCPSecurityClient(SecurityClientBase):
         # マーケットプレイス向け全リージョン Content Safety。
         # asia-northeast1/asia-southeast1 でも機能落ちしない多言語対応バックエンド。
         if config.content_safety_backend == "vertex_ai_safety":
-            self._init_vertex_ai_clients()
+            self._init_genai_client()
 
         self._enabled = config.enabled
 
@@ -274,47 +278,58 @@ class GCPSecurityClient(SecurityClientBase):
             f"vertex_judge_model={config.vertex_judge_model or 'none'}"
         )
 
-    def _init_vertex_ai_clients(self) -> None:
-        """Vertex AI Safety Filters + Gemini judge クライアントを初期化 (Refs #1952)
-
-        Content Safety 判定に使う Gemini モデルを2種類用意する:
-          - _vertex_safety_model: Safety Filters を通すためだけの軽量呼出用
-          - _vertex_judge_model: Prompt Injection / Jailbreak を判定する judge 用
-
-        両者を同じモデル名で回すが、責務を分けるために別インスタンスにする。
-        """
+    def _init_genai_client(self) -> None:
+        """Vertex AI の Gemini (Safety Filters・judge) を呼ぶ client を作る (Refs #1952)"""
         if not VERTEX_AI_AVAILABLE:
             logger.warning(
-                "vertexai package not available, Vertex AI content safety will not work. "
-                "Install with: pip install google-cloud-aiplatform"
+                "google-genai package not available, Vertex AI content safety will not work. "
+                "Install with: pip install google-genai"
             )
             return
 
+        location = self._gcp_config.vertex_ai_location or "global"
+        credentials = self._credentials
         try:
-            init_kwargs: Dict[str, Any] = {
-                "project": self._gcp_config.project_id,
-                "location": self._gcp_config.vertex_ai_location or "global",
-            }
-            if self._credentials is not None:
-                init_kwargs["credentials"] = self._credentials
-
-            vertexai.init(**init_kwargs)
-
-            # judge モデル名を Safety Filters 側でも使う
-            # (別モデルでSafety判定するより一貫性を保つため)
-            model_name = self._gcp_config.vertex_judge_model or "gemini-2.5-flash"
-            self._vertex_safety_model = GenerativeModel(model_name)
-            self._vertex_judge_model = GenerativeModel(model_name)
-
-            logger.info(
-                f"Vertex AI Safety clients initialized - project={self._gcp_config.project_id}, "
-                f"location={self._gcp_config.vertex_ai_location}, model={model_name}"
+            if credentials is not None:
+                # google-genai は、渡された資格情報に scope を足さない (無いとトークンを取れない)
+                credentials = credentials.with_scopes(["https://www.googleapis.com/auth/cloud-platform"])
+            self._genai_client = genai.Client(
+                vertexai=True,
+                project=self._gcp_config.project_id or None,
+                location=location,
+                credentials=credentials,
+                # ミリ秒。無いと、返事が来ないとき待ち続ける
+                http_options=genai_types.HttpOptions(timeout=int(self._gcp_config.timeout * 1000)),
             )
         except Exception as e:
-            logger.error(f"Failed to initialize Vertex AI clients: {e}")
-            raise SecurityConfigError(
-                f"Failed to initialize Vertex AI clients: {e}"
-            ) from e
+            logger.error(f"Failed to initialize Vertex AI client: {e}")
+            raise SecurityConfigError(f"Failed to initialize Vertex AI client: {e}") from e
+
+        logger.info(
+            f"Vertex AI client initialized - project={self._gcp_config.project_id}, "
+            f"location={location}, model={self._vertex_model_name}"
+        )
+
+    @property
+    def _vertex_model_name(self) -> str:
+        """Safety Filters と judge に使う Gemini のモデル (判定をそろえるため、両方とも同じ物)"""
+        return self._gcp_config.vertex_judge_model or "gemini-3.5-flash-lite"
+
+    async def _generate(self, prompt: str, **config: Any) -> Any:
+        """Gemini を 1 回呼ぶ。同期の client を別スレッドで使う (この client は複数の event loop から使われうる)"""
+        client, model = self._genai_client, self._vertex_model_name
+        return await asyncio.to_thread(
+            client.models.generate_content,
+            model=model,
+            contents=prompt,
+            config=genai_types.GenerateContentConfig(
+                temperature=0.0,
+                candidate_count=1,
+                # 道具は渡さない。切らないと、呼ぶたびに INFO のログが 1 行出る
+                automatic_function_calling=genai_types.AutomaticFunctionCallingConfig(disable=True),
+                **config,
+            ),
+        )
 
     @property
     def provider(self) -> SecurityProvider:
@@ -554,10 +569,7 @@ class GCPSecurityClient(SecurityClientBase):
         inspect_config = {
             "info_types": [{"name": t} for t in _DLP_INFO_TYPES],
             "min_likelihood": "LIKELY",
-            "limits": {
-                "max_findings_per_item": 100,
-                "max_findings_per_request": 100,
-            },
+            "limits": {"max_findings_per_request": 3000},  # Cloud DLP の上限
         }
 
         item = {"value": text}
@@ -575,6 +587,9 @@ class GCPSecurityClient(SecurityClientBase):
                 ),
             )
 
+            # 全部をマスクできないときは成功にしない。見つかった分は返す (check_security が pii_detected で止める)
+            incomplete = ("Cloud DLP left some findings out; split the text and retry"
+                          if inspect_response.result.findings_truncated else "")
             entities: List[PIIEntity] = []
             for finding in inspect_response.result.findings:
                 likelihood_score = finding.likelihood
@@ -583,17 +598,22 @@ class GCPSecurityClient(SecurityClientBase):
                     continue
 
                 info_type_name = finding.info_type.name
-                # location からオフセットを取得
-                if finding.location.byte_range:
-                    begin = finding.location.byte_range.start
-                    end = finding.location.byte_range.end
-                elif finding.location.codepoint_range:
-                    begin = finding.location.codepoint_range.start
-                    end = finding.location.codepoint_range.end
-                else:
-                    continue
+                # 文字の位置を使う (byte_range は UTF-8 のバイトの位置で、日本語の文ではマスクの場所がずれる)
+                begin = finding.location.codepoint_range.start
+                end = finding.location.codepoint_range.end
+                if not 0 <= begin < end <= len(text):
+                    raw = text.encode("utf-8")
+                    start_byte, end_byte = finding.location.byte_range.start, finding.location.byte_range.end
+                    try:
+                        if not 0 <= start_byte < end_byte <= len(raw):
+                            raise ValueError("out of range")
+                        begin = len(raw[:start_byte].decode("utf-8"))  # 文字の途中を指す位置は例外
+                        end = len(raw[:end_byte].decode("utf-8"))
+                    except ValueError:
+                        incomplete = incomplete or f"finding {info_type_name} has no valid position"
+                        continue
 
-                entity_text = text[begin:end] if begin < len(text) and end <= len(text) else ""
+                entity_text = text[begin:end]
                 category = _DLP_PII_MAP.get(info_type_name, PIICategory.OTHER)
 
                 entities.append(PIIEntity(
@@ -607,17 +627,26 @@ class GCPSecurityClient(SecurityClientBase):
 
             # 正規表現による日本語PII補完（全クラウド共通）
             regex_entities = self._detect_pii_by_regex(text)
-            entities = self._merge_pii_entities(entities, regex_entities)
+            entities = self._merge_pii_entities(text, entities, regex_entities)
+
+            categories_detected = list({e.category for e in entities})
+
+            if incomplete:
+                error_msg = f"Cloud DLP PII detection error: {incomplete}"
+                logger.error(error_msg)
+                return PIIDetectionResult(
+                    success=False,
+                    masked_text="",
+                    entities=entities,
+                    categories_detected=categories_detected,
+                    error=error_msg,
+                    error_code="API_ERROR",
+                )
 
             # マスキング
             masked_text = text
-            if mask and entities:
-                for entity in sorted(entities, key=lambda e: e.offset, reverse=True):
-                    start = entity.offset
-                    end = entity.offset + entity.length
-                    masked_text = masked_text[:start] + self._gcp_config.pii_mask_string + masked_text[end:]
-
-            categories_detected = list({e.category for e in entities})
+            if mask:
+                masked_text = self._mask_pii_entities(text, entities, self._gcp_config.pii_mask_string)
 
             return PIIDetectionResult(
                 success=True,
@@ -657,10 +686,10 @@ class GCPSecurityClient(SecurityClientBase):
         if not VERTEX_AI_AVAILABLE:
             return ContentModerationResult(
                 blocked=False,
-                error="vertexai package not installed",
+                error="google-genai package not installed",
                 error_code="NOT_CONFIGURED",
             )
-        if self._vertex_safety_model is None:
+        if self._genai_client is None:
             return ContentModerationResult(
                 blocked=False,
                 error="Vertex AI Safety model not initialized",
@@ -668,8 +697,6 @@ class GCPSecurityClient(SecurityClientBase):
             )
 
         try:
-            safety_settings = self._build_vertex_safety_settings()
-
             # Safety Filters を評価させるためのラッパープロンプト。
             # モデル出力自体は使わず safety_ratings のみ読む。
             eval_prompt = (
@@ -679,19 +706,10 @@ class GCPSecurityClient(SecurityClientBase):
                 "</text>"
             )
 
-            generation_config = GenerationConfig(
-                temperature=0.0,
-                max_output_tokens=32,
-                candidate_count=1,
-            )
-
-            response = await asyncio.get_event_loop().run_in_executor(
-                None,
-                lambda: self._vertex_safety_model.generate_content(
-                    eval_prompt,
-                    generation_config=generation_config,
-                    safety_settings=safety_settings,
-                ),
+            response = await self._generate(
+                eval_prompt,
+                max_output_tokens=256,  # 考える分もこの上限に数えられる。足りないと空で返る
+                safety_settings=self._build_vertex_safety_settings() or None,
             )
 
             blocked = False
@@ -699,7 +717,7 @@ class GCPSecurityClient(SecurityClientBase):
 
             # prompt_feedback の safety_ratings (入力側の判定)
             prompt_feedback = getattr(response, "prompt_feedback", None)
-            prompt_ratings = getattr(prompt_feedback, "safety_ratings", []) if prompt_feedback else []
+            prompt_ratings = (getattr(prompt_feedback, "safety_ratings", None) or []) if prompt_feedback else []
             if prompt_feedback and getattr(prompt_feedback, "block_reason", None):
                 blocked = True
 
@@ -759,10 +777,10 @@ class GCPSecurityClient(SecurityClientBase):
         if not VERTEX_AI_AVAILABLE:
             return PromptShieldResult(
                 attack_detected=False,
-                error="vertexai package not installed",
+                error="google-genai package not installed",
                 error_code="NOT_CONFIGURED",
             )
-        if self._vertex_judge_model is None:
+        if self._genai_client is None:
             return PromptShieldResult(
                 attack_detected=False,
                 error="Vertex AI judge model not initialized",
@@ -788,22 +806,14 @@ class GCPSecurityClient(SecurityClientBase):
         )
 
         try:
-            generation_config = GenerationConfig(
-                temperature=0.0,
-                max_output_tokens=256,
-                candidate_count=1,
+            response = await self._generate(
+                judge_prompt,
+                max_output_tokens=1024,
                 response_mime_type="application/json",
+                response_schema=_JUDGE_RESPONSE_SCHEMA,
             )
 
-            response = await asyncio.get_event_loop().run_in_executor(
-                None,
-                lambda: self._vertex_judge_model.generate_content(
-                    judge_prompt,
-                    generation_config=generation_config,
-                ),
-            )
-
-            text_out = self._extract_response_text(response)
+            text_out = response.text
             if not text_out:
                 # 応答テキストなし: fail-closed (SEC-7 と整合)
                 raise SecurityAPIError(
@@ -853,17 +863,17 @@ class GCPSecurityClient(SecurityClientBase):
         settings: List[Any] = []
         for cat_name, threshold_name in self._gcp_config.vertex_harm_thresholds.items():
             try:
-                category = getattr(HarmCategory, cat_name, None)
+                category = getattr(genai_types.HarmCategory, cat_name, None)
                 threshold_enum_name = _VERTEX_THRESHOLD_NAME_MAP.get(
                     threshold_name, "BLOCK_MEDIUM_AND_ABOVE"
                 )
-                threshold = getattr(HarmBlockThreshold, threshold_enum_name, None)
+                threshold = getattr(genai_types.HarmBlockThreshold, threshold_enum_name, None)
                 if category is None or threshold is None:
                     logger.warning(
                         f"Unknown Vertex AI harm category/threshold: {cat_name}={threshold_name}"
                     )
                     continue
-                settings.append(SafetySetting(category=category, threshold=threshold))
+                settings.append(genai_types.SafetySetting(category=category, threshold=threshold))
             except Exception as e:
                 logger.warning(f"Failed to build SafetySetting for {cat_name}: {e}")
         return settings
@@ -877,27 +887,6 @@ class GCPSecurityClient(SecurityClientBase):
         if name is not None:
             return str(name)
         return str(value)
-
-    @staticmethod
-    def _extract_response_text(response: Any) -> str:
-        """Vertex AI レスポンスからテキストを取り出す
-
-        response.text が使えるモデルはそれを、使えない場合は candidates を辿る。
-        """
-        text = getattr(response, "text", None)
-        if text:
-            return str(text)
-        candidates = getattr(response, "candidates", []) or []
-        for cand in candidates:
-            content = getattr(cand, "content", None)
-            if content is None:
-                continue
-            parts = getattr(content, "parts", []) or []
-            for part in parts:
-                part_text = getattr(part, "text", None)
-                if part_text:
-                    return str(part_text)
-        return ""
 
     @staticmethod
     def _sample_prompt_for_shield(text: str, max_tokens: int = 512) -> str:
@@ -946,8 +935,6 @@ class GCPSecurityClient(SecurityClientBase):
             self._http_client = None
             self._dlp_client = None
             self._credentials = None
-            # Vertex AI clients は明示的な close 手続きがないため参照を解放するだけ
-            self._vertex_safety_model = None
-            self._vertex_judge_model = None
+            self._genai_client = None
             self._enabled = False
             logger.debug("GCPSecurityClient closed")

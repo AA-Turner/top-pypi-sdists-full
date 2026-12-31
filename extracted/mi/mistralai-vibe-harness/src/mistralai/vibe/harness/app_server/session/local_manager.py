@@ -37,6 +37,9 @@ from ...runtime.agents.control_plane import (
     SESSION_NOT_FOUND,
     SESSION_RELOAD_FAILED,
     SESSION_UNREADABLE,
+    AgentMessageRouting,
+    AgentResultRouting,
+    AgentTaskRouting,
     CountActiveRequest,
     CountActiveResult,
     EncryptedAgentRequest,
@@ -66,6 +69,7 @@ from ...runtime.agents.policy import (
     select_refusal_agent_paths,
     tree_subagent_policy,
 )
+from ...runtime.backoff import capped_backoff_seconds
 from ...runtime.capabilities import (
     DEFAULT_CALLBACK_TIMEOUT,
 )
@@ -206,7 +210,7 @@ from .local_store import (
 )
 from .models.base import SessionModel
 from .models.common import EventId
-from .models.configuration import AgentConfig
+from .models.configuration import AgentHarnessState
 from .models.configuration import SubagentPolicy as SubagentPolicyConfig
 from .models.content import TextContentBlock
 from .models.events import (
@@ -248,6 +252,12 @@ from .procedures.session import ContextMessage as SessionContextMessage
 from .transport import (
     ChildSessionProcedureRefusedError,
     SessionBusyError,
+    SessionEncryptionMismatchError,
+    SessionEncryptionRequiredError,
+    SessionIdempotencyConflictError,
+    SessionMessageRejectedError,
+    SessionTerminatedError,
+    UnsupportedSessionProcedureError,
 )
 
 logger = get_logger(__name__)
@@ -276,6 +286,19 @@ _MOVE_SETTLE_SECONDS = 5.0
 # A move of a root Session: when it happened (None when only its journal holds it), and its
 # previous folder and new one.
 type _Move = tuple[int | None, str | None, str | None]
+
+# A Workflow host's Activity sends an agent's command at most 3 times; a local one does the same
+# unless its operator sets ``command_max_attempts``.
+_COMMAND_MAX_ATTEMPTS = 3
+# The recipient's answers that a resend gets again: it ended, or it refused the command as sent.
+_FINAL_COMMAND_FAILURES = (
+    SessionTerminatedError,
+    SessionMessageRejectedError,
+    SessionIdempotencyConflictError,
+    UnsupportedSessionProcedureError,
+    SessionEncryptionMismatchError,
+    SessionEncryptionRequiredError,
+)
 
 
 class _SavedFilesGoneError(SessionControlPlaneError):
@@ -355,6 +378,7 @@ def _child_lineage(
     if (
         not lineage.layers
         or lineage.root_customization != parent.lineage.root_customization
+        or lineage.root_enabled_tools != parent.lineage.root_enabled_tools
         or lineage.layers[:-1] != parent.lineage.layers
         or lineage.layers[-1].config_name != request.config_name
     ):
@@ -418,6 +442,7 @@ class LocalSessionManager(SessionControlPlane):
         fork_session_id_factory: Callable[[str], str] | None = None,
         on_tree_forgotten: Callable[[str, tuple[str, ...]], None] | None = None,
         session_tools: SessionToolsPolicy | None = None,
+        command_max_attempts: int = _COMMAND_MAX_ATTEMPTS,
     ) -> None:
         """``saved_sessions`` makes the manager serve Sessions saved by earlier processes; see
         ``SavedSessionsPolicy``. Without it, only ``reopen`` brings a saved Session back.
@@ -447,9 +472,19 @@ class LocalSessionManager(SessionControlPlane):
         raises ``ValueError``, and an ID the manager already knows is refused as a start with
         that ID is; neither keeps a receipt, so a repeat of the key calls the factory again. An
         exception the factory raises reaches the fork's caller unchanged.
+
+        ``command_max_attempts`` caps the sends of one agent's command (``send_command``) after
+        failures that may pass.
         """
         if contextual_binding_factory is not None and binding_factory is not default_binding:
             raise ValueError("Pass binding_factory or contextual_binding_factory, not both")
+        if (
+            isinstance(command_max_attempts, bool)
+            or not isinstance(command_max_attempts, int)
+            or command_max_attempts < 1
+        ):
+            raise ValueError("Local command attempts must be an integer of at least 1")
+        self._command_max_attempts = command_max_attempts
         self._completion_provider_factory = completion_provider_factory
         self._http_transport_pool = http_transport_pool
         self._binding_factory = binding_factory
@@ -1437,6 +1472,29 @@ class LocalSessionManager(SessionControlPlane):
             return StartSessionResult(session_id=request.session_id)
 
     async def send_command(self, request: SendSessionCommandRequest) -> SessionCommandResult:
+        """Send ``request``, again after a failure that may pass, up to ``command_max_attempts``.
+
+        Each request is keyed by its ``command_id``, and the recipient's Runtime answers a repeat
+        it still holds with the first answer, so these resends do not admit it twice.
+        """
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                return await self._send_command_once(request)
+            except Exception as error:
+                if not _command_failure_may_pass(error):
+                    raise
+                if attempt >= self._command_max_attempts:
+                    _log_command_failure("local_agent_command_failed", request, error, attempt)
+                    raise
+                delay = capped_backoff_seconds(attempt)
+                _log_command_failure(
+                    "local_agent_command_retried", request, error, attempt, retry_in_seconds=delay
+                )
+            await asyncio.sleep(delay)
+
+    async def _send_command_once(self, request: SendSessionCommandRequest) -> SessionCommandResult:
         self._ensure_open()
         if isinstance(request, EncryptedAgentRequest):
             # A local Session runs in its client's process, so it never has encrypted content.
@@ -3925,7 +3983,7 @@ class LocalSessionManager(SessionControlPlane):
         self,
         record: LocalSessionRecord,
         fallback_definition: SessionDefinition,
-        config: AgentConfig,
+        config: AgentHarnessState,
         definition: SessionDefinition | None,
     ) -> tuple[SubagentPolicy | None, AgentRuntimeBinding | None, SessionDefinition | None]:
         if record.subagent_policy is not None or record.parent_session_id is not None:
@@ -3974,6 +4032,7 @@ class LocalSessionManager(SessionControlPlane):
             command_environment=binding.command_environment,
             large_output=binding.large_output,
             bash=binding.bash,
+            catalogs=binding.catalogs,
             filesystem=binding.filesystem,
             mcp_host=binding.mcp_host,
             connector_host=binding.connector_host,
@@ -4437,7 +4496,7 @@ class _LocalForkSource(_LocalForkReceipts):
     def parent_session_id(self) -> str | None:
         return self.record.parent_session_id
 
-    def agent_config(self) -> AgentConfig:
+    def agent_config(self) -> AgentHarnessState:
         return _require_agent_config(self.record)
 
     def session_inputs(self) -> dict[str, JsonValue]:
@@ -4513,6 +4572,56 @@ def _is_canonical_uuid(value: object) -> bool:
         return False
 
 
+def _command_failure_may_pass(error: Exception) -> bool:
+    """Whether sending an agent's command again may succeed where ``error`` failed.
+
+    A refusal passes only when it says so, or when the recipient could not reload, which a later
+    command tries again. A closed Session or manager stays closed, and a refused command is
+    refused again. Any other failure, such as a journal write that did not save, has no answer
+    from the recipient's Runtime yet.
+    """
+    if isinstance(error, _FINAL_COMMAND_FAILURES):
+        return False
+    if isinstance(error, SessionControlPlaneError):
+        return error.session_loss is None and (
+            error.retryable or error.code == SESSION_RELOAD_FAILED
+        )
+    return True
+
+
+def _log_command_failure(
+    event: str,
+    request: SendSessionCommandRequest,
+    error: Exception,
+    attempts: int,
+    *,
+    retry_in_seconds: float | None = None,
+) -> None:
+    with contextlib.suppress(Exception):  # Diagnostics cannot change the send's outcome.
+        logger.warning(
+            event,
+            request_type=request.type,
+            sender_session_id=str(request.sender_session_id),
+            recipient_session_id=None
+            if isinstance(request, AgentMessageRouting)
+            else str(request.recipient_session_id),
+            recipient_agent_path=request.recipient_agent_path
+            if isinstance(request, AgentMessageRouting)
+            else None,
+            source_turn_id=request.source_turn_id
+            if isinstance(request, AgentResultRouting)
+            else None,
+            turn_id=str(request.turn_id) if isinstance(request, AgentTaskRouting) else None,
+            command_type=request.command.type if isinstance(request, SendCommandRequest) else None,
+            operation_id=str(request.command_id),
+            attempts=attempts,
+            retry_in_seconds=retry_in_seconds,
+            code=error.code if isinstance(error, SessionControlPlaneError) else None,
+            error_type=type(error).__name__,
+            error=str(error),
+        )
+
+
 def _unavailable_session_error(session_id: str) -> SessionControlPlaneError:
     """The refusal of a command for a Session that ended or failed."""
     return SessionControlPlaneError(
@@ -4577,6 +4686,7 @@ def _root_workspace(binding: LocalSessionBinding) -> LocalSessionWorkspace:
         command_environment=binding.command_environment,
         large_output=binding.large_output,
         bash=binding.bash,
+        catalogs=binding.catalogs,
         filesystem=binding.filesystem,
         process_gateway=process.gateway if process is not None else None,
         process_limit=process.limit if process is not None else DEFAULT_BACKGROUND_PROCESS_LIMIT,
@@ -4614,7 +4724,7 @@ def _config_rejection(error: ForkConfigRejectedError) -> LocalSessionConfigRejec
     return LocalSessionConfigRejectedError(str(error), code=error.code, fields=error.fields)
 
 
-def _require_agent_config(record: LocalSessionRecord) -> AgentConfig:
+def _require_agent_config(record: LocalSessionRecord) -> AgentHarnessState:
     if record.agent_config is None:
         raise LocalSessionProcedureError("The source Session has no configuration yet")
     return record.agent_config

@@ -148,7 +148,7 @@ def merge_maps(
 def detached():
     """No ambient unit inside the block: for a write that belongs to the RUN,
     not to whichever unit happened to be open when it fired (the resume guard's
-    counter span -- the server sets a span's coordinate once, so inheriting one
+    counter event -- the server sets an event's coordinate once, so inheriting one
     unit's would refuse every later write from another)."""
     token = _STATE.set(({}, {}))
     try:
@@ -160,8 +160,8 @@ def detached():
 def merged_coords(coords: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Ambient coords with explicit coords merged over them (call site wins).
 
-    For producers that carry only a coordinate (spans): ambient *labels* are
-    deliberately not consulted, so a span write can never trip the
+    For producers that carry only a coordinate (timeline_events): ambient *labels* are
+    deliberately not consulted, so an event write can never trip the
     coords/labels overlap check on a map it does not send.
     """
     ambient_coords, _ = _STATE.get()

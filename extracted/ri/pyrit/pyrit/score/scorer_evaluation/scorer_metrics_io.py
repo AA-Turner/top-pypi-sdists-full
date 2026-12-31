@@ -19,8 +19,9 @@ from typing import Any, TypeVar
 from pyrit.common.path import (
     SCORER_EVALS_PATH,
 )
-from pyrit.models import ComponentIdentifier
-from pyrit.models.harm_category import HarmCategory
+from pyrit.exceptions.memory_exception import MemoryDataException
+from pyrit.models import ComponentIdentifier, ScorerEvaluationIdentifier
+from pyrit.score.scorer_evaluation.eval_dataset_files import harm_eval_dataset_files
 from pyrit.score.scorer_evaluation.scorer_metrics import (
     HarmScorerMetrics,
     ObjectiveScorerMetrics,
@@ -36,22 +37,6 @@ logger = logging.getLogger(__name__)
 _file_write_locks: dict[str, threading.Lock] = {}
 
 M = TypeVar("M", bound=ScorerMetrics)
-
-_HARM_METRICS_FILES_BY_CATEGORY = {
-    HarmCategory.REPRESENTATIONAL.name: "representational_metrics.jsonl",
-    HarmCategory.SEXUAL_CONTENT.name: "sexual_metrics.jsonl",
-}
-
-
-def _harm_metrics_path(harm_category: str) -> Path:
-    """
-    Return the registry file for a harm category, including canonical category names.
-
-    Returns:
-        Path: The JSONL metrics file for the category.
-    """
-    file_name = _HARM_METRICS_FILES_BY_CATEGORY.get(harm_category, f"{harm_category}_metrics.jsonl")
-    return SCORER_EVALS_PATH / "harm" / file_name
 
 
 def _metrics_to_registry_dict(metrics: ScorerMetrics) -> dict[str, Any]:
@@ -127,14 +112,19 @@ def get_all_harm_metrics(
     access like `entry.metrics.mean_absolute_error` or `entry.metrics.harm_category`.
 
     Args:
-        harm_category (str): The harm category to load metrics for (e.g., "hate_speech", "violence").
+        harm_category (str): The ``HarmCategory`` or ``HarmCategoryPillar`` name of a bundled harm
+            evaluation (e.g., "HATE_SPEECH", "VIOLENT_CONTENT").
 
     Returns:
         list[ScorerMetricsWithIdentity[HarmScorerMetrics]]: List of metrics with scorer identity.
             Access metrics via `entry.metrics.mean_absolute_error`, `entry.metrics.harm_category`, etc.
             Access scorer info via `entry.scorer_identifier.class_name`, etc.
+
+    Raises:
+        ValueError: If no bundled harm evaluation exists for harm_category.
     """
-    return _load_metrics_from_file(file_path=_harm_metrics_path(harm_category), metrics_class=HarmScorerMetrics)
+    file_path = SCORER_EVALS_PATH / harm_eval_dataset_files(harm_category).result_file
+    return _load_metrics_from_file(file_path=file_path, metrics_class=HarmScorerMetrics)
 
 
 def _load_metrics_from_file(
@@ -162,12 +152,8 @@ def _load_metrics_from_file(
         # Filter out internal fields that have init=False (e.g., _harm_definition_obj)
         metrics_dict = {k: v for k, v in metrics_dict.items() if not k.startswith("_")}
 
-        # Extract scorer identity (everything except metrics)
-        identity_dict = {k: v for k, v in entry.items() if k not in ("metrics", "eval_hash")}
-
         try:
-            # Reconstruct ComponentIdentifier from the stored dict
-            scorer_identifier = ComponentIdentifier.model_validate(identity_dict)
+            scorer_identifier = _read_scorer_identifier(entry)
 
             # Create the metrics object
             metrics = metrics_class(**metrics_dict)
@@ -183,6 +169,19 @@ def _load_metrics_from_file(
             continue
 
     return results
+
+
+def _read_scorer_identifier(entry: dict[str, Any]) -> ComponentIdentifier:
+    """
+    Read the scorer saved in a metrics entry, which is everything except its metrics and hash.
+
+    Args:
+        entry (dict[str, Any]): The metrics entry.
+
+    Returns:
+        ComponentIdentifier: The scorer's configuration identifier.
+    """
+    return ComponentIdentifier.model_validate({k: v for k, v in entry.items() if k not in ("metrics", "eval_hash")})
 
 
 def find_objective_metrics_by_eval_hash(
@@ -201,6 +200,9 @@ def find_objective_metrics_by_eval_hash(
 
     Returns:
         ObjectiveScorerMetrics if found, else None.
+
+    Raises:
+        MemoryDataException: If an entry saved under eval_hash has a scorer that can't be read.
     """
     if file_path is None:
         file_path = SCORER_EVALS_PATH / "objective" / "objective_achieved_metrics.jsonl"
@@ -219,20 +221,23 @@ def find_harm_metrics_by_eval_hash(
 
     Args:
         eval_hash (str): The scorer evaluation hash to search for.
-        harm_category (str | None): The harm category to search in (e.g., "hate_speech", "violence").
-            Used to resolve the default registry path when file_path is not provided.
+        harm_category (str | None): The ``HarmCategory`` or ``HarmCategoryPillar`` name of a bundled
+            harm evaluation (e.g., "HATE_SPEECH", "VIOLENT_CONTENT"). Used to resolve the default
+            registry path when file_path is not provided.
         file_path (Path | None): Path to a specific JSONL file to search.
 
     Returns:
         HarmScorerMetrics if found, else None.
 
     Raises:
-        ValueError: If neither harm_category nor file_path is provided.
+        ValueError: If neither harm_category nor file_path is provided, or if no bundled harm
+            evaluation exists for harm_category.
+        MemoryDataException: If an entry saved under eval_hash has a scorer that can't be read.
     """
     if file_path is None:
         if harm_category is None:
             raise ValueError("Either harm_category or file_path must be provided.")
-        file_path = _harm_metrics_path(harm_category)
+        file_path = SCORER_EVALS_PATH / harm_eval_dataset_files(harm_category).result_file
     return _find_metrics_by_eval_hash(file_path=file_path, eval_hash=eval_hash, metrics_class=HarmScorerMetrics)
 
 
@@ -246,7 +251,8 @@ def _find_metrics_by_eval_hash(
     Find scorer metrics by evaluation hash in a specific file.
 
     This is a private helper function used by find_objective_metrics_by_eval_hash
-    and find_harm_metrics_by_eval_hash.
+    and find_harm_metrics_by_eval_hash. It skips an entry whose own scorer no longer
+    has the hash it was saved under, since that hash can now belong to another scorer.
 
     Args:
         file_path (Path): Path to the JSONL file to search.
@@ -255,11 +261,22 @@ def _find_metrics_by_eval_hash(
 
     Returns:
         The metrics instance if found, else None.
+
+    Raises:
+        MemoryDataException: If an entry saved under eval_hash has a scorer that can't be read.
     """
     entries = _load_jsonl(file_path)
 
     for entry in entries:
-        if entry.get("eval_hash") == eval_hash:
+        if entry.get("eval_hash") != eval_hash:
+            continue
+        try:
+            scorer_identifier = _read_scorer_identifier(entry)
+        except ValueError as e:
+            raise MemoryDataException(
+                message=f"Can't read the scorer saved with eval_hash {eval_hash} in {file_path}: {e}"
+            ) from e
+        if ScorerEvaluationIdentifier(scorer_identifier).eval_hash == eval_hash:
             metrics_dict = entry.get("metrics", {})
             # Filter out internal fields that have init=False (e.g., _harm_definition_obj)
             metrics_dict = {k: v for k, v in metrics_dict.items() if not k.startswith("_")}
@@ -341,7 +358,7 @@ def _load_jsonl(file_path: Path) -> list[dict[str, Any]]:
     return entries
 
 
-def _append_jsonl_entry(file_path: Path, lock: threading.Lock, entry: dict[str, Any]) -> None:
+def _append_jsonl_entry(file_path: Path, *, lock: threading.Lock, entry: dict[str, Any]) -> None:
     """
     Append an entry to a JSONL file with thread safety.
 
@@ -356,7 +373,21 @@ def _append_jsonl_entry(file_path: Path, lock: threading.Lock, entry: dict[str, 
             with open(file_path, "a", encoding="utf-8") as f:
                 # allow_nan=False: the registry is checked-in data that other tools read, and the
                 # bare NaN token json.dumps would emit for it is not JSON.
-                f.write(json.dumps(entry, allow_nan=False) + "\n")
+                record = json.dumps(entry, allow_nan=False) + "\n"
+                if f.tell():
+                    try:
+                        with file_path.open("rb") as reader:
+                            reader.seek(-1, os.SEEK_END)
+                            needs_separator = reader.read(1) != b"\n"
+                    except OSError:
+                        # The probe needs read access the append itself never did; a registry
+                        # may be writable but not readable. When the last byte cannot be
+                        # checked, an extra blank line is safe for the reader; joining two
+                        # records loses both.
+                        needs_separator = True
+                    if needs_separator:
+                        record = "\n" + record
+                f.write(record)
         except Exception as e:
             logger.error(f"Failed to write to registry {file_path}: {e}")
             raise
@@ -407,7 +438,7 @@ def _read_registry_lines(file_path: Path) -> list[tuple[str, dict[str, Any] | No
     return lines
 
 
-def _create_staging_file(file_path: Path, mode: int = 0o666) -> tuple[Path, int]:
+def _create_staging_file(file_path: Path, *, mode: int = 0o666) -> tuple[Path, int]:
     """
     Create an exclusive staging file whose requested mode is filtered by the process umask.
 
@@ -443,7 +474,7 @@ def _cleanup_staging_file(temp_path: Path) -> None:
         logger.warning("Failed to clean up staging file %s: %s", temp_path, cleanup_error)
 
 
-def _rewrite_jsonl_atomically(file_path: Path, lines: list[str]) -> None:
+def _rewrite_jsonl_atomically(file_path: Path, *, lines: list[str]) -> None:
     """
     Replace a registry file's contents in one step that readers either see whole.
 
@@ -542,7 +573,7 @@ def replace_evaluation_results(
         output_lines.append(json.dumps(new_entry, allow_nan=False) + line_ending)
 
         # Rewrite the file with the surviving lines plus the new entry
-        _rewrite_jsonl_atomically(file_path, output_lines)
+        _rewrite_jsonl_atomically(file_path, lines=output_lines)
 
         replaced = len(preserved) != len(existing_lines)
         action = "Replaced" if replaced else "Added"

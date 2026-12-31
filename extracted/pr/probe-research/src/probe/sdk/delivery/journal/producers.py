@@ -11,6 +11,7 @@ from typing import Iterable
 
 from probe.foundation.durable import removal
 from probe.foundation.durable.durable import SYNC_FULL, SYNC_NONE, AppendLockBusy, file_lock, now_iso, write_text_atomic
+from probe.generated.units import SECONDS_PER_WEEK
 
 #: How many capture-gap records a producer file keeps; `gap_count` keeps the total. The list
 #: grew by one per dropped write and the file is rewritten on every drop: 6,000 drops made a
@@ -34,7 +35,7 @@ STATUS_LISTED = 10
 
 #: A closed, fully settled one-run producer with no gap goes once its record is this old (T3): one
 #: record per process that ever wrote piled up on a long-lived machine.
-PRUNE_AFTER_SECONDS = 7 * 86_400
+PRUNE_AFTER_SECONDS = SECONDS_PER_WEEK
 #: How often one process looks for producers to prune in one queue (the drain runs every few seconds).
 _PRUNE_EVERY_SECONDS = 3600.0
 _pruned_at: dict[str, float] = {}

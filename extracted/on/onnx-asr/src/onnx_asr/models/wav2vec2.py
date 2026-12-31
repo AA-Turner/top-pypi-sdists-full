@@ -1,28 +1,43 @@
 """Wav2Vec2 CTC model implementation."""
 
 from collections.abc import Callable
-from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
 
-from onnx_asr.asr import _AsrWithCtcDecoding
+from onnx_asr.asr import AsrConfig, _AsrWithCtcDecoding
 from onnx_asr.onnx import OnnxSessionOptions, create_onnx_session
 from onnx_asr.preprocessors.preprocessor import Preprocessor
+from onnx_asr.resolver import ModelFiles
 from onnx_asr.utils import is_float32_array, is_int64_array
+
+
+class _Wav2Vec2Config(AsrConfig, total=False):
+    subsampling_factor: int
 
 
 class Wav2Vec2Ctc(_AsrWithCtcDecoding):
     """Wav2Vec2 CTC model implementation (HuggingFace wav2vec2 / XLS-R fine-tunes)."""
 
+    config: _Wav2Vec2Config
+
     def __init__(  # noqa: D107
         self,
-        model_files: dict[str, Path],
+        model_files: ModelFiles,
         preprocessor_factory: Callable[[str], Preprocessor],
         onnx_options: OnnxSessionOptions,
+        decoder_config: OnnxSessionOptions | None = None,
     ):
-        super().__init__(model_files, preprocessor_factory, onnx_options)
-        self._model = create_onnx_session(model_files["model"], onnx_options)
+        super().__init__(model_files, preprocessor_factory, onnx_options, decoder_config)
+        self._model = create_onnx_session(
+            model_files.paths["model"], onnx_options, transform_shapes=self._encoder_shapes
+        )
+
+    @staticmethod
+    def _encoder_shapes(batch: int, waveform_len_ms: int) -> str:
+        # The standard Wav2Vec2 convolution stack needs 400 samples for its first frame.
+        samples = max(400, waveform_len_ms * 16)
+        return f"input_values:{batch}x{samples},input_lengths:{batch}"
 
     @property
     def _preprocessor_name(self) -> str:

@@ -15,6 +15,10 @@ from tkv.kernels._splitk_call_args import (
     UnifiedSplitKCodecLaunchArgs,
     UnifiedSplitKCompileArgs,
 )
+from tkv.kernels._swa_direct_gate import (  # noqa: F401 -- the key's part is re-exported
+    swa_direct_fingerprint_fields,
+    swa_direct_served,
+)
 from tkv.kernels._turbo_attn_decode_common import (
     prepare_alibi_slopes,
     prepare_attn_sink,
@@ -30,11 +34,12 @@ from tkv.kernels.turbo_attn_decode import (
     _RANGE_SWA,
     _VEC_DEQUANT_ENABLED,
     DEFAULT_TILE_TOKENS,
+    _capability_cached,
     _get_unified_splitk_module,
     _require_tkv_load_alignment,
     accept_invariant_decode_hpw,
     accept_invariant_pins,
-    ring_build,
+    decode_ring_build,
     swa_decode_variant_flags,
 )
 from tkv.rel_bias import RelBias, prepare_rel_bias, rel_bias_form, require_rel_bias_alone
@@ -88,6 +93,9 @@ def tq_swa_splitk_batch_decode(
     # The value rotation and gate to fold into the split reduce (tkv.kernels.reduce_epilogue); the call sets
     # ``.fused``.
     reduce_epilogue: ReduceEpilogue | None = None,
+    # The step's longest context. It only picks the build (tkv.kernels._swa_direct_gate); a
+    # caller that does not say it gets the build that serves every context.
+    max_seq_len: int | None = None,
 ) -> torch.Tensor:
     "Decode a batch of single-token queries with sliding-window split-K attention."
     # A format without the ``swa`` role has no sliding-window wrapper; the
@@ -163,9 +171,34 @@ def tq_swa_splitk_batch_decode(
     # positional launch tuple here by hand, is what keeps the two call
     # sites from drifting apart when an argument is added.
     _swa_sh, _swa_rc, _swa_pf = swa_decode_variant_flags()
+    ring = decode_ring_build(loader)
+    swa_direct = fmt.codec and swa_direct_served(
+        num_kv_heads=loader.num_kv_heads,
+        batch=q.shape[0],
+        sliding_window=sliding_window,
+        ring_window=int(loader.ring_w) if ring else 0,
+        max_seq_len=max_seq_len,
+        capability=_capability_cached(q.device) if q.is_cuda else None,
+        gqa_ratio=gqa_ratio,
+        vec_size=vec_size,
+        k_bit_width=loader.k_bw,
+        v_bit_width=loader.v_bw,
+        vq_mode_k=bool(loader.vq_mode_k),
+        vq_mode_v=bool(loader.vq_mode_v),
+        ring=ring,
+        fuse_q_rot=fuse_q_rot,
+        fuse_oscar_q=oscar_q is not None,
+        fuse_oscar_out=oscar_out is not None,
+        tile_tokens=int(tile_tokens),
+        hpw=hpw,
+        softcap=softcap,
+        alibi=alibi_t is not None,
+        relbias=rel_bias_form(rb_t),
+        logical_head_dim=head_dim,
+    )
     compile_args = UnifiedSplitKCompileArgs(
         gqa_ratio=gqa_ratio,
-        ring=ring_build(loader),
+        ring=ring,
         vec_size=vec_size,
         k_bit_width=loader.k_bw,
         v_bit_width=loader.v_bw,
@@ -190,6 +223,7 @@ def tq_swa_splitk_batch_decode(
         softcap=softcap,
         alibi=alibi_t is not None,
         relbias=rel_bias_form(rb_t),
+        swa_direct=swa_direct,
     )
     mod = _get_unified_splitk_module(
         *compile_args.positional(), **compile_args.as_get_module_kwargs()

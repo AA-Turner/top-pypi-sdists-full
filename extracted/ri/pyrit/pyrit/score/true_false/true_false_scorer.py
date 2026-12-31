@@ -5,16 +5,16 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from pyrit.models import Message, Score, ScoreStatus, ScoringExpectation, UndeterminedScoreError
+from pyrit.models import Message, Score, ScorerCapabilityName, ScoreStatus, ScoringExpectation, UndeterminedScoreError
 from pyrit.score.message_scorer import MessageScorer
 from pyrit.score.observation.execution import _merge_observation_ids
-from pyrit.score.scorer import Scorer
+from pyrit.score.scorer import Scorer, ScoringValueSource
 from pyrit.score.true_false.true_false_score_aggregator import TrueFalseAggregatorFunc, TrueFalseScoreAggregator
 
 if TYPE_CHECKING:
     from pyrit.prompt_target import PromptTarget
     from pyrit.score.message_scorable_resolver import MessageScorableResolver
-    from pyrit.score.scorer_evaluation.scorer_evaluator import ScorerEvalDatasetFiles
+    from pyrit.score.scorer_evaluation.eval_dataset_files import ScorerEvalDatasetFiles
     from pyrit.score.scorer_evaluation.scorer_metrics import ObjectiveScorerMetrics
     from pyrit.score.scorer_prompt_validator import ScorerPromptValidator
 
@@ -31,6 +31,7 @@ class TrueFalseScorer(Scorer):
 
     # Default evaluation configuration - evaluates against all objective CSVs
     evaluation_file_mapping: ScorerEvalDatasetFiles | None = None
+    CAPABILITIES = frozenset({ScorerCapabilityName.TRUE_FALSE})
 
     def __init__(
         self,
@@ -50,7 +51,7 @@ class TrueFalseScorer(Scorer):
 
         # Set default evaluation file mapping if not already set by subclass
         if self.evaluation_file_mapping is None:
-            from pyrit.score.scorer_evaluation.scorer_evaluator import ScorerEvalDatasetFiles
+            from pyrit.score.scorer_evaluation.eval_dataset_files import ScorerEvalDatasetFiles
 
             self.evaluation_file_mapping = ScorerEvalDatasetFiles(
                 human_labeled_datasets_files=["objective/*.csv"],
@@ -135,6 +136,7 @@ class MessageTrueFalseScorer(TrueFalseScorer, MessageScorer):
         chat_target: PromptTarget | None = None,
         score_aggregator: TrueFalseAggregatorFunc = TrueFalseScoreAggregator.OR,
         message_resolver: MessageScorableResolver | None = None,
+        value_source: ScoringValueSource = "converted",
     ) -> None:
         """
         Initialize the TrueFalseScorer.
@@ -145,12 +147,15 @@ class MessageTrueFalseScorer(TrueFalseScorer, MessageScorer):
             score_aggregator (TrueFalseAggregatorFunc): The aggregator function to use.
                 Defaults to TrueFalseScoreAggregator.OR.
             message_resolver (MessageScorableResolver | None): Message evidence resolver.
+            value_source (ScoringValueSource): Piece representation to score: ``"converted"`` or
+                ``"original"``.
         """
         super().__init__(
             chat_target=chat_target,
             score_aggregator=score_aggregator,
             validator=validator,
             message_resolver=message_resolver,
+            value_source=value_source,
         )
 
     def _build_fallback_score(self, *, message: Message, objective: str | None) -> list[Score]:

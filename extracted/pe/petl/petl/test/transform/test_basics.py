@@ -326,6 +326,15 @@ def test_cat_duplicate_columns_issue561():
     ieq(expect, actual)
 
 
+def test_cat_duplicate_fields_in_later_tables():
+    first = (("id", "amount"), (1, 10))
+    second = (("amount", "id", "amount"), (20, 2, 5))
+    third = (("id", "amount", "amount"), (3, 30, 7))
+
+    expect = (("id", "amount", "amount"), (1, 10, "-"), (2, 20, 5), (3, 30, 7))
+    ieq(expect, cat(first, second, third, missing="-"))
+
+
 def test_stack_dupfields():
     table1 = (('foo', 'foo'),
               (1, 'A'),
@@ -360,6 +369,20 @@ def test_stack_headerless():
     expect = table1  # basically does nothing
     actual = stack(table1, table2)
     ieq(expect, actual)
+
+
+def test_stack_leading_empty_tables():
+    source = iter([("id", "name"), (1, "Ana"), (2,)])
+    result = stack([], iter(()), source, [("x", "y"), (3, "Ben", "extra")], missing="-")
+    ieq([("id", "name"), (1, "Ana"), (2, "-"), (3, "Ben")], result)
+
+
+def test_stack_all_empty_tables():
+    ieq([()], stack([], []))
+
+
+def test_stack_explicit_empty_header():
+    ieq([(), ()], stack([()], [("id",), (1,)]))
 
 
 def test_addfield():
@@ -549,6 +572,21 @@ def test_rowslice():
     ieq(expectation, result)
 
 
+@pytest.mark.parametrize('sliceargs,error', [
+    ((1, 2, 3, 4), TypeError),
+    ((1.5,), TypeError),
+    ((-1,), ValueError),
+    ((-1, 2), ValueError),
+    ((0, -1), ValueError),
+    ((0, 2, 0), ValueError),
+    ((0, 2, -1), ValueError),
+])
+def test_rowslice_invalid(sliceargs, error):
+    table = (('foo',), ('A',))
+    with pytest.raises(error):
+        rowslice(table, *sliceargs)
+
+
 def test_rowslice_empty():
     table = (('foo', 'bar'),)
     expect = (('foo', 'bar'),)
@@ -635,6 +673,16 @@ def test_tail_headerless():
     expect = ()
     actual = tail(table)
     ieq(expect, actual)
+
+
+@pytest.mark.parametrize('func', [head, tail])
+@pytest.mark.parametrize(
+    'n,error', [(-1, ValueError), (1.5, TypeError)]
+)
+def test_head_tail_invalid_row_count(func, n, error):
+    table = (('foo', 'bar'), ('A', 1), ('B', 2))
+    with pytest.raises(error):
+        list(func(table, n))
 
 
 def test_skipcomments():
@@ -880,6 +928,24 @@ def test_addfieldusingcontext_stateful():
     table3 = addfieldusingcontext(table2, 'quux', downstream)
     ieq(expect, table3)
     ieq(expect, table3)
+
+
+def test_addfieldusingcontext_uneven_rows():
+    table = [("amount", "note"), (3,), (4, "x", 99), (5, "y")]
+
+    def running_total(prv, cur, nxt):
+        return cur.amount + (prv.total if prv is not None else 0)
+
+    actual = addfieldusingcontext(table, "total", running_total)
+    expected = [("amount", "note", "total"), (3, None, 3), (4, "x", 7), (5, "y", 12)]
+    assert list(actual) == expected
+    assert list(actual) == expected
+
+
+def test_addfieldusingcontext_iterator_header():
+    table = [iter(["amount"]), (3,)]
+    actual = addfieldusingcontext(table, "double", lambda prv, cur, nxt: cur.amount * 2)
+    assert list(iter(actual)) == [("amount", "double"), (3, 6)]
 
 
 def test_addfieldusingcontext_empty():

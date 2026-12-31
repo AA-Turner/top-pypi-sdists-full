@@ -4,37 +4,32 @@ from os import PathLike
 from pathlib import Path
 from typing import TypeVar
 
-from ._common import InstantiatorsType, parser_context
 from ._core import ArgumentParser
-from ._instantiation import ClassInstantiator, get_scoped_instantiators_dict, validate_instantiators
-from ._loaders_dumpers import get_loader_exceptions, load_value
+from ._instantiation import InstantiatorsType
 from ._optionals import _get_config_read_mode
-from ._paths import change_to_path_dir
+from ._paths import Path as ConfigPath
 from ._required import clear_required, iter_required_keys
-from ._typehints import is_subclass_spec, resolve_class_path_by_name
-from ._util import import_object, load_config_path_context
 
 __all__ = ["FromConfigMixin"]
 
 T = TypeVar("T")
 OVERRIDE_KINDS = {inspect.Parameter.KEYWORD_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD}
+POSITIONAL_KINDS = {inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD}
 
 
 class FromConfigMixin:
-    """Mixin class that adds from config support to classes.
+    """Mixin class that adds support for instantiating from configs.
 
     This mixin does two things:
 
         1. Adds support for overriding ``__init__`` defaults by defining a
            ``__from_config_init_defaults__`` class attribute pointing to a
-           config file path. The overriding of defaults happens on subclass
-           creation time. Inspecting the signature will give the overridden
-           defaults.
+           config file path. The defaults are overridden at subclass creation
+           time, so inspecting the signature gives the overridden defaults.
 
-        2. Adds a ``from_config`` ``@classmethod``, that instantiates the class
-           based on a config file or dict. If
-           ``config_read_mode_fsspec_enabled=True`` is set, then config paths
-           can be URLs.
+        2. Adds a ``from_config`` ``@classmethod`` that instantiates the class
+           from a config file or dict. Config paths can be URLs or fsspec paths
+           if enabled with :func:`.set_parsing_settings`.
 
     Attributes:
         __from_config_init_defaults__: Optional path to a config file for
@@ -58,65 +53,34 @@ class FromConfigMixin:
         *,
         instantiators: InstantiatorsType | None = None,
     ) -> T:
-        """Instantiate current class based on a config file or dict.
+        """Instantiates the class from a config file or dict.
 
         Args:
             config: Path to a config file or a dict with config values.
             instantiators: Custom instantiators, see :meth:`.ArgumentParser.instantiate`.
+
+        Returns:
+            The instance of the class.
+
+        Raises:
+            ArgumentError: If the config is invalid.
+            TypeError: If the config path does not exist or is not readable.
         """
-        scoped = None if instantiators is None else validate_instantiators(instantiators)
-        kwargs, cls = _parse_class_kwargs_from_config(
-            cls,
-            config,
-            instantiators=scoped,
-            **cls.__from_config_parser_kwargs__,  # type: ignore[attr-defined]
-        )
-        if scoped is None:
-            return cls(**kwargs)
-        return ClassInstantiator(get_scoped_instantiators_dict(scoped))(cls, **kwargs)
+        parser = ArgumentParser(exit_on_error=False, **cls.__from_config_parser_kwargs__)  # type: ignore[attr-defined]
+        parser.add_argument("--from_config", type=cls, required=True, sub_configs=True)
+        return _parse_and_instantiate(parser, config, instantiators)
 
 
-def _parse_class_kwargs_from_config(
-    cls: type[T],
+def _parse_and_instantiate(
+    parser: ArgumentParser,
     config: str | PathLike | dict,
     instantiators: InstantiatorsType | None = None,
-    **kwargs,
-) -> tuple[dict, type[T]]:
-    """Parse the init kwargs for ``cls`` from a config file or dict."""
-    parser = ArgumentParser(exit_on_error=False, **kwargs)
-    cfg_path = None
+):
+    """Parses a config as the value of the ``from_config`` key of ``parser``, and instantiates it."""
     if not isinstance(config, dict):
-        from .typing import Path
-
-        cfg_path = Path(config, mode=_get_config_read_mode())
-        with (
-            load_config_path_context(cfg_path),
-            change_to_path_dir(cfg_path),
-            parser_context(load_value_mode=parser.parser_mode),
-        ):
-            cfg_str = cfg_path.read_text()
-            try:
-                config = load_value(cfg_str, path=str(config))
-            except get_loader_exceptions() as ex:
-                raise TypeError(f"Problems parsing config '{config}': {ex}") from ex
-
-    if not isinstance(config, dict):
-        raise TypeError(f"Expected config to be a dict or parse into a dict: {config}")
-
-    if is_subclass_spec(config):
-        class_path = resolve_class_path_by_name(cls, config["class_path"])
-        obj = import_object(class_path)
-        if not issubclass(obj, cls):
-            raise TypeError(f"Class '{class_path}' is not a subclass of '{cls.__name__}'")
-        cls = obj
-        config = {**config.get("init_args", {}), **config.get("dict_kwargs", {})}
-
-    parser.add_class_arguments(cls)
-    for required in iter_required_keys(parser):
-        clear_required(parser, required)
-    with load_config_path_context(cfg_path), change_to_path_dir(cfg_path):
-        cfg = parser.parse_object(config, defaults=False)
-    return parser.instantiate(cfg, instantiators=instantiators).as_dict(), cls
+        config = str(ConfigPath(config, mode=_get_config_read_mode()))  # else a subclass type takes it as a class path
+    cfg = parser.parse_object({"from_config": config}, defaults=False)
+    return parser.instantiate(cfg, instantiators=instantiators).from_config
 
 
 def _override_init_defaults(cls: type[T], parser_kwargs: dict) -> None:
@@ -127,7 +91,11 @@ def _override_init_defaults(cls: type[T], parser_kwargs: dict) -> None:
     if not (isinstance(config, (str, PathLike)) and Path(config).is_file()):
         return
 
-    defaults, cls = _parse_class_kwargs_from_config(cls, config, **parser_kwargs)
+    parser = ArgumentParser(exit_on_error=False, **parser_kwargs)
+    parser.add_class_arguments(cls, "from_config", instantiate=False)
+    for required in iter_required_keys(parser):
+        clear_required(parser, required)
+    defaults = _parse_and_instantiate(parser, config).as_dict()
     _override_init_defaults_this_class(cls, defaults)
     _override_init_defaults_parent_classes(cls, defaults)
 
@@ -143,7 +111,7 @@ def _override_init_defaults_this_class(cls: type[T], defaults: dict) -> None:
             if param.kind == inspect.Parameter.KEYWORD_ONLY:
                 cls.__init__.__kwdefaults__[name] = default  # type: ignore[index]
             else:
-                required = [p for p in params.values() if p.kind in OVERRIDE_KINDS and p.default == inspect._empty]
+                required = [p for p in params.values() if p.kind in POSITIONAL_KINDS and p.default == inspect._empty]
                 index = list(params).index(name) - len(required)
                 aux = cls.__init__.__defaults__ or ()
                 cls.__init__.__defaults__ = aux[:index] + (default,) + aux[index + 1 :]
@@ -175,16 +143,11 @@ def _override_init_defaults_parent_classes(cls: type[T], defaults: dict) -> None
     original_sig = inspect.signature(cls.__init__)
     parameters = list(original_sig.parameters.values())
 
-    # Find and pop the **kwargs parameter, if it exists
+    # Add the new parameters, keeping the **kwargs parameter last if it exists
     kwargs_param = None
     if parameters and parameters[-1].kind == inspect.Parameter.VAR_KEYWORD:
         kwargs_param = parameters.pop()
-
-    # Add new parameters
-    for param in override_parent_params:
-        parameters.append(param)
-
-    # Add **kwargs back at the end
+    parameters.extend(override_parent_params)
     if kwargs_param:
         parameters.append(kwargs_param)
 
@@ -193,10 +156,7 @@ def _override_init_defaults_parent_classes(cls: type[T], defaults: dict) -> None
 
     @wraps(original_init)
     def wrapper(*args, **kwargs):
-        for name, default in parent_defaults.items():
-            if name not in kwargs:
-                kwargs[name] = default
-        return original_init(*args, **kwargs)
+        return original_init(*args, **{**parent_defaults, **kwargs})
 
     wrapper.__signature__ = original_sig.replace(parameters=parameters)  # type: ignore[attr-defined]
     cls.__init__ = wrapper  # type: ignore[method-assign]

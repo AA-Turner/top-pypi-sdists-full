@@ -32,6 +32,7 @@ from tracebloc.convert.interfaces import (
     SourcedValue,
     ValueSource,
 )
+from tracebloc.convert.literals import as_source
 from tracebloc.convert.owncode import arguments as args
 from tracebloc.convert.owncode import remote
 from tracebloc.convert.owncode.assemble import FAMILY
@@ -172,7 +173,7 @@ class _Capture:
             else:
                 self.imports[name] = _import_line(name, value)
         elif _is_literal(value):
-            self.constants[name] = f"{name} = {value!r}"
+            self.constants[name] = f"{name} = {as_source(value)!r}"
         else:
             raise _refuse(
                 f"uses `{name}`, a {type(value).__name__} from the notebook that "

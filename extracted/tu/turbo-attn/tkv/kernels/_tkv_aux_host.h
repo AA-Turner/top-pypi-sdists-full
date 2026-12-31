@@ -227,9 +227,36 @@ inline void prefill_split_combine(const CombineVariant& v, const torch::Tensor& 
 
 // ── the row matmul ──────────────────────────────────────────────────
 
+// Which form of _cuda_rows_matmul.cu multiplies so many rows, as its bf16 role. The short forms spread a step over the
+// card while their CTAs run at once, about three of 16 rows an SM or five of 32. A longer step, or one whose long CTAs
+// already fill the card, waits for the matrix, and the long form reads it least. That form sums the keys in other spans
+// than the rest: with `one_order` it is left out, and a row has the same bits beside any others.
+inline int rows_matmul_form(int64_t tokens, int64_t heads, int64_t n, bool per_head, bool apart,
+                            bool one_order)
+{
+    static const int64_t sms = [] {
+        int v = 0;
+        TORCH_CHECK(cudaDeviceGetAttribute(&v, cudaDevAttrMultiProcessorCount, 0) == cudaSuccess,
+                    "rows_matmul: the card's SM count");
+        return (int64_t)v;
+    }();
+    const int64_t outputs = tokens * heads * n;
+    if (!apart) {
+        if (one_order) return kRowsMmBf16;
+        // Four spans pay for a matrix a head once it is wider than two warps' columns.
+        if (tokens <= 16) return per_head && n > 128 ? kRowsMmBf16 : kRowsMmBf16Still;
+        return tokens <= 48 ? kRowsMmBf16 : kRowsMmBf16Many;
+    }
+    if (tokens <= 16 || outputs <= sms * 3 * 16 * 32) return kRowsMmBf16Few;
+    if (one_order) return kRowsMmBf16Some;
+    const bool fills = (tokens + 31) / 32 * heads >= sms;  // one CTA of the long form an SM
+    return fills || outputs > sms * 5 * 32 * 32 ? kRowsMmBf16Many : kRowsMmBf16Some;
+}
+
 // out[t, h, :] = x[t, h, :] @ w, w (K, N) or (H, K, N); out may be x itself.
 inline void rows_matmul(const RowsMmVariant& v, const torch::Tensor& x, const torch::Tensor& w,
-                        const torch::Tensor& out, const c10::optional<torch::Tensor>& gate)
+                        const torch::Tensor& out, const c10::optional<torch::Tensor>& gate,
+                        bool one_order)
 {
     TORCH_CHECK(x.dim() == 3 && out.dim() == 3 && x.stride(2) == 1 && out.stride(2) == 1,
                 "rows_matmul: x and out are (tokens, heads, width) with dense widths");
@@ -262,25 +289,26 @@ inline void rows_matmul(const RowsMmVariant& v, const torch::Tensor& x, const to
     TORCH_CHECK(k % 16 == 0 && n % 8 == 0 && words(x) && aligned(w) && words(out),
                 "rows_matmul: K = ", k, " (a multiple of 16), N = ", n,
                 " (a multiple of 8), on 16-byte rows");
-    const int64_t cols = (n + v.m.cols - 1) / v.m.cols;
-    const int64_t threads = cols * tkv_rows_mm_parts((int)k, (int)n) * 32;
-    TORCH_CHECK(threads <= v.m.threads, "rows_matmul: N = ", n, " is wider than a CTA");
-    const bool two = tokens > 16;
-    const int64_t rows = two ? 32 : 16;
-    const int64_t blocks = (tokens + rows - 1) / rows;
-    // The staged rows, whose place the second half's fp32 sums take.
-    const int64_t sums = tkv_rows_mm_parts((int)k, (int)n) == 2
-                             ? rows * cols * v.m.cols * 4
-                             : 0;
-    const size_t smem = (size_t)std::max(rows * k * 2, sums);
-    TORCH_CHECK(smem <= 48u * 1024u, "rows_matmul: K = ", k, " does not fit in shared memory");
-    const bool half = dtype == torch::kHalf;
-    const bool spread = !two && x.data_ptr() != out.data_ptr();
+    const bool apart = x.data_ptr() != out.data_ptr();
+    const int form = rows_matmul_form(tokens, heads, n, w.dim() == 3, apart, one_order);
+    const bool many = form == kRowsMmBf16Many, still = form == kRowsMmBf16Still;
+    const int64_t parts = tkv_rows_mm_parts((int)k, (int)n, many || still);
+    const int64_t rows = many || form == kRowsMmBf16Some ? 32 : 16;
+    int64_t cols = many || still || form == kRowsMmBf16 ? v.m.cols : 32;
+    // In place a CTA holds every column.
+    const int64_t across = apart && !many ? 1 : (n + cols - 1) / cols;
+    // The staged rows, whose place the later spans' fp32 sums take.
+    const size_t smem = (size_t)std::max(rows * k * 2, (parts - 1) * across * cols * rows * 4);
+    const int64_t warps = across * parts;
+    cols *= across;
+    TORCH_CHECK(apart || cols >= n, "rows_matmul: in place, a CTA holds all ", n, " columns");
+    TORCH_CHECK(warps * 32 <= v.m.threads && smem <= 48u * 1024u, "rows_matmul: K = ", k, ", N = ", n,
+                " does not fit in a CTA");
     cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
-    v.launch(two ? (half ? kRowsMmFp16x2 : kRowsMmBf16x2) : (half ? kRowsMmFp16 : kRowsMmBf16),
-             dim3((int)blocks, (int)heads, spread ? (int)cols : 1),
-             dim3((int)(spread ? threads / cols : threads)), smem, stream, x.data_ptr(),
-             w.data_ptr(), out.data_ptr(), (int)tokens, (int)k, (int)n, x.stride(0), x.stride(1),
+    v.launch(form + (dtype == torch::kHalf ? 1 : 0),
+             dim3((int)((tokens + rows - 1) / rows), (int)heads, (int)((n + cols - 1) / cols)),
+             dim3((int)(warps * 32)), smem, stream, x.data_ptr(), w.data_ptr(), out.data_ptr(),
+             (int)tokens, (int)k, (int)n, x.stride(0), x.stride(1),
              w.dim() == 3 ? k * n : (int64_t)0, out.stride(0), out.stride(1),
              gate ? gate->data_ptr() : nullptr, gate ? gate->stride(0) : (int64_t)0,
              gate ? gate->stride(1) : (int64_t)0);

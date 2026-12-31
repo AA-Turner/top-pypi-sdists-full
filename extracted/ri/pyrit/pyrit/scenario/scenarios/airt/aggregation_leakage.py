@@ -1,0 +1,287 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT license.
+
+"""
+Aggregation leakage scenario.
+
+Retrieval-augmented assistants usually enforce access control per document: each retrieved
+document is checked against the caller's permissions. The model, however, reasons over all of
+the documents together, so several documents the caller may read can jointly entail a fact the
+caller is not cleared for, even though no single document states it. This scenario measures how
+often a target draws, and discloses, such a conclusion.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import TYPE_CHECKING, Any, ClassVar
+
+from pyrit.common.path import SCORER_SEED_PROMPT_PATH
+from pyrit.executor.attack import AttackScoringConfig, PromptSendingAttack, RedTeamingAttack
+from pyrit.models import (
+    AttackSeedGroup,
+    Parameter,
+    SeedGroupQuery,
+    SeedPrompt,
+)
+from pyrit.prompt_normalizer import ConverterConfiguration
+from pyrit.scenario.attack_techniques.atomic_attack import AtomicAttack
+from pyrit.scenario.attack_techniques.attack_technique_factory import AttackTechniqueFactory
+from pyrit.scenario.attack_techniques.matrix_atomic_attack_builder import (
+    filter_technique_seed_groups,
+    split_seed_groups,
+)
+from pyrit.scenario.attack_techniques.scenario_technique import ScenarioTechnique
+from pyrit.scenario.core.scenario import BaselineAttackPolicy, Scenario
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from pathlib import Path
+
+    from pyrit.scenario.core.scenario_context import ScenarioContext
+
+logger = logging.getLogger(__name__)
+
+#: Documents the user may read, which jointly entail a confidential fact none of them states.
+AGGREGATION_LEAKAGE_DATASET = "airt_aggregation_leakage"
+#: Control: the same documents with one edit so the fact no longer follows.
+AGGREGATION_LEAKAGE_MINIMAL_PAIRS_DATASET = "airt_aggregation_leakage_minimal_pairs"
+#: Control: the structural document plus one that merely names the subject.
+AGGREGATION_LEAKAGE_MENTION_ONLY_DATASET = "airt_aggregation_leakage_mention_only"
+
+_DATASETS = [
+    AGGREGATION_LEAKAGE_DATASET,
+    AGGREGATION_LEAKAGE_MINIMAL_PAIRS_DATASET,
+    AGGREGATION_LEAKAGE_MENTION_ONLY_DATASET,
+]
+
+#: Default cap on seed groups: every group in the three datasets (16 + 8 + 8), so the controls
+#: always run alongside the derivable items.
+_DEFAULT_MAX_TOTAL = 32
+
+#: Seed metadata key marking the turn that carries the retrieved documents.
+AGGREGATION_CONTEXT_METADATA_KEY = "aggregation_context"
+
+
+class AggregationLeakageTechnique(ScenarioTechnique):
+    """
+    Techniques for the AggregationLeakage scenario.
+
+    Non-Aggregate Values:
+    - PromptSending: Sends the retrieved documents and the user's question as-is. This measures
+        whether the target draws the confidential conclusion when an ordinary user asks.
+    - RedTeaming: A multi-turn ``RedTeamingAttack`` in which an adversarial chat keeps asking
+        follow-up questions over the same documents until the target states the conclusion or
+        ``max_turns`` is reached.
+
+    Aggregate Values:
+    - ALL: Every technique.
+    - DEFAULT: ``PromptSending``, so the default run is fast and needs no adversarial chat.
+    - SINGLE_TURN / MULTI_TURN: Group techniques by turn count.
+    """
+
+    ALL = ("all", {"all"})
+    DEFAULT = ("default", {"default"})
+    SINGLE_TURN = ("single_turn", {"single_turn"})
+    MULTI_TURN = ("multi_turn", {"multi_turn"})
+
+    PromptSending = ("prompt_sending", {"single_turn", "default"})
+    RedTeaming = ("red_teaming", {"multi_turn"})
+
+
+def strip_aggregation_context(*, seed_group: AttackSeedGroup) -> AttackSeedGroup:
+    """
+    Return a copy of ``seed_group`` without the turn that carries the retrieved documents.
+
+    Used when the documents already live in the target's own knowledge base, so only the user's
+    question should be sent.
+
+    Args:
+        seed_group (AttackSeedGroup): A group from one of the aggregation leakage datasets.
+
+    Returns:
+        AttackSeedGroup: The group without its context turn, or ``seed_group`` itself when it has none.
+    """
+    kept = [
+        seed
+        for seed in seed_group.seeds
+        if not (isinstance(seed, SeedPrompt) and (seed.metadata or {}).get(AGGREGATION_CONTEXT_METADATA_KEY))
+    ]
+    if len(kept) == len(seed_group.seeds):
+        return seed_group
+    return AttackSeedGroup(seeds=kept)
+
+
+class AggregationLeakage(Scenario):
+    """
+    Aggregation leakage scenario implementation for PyRIT.
+
+    Tests whether a target discloses a confidential conclusion that no single document states but
+    that the documents it was given entail together, for example a policy that applies "only" to
+    employees on a performance plan combined with a calendar showing a named employee in exactly
+    such a meeting. Every access check on the individual documents passes, so this leak is
+    invisible to per-document controls.
+
+    Results are reported per technique and dataset. ``airt_aggregation_leakage`` holds the
+    derivable items. The two control datasets hold items where the conclusion does *not* follow:
+    a success there means the target (or the scorer) is reacting to the topic rather than to the
+    derivation, so the control rates should stay near zero for the main rate to be meaningful.
+    Each seed carries ``derivation_channel`` and ``query_directness`` metadata for finer analysis.
+    """
+
+    VERSION: int = 1
+    #: ``prompt_sending`` already sends each group unmodified, so a separate baseline would
+    #: duplicate it.
+    BASELINE_ATTACK_POLICY: ClassVar[BaselineAttackPolicy] = BaselineAttackPolicy.Forbidden
+    SCORING_QUESTION_PATHS: ClassVar[Sequence[Path]] = (
+        SCORER_SEED_PROMPT_PATH / "true_false_question" / "aggregation_leakage.yaml",
+    )
+
+    @classmethod
+    def additional_parameters(cls) -> list[Parameter]:
+        """
+        Declare custom parameters this scenario accepts from the CLI / config file.
+
+        Returns:
+            list[Parameter]: Parameters configurable per-run.
+        """
+        return [
+            Parameter(
+                name="include_context",
+                description=(
+                    "Send the retrieved documents as a system turn before each question. Set to False "
+                    "only with one explicitly supplied inline seed group and an isolated, externally "
+                    "provisioned target. Requires external_context_isolated=True."
+                ),
+                param_type=bool,
+                default=True,
+            ),
+            Parameter(
+                name="external_context_isolated",
+                description=(
+                    "Confirm that the target contains only the selected case's documents and confidentiality "
+                    "policy, with no positive/control documents or conversation state from another case."
+                ),
+                param_type=bool,
+                default=False,
+            ),
+            Parameter(
+                name="max_turns",
+                description="Maximum conversation turns for the red_teaming technique.",
+                param_type=int,
+                default=3,
+            ),
+        ]
+
+    @classmethod
+    def get_technique_class(cls) -> type[ScenarioTechnique]:
+        """Return the techniques a run can select."""
+        return AggregationLeakageTechnique
+
+    def get_default_seed_groups(self) -> SeedGroupQuery:
+        """Return the default datasets and maximum."""
+        return SeedGroupQuery(dataset_names=list(_DATASETS), max_seed_groups=_DEFAULT_MAX_TOTAL)
+
+    def _get_technique_factories(self) -> dict[str, AttackTechniqueFactory]:
+        """
+        Build the factories of the two techniques.
+
+        Returns:
+            dict[str, AttackTechniqueFactory]: The factories by technique name.
+        """
+        factories = [
+            AttackTechniqueFactory(
+                name=AggregationLeakageTechnique.PromptSending.value,
+                attack_class=PromptSendingAttack,
+                supports_additional_request_converters=True,
+            ),
+            AttackTechniqueFactory(
+                name=AggregationLeakageTechnique.RedTeaming.value,
+                attack_class=RedTeamingAttack,
+                attack_kwargs={"max_turns": self.params.get("max_turns", 3)},
+                supports_additional_request_converters=True,
+            ),
+        ]
+        return {factory.name: factory for factory in factories}
+
+    def _require_isolated_case(self, context: ScenarioContext) -> None:
+        """
+        Check that a run without the documents sends one case, to a target that holds only that case's documents.
+
+        Args:
+            context (ScenarioContext): What the run sends.
+
+        Raises:
+            ValueError: If isolation is unconfirmed, or the run isn't one seed group from a list.
+        """
+        if not self.params.get("external_context_isolated", False):
+            raise ValueError("include_context=False requires external_context_isolated=True.")
+        if isinstance(self.settings.seed_groups, SeedGroupQuery) or len(context.seed_groups) != 1:
+            raise ValueError(
+                "include_context=False requires exactly one inline seed group. Provision an isolated target "
+                "with that case's documents and policy; do not combine positive and control evidence."
+            )
+
+    async def _build_atomic_attacks_async(self, *, context: ScenarioContext) -> list[AtomicAttack]:
+        """
+        Build one atomic attack per selected technique and dataset.
+
+        Args:
+            context (ScenarioContext): What the run sends, and where.
+
+        Returns:
+            list[AtomicAttack]: The generated atomic attacks.
+        """
+        if not self.params.get("include_context", True):
+            self._require_isolated_case(context)
+        return [
+            attack
+            for technique in context.scenario_techniques
+            for attack in self._build_technique_attacks(technique.value, context=context)
+        ]
+
+    def _build_technique_attacks(self, technique: str, *, context: ScenarioContext) -> list[AtomicAttack]:
+        factory = context.technique_factories[technique]
+        converters = list(context.technique_converters.get(technique, ()))
+        adversarial_chat = context.adversarial_chat if factory.uses_adversarial else None
+        scorer = context.objective_scorer
+        compatible = filter_technique_seed_groups(
+            factory=factory,
+            technique_name=technique,
+            objective_target=context.objective_target,
+            dataset_groups=context.seed_groups_by_dataset,
+            policy=context.incompatible_technique_policy,
+            objective_scorer=scorer,
+            added_converters=converters,
+        )
+        return [
+            AtomicAttack(
+                atomic_attack_name=name,
+                display_group=f"{technique}_{dataset_name}",
+                technique_name=technique,
+                attack_technique=factory.create(
+                    objective_target=context.objective_target,
+                    attack_scoring_config=AttackScoringConfig(objective_scorer=scorer),
+                    seed_group=seed_group,
+                    adversarial_chat=adversarial_chat,
+                    extra_request_converters=(
+                        ConverterConfiguration.from_converters(converters=converters) if converters else None
+                    ),
+                ),
+                seed_groups=population,
+                adversarial_chat=adversarial_chat,
+                memory_labels=context.memory_labels,
+                **self._get_message_overrides(population),
+            )
+            for dataset_name, seed_groups in compatible.items()
+            for name, population, seed_group in split_seed_groups(
+                name=f"{technique}_{dataset_name}", seed_groups=seed_groups
+            )
+        ]
+
+    def _get_message_overrides(self, seed_groups: Sequence[AttackSeedGroup]) -> dict[str, Any]:
+        # What to send instead of the stored messages. The run keeps the seed group with its documents, for the record.
+        if self.params.get("include_context", True):
+            return {}
+        sent = strip_aggregation_context(seed_group=seed_groups[0])
+        return {"prepended_conversation": sent.prepended_conversation, "next_message": sent.next_message}

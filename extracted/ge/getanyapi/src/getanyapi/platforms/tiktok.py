@@ -1859,7 +1859,7 @@ class TiktokProfileContactEmail(BaseModel):
     source_type: str | None = Field(
         default=None,
         alias="sourceType",
-        description="Where the address was read: the TikTok bio itself (tiktok_bio) or a page the profile links to (linked_page, website). An address read off a linked page may belong to a brand or a partner rather than the creator. The exact word varies with the source that served the request. Absent when the source lists the address without its origin.",
+        description="Where the address was read: the TikTok bio itself (tiktok_bio), the profile's email button (tiktok_email_button), a page the profile links to (linked_page, website), or, when none of those shows one, the YouTube channel or Instagram bio the creator links to (youtube_channel, instagram_bio). An address read off a linked page may belong to a brand or a partner rather than the creator. The exact word varies with the source that served the request. Absent when the source lists the address without its origin.",
     )
     source_url: str | None = Field(
         default=None,

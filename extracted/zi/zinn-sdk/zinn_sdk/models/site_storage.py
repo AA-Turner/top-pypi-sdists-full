@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from ..models.site_storage_lapse_type_0 import SiteStorageLapseType0
     from ..models.site_storage_move_type_0 import SiteStorageMoveType0
     from ..models.site_storage_offer import SiteStorageOffer
+    from ..models.site_storage_own_server_type_0 import SiteStorageOwnServerType0
     from ..models.site_storage_pack import SiteStoragePack
     from ..models.site_storage_usage import SiteStorageUsage
 
@@ -30,6 +31,9 @@ class SiteStorage:
             packs` (plus any staff grant); `-1` is unlimited and null is not provisioned.
         packs (list[SiteStoragePack]):
         offers (list[SiteStorageOffer]):
+        own_server (None | SiteStorageOwnServerType0): Set when the site runs on a server the customer owns: it uses
+            that server's disk and no storage pack is sold for it. The figures are the server's own and null when it has not
+            reported lately. `can_grow` says whether a larger server can be chosen.
         lapse (None | SiteStorageLapseType0): Set while a pack that ended is still in use: the site keeps its space
             until `deadline`, after which only new growth stops. Files are never deleted.
         move (None | SiteStorageMoveType0): The latest "move and add" request for this site.
@@ -41,12 +45,14 @@ class SiteStorage:
     inodes: SiteStorageUsage
     packs: list[SiteStoragePack]
     offers: list[SiteStorageOffer]
+    own_server: None | SiteStorageOwnServerType0
     lapse: None | SiteStorageLapseType0
     move: None | SiteStorageMoveType0
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.site_storage_lapse_type_0 import SiteStorageLapseType0  # noqa: PLC0415
         from ..models.site_storage_move_type_0 import SiteStorageMoveType0  # noqa: PLC0415
+        from ..models.site_storage_own_server_type_0 import SiteStorageOwnServerType0  # noqa: PLC0415
 
         site_id = str(self.site_id)
 
@@ -65,6 +71,12 @@ class SiteStorage:
         for offers_item_data in self.offers:
             offers_item = offers_item_data.to_dict()
             offers.append(offers_item)
+
+        own_server: dict[str, Any] | None
+        if isinstance(self.own_server, SiteStorageOwnServerType0):
+            own_server = self.own_server.to_dict()
+        else:
+            own_server = self.own_server
 
         lapse: dict[str, Any] | None
         if isinstance(self.lapse, SiteStorageLapseType0):
@@ -88,6 +100,7 @@ class SiteStorage:
                 "inodes": inodes,
                 "packs": packs,
                 "offers": offers,
+                "own_server": own_server,
                 "lapse": lapse,
                 "move": move,
             }
@@ -100,6 +113,7 @@ class SiteStorage:
         from ..models.site_storage_lapse_type_0 import SiteStorageLapseType0  # noqa: PLC0415
         from ..models.site_storage_move_type_0 import SiteStorageMoveType0  # noqa: PLC0415
         from ..models.site_storage_offer import SiteStorageOffer  # noqa: PLC0415
+        from ..models.site_storage_own_server_type_0 import SiteStorageOwnServerType0  # noqa: PLC0415
         from ..models.site_storage_pack import SiteStoragePack  # noqa: PLC0415
         from ..models.site_storage_usage import SiteStorageUsage  # noqa: PLC0415
 
@@ -125,6 +139,21 @@ class SiteStorage:
             offers_item = SiteStorageOffer.from_dict(offers_item_data)
 
             offers.append(offers_item)
+
+        def _parse_own_server(data: object) -> None | SiteStorageOwnServerType0:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                own_server_type_0 = SiteStorageOwnServerType0.from_dict(data)
+
+                return own_server_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SiteStorageOwnServerType0, data)
+
+        own_server = _parse_own_server(d.pop("own_server"))
 
         def _parse_lapse(data: object) -> None | SiteStorageLapseType0:
             if data is None:
@@ -163,6 +192,7 @@ class SiteStorage:
             inodes=inodes,
             packs=packs,
             offers=offers,
+            own_server=own_server,
             lapse=lapse,
             move=move,
         )

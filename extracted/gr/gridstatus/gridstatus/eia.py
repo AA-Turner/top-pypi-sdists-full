@@ -1,10 +1,13 @@
 import concurrent.futures
 import datetime
+import io
 import json
 import os
 import re
 import warnings
+import zipfile
 from pathlib import Path
+from xml.etree import ElementTree
 from zipfile import BadZipFile
 
 import numpy as np
@@ -43,6 +46,161 @@ FACILITY_FUEL_ZIP_URLS = [
     "https://www.eia.gov/electricity/data/eia923/archive/xls/f923_{year}.zip",
     "https://www.eia.gov/electricity/data/eia923/archive/xls/f906920_{year}.zip",
 ]
+
+GRID_MONITOR_HOURLY_SHEET = "Published Hourly Data"
+# Columns the grid monitor files store as Excel dates.
+GRID_MONITOR_DATE_COLUMNS = ["UTC time", "Local date", "Local time"]
+# How much of the end of the hourly sheet's XML to read when reading from a start
+# time, tried in order until the rows read reach back to it. These hold at least
+# 9 and 270 days.
+GRID_MONITOR_TAIL_BYTES = [512 * 1024, 16 * 1024 * 1024]
+GRID_MONITOR_READ_CHUNK_BYTES = 16 * 1024 * 1024
+GRID_MONITOR_DOWNLOAD_CHUNK_BYTES = 1024 * 1024
+GRID_MONITOR_TIMEOUT_SECONDS = 120
+SPREADSHEET_NAMESPACE = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+RELATIONSHIP_ID = (
+    "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+)
+EXCEL_EPOCH = pd.Timestamp("1899-12-30")
+EXCEL_1904_EPOCH = pd.Timestamp("1904-01-01")
+
+
+def _grid_monitor_hourly_sheet_path(archive: zipfile.ZipFile) -> str:
+    workbook = ElementTree.fromstring(archive.read("xl/workbook.xml"))
+    relationship_id = next(
+        sheet.get(RELATIONSHIP_ID)
+        for sheet in workbook.iter(f"{SPREADSHEET_NAMESPACE}sheet")
+        if sheet.get("name") == GRID_MONITOR_HOURLY_SHEET
+    )
+    relationships = ElementTree.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
+    target = next(
+        relationship.get("Target")
+        for relationship in relationships
+        if relationship.get("Id") == relationship_id
+    )
+    return target.lstrip("/") if target.startswith("/") else f"xl/{target}"
+
+
+def _shared_strings(archive: zipfile.ZipFile) -> list[str]:
+    if "xl/sharedStrings.xml" not in archive.namelist():
+        return []
+    strings = ElementTree.fromstring(archive.read("xl/sharedStrings.xml"))
+    return [
+        "".join(text.text or "" for text in item.iter(f"{SPREADSHEET_NAMESPACE}t"))
+        for item in strings.iter(f"{SPREADSHEET_NAMESPACE}si")
+    ]
+
+
+def _cell_value(cell: ElementTree.Element, shared_strings: list[str]):
+    cell_type = cell.get("t", "n")
+    if cell_type == "inlineStr":
+        return "".join(
+            text.text or "" for text in cell.iter(f"{SPREADSHEET_NAMESPACE}t")
+        )
+    value = cell.find(f"{SPREADSHEET_NAMESPACE}v")
+    if value is None or value.text is None:
+        return None
+    if cell_type == "s":
+        return shared_strings[int(value.text)]
+    if cell_type in ("str", "e"):
+        return value.text
+    if cell_type == "b":
+        return value.text == "1"
+    number = float(value.text)
+    return int(number) if number.is_integer() else number
+
+
+def _read_newest_grid_monitor_rows(
+    content: bytes,
+    tail_bytes: int,
+) -> pd.DataFrame:
+    """Read the header and the last rows of a grid monitor file's hourly sheet.
+
+    Parsing a whole file takes seconds to tens of seconds, since each holds every
+    hour since 2015. The sheet's rows are in time order, so this decompresses the
+    sheet's XML, keeps only its last tail_bytes and parses the rows in them.
+    """
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        workbook = archive.read("xl/workbook.xml")
+        epoch = EXCEL_1904_EPOCH if b'date1904="1"' in workbook else EXCEL_EPOCH
+        shared_strings = _shared_strings(archive)
+        head = b""
+        header_end = -1
+        tail = b""
+        with archive.open(_grid_monitor_hourly_sheet_path(archive)) as sheet:
+            while chunk := sheet.read(GRID_MONITOR_READ_CHUNK_BYTES):
+                if header_end == -1:
+                    head += chunk
+                    header_end = head.find(b"</row>")
+                tail = (tail + chunk)[-tail_bytes:]
+
+    root_tag = re.search(rb"<worksheet[^>]*>", head).group(0)
+    header_start = head.index(b"<row ")
+    header_row = head[header_start : header_end + len(b"</row>")]
+    # The tail starts inside a row, so start at the first whole one.
+    first_row = tail.find(b"<row ")
+    rows_xml = tail[first_row : tail.rindex(b"</row>") + len(b"</row>")]
+    rows_xml = rows_xml.removeprefix(header_row)
+    document = ElementTree.fromstring(
+        root_tag + b"<sheetData>" + header_row + rows_xml + b"</sheetData></worksheet>",
+    )
+    rows = list(document.iter(f"{SPREADSHEET_NAMESPACE}row"))
+
+    def column_letters(cell: ElementTree.Element) -> str:
+        return cell.get("r").rstrip("0123456789")
+
+    header = {
+        column_letters(cell): _cell_value(cell, shared_strings) for cell in rows[0]
+    }
+    records = [
+        {
+            header[column_letters(cell)]: _cell_value(cell, shared_strings)
+            for cell in row
+            if column_letters(cell) in header
+        }
+        for row in rows[1:]
+    ]
+    df = pd.DataFrame.from_records(records, columns=list(header.values()))
+    for column in GRID_MONITOR_DATE_COLUMNS:
+        if column in df.columns:
+            df[column] = pd.to_datetime(
+                df[column].astype(float),
+                unit="D",
+                origin=epoch,
+            ).dt.round("ms")
+    return df
+
+
+def _read_grid_monitor_hourly_sheet(
+    url: str,
+    start: pd.Timestamp | None,
+) -> pd.DataFrame:
+    """Read a grid monitor file's hourly sheet, only its end when start is given."""
+    if start is None:
+        return pd.read_excel(
+            url,
+            sheet_name=GRID_MONITOR_HOURLY_SHEET,
+            engine="calamine",
+        )
+    with requests.get(
+        url,
+        timeout=GRID_MONITOR_TIMEOUT_SECONDS,
+        stream=True,
+    ) as response:
+        response.raise_for_status()
+        # Large chunks: requests' default of 10 KiB costs more CPU than the parse.
+        content = b"".join(response.iter_content(GRID_MONITOR_DOWNLOAD_CHUNK_BYTES))
+    for tail_bytes in GRID_MONITOR_TAIL_BYTES:
+        df = _read_newest_grid_monitor_rows(content, tail_bytes)
+        # Rows are hourly and in time order, so once the first row read ends by
+        # start, every interval from start is in the rows read.
+        if df["UTC time"].min() <= start.tz_localize(None) + pd.Timedelta("1h"):
+            return df
+    return pd.read_excel(
+        io.BytesIO(content),
+        sheet_name=GRID_MONITOR_HOURLY_SHEET,
+        engine="calamine",
+    )
 
 
 class EIA:
@@ -252,14 +410,15 @@ class EIA:
         self,
         area_id=None,
         area_type=None,
+        start=None,
         n_workers=4,
         verbose=False,
     ):
         """
         Retrieves grid monitor data including generation and emissions.
 
-        This function cannot filter by time and fetches all available data. It may
-        be slow if fetching data for all areas.
+        Without start, this fetches all available data, back to 2015, which takes
+        seconds per area.
 
         Args:
             area_id (str, optional): ID of area to fetch data for. If provided,
@@ -270,6 +429,11 @@ class EIA:
                 data for. Used only if area_id is not provided. If provided,
                 fetches data for all areas of given type. If both are not
                 provided, fetches data for all areas. Defaults to None.
+
+            start (str | pd.Timestamp, optional): Only return intervals starting at
+                or after this time, read from the end of each file, which is much
+                faster than reading a whole file. A time without a timezone is read
+                as UTC. Defaults to None, for all intervals.
 
             n_workers (int, optional): Number of workers to use for fetching data. Only
                 used if multiple areas are being fetched. Defaults to 4.
@@ -283,6 +447,14 @@ class EIA:
         config_path = Path(__file__).parent / "eia_data" / "grid_monitor_files.json"
         with open(config_path, "r") as f:
             GRID_MONITOR_FILES = json.load(f)
+
+        if start is not None:
+            start = pd.Timestamp(start)
+            start = (
+                start.tz_localize("UTC")
+                if start.tz is None
+                else start.tz_convert("UTC")
+            )
 
         areas_to_fetch = GRID_MONITOR_FILES.keys()
         if area_id:
@@ -298,7 +470,7 @@ class EIA:
             url = grid_monitor["URL"]
             if verbose:
                 logger.info(f"Fetching data from {url}")
-            df = pd.read_excel(url, sheet_name="Published Hourly Data")
+            df = _read_grid_monitor_hourly_sheet(url, start)
 
             rename = {
                 "Demand forecast": "Demand Forecast",
@@ -353,6 +525,9 @@ class EIA:
 
             df = df[cols]
 
+            if start is not None:
+                df = df[df["Interval Start"] >= start].reset_index(drop=True)
+
             return df
 
         # Set the number of workers you want
@@ -375,7 +550,10 @@ class EIA:
 
         return df
 
-    def get_daily_spots_and_futures(self, verbose=False):
+    def get_daily_spots_and_futures(
+        self: "EIA",
+        verbose: bool = False,
+    ) -> dict[str, pd.DataFrame]:
         """
         Retrieves daily spots and futures for select energy products.
 
@@ -402,8 +580,8 @@ class EIA:
             ],
         )
 
-        def contains_wholesale_petroleum(text):
-            return text and "Wholesale Spot Petroleum Prices" in text
+        def contains_wholesale_petroleum(text: str | None) -> bool:
+            return text is not None and "Wholesale Spot Petroleum Prices" in text
 
         if verbose:
             logger.info(f"Downloading {url}", verbose)
@@ -435,9 +613,7 @@ class EIA:
                         rowspan -= 1  # down index by one (crack spread)
                         s2 = s1.find_next_sibling("td", class_="s2").text
                         d1 = s1.find_next_sibling("td", class_="d1").text
-                        direction = float(
-                            s1.find_next_sibling("td", class_=directions).text,
-                        )
+                        direction = s1.find_next_sibling("td", class_=directions).text
                         df_petrol.loc[len(df_petrol)] = (
                             text,
                             s2,
@@ -468,15 +644,15 @@ class EIA:
                 except TypeError:
                     s2 = s1.find_next_sibling("td", class_="s2").text
                     d1 = s1.find_next_sibling("td", class_="d1").text
-                    direction = float(
-                        s1.find_next_sibling("td", class_=directions).text,
-                    )
+                    direction = s1.find_next_sibling("td", class_=directions).text
                     df_petrol.loc[len(df_petrol)] = (
                         text,
                         s2,
                         float(d1) if d1 != "NA" else np.nan,
                         float(direction) if direction != "NA" else np.nan,
                     )
+                    # A product without a rowspan still occupies one row.
+                    rowspan_sum += 1
 
             natural_gas_spots = soup.select_one(
                 "table[summary='Spot Natural Gas and Electric Power Prices']",
@@ -1035,6 +1211,8 @@ def _handle_region_sub_ba_data(df):
         axis=1,
     )
 
+    df["MW"] = df["MW"].astype(float)
+
     df = df[
         [
             "Interval Start",
@@ -1065,6 +1243,8 @@ def _handle_rto_interchange(df):
         },
         axis=1,
     )
+
+    df["MW"] = df["MW"].astype(float)
     df = df[
         [
             "Interval Start",
@@ -1082,7 +1262,7 @@ def _handle_rto_interchange(df):
     return df
 
 
-def _handle_fuel_type_data(df):
+def _handle_fuel_type_data(df: pd.DataFrame) -> pd.DataFrame:
     """electricity/rto/fuel-type-data"""
     df = _handle_time(df, frequency="1h")
 
@@ -1098,8 +1278,7 @@ def _handle_fuel_type_data(df):
     df["MW"] = df["MW"].astype(float)
 
     # The raw data will sometimes have case-sensitive duplicates
-    # (e.g. "Pumped Storage","Pumped storage"). We can handle that through the pivot
-    # table by summing the duplicates across case-insensitive names.
+    # (e.g. "Pumped Storage", "Pumped storage"). Sum them under the same name.
     df["type-name"] = df["type-name"].str.lower()
 
     # These columns are grouped together by EIA as confirmed by inspection of the EIA
@@ -1113,13 +1292,14 @@ def _handle_fuel_type_data(df):
         },
     )
 
-    # Pivot on fuel type
-    df = df.pivot_table(
-        index=["Interval Start", "Interval End", "Respondent", "Respondent Name"],
-        columns="type-name",
-        values="MW",
-        aggfunc="sum",
-    ).reset_index()
+    # An all-null group means EIA did not report generation for this fuel.
+    keys = ["Interval Start", "Interval End", "Respondent", "Respondent Name"]
+    df = (
+        df.groupby([*keys, "type-name"])["MW"]
+        .sum(min_count=1)
+        .unstack("type-name")
+        .reset_index()
+    )
 
     df.columns.name = None
 

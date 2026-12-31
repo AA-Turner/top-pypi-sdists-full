@@ -76,6 +76,7 @@ _DEPLOYMENT_HOSTS = frozenset(
     for name in (family.deploy.base, family.deploy.public_id)
 )
 _SESSION_ID = re.compile(r"\b(?:dropbear_)?sess_[A-Za-z0-9_-]+")
+_ROLLOUT_FAMILY = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
 def is_default_base(model: str | None) -> bool:
@@ -119,11 +120,13 @@ def waits_for_each_chunk(model: str | None) -> bool:
 
 
 def records_rollouts(family: str | None) -> bool:
-    """Whether the SDK records a rollout grant naming ``family`` (``deploy_bases``)."""
-    from dreamscale import deploy_bases
+    """Whether a server-authorized rollout grant's ``family`` token is valid to record.
 
-    return any(base.session.records_rollouts and family == base.family
-               for base in deploy_bases.bases())
+    The control plane authorizes only capturing families with active organization data sharing;
+    validating the family slug format instead of a hardcoded public allowlist lets any partner
+    model family record without naming unreleased families in public packages.
+    """
+    return isinstance(family, str) and bool(_ROLLOUT_FAMILY.fullmatch(family))
 
 
 def deployment_only_base(model: str | None) -> tuple[str, str] | None:

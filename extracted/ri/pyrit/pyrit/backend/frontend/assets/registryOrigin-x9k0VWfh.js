@@ -1,0 +1,1 @@
+var e={saved:`Saved`,configuration:`From configuration`,temporary:`Temporary`};function t(e,t){if(e)return e===`configuration`?`from_configuration`:`${e}_${t}`}export{t as n,e as t};

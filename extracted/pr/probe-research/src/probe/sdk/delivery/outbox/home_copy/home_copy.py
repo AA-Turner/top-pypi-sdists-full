@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 from probe.foundation.compat.compat import StrEnum
+from probe.generated.units import BYTES_PER_MIB, SECONDS_PER_MINUTE
 
 #: The copies in the home's outbox root (`<home outbox>/copies/<name>/`): no `rank-` name, so no drain reads one.
 COPIES_DIRNAME = "copies"
@@ -47,7 +48,7 @@ TAKEN_LIST_FILE = "taken.json"
 SAVE_EVERY_SECONDS = 30.0
 #: One copy holds at most this much. NFS's free space never shows a user's quota (an HPC home nearly always has
 #: one): a job array in a long outage is held to this per job, then by the full-home pause below.
-MAX_COPY_BYTES = 64 * 1024**2
+MAX_COPY_BYTES = 64 * BYTES_PER_MIB
 #: At most this share of the home's free space (its own bytes counted back in) goes to one copy.
 _ROOM_SHARE = 4
 #: After the home said it is full (ENOSPC, or the user's quota: EDQUOT), a copy writes no new files for this long; it
@@ -274,7 +275,7 @@ class HomeCopy:
                 raise
             self._full_until = time.monotonic() + _FULL_PAUSE_SECONDS
             self.notice = (f"the home is full ({os.strerror(error.errno)}): no more queued writes are copied there for "
-                           f"{int(_FULL_PAUSE_SECONDS // 60)} min; they wait on this machine alone")
+                           f"{int(_FULL_PAUSE_SECONDS // SECONDS_PER_MINUTE)} min; they wait on this machine alone")
         self._drop([name for name in stale if name in self._copied and all(
             new in self._copied for new in wanted_by_base.get(name.rsplit("/", 1)[-1], ()))])
         self._save_descriptor()
@@ -482,7 +483,7 @@ class HomeCopy:
                 handle.write(_stamp_possibly_sent(source.read_bytes()))
             else:
                 with source.open("rb") as reader:
-                    shutil.copyfileobj(reader, handle, 1024 * 1024)
+                    shutil.copyfileobj(reader, handle, BYTES_PER_MIB)
         os.utime(staged, ns=(mtime, mtime))
         os.replace(staged, destination)
 

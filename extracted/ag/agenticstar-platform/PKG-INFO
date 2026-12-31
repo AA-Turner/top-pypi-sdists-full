@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: agenticstar-platform
-Version: 3.5.1
+Version: 3.6.2
 Summary: AGENTICSTAR Platform SDK - Enterprise AI Agent Infrastructure
 Project-URL: Homepage, https://developers.fd.agenticstar.tm.softbank.jp/
 Project-URL: Documentation, https://developers.fd.agenticstar.tm.softbank.jp/
@@ -30,7 +30,8 @@ Requires-Dist: boto3>=1.34.0; extra == 'all'
 Requires-Dist: google-cloud-aiplatform>=1.60.0; extra == 'all'
 Requires-Dist: google-cloud-dlp>=3.12.0; extra == 'all'
 Requires-Dist: google-cloud-storage>=2.14.0; extra == 'all'
-Requires-Dist: mem0ai<3.0.0,>=2.0.0; extra == 'all'
+Requires-Dist: google-genai>=1.20.0; extra == 'all'
+Requires-Dist: mem0ai<3.0.0,>=2.0.7; extra == 'all'
 Requires-Dist: openai>=1.10.0; extra == 'all'
 Requires-Dist: qdrant-client>=1.13.0; extra == 'all'
 Provides-Extra: db
@@ -49,7 +50,8 @@ Requires-Dist: boto3>=1.34.0; extra == 'lab'
 Requires-Dist: openai>=1.10.0; extra == 'lab'
 Requires-Dist: qdrant-client>=1.13.0; extra == 'lab'
 Provides-Extra: memory
-Requires-Dist: mem0ai<3.0.0,>=2.0.0; extra == 'memory'
+Requires-Dist: azure-identity>=1.15.0; extra == 'memory'
+Requires-Dist: mem0ai<3.0.0,>=2.0.7; extra == 'memory'
 Provides-Extra: rag
 Requires-Dist: openai>=1.10.0; extra == 'rag'
 Requires-Dist: qdrant-client>=1.13.0; extra == 'rag'
@@ -58,8 +60,8 @@ Requires-Dist: aiohttp>=3.9.0; extra == 'runner'
 Requires-Dist: asyncpg>=0.29.0; extra == 'runner'
 Requires-Dist: azure-identity>=1.15.0; extra == 'runner'
 Provides-Extra: security
-Requires-Dist: google-cloud-aiplatform>=1.60.0; extra == 'security'
 Requires-Dist: google-cloud-dlp>=3.12.0; extra == 'security'
+Requires-Dist: google-genai>=1.20.0; extra == 'security'
 Requires-Dist: httpx>=0.26.0; extra == 'security'
 Provides-Extra: security-aws
 Requires-Dist: boto3>=1.34.0; extra == 'security-aws'
@@ -1176,6 +1178,39 @@ See the [developer portal](https://developers.fd.agenticstar.tm.softbank.jp/) fo
 
 ## Changelog
 
+### 3.6.2 (2026-12-31) — security: many findings in PII detection / db: Entra ID tokens / rag: statistics / auth: provider IDs
+
+- **`GCPSecurityClient.detect_pii()` no longer reports success when Cloud DLP leaves findings out.** The SDK asked for at most 100 findings per request and ignored the flag that says some were left out. It now asks for up to 3,000, the highest value Cloud DLP accepts. If Cloud DLP still sets the flag, or returns a finding that meets the confidence threshold but has no usable position, the call fails with `error_code="API_ERROR"` and an empty `masked_text`; `entities` contains the other findings. If findings were left out, split the text and try again.
+- **PII detection is faster for long texts with many findings** (Azure, Amazon Comprehend and Cloud DLP). The results are the same.
+- **Azure: a rate limit is now always reported as `error_code="RATE_LIMITED"`** for the texts it stops. If Azure had already returned an error for another part of the same text, the code was `API_ERROR`.
+- **`PostgreSQLManager` with `use_azure_ad=true` now checks its Entra ID token for every new connection and refreshes it when needed.** Up to 3.6.1, the pool kept the token it was created with, so connections opened after that token expired could fail to log in.
+- **`QdrantManager.get_statistics()` now counts all points in `content_type_breakdown`.** Up to 3.6.1, it counted only the first 1,000. With the `content_type` index that `QdrantManager` creates, points whose `content_type` is missing or is not a string are counted as `unknown`. If Qdrant cannot count them (for example, the collection has no `content_type` index, or Qdrant is older than 1.12), it counts the first 1,000 points as before and writes a warning to the log.
+- **New `AgenticStarAuthClient.get_provider_tokens()`.** It gets OAuth tokens by the ID of each registered connection. `get_mcp_tokens()` gets them by the type of service.
+
+### 3.6.1 (2026-12-31) — security: PII detection of long texts / rag: search accuracy / memory: custom instructions for mem0 2.x
+
+- **`AzureSecurityClient.detect_pii()` / `detect_pii_batch()` now inspect a text of any length to the end.** Up to 3.6.0, only about the first 43,000 characters of a text were sent to Azure by default. In the rest, personal information that the SDK's own patterns do not find (for example, a name) was returned unmasked with `success=True` and only a warning in the log. A long text now takes more Azure requests (one per about 24,000 characters). If Azure keeps answering 429, each text that is not fully inspected fails with `error_code="RATE_LIMITED"` and an empty `masked_text`. Texts of the same batch that were already inspected now keep their results, also when a request fails for another reason. The end of a text that was already inspected is no longer sent a second time. When `detect_pii_batch()` receives two or more texts, `raw_response` is now empty, because one Azure response contains the personal information of several texts.
+- `AGENTICSTAR_AZURE_LANG_MAX_WINDOWS` no longer has any effect. `AGENTICSTAR_AZURE_CS_MAX_WINDOWS` (Content Safety) is unchanged.
+- A document that Azure returns without an `entities` field now fails with `error_code="API_ERROR"`. It used to be returned unmasked as a success.
+- **Azure, Amazon Comprehend and Cloud DLP: a phone number or other value that the provider finds only in part is now masked in full** when the SDK's own Japanese patterns find the rest. The finding keeps its category, and its range grows to cover the whole value. As before, a match of the SDK's own patterns that overlaps a finding of the provider is not listed separately. This now also applies to Japanese text on Cloud DLP and to the part of a long text that Azure did not inspect before. For example, for `090-1234-5678@example.org` in such text, `categories_detected` now has `email` only, as it already did in other text. Previously, the result on Cloud DLP also included `phone_number` and `address`, and the result on Azure had only `phone_number` and `address`. When findings overlap, `masked_text` no longer loses the characters after them. The Bedrock Guardrails path of `AWSSecurityClient`, where AWS masks the text itself, is unchanged.
+- **`GCPSecurityClient.detect_pii()` now masks the right characters in Japanese and other non-ASCII text.** It used the byte offsets from Cloud DLP as character positions, so part of the value could stay unmasked. A finding without a usable position now makes the call fail instead of being skipped.
+- **`QdrantManager.search()` without `ef` now uses Qdrant's own default** (the `ef_construct` of the collection; 256 for a collection created by this SDK with its default settings) instead of `limit * 2`, so a search with a small `limit` can examine more candidates. Pass `ef` to choose another value.
+- **`SemanticMemoryConfig.custom_instructions` is new**: your own rules for what to remember, passed to mem0 2.x. mem0 adds the text to its own extraction prompt instead of replacing the prompt, so do not include an output format (for example, a `{"facts": [...]}` JSON).
+- `custom_fact_extraction_prompt`, `custom_update_memory_prompt` and `rerank` still have no effect with mem0 2.x, as in 3.6.0. A warning is now logged when one of them has a value. To use an old extraction prompt, move its rules to `custom_instructions` and remove the output format.
+
+### 3.6.0 (2026-12-31) — memory: Amazon Bedrock and GPT-6 models / security: the Google Gen AI SDK on Google Cloud / metering: OpenAI cache writes
+
+- **Semantic memory accepts Amazon Bedrock models.** The settings passed to Mem0 for a `bedrock/...` LLM or embedder used a region key that Mem0 does not accept, so the memory client could not be created. The dictionaries returned by `convert_llm_to_mem0()` and `convert_embedder_to_mem0()` use `aws_region` instead of `aws_region_name`, and hold the plain value of an `aws_secret_access_key` given as a `SecretStr`, so do not log them. Mem0 needs `boto3` for Bedrock, and the `[memory]` extra does not include it: run `pip install boto3`.
+- **Semantic memory accepts GPT-6 models on Azure OpenAI and OpenAI.** Mem0 sent `max_tokens` and `temperature`, which these models reject, so `memory.add()` failed with HTTP 400. For GPT-5 and later, o1, o3 and o4 models, `convert_llm_to_mem0()` now sets `is_reasoning_model` to `True`, and Mem0 sends no `temperature`, `top_p` or token limit. On Azure the model name can be anywhere in the deployment name (for example, `prod-gpt-5`). OpenAI's GPT-5.1 to 5.4 accept `temperature`, so they keep it and the limit of 2,000 output tokens. For other names the key is absent and Mem0 decides by the name. For Azure, `model` holds the configured model name instead of `gpt-5`, and the internal helper `mem0_classification_model()` is removed. The `[memory]` and `[all]` extras now require `mem0ai>=2.0.7`, the first version that sends the token limit in the form that GPT-5.x models accept.
+- **`LLMProviderConfig.is_reasoning_model` is new** (`"is_reasoning_model"` in `from_dict()` and in a TOML section). Set it to `True` when the deployment name does not show the model (for example, a GPT-6 model deployed as `my-chat`), or to `False` when the name suggests a reasoning model but the model is not one (for example, `demo1-chat`, which contains `o1-`). Without it, the SDK only guesses from the name. It applies to Azure OpenAI and OpenAI LLMs.
+- **The `[memory]` extra installs `azure-identity`.** Mem0 needs it for Azure OpenAI, so an environment with only `[memory]` could not create the memory client for an `azure/...` model.
+- **The Vertex AI path calls Gemini with the Google Gen AI SDK.** It applies when `content_safety_backend` is `vertex_ai_safety`. The previous library, `vertexai.generative_models`, is deprecated by Google. The `[security]` extra now installs `google-genai` instead of `google-cloud-aiplatform`, and the `[all]` extra installs both. If you use `[security]` without `[all]`, add `google-cloud-aiplatform` to your requirements when your own code imports `vertexai` or `google.cloud.aiplatform`, or when semantic memory uses a `vertexai/...` embedder or the `vertex_ai_vector_search` vector store. The new library also reads its own environment variables, such as `GOOGLE_VERTEX_BASE_URL` (the URL that all these Gemini calls go to) and, in recent versions, `GOOGLE_GENAI_API_VERSION`. If your environment sets them for another purpose, check that they suit these calls too.
+- **The Vertex AI calls use `GCPSecurityConfig.timeout` as the HTTP timeout** (30 seconds by default; the factory config has no key for it). A call that times out raises `SecurityAPIError`, like other API errors.
+- **The default Gemini judge model on Google Cloud is `gemini-3.5-flash-lite`.** It applies when `content_safety_backend` is `vertex_ai_safety` and `vertex_judge_model` (`judge_model` in the factory config) is not set. The previous default, `gemini-2.5-flash`, was retired on October 20, 2026. If you set the judge model to `gemini-2.5-flash` yourself, change it.
+- **The judge calls allow more output tokens** (256 for the safety filter check, 1,024 for the prompt injection check), because the model's thinking tokens count toward the limit and a low limit can return an empty answer. The prompt injection check also sends a JSON schema for the answer.
+- **`UsageMeter` records cache writes reported by OpenAI models.** `extract_usage()` reads `cache_write_tokens` from `prompt_tokens_details` or `input_tokens_details` when `cache_creation_input_tokens` is absent.
+- **Unchanged**: the parameters of public functions and methods, except the new optional `is_reasoning_model` above. The only default value that changed is the judge model above.
+
 ### 3.5.1 (2026-12-06) — lab: the Local Integration Lab's MinIO image
 
 - **The lab's S3-compatible storage now runs `cgr.dev/chainguard/minio`, pinned by digest.** As of December 2026 the previous image `minio/minio:RELEASE.2024-01-16T16-07-38Z` could not be pulled from Docker Hub, so the lab did not start on a machine that did not already have that image.
@@ -1666,4 +1701,4 @@ Marketplace SDK reliability fixes (surfaced while building agents from the guide
 
 ## Version
 
-3.5.1
+3.6.2

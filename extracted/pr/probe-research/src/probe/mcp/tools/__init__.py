@@ -43,7 +43,7 @@ _PIECES = (
     "probe.mcp.tools.views.overview",
     "probe.mcp.tools.views.plan",
     "probe.mcp.tools.views.runs",
-    "probe.mcp.tools.views.sessions",
+    "probe.mcp.tools.views.sessions.sessions",
     "probe.mcp.tools.tools",
 )
 
@@ -179,7 +179,6 @@ _HOMES = {
     "CollapseMode": "probe.mcp.tools.reads.search",
     "is_docs_only": "probe.mcp.tools.reads.search",
     "_BACKEND_CHANNEL_CAP": "probe.mcp.tools.reads.search",
-    "_TRANSCRIPTS_NOT_PROJECT_SCOPED": "probe.mcp.tools.reads.search",
     "_echoes_project_scope": "probe.mcp.tools.reads.search",
     # probe.mcp.tools.corpora.team
     "Channel": "probe.mcp.tools.corpora.team",
@@ -191,7 +190,7 @@ _HOMES = {
     "_exact_result": "probe.mcp.tools.corpora.team",
     "_chunk_reason": "probe.mcp.tools.corpora.team",
     "_semantic_result": "probe.mcp.tools.corpora.team",
-    "_interleave": "probe.mcp.tools.corpora.team",
+    "_merge_by_turns": "probe.mcp.tools.corpora.team",
     "_score": "probe.mcp.tools.corpora.team",
     "_in_project": "probe.mcp.tools.corpora.team",
     "_collapse_experiments": "probe.mcp.tools.corpora.team",
@@ -208,14 +207,14 @@ _HOMES = {
     "_readme_note": "probe.mcp.tools.views.code",
     # probe.mcp.tools.reads.literature
     "WebState": "probe.mcp.tools.reads.literature",
-    # probe.mcp.tools.views.sessions
-    "_TRANSCRIPT_AGENTS": "probe.mcp.tools.views.sessions",
-    "_SESSIONS_ROUTE_MAX": "probe.mcp.tools.views.sessions",
-    "_SESSION_ROW_FIELDS": "probe.mcp.tools.views.sessions",
-    "_session_row": "probe.mcp.tools.views.sessions",
-    "_sessions_view": "probe.mcp.tools.views.sessions",
-    "_session_id_of": "probe.mcp.tools.views.sessions",
-    "_paged_sessions_view": "probe.mcp.tools.views.sessions",
+    # probe.mcp.tools.views.sessions.sessions
+    "_TRANSCRIPT_AGENTS": "probe.mcp.tools.views.sessions.sessions",
+    "_SESSIONS_ROUTE_MAX": "probe.mcp.tools.views.sessions.sessions",
+    "_SESSION_ROW_FIELDS": "probe.mcp.tools.views.sessions.sessions",
+    "_session_row": "probe.mcp.tools.views.sessions.sessions",
+    "_sessions_view": "probe.mcp.tools.views.sessions.sessions",
+    "_session_id_of": "probe.mcp.tools.views.sessions.sessions",
+    "_paged_sessions_view": "probe.mcp.tools.views.sessions.sessions",
     # probe.mcp.tools.views.branches
     "_PICK_HISTORY_MAX": "probe.mcp.tools.views.branches",
     "_PICK_HISTORY_SHARE": "probe.mcp.tools.views.branches",
@@ -235,7 +234,7 @@ _HOMES = {
     "_TRANSCRIPT_CONTEXT_MAX": "probe.mcp.tools.views.files",
     "_satisfies": "probe.mcp.tools.views.files",
     # probe.mcp.tools.views.runs
-    "_SPAN_BACKEND_MAX": "probe.mcp.tools.views.runs",
+    "_EVENT_BACKEND_MAX": "probe.mcp.tools.views.runs",
     "_METRIC_BACKEND_MAX": "probe.mcp.tools.views.runs",
     "_SAVED_VIEW_FIELDS": "probe.mcp.tools.views.runs",
     # probe.mcp.tools.views.overview

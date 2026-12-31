@@ -9,7 +9,9 @@ if typing.TYPE_CHECKING:
     from .grid_run_in_depth import GridRunInDepth
     from .grid_run_in_kind import GridRunInKind
     from .query_grid_rows_in_matches_item import QueryGridRowsInMatchesItem
+    from .quote_new_grid_in_depth import QuoteNewGridInDepth
     from .set_grid_answer_in_value import SetGridAnswerInValue
+    from .set_grid_monitor_in_depth import SetGridMonitorInDepth
     from .start_grid_run_in_depth import StartGridRunInDepth
     from .start_grid_run_in_kind import StartGridRunInKind
     from .update_grid_in_row_kind import UpdateGridInRowKind
@@ -17,7 +19,9 @@ _dynamic_imports: typing.Dict[str, str] = {
     "GridRunInDepth": ".grid_run_in_depth",
     "GridRunInKind": ".grid_run_in_kind",
     "QueryGridRowsInMatchesItem": ".query_grid_rows_in_matches_item",
+    "QuoteNewGridInDepth": ".quote_new_grid_in_depth",
     "SetGridAnswerInValue": ".set_grid_answer_in_value",
+    "SetGridMonitorInDepth": ".set_grid_monitor_in_depth",
     "StartGridRunInDepth": ".start_grid_run_in_depth",
     "StartGridRunInKind": ".start_grid_run_in_kind",
     "UpdateGridInRowKind": ".update_grid_in_row_kind",
@@ -49,7 +53,9 @@ __all__ = [
     "GridRunInDepth",
     "GridRunInKind",
     "QueryGridRowsInMatchesItem",
+    "QuoteNewGridInDepth",
     "SetGridAnswerInValue",
+    "SetGridMonitorInDepth",
     "StartGridRunInDepth",
     "StartGridRunInKind",
     "UpdateGridInRowKind",

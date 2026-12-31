@@ -1297,7 +1297,14 @@ bool packingsolver::rectangleguillotine::benders_decomposition_supported(
 {
     if (instance.objective() != Objective::Knapsack
             && instance.objective() != Objective::BinPacking
-            && !is_variable_sized_bin_packing(instance.objective())) {
+            && !is_variable_sized_bin_packing(instance.objective())
+            && instance.objective() != Objective::Feasibility) {
+        return false;
+    }
+    // With a single bin, the master problem of a 'Feasibility' instance has
+    // nothing to decide, and its subproblem is the instance itself.
+    if (instance.objective() == Objective::Feasibility
+            && instance.number_of_bins() <= 1) {
         return false;
     }
     if (instance.number_of_non_empty_stacks() != instance.number_of_item_types())
@@ -1472,6 +1479,14 @@ const BendersDecompositionOutput packingsolver::rectangleguillotine::benders_dec
         // here is not a timeout: it means the (sub-)problem given to the
         // master has no feasible solution at all, which should not happen
         // for a well-formed instance.
+        // For 'Feasibility', the bins are those of the instance: the master
+        // is infeasible if the items don't fit in them (it is then proven
+        // infeasible above if all the cuts are sound).
+        if (master_solution.number_of_bins() == 0
+                && instance.number_of_items() > 0
+                && instance.objective() == Objective::Feasibility) {
+            break;
+        }
         if (master_solution.number_of_bins() == 0
                 && instance.number_of_items() > 0
                 && instance.objective() != Objective::Knapsack) {
@@ -1663,6 +1678,11 @@ const BendersDecompositionOutput packingsolver::rectangleguillotine::benders_dec
             const onedimensional::SolutionBin& master_bin = master_solution.bin(master_bin_pos);
             std::vector<std::pair<ItemTypeId, ItemPos>> selected_items = aggregate_bin_items(
                     master_bin, instance.number_of_item_types());
+            // An empty bin of the master solution is a mandatory bin.
+            if (selected_items.empty()) {
+                solution.append_empty_bin(master_bin.bin_type_id, master_bin.copies);
+                continue;
+            }
 
             // Build subproblem instance.
             InstanceBuilder sub_instance_builder;

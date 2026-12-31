@@ -13,6 +13,7 @@ from typing import Any, Dict, Mapping, Optional, Sequence, cast
 import pandas as pd
 
 from ..execution_params import CommissionPolicy, _normalize_slippage_policy
+from ..execution_switches import apply_instrument_execution_overrides
 from ..rules import CNFuturesRules, CNOptionsRules
 from ..rules.models import InstrumentSpec, RuleSource
 
@@ -121,7 +122,7 @@ def _apply_instrument_overrides(
     instrument_specs: Mapping[str, InstrumentSpec],
     logger: logging.Logger,
 ) -> None:
-    """按解析后的 InstrumentSpec 下发品种级费用覆盖与滑点映射."""
+    """按解析后的 InstrumentSpec 下发品种级费用覆盖、滑点映射与执行开关."""
     # InstrumentConfig 上的四个费用字段按品种覆盖市场费率。必须在市场选择与全局费率
     # 设置之后调用(Rust 侧整体替换市场配置时会带上已有覆盖, 但先设全局再设覆盖更直观)。
     # 品种级费用/滑点下发的来源: 显式配置与从存档继承的规格(续跑不重传配置
@@ -180,6 +181,13 @@ def _apply_instrument_overrides(
             "_instrument_slippage_map",
             dict(instrument_slippage_map) if instrument_slippage_map else None,
         )
+
+    # InstrumentConfig.volume_limit_pct / round_fill_price 按品种生效: 显式覆盖
+    # 整表下发, 未覆盖的品种在引擎里回落到全局开关(StrategyConfig / 运行级入参)。
+    # 与实盘 paper 共用同一套下发函数(见 execution_switches)。
+    apply_instrument_execution_overrides(
+        engine, instrument_specs, dispatch_sources=dispatch_sources
+    )
 
 
 def _apply_strategy_risk_limits_to_engine(

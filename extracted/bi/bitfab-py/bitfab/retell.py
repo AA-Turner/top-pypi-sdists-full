@@ -136,6 +136,7 @@ SimulatedCaller = Callable[
     [list[dict[str, Any]], dict[str, Any]],
     Union[str, Awaitable[Union[str, None]], None],
 ]
+SimulatedCallerPrompt = Callable[[str, dict[str, Any]], Union[str, Awaitable[str]]]
 SIMULATION_STOPPED_KEY = "retell.simulation_stopped"
 START_TURN_INDEX_KEY = "retell.start_turn_index"
 RECORDED_TURN_KEY = "retell.recorded_turn"
@@ -143,6 +144,11 @@ SIMULATION_METRIC = "The caller and the agent spoke to each other."
 SIMULATION_POLL_SECONDS = 2.0
 SIMULATION_TIMEOUT_SECONDS = 30 * 60
 _UNFINISHED_RUN_STATUSES = frozenset({"pending", "in_progress"})
+_SIMULATED_CALLER_NOTES_LEAD = (
+    "More notes about you, the caller. They count as things you said yourself, "
+    "and they are true on this call. Where one goes against your recorded lines, "
+    "follow it and not the recorded line:"
+)
 _SIMULATED_CALLER_RULES = """How to play the caller, each time it is your turn:
 1. Is the call over? It is over once you or the agent has said goodbye. Then say only "Bye.", however many times the agent speaks, and even when it greets you, asks a question, or offers more help. A finished call never starts over.
 2. Otherwise, compare what the agent just said with the agent lines in your notes. One matches only when it asks for the same thing, or makes the same offer with the same place, person, and time. The wording may differ. A note with no agent line answers the question it fits. When one matches, say your reply to it from the notes, word for word, even when that reply is garbled, unclear, or does not answer the question. The agent has to cope with the unclear reply, as it did on the recording. Never correct it, join it with another reply, or say early what you only said later.
@@ -1315,7 +1321,7 @@ def _spoken_by(role: str, messages: list[dict[str, Any]]) -> list[str]:
     ]
 
 
-def simulated_caller_prompt(state: Mapping[str, Any]) -> str:
+def simulated_caller_prompt(state: Mapping[str, Any], notes: str | None = None) -> str:
     """What Retell's simulated caller is told, built from a whole-call state.
 
     It holds the caller's first line, then each later thing the caller said on
@@ -1323,7 +1329,7 @@ def simulated_caller_prompt(state: Mapping[str, Any]) -> str:
     caller. An agent turn that asked nothing is kept whole. Anything the agent said after the caller's last line is left out,
     since no caller line answers it. Tool calls are left out too, since the
     caller never heard them. A call recorded before agent replies were kept
-    holds only the caller's lines.
+    holds only the caller's lines. The customer's own notes come before the rules.
     """
     first_line = ""
     replies: list[str] = []
@@ -1353,6 +1359,7 @@ def simulated_caller_prompt(state: Mapping[str, Any]) -> str:
                 if replies
                 else []
             ),
+            *([f"{_SIMULATED_CALLER_NOTES_LEAD}\n{notes.strip()}"] if notes else []),
             _SIMULATED_CALLER_RULES,
         ]
     )
@@ -1405,8 +1412,8 @@ def _recorded_caller_line(state: Mapping[str, Any], index: int) -> str | None:
     return " ".join(m["content"] for m in said) or None
 
 
-def recorded_call_for_caller(state: Mapping[str, Any], index: int) -> dict[str, Any]:
-    """The recorded call as a customer's own caller function receives it."""
+def _recorded_call_for_prompt(state: Mapping[str, Any]) -> dict[str, Any]:
+    """The recorded call as a customer's own prompt function receives it."""
     caller_turns = state.get("caller_turns") or []
     messages = list(state.get("opening") or [])
     for caller_turn in caller_turns:
@@ -1420,8 +1427,35 @@ def recorded_call_for_caller(state: Mapping[str, Any], index: int) -> dict[str, 
         "dynamic_variables": dict(state.get("dynamic_variables") or {}),
         "messages": said_aloud(messages),
         "tool_calls": copy.deepcopy(state.get("tool_results") or []),
+    }
+
+
+def recorded_call_for_caller(state: Mapping[str, Any], index: int) -> dict[str, Any]:
+    """The recorded call as a customer's own caller function receives it."""
+    return {
+        **_recorded_call_for_prompt(state),
         "next_line": _recorded_caller_line(state, index),
     }
+
+
+async def _chosen_caller_prompt(
+    state: Mapping[str, Any],
+    prompt_function: SimulatedCallerPrompt | None,
+    notes: str | None,
+) -> str:
+    default_prompt = simulated_caller_prompt(state, notes)
+    if prompt_function is None:
+        return default_prompt
+    with _span_mocks_off():
+        prompt = await _settled(
+            prompt_function(default_prompt, _recorded_call_for_prompt(state))
+        )
+    if isinstance(prompt, str) and prompt.strip():
+        return prompt
+    raise ValueError(
+        "The simulated_caller_prompt function must return the prompt for the "
+        f"simulated caller as text, got {prompt!r}."
+    )
 
 
 def _time_of_caller_turn(
@@ -1439,6 +1473,45 @@ def _time_of_caller_turn(
 
 def _function_name(function: Callable[..., Any]) -> str:
     return str(getattr(function, "__name__", None) or type(function).__name__)
+
+
+def _check_caller_prompt(simulated_caller: Any, simulated_caller_prompt: Any) -> None:
+    if simulated_caller_prompt is None:
+        return
+    if simulated_caller is not True:
+        raise ValueError(
+            "run_call() takes simulated_caller_prompt only with "
+            "simulated_caller=True, since it is what Retell's simulated caller "
+            "is told."
+        )
+    if not callable(simulated_caller_prompt):
+        raise ValueError(
+            "run_call() takes simulated_caller_prompt as a function that gets the "
+            "default prompt and the recorded call and returns the prompt to use."
+        )
+
+
+def _check_caller_prompt_notes(
+    simulated_caller: Any, simulated_caller_prompt: Any, notes: Any
+) -> None:
+    if notes is None:
+        return
+    if simulated_caller is not True:
+        raise ValueError(
+            "run_call() takes simulated_caller_prompt_notes only with "
+            "simulated_caller=True, since they are added to what Retell's "
+            "simulated caller is told."
+        )
+    if simulated_caller_prompt is not None:
+        raise ValueError(
+            "run_call() cannot take simulated_caller_prompt_notes with "
+            "simulated_caller_prompt, whose function returns the whole prompt. "
+            "Add the notes in that function, or leave it out."
+        )
+    if not isinstance(notes, str) or not notes.strip():
+        raise ValueError(
+            "run_call() takes simulated_caller_prompt_notes as text that is not empty."
+        )
 
 
 def _checked_max_caller_turns(
@@ -3056,6 +3129,8 @@ class BitfabRetellIntegration:
         start_turn_index: int | None = None,
         simulated_caller: bool | SimulatedCaller = False,
         simulated_caller_model: str | None = None,
+        simulated_caller_prompt: SimulatedCallerPrompt | None = None,
+        simulated_caller_prompt_notes: str | None = None,
         max_caller_turns: int | None = None,
     ) -> Callable[[Any], Awaitable[dict[str, Any]]]:
         """Build the function that runs a whole recorded call, turn by turn.
@@ -3161,6 +3236,29 @@ class BitfabRetellIntegration:
                 Retell picks it. Smaller models tend to repeat recorded lines
                 that no longer fit. Only with
                 ``simulated_caller=True``, not with your own function.
+            simulated_caller_prompt: Adds to or replaces what Retell's
+                simulated caller is told. Your function, sync or async, is
+                called once for each scenario run as
+                ``my_prompt(default_prompt, recorded_call)`` and returns the
+                whole prompt. ``default_prompt`` is the one Bitfab wrote from
+                this call: the caller's recorded lines with the questions they
+                answered, then the rules for playing the caller.
+                ``recorded_call`` is what a ``simulated_caller`` function gets,
+                without ``next_line``. Return the default prompt with your text
+                after it to add to it, or leave the default prompt out to
+                replace it. A replaced prompt has none of our rules, and does
+                not get our later fixes to them. An exception, or a return
+                value that is not text or is empty, fails the scenario run
+                before anything is sent to Retell. Only with
+                ``simulated_caller=True``, not with your own function.
+            simulated_caller_prompt_notes: Notes added to the default prompt of
+                Retell's simulated caller, such as
+                ``"You can only do mornings."``. The caller is told they win
+                over its recorded lines. The same notes go to every call, and
+                the prompt keeps our later fixes. Only with
+                ``simulated_caller=True``, and not together with
+                ``simulated_caller_prompt``, whose function returns the whole
+                prompt.
             max_caller_turns: How many caller turns the agent answers before
                 the scenario run stops the call, when your own function plays the
                 caller. Recorded turns before ``start_turn_index`` don't
@@ -3175,13 +3273,21 @@ class BitfabRetellIntegration:
             and ``final_node_id`` when the scenario run ended on a node.
 
         Raises:
-            ValueError: When ``simulated_caller_model`` is given without
-                ``simulated_caller=True``, when ``start_turn_index`` is given
+            ValueError: When ``simulated_caller_model`` or
+                ``simulated_caller_prompt`` is given without
+                ``simulated_caller=True``, when ``simulated_caller_prompt`` is
+                not a function, when ``simulated_caller_prompt_notes`` is
+                empty, not text, or given without ``simulated_caller=True`` or
+                with ``simulated_caller_prompt``, when ``start_turn_index`` is given
                 with ``simulated_caller=True`` or is not a whole number from
                 0, when ``max_caller_turns`` is given without a function or is
                 below 1, or when ``simulated_caller`` is neither a bool nor a
                 function.
         """
+        _check_caller_prompt(simulated_caller, simulated_caller_prompt)
+        _check_caller_prompt_notes(
+            simulated_caller, simulated_caller_prompt, simulated_caller_prompt_notes
+        )
         turn_limit = _checked_max_caller_turns(
             simulated_caller, simulated_caller_model, max_caller_turns
         )
@@ -3214,7 +3320,12 @@ class BitfabRetellIntegration:
             _label_replay_call_trace(state, target, version)
             if simulated_caller is True:
                 return await integration._replay_with_simulated_caller(
-                    state, target, version, simulated_caller_model
+                    state,
+                    target,
+                    version,
+                    simulated_caller_model,
+                    simulated_caller_prompt,
+                    simulated_caller_prompt_notes,
                 )
             if caller_function is not None:
                 get_current_trace().set_metadata(
@@ -3487,11 +3598,13 @@ class BitfabRetellIntegration:
         target: str,
         version: int | str | None,
         caller_model: str | None,
+        prompt_function: SimulatedCallerPrompt | None,
+        notes: str | None,
     ) -> dict[str, Any]:
         trace = get_current_trace()
         trace.set_metadata({SIMULATED_CALLER_KEY: True})
         run, tests, settings, tool_mocks = await self._simulated_run(
-            state, target, version, caller_model
+            state, target, version, caller_model, prompt_function, notes
         )
         snapshot = await self._transcript_snapshot(tests, run)
         explanation = str(run.get("result_explanation") or "no reason given")
@@ -3578,12 +3691,15 @@ class BitfabRetellIntegration:
         target: str,
         version: int | str | None,
         caller_model: str | None,
+        prompt_function: SimulatedCallerPrompt | None,
+        notes: str | None,
     ) -> tuple[dict[str, Any], Any, _AgentSettings, list[dict[str, Any]]]:
         caller_turns = state.get("caller_turns") or []
         if not any(_spoken_by("user", t["messages"]) for t in caller_turns):
             raise ValueError(
                 "The recorded caller never spoke, so there is no caller to simulate."
             )
+        caller_prompt = await _chosen_caller_prompt(state, prompt_function, notes)
         settings = await self._agent_settings(target, version, reread_unread=True)
         if settings.response_engine is None:
             raise RuntimeError(
@@ -3608,7 +3724,7 @@ class BitfabRetellIntegration:
         test_case: dict[str, Any] = {
             "name": f"Bitfab scenario run of {state.get('call_id') or 'a call'}",
             "response_engine": settings.response_engine,
-            "user_prompt": simulated_caller_prompt(state),
+            "user_prompt": caller_prompt,
             "metrics": [SIMULATION_METRIC],
             "dynamic_variables": self._replayed_variables(first_turn, settings),
             "tool_mocks": tool_mocks_for(

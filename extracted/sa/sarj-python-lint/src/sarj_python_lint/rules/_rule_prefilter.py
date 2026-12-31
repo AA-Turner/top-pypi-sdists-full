@@ -208,6 +208,7 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "no-fixed-sleep-in-loop": RulePrefilter("prod", ((False, ("sleep",)),)),
         "no-folded-bad-request-not-found": RulePrefilter("prod"),
         "no-formatted-error-return": RulePrefilter("prod"),
+        "no-forwarding-service": RulePrefilter("prod", ((False, ("class",)), (False, ("self",)))),
         "no-frozen-after-validator-field-write": RulePrefilter("prod", ((False, ("model_validator",)),)),
         "no-future-annotations-py314": RulePrefilter(None, ((False, ("__future__",)), (False, ("annotations",)))),
         "no-gather-first-exception-reraise": RulePrefilter("prod", ((False, ("return_exceptions",)),)),
@@ -238,6 +239,7 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "no-length-assert-before-unpacking": RulePrefilter("test", ((False, ("assert",)), (False, ("len",)))),
         "no-literal-flag-argument": RulePrefilter("prod", ((False, ("bool",)),)),
         "no-logical-or-fallback": RulePrefilter("prod"),
+        "no-loguru-diagnose-default": RulePrefilter("prod", ((False, ("loguru",)),)),
         "no-loguru-exc-info": RulePrefilter(None, ((False, ("exc_info",)),)),
         "no-loguru-printf-format": RulePrefilter(None, ((False, ("loguru",)),)),
         "no-magic-arithmetic": RulePrefilter("prod"),
@@ -315,6 +317,9 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
         "no-single-arm-class-match": RulePrefilter(None, ((False, ("match",)),)),
         "no-single-class-wildcard-match": RulePrefilter(None, ((False, ("match",)),)),
         "no-singleton-store-call-in-loop": RulePrefilter("prod"),
+        "no-skip-for-missing-repository-file": RulePrefilter(
+            None, ((False, ("skip",)), (False, ("__file__",)), (False, ("exists", "is_file", "is_dir")))
+        ),
         "no-slash-collection-root-under-prefix": RulePrefilter(
             None, ((False, ("FastAPI", "APIRouter")), (False, ("@",)), (False, ("/",)))
         ),
@@ -342,9 +347,10 @@ RULE_PREFILTERS: Mapping[str, RulePrefilter] = MappingProxyType(
             None, ((False, ("create_task", "ensure_future", "run_in_executor", "run_coroutine_threadsafe", "shield")),)
         ),
         "no-unscoped-async-client-factory": RulePrefilter("prod", ((False, ("httpx",)), (False, ("Client", "client")))),
-        "no-unused-private-default": RulePrefilter(None, ((False, ("def _",)), (False, ("=",)))),
+        "no-unused-private-default": RulePrefilter(None, ((False, ("def _", "class _")), (False, ("=",)))),
         "no-unused-underscored-keyword-parameter": RulePrefilter(None, ((False, ("_",)),)),
         "no-unused-value-marker": RulePrefilter(None, ((False, ("_",)), (False, ("=",)))),
+        "no-upsert-conflict-key-assignment": RulePrefilter("prod", ((True, ("conflict",)),)),
         "no-vague-suppression-description": RulePrefilter(
             None, ((False, ("#",)), (True, ("noqa", "pyright", "ruff", "type:")))
         ),

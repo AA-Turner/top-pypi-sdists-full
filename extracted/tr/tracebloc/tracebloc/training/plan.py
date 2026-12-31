@@ -16,6 +16,7 @@ the error key (RFC-0348 D.1).
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any, Callable, Dict, Mapping, cast
 
 from termcolor import colored
@@ -99,6 +100,8 @@ _AGGREGATION_HYPERPARAMETERS = {
 # finishes); the lower bounds were already enforced, these add upper bounds.
 MAX_EPOCHS = 1000
 MAX_CYCLES = 100
+# The platform stores the seed in a signed 32-bit column.
+MAX_SEED = 2**31 - 1
 # Experiment names are stored/displayed downstream; cap length and reject
 # control characters (newlines/tabs) so they stay single-line and bounded.
 MAX_NAME_LENGTH = 200
@@ -108,6 +111,10 @@ def _print_not_supported(parameter: str, framework: str) -> None:
     """Print the "parameter not supported on framework" banner in red."""
     text = f"The parameter {parameter} is not supported on {framework}\n"
     say(colored(text, "red"), "\n", level=logging.ERROR)
+
+
+#: The floor on a dataset so large that one row per class rounds to 0.
+_SMALLEST_SPLIT = 0.01
 
 
 def _print_one_pass(parameter: str, asked: Any, framework: str) -> None:
@@ -125,6 +132,15 @@ def _print_one_pass(parameter: str, asked: Any, framework: str) -> None:
         ),
         "\n",
         level=logging.WARNING,
+    )
+
+
+def _is_finite_number(value: object) -> bool:
+    """An int or a float JSON can carry: no boolean, no NaN, no infinity."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and abs(value) < math.inf
     )
 
 
@@ -245,27 +261,30 @@ class TrainingPlan:
         # typed ``bool`` (and stored as a string), which rejected every
         # numeric seed — reproducibility was impossible. ``bool`` is a
         # subclass of ``int``, so reject it explicitly.
-        if isinstance(seed, int) and not isinstance(seed, bool) and seed >= 0:
+        if isinstance(seed, int) and not isinstance(seed, bool) and 0 <= seed <= MAX_SEED:
             self._seed = seed
             self._on_valid("seed")
         else:
             self._on_invalid("seed", 
-                "seed:Invalid input — seed must be a non-negative integer\n"
+                "seed:Invalid input — seed must be a non-negative integer "
+                f"(at most {MAX_SEED})\n"
             )
 
     def experiment_name(self, name: str) -> None:
         if type(name) == str:
             trimmed = name.strip()
             if trimmed == "":
-                self._on_invalid("experiment_name", "experimentName:experiment name cannot be empty\n")
+                self._on_invalid(
+                    "experiment_name", "experiment_name:experiment name cannot be empty\n"
+                )
             elif len(trimmed) > MAX_NAME_LENGTH:
                 self._on_invalid("experiment_name", 
-                    "experimentName:experiment name cannot exceed "
+                    "experiment_name:experiment name cannot exceed "
                     f"{MAX_NAME_LENGTH} characters\n"
                 )
             elif any(ord(c) < 32 for c in trimmed):
                 self._on_invalid("experiment_name", 
-                    "experimentName:experiment name must not contain control "
+                    "experiment_name:experiment name must not contain control "
                     "characters (e.g. newlines or tabs)\n"
                 )
             else:
@@ -277,7 +296,7 @@ class TrainingPlan:
                 # reset_training_plan(). Mirrors every other setter.
                 self._on_valid("experiment_name")
         else:
-            self._on_invalid("experiment_name", "experimentName:experiment name must be a string\n")
+            self._on_invalid("experiment_name", "experiment_name:experiment name must be a string\n")
 
     def objective(self, objective: str) -> None:
         if type(objective) == str:
@@ -299,7 +318,7 @@ class TrainingPlan:
         edge_min = min(counts, key=counts.__getitem__)
         images = int(counts[edge_min])
         floor = round(self._num_classes / images, 2)
-        return 0.1 if floor == 0 else min(floor, 0.5)
+        return min(max(floor, _SMALLEST_SPLIT), 0.5)
 
     def _default_validation_split(self) -> float:
         """At least 10%, so a small dataset keeps a usable validation set."""
@@ -352,12 +371,12 @@ class TrainingPlan:
             return
 
         bad_values = {
-            k: v for k, v in hyperparameters.items() if not isinstance(v, (int, float))
+            k: v for k, v in hyperparameters.items() if not _is_finite_number(v)
         }
         if bad_values:
             self._on_invalid("aggregation_strategy", 
-                f"aggregation_strategy:Hyperparameter values must be numbers; got "
-                f"{bad_values}.\n"
+                "aggregation_strategy:Hyperparameter values must be numbers, "
+                f"finite and not booleans; got {bad_values}.\n"
             )
             return
 
@@ -382,10 +401,20 @@ class TrainingPlan:
         learning_rate = cast("dict[str, Any]", learning_rate)
         try:
             if learning_rate[TYPE] == CONSTANT:
-                if learning_rate[VALUE] > 0:
-                    self._learning_rate = learning_rate
+                value = learning_rate[VALUE]
+                # A boolean (numpy's too) compares like a number; NaN and infinity
+                # have no JSON form, and ``start()`` sends this dict as JSON.
+                is_bool = isinstance(value, bool) or getattr(value, "dtype", None) == "bool"
+                if is_bool or value != value or value == math.inf:
+                    self._on_invalid("learning_rate", 
+                        "learning_rate:learning rate value must be a finite number\n"
+                    )
+                elif value > 0:
+                    # A plain float (a numpy one is not JSON) in a copy, so a
+                    # later change to the caller's dict cannot skip these checks.
+                    self._learning_rate = {**learning_rate, VALUE: float(value)}
                     self._on_valid("learning_rate")
-                elif learning_rate[VALUE] == 0:
+                elif value == 0:
                     self._on_invalid("learning_rate", 
                         "learning_rate:learning rate value cannot be zero\n"
                     )
@@ -408,8 +437,9 @@ class TrainingPlan:
                     "learning_rate:Invalid type — must be one of "
                     "'constant', 'adaptive', or 'custom'\n"
                 )
-        # A missing key, a value that does not compare with 0, an array's truth.
-        except (KeyError, TypeError, ValueError) as e:
+        # A missing key, a value that does not compare with 0, an array's truth,
+        # an integer too large for a float.
+        except (KeyError, OverflowError, TypeError, ValueError) as e:
             self._on_invalid("learning_rate", 
                 f"learning_rate:Input not as per given convention for learning_rate as got error {format_exception(e)}\n"
             )

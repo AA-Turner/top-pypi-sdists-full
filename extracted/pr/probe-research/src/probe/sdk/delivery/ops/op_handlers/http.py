@@ -2,6 +2,8 @@
 unplaced pin at its scope's."""
 
 from __future__ import annotations
+
+from probe.generated.api_paths import PROJECT_PINS
 from probe.generated.pins import PinAnchorKind, PinKind
 
 from .... import errors, routes
@@ -47,4 +49,4 @@ def _send_placed_pin(client, op: dict, scope_id: str):
         ref["anchor"] = {"kind": scope.get("kind"), "id": str(scope.get("id"))}
     elif ref.get("kind") == PinKind.RUN.value and scope.get("kind") == PinAnchorKind.RUN.value:
         raise errors.ValidationError("a run pin goes on its project; use the project as the destination", status=422)
-    return client.transport.request("POST", f"/v1/projects/{scope['project_id']}/pins", json_body={**body, "ref": ref})
+    return client.transport.request("POST", PROJECT_PINS.format(project_id=scope['project_id']), json_body={**body, "ref": ref})

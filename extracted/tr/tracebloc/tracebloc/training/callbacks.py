@@ -17,6 +17,7 @@ callbacks — it matches the facade's original no-validation behavior.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Callable
 
 
@@ -60,7 +61,8 @@ class CallbackConfig:
 
     def model_checkpoint_callback(self, monitor: str, save_best_only: bool) -> None:
         try:
-            _MONITOR_VALUES.index(monitor.lower())
+            monitor = monitor.lower()  # sent as it is checked
+            _MONITOR_VALUES.index(monitor)
             if type(save_best_only) == bool:
                 self._model_checkpoint_callback["model_checkpoint"] = [
                     monitor,
@@ -69,26 +71,31 @@ class CallbackConfig:
                 self._on_valid("model_checkpoint_callback")
             else:
                 self._on_invalid("model_checkpoint_callback", 
-                    "modelCheckpointCallback:Invalid datatype for arguments given for save_best_only\n"
+                    "model_checkpoint_callback:Invalid datatype for arguments given for save_best_only\n"
                 )
         except (AttributeError, ValueError):  # monitor is not a str, or not a supported one
             self._on_invalid("model_checkpoint_callback", 
-                f"modelCheckpointCallback:Please provide supported monitor values: {_MONITOR_VALUES}\n"
+                f"model_checkpoint_callback:Please provide supported monitor values: {_MONITOR_VALUES}\n"
             )
 
     def early_stop_callback(self, monitor: str, patience: int) -> None:
         try:
-            _MONITOR_VALUES.index(monitor.lower())
-            if type(patience) == int:
+            monitor = monitor.lower()  # sent as it is checked
+            _MONITOR_VALUES.index(monitor)
+            if type(patience) != int:
+                self._on_invalid("early_stop_callback", 
+                    "early_stop_callback:Invalid datatype for arguments given for patience\n"
+                )
+            elif patience < 0:
+                self._on_invalid("early_stop_callback", 
+                    "early_stop_callback:patience must be 0 or more\n"
+                )
+            else:
                 self._early_stop_callback["earlystopping"] = [monitor, patience]
                 self._on_valid("early_stop_callback")
-            else:
-                self._on_invalid("early_stop_callback", 
-                    "earlystopCallback:Invalid datatype for arguments given for patience\n"
-                )
         except (AttributeError, ValueError):  # monitor is not a str, or not a supported one
             self._on_invalid("early_stop_callback", 
-                f"earlystopCallback:Please provide supported monitor values: {_MONITOR_VALUES}\n"
+                f"early_stop_callback:Please provide supported monitor values: {_MONITOR_VALUES}\n"
             )
 
     def reduce_lr_callback(
@@ -99,12 +106,23 @@ class CallbackConfig:
         min_delta: float = 1e-4,
     ) -> None:
         try:
-            _MONITOR_VALUES.index(monitor.lower())
-            if (
+            monitor = monitor.lower()  # sent as it is checked
+            _MONITOR_VALUES.index(monitor)
+            if not (
                 type(factor) == float
                 and type(patience) == int
                 and type(min_delta) == float
             ):
+                self._on_invalid("reduce_lr_callback", 
+                    "reduce_lr_callback:Invalid datatype for arguments given for "
+                    "reduce_lr_callback\n"
+                )
+            elif not (0 < factor < 1 and patience >= 0 and 0 <= min_delta < math.inf):
+                self._on_invalid("reduce_lr_callback", 
+                    "reduce_lr_callback:factor must be between 0 and 1 (both excluded), "
+                    "patience 0 or more, and min_delta a finite number of 0 or more\n"
+                )
+            else:
                 self._reduce_lr_callback["reducelr"] = [
                     monitor,
                     factor,
@@ -112,13 +130,9 @@ class CallbackConfig:
                     min_delta,
                 ]
                 self._on_valid("reduce_lr_callback")
-            else:
-                self._on_invalid("reduce_lr_callback", 
-                    "reducelrCallback:Invalid datatype for arguments given for reducelrCallback\n"
-                )
         except (AttributeError, ValueError):  # monitor is not a str, or not a supported one
             self._on_invalid("reduce_lr_callback", 
-                f"reducelrCallback:Please provide supported monitor values: {_MONITOR_VALUES}\n"
+                f"reduce_lr_callback:Please provide supported monitor values: {_MONITOR_VALUES}\n"
             )
 
     def build(self) -> None:

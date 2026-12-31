@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from probe.foundation.tls.server_ca import note_named_host
+from probe.generated.units import BYTES_PER_MIB
 from probe.sdk.secret_gate import freeze_stream, freeze_upload
 
 from ... import errors
@@ -80,15 +81,18 @@ def _blob_label(url: str) -> str:
 #: A keyed grant's SSE-C headers (research-os T13 step 4): sent verbatim on the PUT, but their values never
 #: reach an error message, the transfer ring buffer or a log. Matched by name, whatever the server sends.
 KEY_HEADER_PREFIX = "x-amz-server-side-encryption-customer-"
+#: The same on Google Cloud Storage (`app/external/storage/backends/gcs/encryption.py` writes them).
+GOOGLE_KEY_HEADER_PREFIXES = ("x-goog-encryption-", "x-goog-copy-source-encryption-")
+_KEY_HEADER_PREFIXES = (KEY_HEADER_PREFIX, *GOOGLE_KEY_HEADER_PREFIXES)
 REDACTED = "[redacted]"
 
 
 def _get_key_values(headers: Mapping[str, str] | None) -> list[str]:
-    """The values of ``headers`` that are key material (`KEY_HEADER_PREFIX`), longest first."""
+    """The values of ``headers`` that are key material (`_KEY_HEADER_PREFIXES`), longest first."""
     values = [
         str(value)
         for name, value in (headers or {}).items()
-        if str(name).lower().startswith(KEY_HEADER_PREFIX) and value and str(value) != "AES256"
+        if str(name).lower().startswith(_KEY_HEADER_PREFIXES) and value and str(value) != "AES256"
     ]
     return sorted(values, key=len, reverse=True)
 
@@ -265,7 +269,7 @@ class BlobsMixin:
         *,
         content_type: str | None = None,
         headers: Mapping[str, str] | None = None,
-        chunk_size: int = 1 << 20,
+        chunk_size: int = BYTES_PER_MIB,
     ) -> None:
         """Stream a local file to a presigned URL without buffering it (weights would OOM the loop); no
         Authorization header. Each attempt re-opens the file and measures Content-Length from it, so a
@@ -315,7 +319,7 @@ class BlobsMixin:
         offset: int,
         length: int,
         headers: Mapping[str, str] | None = None,
-        chunk_size: int = 1 << 20,
+        chunk_size: int = BYTES_PER_MIB,
     ) -> str | None:
         """PUT bytes ``[offset, offset + length)`` of ``path`` to a presigned multipart PART URL (plan
         (g)); returns the store's ETag. The one byte path with no local credential gate, on purpose: a
@@ -366,7 +370,7 @@ class BlobsMixin:
         size: int,
         content_type: str | None = None,
         headers: Mapping[str, str] | None = None,
-        chunk_size: int = 1 << 20,
+        chunk_size: int = BYTES_PER_MIB,
     ) -> None:
         """PUT an already-open, already-verified file handle to a presigned URL. The
         per-file capture path hashes a descriptor before streaming it (bytes sent = bytes
@@ -432,7 +436,7 @@ class BlobsMixin:
 
     @_instrumented("GET")
     def download_to(
-        self, url: str, dest: str, *, chunk_size: int = 1 << 20, max_bytes: int | None = None
+        self, url: str, dest: str, *, chunk_size: int = BYTES_PER_MIB, max_bytes: int | None = None
     ) -> tuple[int, str]:
         """Stream a presigned-URL GET to ``dest``; return ``(size_bytes, sha256_hex)``.
         Sibling of :meth:`get_url` for bytes you do NOT want in memory (model weights): it

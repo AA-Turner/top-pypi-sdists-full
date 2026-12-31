@@ -248,20 +248,38 @@ def _rope_hadamard_fp4_module(*, head_dim: int, rope: int, fp4_group: int, bf16:
     )
 
 
-def _pooled_compress_store_in_process(**geometry) -> object:
-    return _in_process(
-        **_pooled_compress_store_unit(**geometry),
+def _pooled_compress_store_in_process(*, width: int, rope: int, group: int, span: int) -> object:
+    module = _in_process(
+        **_pooled_compress_store_unit(width=width, rope=rope, group=group, span=span),
         cpp_header=_POOLED_COMPRESS_STORE_CPP,
         function="fused_pooled_compress_store",
     )
+    record_call(
+        f"{__name__}:_pooled_compress_store_in_process",
+        width=width,
+        rope=rope,
+        group=group,
+        span=span,
+    )
+    return module
 
 
-def _rope_hadamard_fp4_in_process(**geometry) -> object:
-    return _in_process(
-        **_rope_hadamard_fp4_unit(**geometry),
+def _rope_hadamard_fp4_in_process(
+    *, head_dim: int, rope: int, fp4_group: int, bf16: bool
+) -> object:
+    module = _in_process(
+        **_rope_hadamard_fp4_unit(head_dim=head_dim, rope=rope, fp4_group=fp4_group, bf16=bf16),
         cpp_header=_ROPE_HADAMARD_FP4_CPP,
         function="fused_rope_hadamard_fp4",
     )
+    record_call(
+        f"{__name__}:_rope_hadamard_fp4_in_process",
+        head_dim=head_dim,
+        rope=rope,
+        fp4_group=fp4_group,
+        bf16=bool(bf16),
+    )
+    return module
 
 
 def fused_pooled_compress_store(

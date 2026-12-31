@@ -1,16 +1,30 @@
 #![deny(missing_docs)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
     constants::{DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH, LAST_COLUMN, LAST_ROW},
     expressions::utils::{is_valid_column_number, is_valid_row},
+    types::SheetState,
     worksheet::NavigationDirection,
 };
 
 use super::common::UserModel;
+
+/// The first visible index after `index` up to `last`, or else the closest one
+/// before it down to `first`.
+fn closest_visible(
+    index: i32,
+    first: i32,
+    last: i32,
+    is_hidden: impl Fn(i32) -> bool,
+) -> Option<i32> {
+    (index..=last)
+        .find(|i| !is_hidden(*i))
+        .or_else(|| (first..index).rev().find(|i| !is_hidden(*i)))
+}
 
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(test, derive(PartialEq, Debug))]
@@ -163,6 +177,93 @@ impl<'a> UserModel<'a> {
         Ok(())
     }
 
+    // The hidden rows of a sheet. Looking for a row in the worksheet is linear, so
+    // this is what we use to test many of them.
+    pub(super) fn hidden_rows(&self, sheet: u32) -> Result<HashSet<i32>, String> {
+        let worksheet = self.model.workbook.worksheet(sheet)?;
+        Ok(worksheet
+            .rows
+            .iter()
+            .filter(|r| r.hidden)
+            .map(|r| r.r)
+            .collect())
+    }
+
+    // The row to select after hiding some: the first visible one after `row_end`,
+    // or the closest one before `row_start`. None if all the rows are hidden.
+    pub(super) fn visible_row_around(
+        &self,
+        sheet: u32,
+        row_start: i32,
+        row_end: i32,
+    ) -> Result<Option<i32>, String> {
+        let hidden = self.hidden_rows(sheet)?;
+        let is_hidden = |row: i32| (row_start..=row_end).contains(&row) || hidden.contains(&row);
+        Ok(closest_visible(row_end, 1, LAST_ROW, is_hidden))
+    }
+
+    // Like `visible_row_around` for columns
+    pub(super) fn visible_column_around(
+        &self,
+        sheet: u32,
+        column_start: i32,
+        column_end: i32,
+    ) -> Result<Option<i32>, String> {
+        let worksheet = self.model.workbook.worksheet(sheet)?;
+        let is_hidden = |column: i32| {
+            (column_start..=column_end).contains(&column)
+                || worksheet.is_column_hidden(column).unwrap_or(false)
+        };
+        Ok(closest_visible(column_end, 1, LAST_COLUMN, is_hidden))
+    }
+
+    // Makes sure the selected cell of a sheet is visible after hiding rows or
+    // columns:
+    //  * If some of the selected range is still visible the range stays as it is
+    //    and the selected cell moves within it.
+    //  * Otherwise the next visible cell is selected (or the previous one if
+    //    there are none).
+    // A merged cell is visible if any of its rows and any of its columns are.
+    // If all the rows or all the columns are hidden the selection does not change.
+    pub(super) fn move_selection_to_visible_cell(&mut self, sheet: u32) -> Result<(), String> {
+        let view = self.sheet_view(sheet)?;
+        let hidden_rows = self.hidden_rows(sheet)?;
+        let worksheet = self.model.workbook.worksheet(sheet)?;
+        let row_hidden = |row: i32| hidden_rows.contains(&row);
+        let column_hidden = |column: i32| worksheet.is_column_hidden(column).unwrap_or(false);
+
+        let [first_row, first_column, last_row, last_column] =
+            self.single_cell_range(sheet, view.row, view.column)?;
+        if !(first_row..=last_row).all(row_hidden)
+            && !(first_column..=last_column).all(column_hidden)
+        {
+            return Ok(());
+        }
+
+        let [start_row, start_column, end_row, end_column] = view.range;
+        let row_in_range = closest_visible(view.row, start_row, end_row, row_hidden);
+        let column_in_range = closest_visible(view.column, start_column, end_column, column_hidden);
+        if let (Some(row), Some(column)) = (row_in_range, column_in_range) {
+            let (row, column) = self.merge_anchor(sheet, row, column)?;
+            // A selection of full rows or columns can slice through a merged cell,
+            // and then its anchor might be outside of the range.
+            if (start_row..=end_row).contains(&row) && (start_column..=end_column).contains(&column)
+            {
+                let view = self.sheet_view_mut(sheet)?;
+                view.row = row;
+                view.column = column;
+                return Ok(());
+            }
+        }
+
+        let row = closest_visible(view.row, 1, LAST_ROW, row_hidden);
+        let column = closest_visible(view.column, 1, LAST_COLUMN, column_hidden);
+        if let (Some(row), Some(column)) = (row, column) {
+            self.select_single_cell(sheet, row, column)?;
+        }
+        Ok(())
+    }
+
     // The selected range for a selection anchored at (anchor_row, anchor_column)
     // whose moving corner (focus) is at (focus_row, focus_column): the bounding
     // box of both cells — each taken as its whole merged cell when inside one —
@@ -255,6 +356,72 @@ impl<'a> UserModel<'a> {
             (max_column, min_column)
         };
         Ok([new_start_row, new_start_column, new_end_row, new_end_column])
+    }
+
+    /// Moves the view to the cell the workbook is set to focus on when opened
+    /// (see [crate::Model::set_focus_on_open]).
+    ///
+    /// Does nothing if the setting is off, or if its sheet no longer exists
+    /// or is hidden.
+    pub(crate) fn apply_focus_on_open(&mut self) {
+        let Some((sheet, row, column)) = self.model.get_focus_on_open() else {
+            return;
+        };
+        let Ok(worksheet) = self.model.workbook.worksheet(sheet) else {
+            return;
+        };
+        if worksheet.state != SheetState::Visible {
+            return;
+        }
+        if self.select_single_cell(sheet, row, column).is_err() {
+            return;
+        }
+        self.view.sheet = sheet;
+        // The view is new: it is scrolled to the top left corner. If the cell
+        // does not fit in the window from there we scroll the sheet so that
+        // the cell is the first visible one.
+        let _ = self.scroll_to_selected_cell(sheet);
+    }
+
+    // Scrolls a sheet whose view is at the top left corner so that the
+    // selected cell is visible.
+    fn scroll_to_selected_cell(&mut self, sheet: u32) -> Result<(), String> {
+        let view = self.sheet_view(sheet)?;
+        let (row, column) = (view.row, view.column);
+        // Cells in the frozen panes are always visible
+        let frozen_rows = self.model.get_frozen_rows_count(sheet)?;
+        let frozen_columns = self.model.get_frozen_columns_count(sheet)?;
+
+        let mut top_row = view.top_row;
+        if row > frozen_rows {
+            let window_height = self.view.window_height as f64;
+            let mut height = 0.0;
+            for r in top_row..=row {
+                height += self.ui_row_height(sheet, r)?;
+                if height > window_height {
+                    top_row = row;
+                    break;
+                }
+            }
+        }
+
+        let mut left_column = view.left_column;
+        if column > frozen_columns {
+            let window_width = self.view.window_width as f64;
+            let mut width = 0.0;
+            for c in left_column..=column {
+                width += self.ui_column_width(sheet, c)?;
+                if width > window_width {
+                    left_column = column;
+                    break;
+                }
+            }
+        }
+
+        let view = self.sheet_view_mut(sheet)?;
+        view.top_row = top_row;
+        view.left_column = left_column;
+        Ok(())
     }
 
     /// Returns the selected sheet index
@@ -828,6 +995,43 @@ impl<'a> UserModel<'a> {
         view.left_column = new_left_column;
 
         Ok(())
+    }
+
+    /// Ctrl/Cmd+Shift+Arrow: extends the selection from its moving corner to
+    /// the edge of the data in `direction` (where Ctrl/Cmd+Arrow would go from
+    /// there), keeping the anchor, as Excel does
+    pub fn on_expand_selected_range_to_edge(
+        &mut self,
+        direction: NavigationDirection,
+    ) -> Result<(), String> {
+        let sheet = self.view.sheet;
+        let view = self.sheet_view(sheet)?;
+        let worksheet = self.model.workbook.worksheet(sheet)?;
+        let (row, column) = worksheet.navigate_to_edge_in_direction(
+            view.focus_row,
+            view.focus_column,
+            direction,
+        )?;
+        self.on_area_selecting(row, column)
+    }
+
+    /// Ctrl/Cmd+Home and Ctrl/Cmd+End: to A1, or to the last cell of the used
+    /// area (its last row and last column). With `extend` (Shift) the
+    /// selection grows from its anchor to that cell instead.
+    pub fn on_navigate_to_sheet_corner(&mut self, end: bool, extend: bool) -> Result<(), String> {
+        let sheet = self.view.sheet;
+        let (row, column) = if end {
+            let dimension = self.model.workbook.worksheet(sheet)?.dimension();
+            (dimension.max_row, dimension.max_column)
+        } else {
+            (1, 1)
+        };
+        // An area selection scrolls the cell into view
+        self.on_area_selecting(row, column)?;
+        if extend {
+            return Ok(());
+        }
+        self.select_single_cell(sheet, row, column)
     }
 
     /// User navigates to the edge in the given direction

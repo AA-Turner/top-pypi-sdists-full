@@ -7,6 +7,7 @@ carries content the Workflow already holds. The resolver may report what it reso
 driver returns that report unchanged; neither the Harness nor the driver reads it.
 """
 
+import errno
 import io
 import os
 import posixpath
@@ -30,6 +31,11 @@ from ..sandbox_loss import (
     SandboxLostError,
     is_sandbox_lost_error,
     sandbox_lost_message,
+)
+from .layout import (
+    HARNESS_FILES_ROOT,
+    PREVIOUS_SANDBOX_FILES_ROOT,
+    SANDBOX_FILES_ROOT,
 )
 
 logger = get_logger(__name__)
@@ -166,21 +172,6 @@ async def resolve_file_source(source: FileSource) -> ResolvedFiles:
     return ResolvedFiles(files=tuple(files.values()), result=resolved.result)
 
 
-HARNESS_FILES_ROOT = "/harness-files"
-SANDBOX_FILES_ROOT = "/tmp/agent-files"  # noqa: S108
-"""The sandbox folder that holds the folder a container driver resolves for each files namespace.
-
-The file tools reach only the workspace and ``/tmp``, so it is a folder of ``/tmp``.
-"""
-# SANDBOX_FILES_ROOT before it moved. Skill catalogs saved then name it: a Session keeps its catalog
-# across Continue-As-New, and its children inherit it. A driver writes the folder of it that such a
-# catalog names as it is named, so the skills are where the catalog says.
-# TODO(previous-files-root): remove it, with each use tagged so, once no Session started on a build
-# that wrote here (mistralai-agents 1.2.0rc2 or earlier, or a worker built from this repo before
-# the move) can still run. Its lifetime limit, counted from its first run, ends it: within 7 days
-# on a managed worker, a year on a self-hosted one. A worker still on such a build must drain its
-# Sessions before it upgrades past the release that removes this; that release's changelog says so.
-PREVIOUS_SANDBOX_FILES_ROOT = "/tmp/vibe-harness-files"  # noqa: S108
 MAX_INLINE_FILE_BYTES = 1024 * 1024
 """Inline files enter an activity input, which must stay under Temporal's payload limit.
 
@@ -435,6 +426,67 @@ class HostFolderRefusedError(ApplicationFailure):
         super().__init__(message, retryable=False)
 
 
+def _host_folder_refused(
+    folder: Path, error: state_root.PrivateDirectoryError
+) -> HostFolderRefusedError:
+    return HostFolderRefusedError(
+        f"Sandbox host folder {folder} {error.strerror}. Run chmod go-w on it, remove it, or "
+        "ask its owner to."
+    )
+
+
+def _make_existing_private_directory(folder: Path) -> None:
+    """Make an existing host folder private to the effective user without creating it.
+
+    Raises ``FileNotFoundError`` when ``folder`` is missing and ``state_root.PrivateDirectoryError``
+    when it is a link, a non-directory, or cannot be made private.
+    """
+
+    if state_root.os.name == "nt":
+        try:
+            status = state_root.os.lstat(folder)
+            is_reparse = stat.S_ISLNK(status.st_mode) or state_root.os.path.isjunction(folder)
+        except PermissionError as error:
+            raise state_root.PrivateDirectoryError(
+                folder, "cannot be opened by this user"
+            ) from error
+        if is_reparse:
+            raise state_root.PrivateDirectoryError(folder, "is a reparse point, not a folder")
+        if not stat.S_ISDIR(status.st_mode):
+            raise state_root.PrivateDirectoryError(folder, "is not a folder")
+        from ...sandbox_helpers.processes.windows import protect_state_directory  # noqa: PLC0415
+
+        try:
+            protect_state_directory(folder)
+        except PermissionError as error:
+            raise state_root.PrivateDirectoryError(
+                folder, "cannot be made private by this user"
+            ) from error
+        except OSError as error:
+            if error.errno != errno.ELOOP:
+                raise
+            raise state_root.PrivateDirectoryError(
+                folder, "is a reparse point, not a folder"
+            ) from error
+        return
+
+    try:
+        descriptor = os.open(
+            folder,
+            os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
+        )
+    except PermissionError as error:
+        raise state_root.PrivateDirectoryError(folder, "cannot be opened by this user") from error
+    except OSError as error:
+        if error.errno not in (errno.ELOOP, errno.ENOTDIR):
+            raise
+        raise state_root.PrivateDirectoryError(folder, "is not a folder") from error
+    try:
+        state_root.secure_posix_directory(descriptor, folder)
+    finally:
+        os.close(descriptor)
+
+
 def make_private_host_folder(folder: Path) -> None:
     """Make the host folder ``folder`` private to the user (``state_root.open_private_directory``),
     or refuse it with a ``HostFolderRefusedError`` that names it, says what is wrong with it, and
@@ -447,10 +499,18 @@ def make_private_host_folder(folder: Path) -> None:
     try:
         state_root.make_private_directory(folder)
     except state_root.PrivateDirectoryError as error:
-        raise HostFolderRefusedError(
-            f"Sandbox host folder {folder} {error.strerror}. Run chmod go-w on it, remove it, or "
-            "ask its owner to."
-        ) from error
+        raise _host_folder_refused(folder, error) from error
+
+
+def make_existing_private_host_folder(folder: Path) -> None:
+    """Make the existing host folder ``folder`` private to the user without creating it, or refuse
+    it with a ``HostFolderRefusedError``. Raises ``FileNotFoundError`` when ``folder`` is missing.
+    """
+
+    try:
+        _make_existing_private_directory(folder)
+    except state_root.PrivateDirectoryError as error:
+        raise _host_folder_refused(folder, error) from error
 
 
 def make_private_host_folder_or_warn(folder: Path) -> bool:
@@ -461,10 +521,10 @@ def make_private_host_folder_or_warn(folder: Path) -> bool:
     is, with what it holds: a removal in it could reach files that are not the sandbox's.
     """
 
-    if not os.path.lexists(folder):
-        return False
     try:
-        state_root.make_private_directory(folder)
+        _make_existing_private_directory(folder)
+    except FileNotFoundError:
+        return False
     except state_root.PrivateDirectoryError as error:
         logger.warning(
             "Sandbox host folder was left as it is", folder=str(folder), problem=error.strerror
@@ -487,6 +547,27 @@ def private_host_folders(folders: Sequence[Path], refused: set[Path]) -> bool:
             refused.add(folder)
             return False
     return True
+
+
+def looks_like_a_private_host_folder(folder: Path) -> bool:
+    """Whether ``folder`` already looks private to the effective user, without changing it.
+
+    For a read-only check, such as a diagnostic count over folders a caller is not otherwise
+    touching: unlike ``private_host_folders``, this never creates, chmods, or otherwise mutates
+    the folder, so it is safe to call over folders unrelated to the current operation.
+    """
+
+    if os.name == "nt":
+        return False
+    try:
+        status = os.stat(folder)
+    except OSError:
+        return False
+    return (
+        stat.S_ISDIR(status.st_mode)
+        and status.st_uid == os.geteuid()
+        and not stat.S_IMODE(status.st_mode) & 0o022
+    )
 
 
 def files_to_tar(files: Sequence[ResolvedFile], *, owner: tuple[int, int] | None = None) -> bytes:
@@ -525,6 +606,7 @@ __all__ = [
     "HARNESS_FILES_ROOT",
     "INLINE_FILE_RESOLVER",
     "MAX_INLINE_FILE_BYTES",
+    "PREVIOUS_SANDBOX_FILES_ROOT",
     "SANDBOX_FILES_ROOT",
     "FileResolver",
     "FileSource",
@@ -540,6 +622,7 @@ __all__ = [
     "files_to_tar",
     "inline_file_source",
     "is_normalized_absolute_posix_path",
+    "make_existing_private_host_folder",
     "make_private_host_folder",
     "make_private_host_folder_or_warn",
     "normalized_relative_path",

@@ -1,5 +1,4 @@
 import sys
-import uuid
 from functools import cached_property
 from typing import (
     TYPE_CHECKING,
@@ -14,7 +13,7 @@ from typing import (
 )
 
 import sqlalchemy
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 import ormar  # noqa I101
 from ormar.exceptions import ModelDefinitionError, RelationshipInstanceError
@@ -37,6 +36,8 @@ from ormar.fields.link import (
 )
 from ormar.fields.referential_actions import ReferentialAction
 from ormar.fields.relation_kind import FOREIGN_KEY_KINDS, RelationKind
+from ormar.relations.pickled_relation import PickledRelation
+from ormar.relations.relation import UNREAD_KEY, ParentKey
 from ormar.relations.utils import is_proxy, referent
 
 if TYPE_CHECKING:  # pragma no cover
@@ -874,8 +875,29 @@ class ForeignKeyField(BaseField):  # type: ignore[misc]
             return (self.get_alias(),)
         return self.link.source_columns()
 
-    def construct_table_constraints(self) -> list:
+    def construct_table_constraints(self, table_name: str) -> list:
         """
+        Builds the table-level items of a foreign key stored in several
+        columns, which a single column cannot declare: the foreign key
+        constraint itself and, when asked for, the unique constraint or index
+        over its columns. A foreign key of one column declares them on its
+        column instead.
+
+        Example::
+
+            # Team key (tenant_id, code)
+            # team: Optional[Team] = ormar.ForeignKey(Team, unique=True)
+            field = Album.ormar_config.model_fields["team"]
+            field.construct_table_constraints(table_name="albums")
+            # [ForeignKeyConstraint "fk_albums_teams_team",
+            #  UniqueConstraint "uc_albums_team"], in DDL:
+            # CONSTRAINT fk_albums_teams_team FOREIGN KEY(team_tenant_id,
+            #   team_code) REFERENCES teams (tenant_id, code),
+            # CONSTRAINT uc_albums_team UNIQUE (team_tenant_id, team_code)
+
+        :param table_name: name of the table of the field, unused as the
+            foreign key constraints are named by their own rules
+        :type table_name: str
         :return: the table-level items of a foreign key of several columns:
             its ``FOREIGN KEY (a, b) REFERENCES t (x, y)``, and a composite
             unique constraint / index when the field is unique / indexed;
@@ -1167,6 +1189,146 @@ class ForeignKeyField(BaseField):  # type: ignore[misc]
             return cast("Model", key_only_model)
         return model
 
+    def _construct_models_from_pickled(
+        self, value: PickledRelation, child: "Model", to_register: bool
+    ) -> Union["Model", list["Model"]]:
+        """
+        Rebuilds the related models of an unpickled model from their dumps, each
+        with the load state and the left out foreign keys pickled next to it.
+
+        Example::
+
+            # author.books of a pickled author, read without "year"
+            books = PickledRelation(value=[{"id": 1, "title": "a", "year": None}])
+            books.states = (frozenset({"year"}), None)
+            field._construct_models_from_pickled(
+                value=books, child=author, to_register=True
+            )
+            # -> [Book(id=1, title="a")] in author.books, "year" is not loaded
+
+        :param value: dumps of the related models
+        :type value: PickledRelation
+        :param child: model holding the relation
+        :type child: Model
+        :param to_register: flag if the relation should be set in RelationshipManager
+        :type to_register: bool
+        :return: the related model, or the list of them
+        :rtype: Union[Model, list[Model]]
+        """
+        models = []
+        plain_name = self.plain_field_name()
+        restores_dumps = self.to.dumps_raw_values()
+        # models read by one query mostly share one state
+        previous_state, refused, is_key_only = None, frozenset[str](), False
+        for index, dump in enumerate(value):
+            state = value.state(index=index)
+            left_out = (
+                value.left_out_keys(index=index, target=self.to)
+                if value.left_out
+                else None
+            )
+            if state is not previous_state:
+                previous_state = state
+                refused = self.to._refused_unloaded(state=state)
+                is_key_only = isinstance(state, tuple) and state[0] is None
+            model = None
+            # the dump of a full model has all its fields, checked first as cheap
+            if is_key_only or (
+                plain_name not in dump
+                and self.is_pickled_key_only(dump=dump, state=state, left_out=left_out)
+            ):
+                model = self.to._construct_key_only_from_pickled(
+                    values=self.with_left_out_key(dump=dump, left_out=left_out),
+                    state=state,
+                    left_out=left_out,
+                )
+            elif self.required_back_reference is not None:
+                dump = self.with_required_back_reference(value=dump, parent=child)
+            if model is None and restores_dumps and not refused:
+                model = self.to._construct_from_raw_dump(
+                    values=dump, state=state, left_out=left_out
+                )
+            if model is None:
+                model = self.to._construct_validated_from_pickled(
+                    values=dump, state=state, left_out=left_out, refused=refused
+                )
+            if to_register:
+                self.register_relation(model=model, child=child)
+            models.append(model)
+        return models if value.is_many else models[0]
+
+    def is_pickled_key_only(
+        self, dump: dict, state: Any, left_out: Optional[dict[str, ParentKey]]
+    ) -> bool:
+        """
+        Tells if a pickled related model whose dump lacks ``plain_field_name()``
+        was key-only and its load state does not say so. For a model with no
+        field besides its key the dumps of both look the same, then only a full
+        model has a state (ormar 0.32 pickled no difference).
+
+        Example::
+
+            field = Track.ormar_config.model_fields["album"]
+            field.is_pickled_key_only(dump={"id": 1}, state=None, left_out=None)
+            # -> True
+
+            # Note has only an id and foreign keys, this one was loaded in full
+            field = Book.ormar_config.model_fields["notes"]
+            field.is_pickled_key_only(
+                dump={"id": 1}, state=(frozenset(), None), left_out=None
+            )
+            # -> False
+
+        :param dump: dump of the related model
+        :type dump: dict
+        :param state: its pickled load state
+        :type state: Any
+        :param left_out: foreign keys its dump left out
+        :type left_out: Optional[dict[str, ParentKey]]
+        :return: whether a key-only model has to be built
+        :rtype: bool
+        """
+        if self.is_through:
+            return False
+        is_full_state = isinstance(state, tuple) and state[0] is not None
+        if is_full_state and self.plain_field_name() is None:
+            return False
+        return self.is_key_only_dict(
+            value=self.with_left_out_key(dump=dump, left_out=left_out)
+        )
+
+    def with_left_out_key(
+        self, dump: dict, left_out: Optional[dict[str, ParentKey]]
+    ) -> dict:
+        """
+        Adds the foreign keys of the primary key that the dump of a key-only
+        model left out. The passed dump is not modified.
+
+        Example::
+
+            # the key of Vote is (author -> Author, number)
+            field.with_left_out_key(
+                dump={"number": 1},
+                left_out={"author": ParentKey(field=author, value=2)},
+            )
+            # -> {"number": 1, "author": 2}
+
+        :param dump: dump of the related model
+        :type dump: dict
+        :param left_out: foreign keys its dump left out
+        :type left_out: Optional[dict[str, ParentKey]]
+        :return: the dump, or its copy with the keys
+        :rtype: dict
+        """
+        if not left_out:
+            return dump
+        keys = {
+            name: left_out[name].value
+            for name in self.target_field_set() & left_out.keys()
+            if left_out[name].value is not UNREAD_KEY
+        }
+        return {**dump, **keys}
+
     def check_key_dict(self, value: dict) -> None:
         """
         Raises ``QueryDefinitionError`` when a dict with the related model's
@@ -1286,9 +1448,8 @@ class ForeignKeyField(BaseField):  # type: ignore[misc]
         Converts the values of a key of several columns given by a user to the
         types of the columns. A key given with one item per key field (see
         ``CompositeKey.is_field_tuple``) becomes one with a value per column.
-        Keys of one column are returned as given: they have to have the type of
-        the field already (see ``checked_key``). Keys read from the database
-        don't go through here.
+        Keys of one column are returned as given, ``checked_key`` converts them.
+        Keys read from the database don't go through here.
 
         Example::
 
@@ -1299,9 +1460,6 @@ class ForeignKeyField(BaseField):  # type: ignore[misc]
             field.typed_key(value=("1", ("1", "alice"), "2"))  # (1, "alice", 2)
             field.typed_key(value=("x", "alice", 2))
             # pydantic ValidationError: tenant_id is not an integer
-
-            # Track.album -> Album, whose key is id
-            Track.ormar_config.model_fields["album"].typed_key(value="1")  # "1"
 
         :param value: key of the related model
         :type value: Any
@@ -1536,6 +1694,30 @@ class ForeignKeyField(BaseField):  # type: ignore[misc]
         self.__dict__["other_relation_names_cache"] = (self.to, other_names)
         return other_names
 
+    def plain_field_name(self) -> Optional[str]:
+        """
+        Gives a field of the related model that is neither a referenced key field
+        nor a relation: the dump of a full model has it, of a key-only model
+        does not. With no such field both dumps look the same.
+
+        Example::
+
+            Track.ormar_config.model_fields["album"].plain_field_name()
+            # -> "name", Album has the fields id and name
+
+        :return: name of the field, None when there is none; cached per target
+        :rtype: Optional[str]
+        """
+        cached = self.__dict__.get("plain_field_name_cache")
+        if cached is not None and cached[0] is self.to:
+            return cached[1]
+        names = self.target_field_set() | self.to.extract_related_names()
+        plain_name = next(
+            (name for name in self.to.model_fields if name not in names), None
+        )
+        self.__dict__["plain_field_name_cache"] = (self.to, plain_name)
+        return plain_name
+
     def is_key_only_dict(self, value: dict) -> bool:
         """
         Checks if a dict of a related model holds only the referenced key fields
@@ -1713,24 +1895,36 @@ class ForeignKeyField(BaseField):  # type: ignore[misc]
 
     def checked_key(self, value: Any) -> Any:
         """
-        Checks that a raw key matches the type of the referenced field(s).
+        Checks that a raw key matches the type of the referenced field(s). A key
+        of one column given as another type is converted as pydantic does it.
+
+        Example::
+
+            # Track.album -> Album, whose key is an integer
+            Track.ormar_config.model_fields["album"].checked_key(value="1")
+            # -> 1
 
         :param value: value of a related pk / fk column
         :type value: Any
         :raises RelationshipInstanceError: if value does not match the pk type
-        :return: the key, a string converted for a UUID key
+        :return: the key in the type of the referenced field
         :rtype: Any
         """
         value_type = self.target_value_type()
-        if value_type == uuid.UUID and isinstance(value, str):
-            value = uuid.UUID(value)
-        if not isinstance(value, value_type):
-            raise RelationshipInstanceError(
-                f"Relationship error - ForeignKey {self.to.__name__} "
-                f"is of type {value_type} "
-                f"while {type(value)} passed as a parameter."
-            )
-        return value
+        if isinstance(value, value_type):
+            return value
+        refused = RelationshipInstanceError(
+            f"Relationship error - ForeignKey {self.to.__name__} "
+            f"is of type {value_type} "
+            f"while {type(value)} passed as a parameter."
+        )
+        # a string for a bytes key may be base64 or plain text
+        if value_type in (tuple, bytes):
+            raise refused
+        try:
+            return self.key_types().convert_single(value=value)
+        except ValidationError as error:
+            raise refused from error
 
     def value_to_validate(
         self, value: Any, child: Union["Model", "NewBaseModel"]
@@ -1779,6 +1973,7 @@ class ForeignKeyField(BaseField):  # type: ignore[misc]
             value is None
             or value_class is self.to
             or value_class is dict
+            or value_class is PickledRelation
             or value_class is self.to_key_only
             or value_class.__name__ == "RelationProxy"
         ):
@@ -2065,6 +2260,7 @@ class ForeignKeyField(BaseField):  # type: ignore[misc]
         return {
             "dict": self._construct_model_from_dict,
             "list": self._extract_model_from_sequence,
+            "PickledRelation": self._construct_models_from_pickled,
             "RelationProxy": self._keep_own_relation_list,
         }
 

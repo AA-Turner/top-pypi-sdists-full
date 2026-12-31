@@ -125,7 +125,8 @@ def _resolve(target: str):
 
 #: Modules whose launchers hand ``compile_kernel`` a binding stub, searched by
 #: :func:`current_header`. A launcher missing here only loses the rebase: its
-#: moved recipes replay with the recorded stub, which costs time, not safety.
+#: moved recipes replay with the recorded stub, and once a function moves from the
+#: ``.cu`` into the stub, that build fails on an undefined symbol.
 _HEADER_MODULES: tuple[str, ...] = (
     "tkv.kernels.turbo_attn_decode",
     "tkv.kernels.turbo_attn_decode_mla",
@@ -136,6 +137,9 @@ _HEADER_MODULES: tuple[str, ...] = (
     "tkv.kernels.cuda_prefill_split_combine",
     "tkv.kernels.cuda_rows_matmul",
     "tkv.kernels.cuda_sparse_topk",
+    "tkv.kernels.cuda_trained_quant_fused",
+    "tkv.kernels.mamba2.decode",
+    "tkv.kernels.sparse_mqa",
 )
 
 
@@ -166,7 +170,7 @@ def current_header(exported_functions: list[str]) -> str | None:
             continue
         mod_file = getattr(module, "__file__", None)
         for value in vars(module).values():
-            if isinstance(value, str) and value.startswith("#include <torch/extension.h>"):
+            if isinstance(value, str) and value.lstrip().startswith("#include <torch/extension.h>"):
                 haystack = _header_text_with_local_includes(value, mod_file)
                 if all(f"{fn}(" in haystack for fn in exported_functions):
                     found.add(value)
@@ -187,6 +191,8 @@ def builds_device_only(recipe: dict) -> bool:
     "Return whether the recipe uses a device-only module."
     if recipe.get("device"):
         return True
+    if recipe.get("in_process"):
+        return False
     cu = recipe["cu_path"]
     return cu.endswith(
         (

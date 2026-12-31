@@ -756,7 +756,10 @@ class AnthropicCompletionProvider(HttpStreamProvider):
         event_type = data.get("type")
         match event_type:
             case "message_start":
-                return None
+                # The input usage, reported before the reply streams: a reply cut off before
+                # its `message_delta` consumed it too.
+                usage = utils.early_usage(WireFormat.ANTHROPIC, start_usage)
+                return None if usage is None else ProviderCompletionChunk(usage=usage)
             case "content_block_start":
                 return self._chunk_from_block_start(data)
             case "content_block_delta":
@@ -764,13 +767,7 @@ class AnthropicCompletionProvider(HttpStreamProvider):
             case "message_delta":
                 return self._chunk_from_message_delta(data, start_usage)
             case "error":
-                error = data.get("error", {})
-                error_type = error.get("type", "unknown_error")
-                error_message = error.get("message", "Unknown streaming error")
-                raise utils.ProviderStreamError(
-                    f"Anthropic stream error ({error_type}): {error_message}",
-                    retryable=utils.is_retryable_provider_error_code(error_type),
-                )
+                raise utils.provider_stream_error("Anthropic", data.get("error", {}))
             case _:
                 # content_block_stop / message_stop / ping → nothing to emit.
                 return None

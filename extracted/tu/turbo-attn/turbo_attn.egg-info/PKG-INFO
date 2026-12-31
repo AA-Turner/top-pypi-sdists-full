@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: turbo-attn
-Version: 0.108.0
+Version: 0.109.1
 Summary: Optimized CUDAgraph-enabled kernels and attention backend for vLLM, SGLang and more based on TurboQuant near-lossless KV cache compression.
 Author-email: "Dmitri Evseev (Arbi City)" <dmitri.evseev@arbi.city>
 Maintainer-email: "Dmitri Evseev (Arbi City)" <dmitri.evseev@arbi.city>
@@ -385,7 +385,7 @@ the environment until you ask: run `tkv config --check`, or call
 | `TKV_FRESH_DIAGONAL` | on | The current prefill chunk reads its own fresh values. |
 | `TKV_RECENT_RING` / `TKV_RECENT_RING_W` | on / auto (128, or 64 past 2% of KV) | 8-bit ring of each sequence's newest positions. |
 | `TKV_MMA_PRECISION` | `fast` | Tensor-core decode arithmetic, `fast` or `exact`. |
-| `TKV_DECODE_MMA` | auto | Tensor-core decode body; `1` pins it, `0` (deprecated) forces SIMT. |
+| `TKV_DECODE_MMA` | auto | Tensor-core decode body; `1` pins it, `0` forces SIMT. |
 | `TKV_FUSE_QROT` / `TKV_O_PROJ_FOLD` | on / on | Fuse the query rotation (off by itself on OSCAR layers); fold the output projection into the attention output. |
 | `TKV_NO_JIT` | off | Refuse to compile kernels at serve time. |
 | `TKV_CACHE_DIR` | `~/.cache/tkv` | Autotune tables and tkv's user cache. |

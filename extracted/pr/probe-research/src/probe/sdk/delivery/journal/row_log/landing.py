@@ -18,6 +18,7 @@ from probe.foundation.durable.durable import (
     SYNC_FILE, SYNC_FULL, AppendLockBusy, file_lock, fsync_directory, write_text_atomic,
 )
 from probe.foundation.os_backend.boot import get_boot_id, is_same_boot
+from probe.generated.units import BYTES_PER_MIB
 from probe.sdk.delivery.journal.row_log import waits
 from probe.sdk.delivery.journal.row_log.landed import Cut, LandedMarks
 from probe.sdk.delivery.journal.row_log.row_file import (
@@ -30,9 +31,9 @@ from probe.sdk.delivery.journal.row_log.row_ops import ROWS_KEY, pack_row_points
 
 #: One op holds at most this much, what one merged POST may (`drain/coalesce.py`).
 MAX_POINTS = 5_000
-MAX_BYTES = 2 * 1024 * 1024
+MAX_BYTES = 2 * BYTES_PER_MIB
 #: Rows of many runs read but not in line yet: past this, all are put there.
-MAX_HELD_BYTES = 32 * 1024 * 1024
+MAX_HELD_BYTES = 32 * BYTES_PER_MIB
 #: In an envelope: how many seconds the writer lets its rows wait for more (`drain/window.py`). None in it: whoever lands
 #: them asks its own settings.
 SEND_INTERVAL = "send_interval"

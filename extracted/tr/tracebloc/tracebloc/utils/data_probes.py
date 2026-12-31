@@ -261,30 +261,25 @@ def scope_weights_path_to_framework(
 ) -> str | None:
     """Re-scope a ``get_paths`` weights resolution once the framework is known.
 
-    ``get_paths`` runs before the model file is parsed, so it prefers
-    ``*_weights.safetensors`` unconditionally. SEC-03 Phase 1 covers only the
-    tensor framework (PyTorch) — sklearn / lifelines / scikit-survival keep the
-    pickle path until Phase 2, and feeding them a SafeTensors file would crash
-    ``pickle.load``. For those frameworks, fall back to the legacy file in
-    ``get_paths``' own order (``.pkl``, then ``.pth``); when neither exists,
-    point at the ``.pkl`` so the normal "weights file not found" message
-    surfaces.
+    ``get_paths`` runs before the model file is parsed, so it searches every
+    framework's extensions and may return a file this one cannot load: a
+    ``*_weights.safetensors`` (SEC-03 Phase 1 covers only PyTorch) or a stray
+    ``*_weights.pth`` beside the real ``*_weights.joblib``. For the pickle
+    family (sklearn / lifelines / scikit-survival), choose again among its own
+    extensions, with ``.pth`` as a last-resort legacy fallback. When none of
+    them exists, a SafeTensors path becomes the ``.pkl`` so the normal "weights
+    file not found" message surfaces, and any other path is kept.
     """
-    if (
-        weights_file_path is None
-        or framework == PYTORCH_FRAMEWORK
-        or not weights_file_path.endswith(f".{WEIGHTS_EXTENSION}")
-    ):
+    if weights_file_path is None or framework == PYTORCH_FRAMEWORK:
         return weights_file_path
-    base = weights_file_path[: -len(f".{WEIGHTS_EXTENSION}")]
-    # sklearn family keeps the pickle path (Phase 2) but also accepts joblib, the
-    # recommended sklearn serializer (#315) — its accepted extensions are the
-    # source of truth, with ``.pth`` as a last-resort legacy fallback.
+    base, found = os.path.splitext(weights_file_path)
+    if found in _SKLEARN_WEIGHT_EXTS:
+        return weights_file_path
     for extension in _SKLEARN_WEIGHT_EXTS + (".pth",):
         candidate = f"{base}{extension}"
-        if os.path.exists(candidate):
+        if os.path.isfile(candidate):
             return candidate
-    return f"{base}.pkl"
+    return f"{base}.pkl" if found == f".{WEIGHTS_EXTENSION}" else weights_file_path
 
 
 def collate_fn(batch: Iterable[Iterable[Any]]) -> tuple[tuple[Any, ...], ...]:

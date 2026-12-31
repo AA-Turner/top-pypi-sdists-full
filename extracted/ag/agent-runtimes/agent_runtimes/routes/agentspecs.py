@@ -49,6 +49,7 @@ calls not ready.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from dataclasses import dataclass
@@ -78,6 +79,8 @@ from agent_runtimes.agents.plugins import (
     rules_for,
 )
 from agent_runtimes.agents.record import COMMENT_LIMIT, recorder_of
+from agent_runtimes.routes.mcp_apps import AppResourceRead, AppToolCall, relayed
+from agent_runtimes.sessions.shared import SHARED_TO_READ
 from agent_runtimes.types import AgentSpec
 from agent_runtimes.voice import hear, spoken_of, voice_settings
 
@@ -247,6 +250,8 @@ async def _authorize(
     for_app: Optional[AgentSpec] = None,
     agentspec_uid: str = "",
     token: Optional[str] = None,
+    session: str = "",
+    nonce: str = "",
 ) -> Authorized:
     """Who is calling, or an HTTP refusal that says why.
 
@@ -258,6 +263,11 @@ async def _authorize(
     ``request`` is a request or a WebSocket (their headers and client); a
     WebSocket's credential is ``token``, from its first frame, never a header
     or the URL (RU-W).
+
+    An attached agent's token is checked here and nowhere else
+    (`_attached_presented`): with its proof, for the session at ``session``
+    (the address of the session the route is of, ``""`` on a route of no
+    session), over ``nonce`` on a socket. ai-agents is asked nothing.
     """
     app = for_app if for_app is not None else running_app()
     origin = request.headers.get("origin")
@@ -274,8 +284,14 @@ async def _authorize(
         request.headers.get(POD_SECRET_HEADER),
     ):
         return Authorized(LOCAL, app)
+    authorization = request.headers.get("authorization") if token is None else None
+    if (authorization or "")[:5].lower() == "dpop " or (token and "~" in token):
+        attached_agent = await _attached_presented(
+            request, authorization, token, session, nonce
+        )
+        return Authorized(attached_agent, app)
     if token is None:
-        token = bearer_of(request.headers.get("authorization"))
+        token = bearer_of(authorization)
     if token and is_the_runtimes_own(token):
         # The platform calling with the runtime's own token (the Operator
         # pausing or resuming it, the companion), or the runtime itself: the
@@ -322,6 +338,61 @@ async def _authorize(
         PAGE_ORIGIN.set(origin or "")
     await _address_held(caller)
     return Authorized(caller, app)
+
+
+async def _attached_presented(
+    request: Any,
+    authorization: Optional[str],
+    credential: Optional[str],
+    session: str,
+    nonce: str,
+) -> Caller:
+    """The attached agent a request or a socket's hello presents, verified
+    here: its token against ai-agents' published keys, for the one session,
+    and its proof by the machine key the token is bound to, for this method
+    and this route, or over the nonce this runtime sent on the socket
+    (`agent_teams.mentions.presented`). Nobody is asked: the keys are held by
+    the process.
+
+    Raises
+    ------
+    HTTPException
+        Every refusal, in a sentence: 401 for a token or a proof refused,
+        403 for another session's or another route, 503 with no keys to read.
+    """
+    from agent_teams.mentions import presented
+
+    from agent_runtimes.sessions import attached
+
+    try:
+        if credential is not None:
+            token, _ = await presented.hello(credential, nonce=nonce, session=session)
+        elif not session:
+            raise presented.PresentedRefused(403, attached.NOT_ITS_SESSION, "route")
+        else:
+            token = await presented.http(
+                authorization,
+                request.headers.get(presented.PROOF_HEADER),
+                method=str(request.method),
+                path=request.url.path,
+                session=session,
+            )
+    except presented.PresentedRefused as refused:
+        raise HTTPException(
+            status_code=refused.status,
+            detail=refused.sentence,
+            headers={"WWW-Authenticate": "DPoP"} if refused.status == 401 else None,
+        ) from None
+    caller = Caller(**attached.attached_caller(token))
+    if not attached.reaches(
+        caller, str(getattr(request, "method", "") or ""), request.url.path
+    ):
+        raise HTTPException(status_code=403, detail=attached.NOT_ITS_SESSION)
+    why = attached.ended(caller)
+    if why:
+        # Taken out since its token was signed: said as a token refused.
+        raise HTTPException(status_code=403, detail=why)
+    return caller
 
 
 async def _address_held(caller: Caller, *, fresh: bool = False) -> str:
@@ -1353,6 +1424,13 @@ class StartSessionRequest(BaseModel):
         "", description="Its uid (a ULID), when the caller names it"
     )
     name: str = Field("", description="Its name, when the caller gives one")
+    mode: str = Field(
+        "",
+        description=(
+            "Its mode, fixed for its life: `team` (each agent keeps a session of "
+            "its own) or `session` (one shared session); `team` when unsaid"
+        ),
+    )
     woken_by: Dict[str, Any] = Field(
         default_factory=dict, description="What woke it, when nobody opened it (R-14)"
     )
@@ -1380,11 +1458,11 @@ class StartSessionRequest(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _no_mention(cls, data: Any) -> Any:
-        """A mention is sent over A2A (`agent_teams.mentions.a2a`), never as a session opening."""
+        """A team's turn is told at its own route (`sessions.team_turns`), never as a session opening."""
         if isinstance(data, dict) and "mentioned_in" in data:
             raise ValueError(
-                "A session is not opened for a mention: a mention is sent over A2A "
-                "to /agents/{agent_uid}/a2a/ with the mentions extension."
+                "A session is not opened for a mention: a team's turn is told "
+                "at /agents/{agent_uid}/team/turns with a mention token."
             )
         if isinstance(data, dict) and "title" in data:
             raise ValueError("A session is named with `name`; `title` is refused.")
@@ -2039,13 +2117,6 @@ async def _may_drive(
     return False
 
 
-#: Said to somebody a session is shared with to read, who posts in it.
-SHARED_TO_READ = (
-    "This session is shared with you to read: you post nothing in it. "
-    "Ask its person or the agent's owner to share it with you to write in."
-)
-
-
 def _shared_writes(address: str, caller: Caller) -> bool:
     """Whether a session shared with a caller is shared to be written in, as
     the platform's last answer still trusted says it (`_standing` just
@@ -2221,7 +2292,11 @@ async def _held_by(
     if live is None or live.agent_id != agent_id:
         raise _not_kept(agent_uid, uid)
     authorized = await _authorize(
-        request, False, live.app, str(live.instance.get("agentspec_uid") or "")
+        request,
+        False,
+        live.app,
+        str(live.instance.get("agentspec_uid") or ""),
+        session=live.address,
     )
     drives = (
         await _may_drive(live, authorized, _bearer(request), shared=shared)
@@ -2233,6 +2308,12 @@ async def _held_by(
             raise HTTPException(status_code=403, detail=SHARED_TO_READ)
         # Somebody else's is not said to exist.
         raise _not_kept(agent_uid, uid)
+    if authorized.caller.kind == "attached":
+        # Let in by its invite alone, as its read is (`_held_for_reading`):
+        # its post runs no turn, so the session is not taken in hand — whom
+        # it acts as stays its person's, and ai-agents, which takes an
+        # attached token at no door of a deployment, is asked nothing.
+        return live, _bearer(request), authorized.caller
     return await _driven_by(live, authorized, request)
 
 
@@ -2381,7 +2462,11 @@ async def _held_for_reading(
     if live is None or live.agent_id != agent_id:
         raise _not_kept(agent_uid, uid)
     authorized = await _authorize(
-        request, False, live.app, str(live.instance.get("agentspec_uid") or "")
+        request,
+        False,
+        live.app,
+        str(live.instance.get("agentspec_uid") or ""),
+        session=live.address,
     )
     if live.answers_to(authorized.caller):
         live.keep_opener_token(authorized.caller, _bearer(request))
@@ -2810,6 +2895,7 @@ async def _opened(
             user=user,
             name=body.name,
             runs_on=runs_on,
+            mode=body.mode,
         )
         # Its opener's token, kept for its memory (`LiveSession.memory_token`).
         live.keep_opener_token(authorized.caller, bearer)
@@ -2841,36 +2927,62 @@ async def _opened(
 # --- a mention, handed over with a mention token --------------------------------------
 #
 # The one way into a session without a credential of the caller's: ai-agents
-# signs a mention token for one agent, one message and one text, and
-# agent-teams verifies it (`agent_teams.mentions.a2a.answer`) before it asks
-# the host (`sessions.team_host.RuntimeHost.mention_turn`), which calls the
-# two functions below with the poster that token names. Nothing here reads
+# signs a mention token for one agent, one message and one text, and the team
+# route verifies it (`sessions.team_turns.take`) before it calls the two
+# functions below with the poster that token names. Nothing here reads
 # the request's ``Authorization`` header, asks who a token is, or holds a
 # token for the turn: the session holds no sign-in of the poster.
+
+
+#: Why a mention of an agent that serves no deployment, or names no person, runs nothing.
+MENTION_AS_DEPLOYED = (
+    "A mention runs an agent as it is deployed, for the person who posted it."
+)
+#: Why a mention of an agent with no deployment by anybody but its owner runs nothing.
+MENTION_OF_ITS_OWNER = (
+    "This agent serves no deployment: it runs on its owner's runtime, as its "
+    "owner, and takes its owner's mention alone. Deployed, it takes a mention "
+    "of whoever its owner lets in."
+)
 
 
 async def _mentioned_acts_as(
     instance: Mapping[str, Any], poster: Caller
 ) -> Dict[str, str]:
-    """In whose name a mention's session runs: the deployment's principal.
+    """In whose name a mention's session runs: the deployment's principal,
+    or, for an agent that serves no deployment, its owner.
 
     ai-agents checked that the poster may open the agent before it signed
     the mention, so nothing is asked again here. The principal's token is
     the one this runtime holds; nothing of the poster's stands in for it.
+
+    An agent that serves no deployment has no principal: its owner runs it
+    as an agent (``agent run``) on a runtime of theirs, and it runs as that
+    person, metered on the token this runtime was given for them. So it
+    takes the mention of this runtime's owner alone
+    (`callers.runtime_owner_uid`, read here: nothing is asked), and never a
+    Preview's, which runs with its person's token narrowed to its grants:
+    a mention carries no token of its poster's.
     """
+    from agent_runtimes.agents.callers import runtime_owner_uid
     from agent_runtimes.agents.principal import (
         PrincipalTokenMissing,
         deployment_of,
         ensure_principal_token,
     )
+    from agent_runtimes.agents.session_kinds import session_kind
     from agent_runtimes.agents.sessions import SessionRefused
 
     deployment = deployment_of(instance)
-    if not deployment or poster.kind != "person" or not poster.uid:
-        raise HTTPException(
-            status_code=403,
-            detail="A mention runs an agent as it is deployed, for the person who posted it.",
-        )
+    if poster.kind != "person" or not poster.uid:
+        raise HTTPException(status_code=403, detail=MENTION_AS_DEPLOYED)
+    if not deployment:
+        if session_kind(instance.get("agentspec_uid")) != "runtime-agent":
+            raise HTTPException(status_code=403, detail=MENTION_AS_DEPLOYED)
+        owner = runtime_owner_uid()
+        if not owner or owner != poster.uid:
+            raise HTTPException(status_code=403, detail=MENTION_OF_ITS_OWNER)
+        return _in_the_name_of(instance, poster)
     try:
         await ensure_principal_token(deployment, None)
     except PrincipalTokenMissing as missing:
@@ -2917,7 +3029,8 @@ async def open_mentioned(
     Parameters
     ----------
     agent_uid : str
-        The agent mentioned, a deployment this runtime serves.
+        The agent mentioned: a deployment this runtime serves, or the agent
+        its owner runs here with no deployment.
     body : StartSessionRequest
         The opening: the mention as its opener, its turn's id.
     request : Request
@@ -2936,8 +3049,8 @@ async def open_mentioned(
     Raises
     ------
     HTTPException
-        When the agent is not here, is not deployed, or holds no token of
-        its principal.
+        When the agent is not here, holds no token of its principal, or
+        serves no deployment and is mentioned by another than its owner.
     """
     from agent_runtimes.agents.sessions import SessionRefused, session_app
 
@@ -3225,12 +3338,26 @@ class NameRequest(BaseModel):
 
     name: str = Field("", description="At most 200 characters; empty takes it back")
 
+    @model_validator(mode="before")
+    @classmethod
+    def _mode_is_fixed(cls, data: Any) -> Any:
+        """A session's mode is never changed: said in a sentence, not as an unknown field."""
+        if isinstance(data, dict) and "mode" in data:
+            raise ValueError(
+                "A session's mode is said when it is created and fixed for its "
+                "life: fork the session into the other mode "
+                "(`agent sessions fork <address> --mode team|session`)."
+            )
+        return data
+
 
 @router.put("/{agent_uid}/sessions/{session_uid}")
 async def rename_session(
     agent_uid: str, session_uid: str, body: NameRequest, request: Request
 ) -> Dict[str, Any]:
-    """Rename a session: at most 200 characters, 422 over it."""
+    """Rename a session: at most 200 characters, 422 over it. Its mode is
+    fixed: a body that says one is refused (422) in a sentence.
+    """
     from agent_runtimes.agents.principal import launched_for
     from agent_runtimes.agents.sessions import SessionRefused, scope_for, session_of
     from agent_runtimes.sessions import SessionsRefused
@@ -3331,6 +3458,9 @@ class ForkRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field("", description="The fork's name; the source's unsaid")
+    mode: str = Field(
+        "", description="The fork's mode, `team` or `session`; the source's unsaid"
+    )
 
 
 async def _within_budget(source: Any, operation: str, caller: Caller) -> None:
@@ -3358,7 +3488,7 @@ async def fork_session(
 ) -> Dict[str, Any]:
     """Fork a session: a new session of the same agent, open, sharing the
     history up to ``at`` messages (all of them unsaid) rather than copying
-    it; the source goes on as it was.
+    it, in the mode said (its source's unsaid); the source goes on as it was.
     """
     from agent_runtimes.agents.principal import launched_for
     from agent_runtimes.agents.sessions import (
@@ -3407,7 +3537,11 @@ async def fork_session(
         )
     try:
         forked = await sessions.fork(
-            session_uid, at=body.at, name=body.name, scope=scope
+            session_uid,
+            at=body.at,
+            name=body.name,
+            scope=scope,
+            mode=body.mode or None,
         )
     except SessionsRefused as refused:
         raise _sessions_refused(refused) from None
@@ -4173,6 +4307,81 @@ async def session_page(
         raise _refused(refused) from None
 
 
+@router.post("/{agent_uid}/sessions/{session_uid}/mcp-apps/{server_id}/tools/call")
+async def session_app_tool_call(
+    agent_uid: str,
+    session_uid: str,
+    server_id: str,
+    body: AppToolCall,
+    request: Request,
+) -> Dict[str, Any]:
+    """A tool call an MCP App drawn in the session makes, relayed to the
+    server the app came from and to no other (`mcp.apps.app_tool_call`):
+    decided in the session, as a tool call of its turns is — its rules, the
+    Shield's mediator, the person asked when they say so — with the token of
+    whoever is in front of the app. Not a turn: nothing is said in the
+    conversation. The body is MCP's ``tools/call`` params, ``{name,
+    arguments}``; the answer the ``CallToolResult``, a refusal one marked
+    ``isError``.
+    """
+    from agent_runtimes.agents.sessions import SessionRefused
+    from agent_runtimes.mcp.apps import app_tool_call
+
+    # Whoever writes in the session acts in it: its driver, the agent's owner
+    # who joined, somebody it is shared with to write.
+    live, bearer = await _held(agent_uid, session_uid, request, shared=True)
+    try:
+        return await relayed(
+            live.acted_in(
+                lambda: app_tool_call(
+                    live.agent_id,
+                    server_id,
+                    body.name,
+                    body.arguments,
+                    bearer=live.run_token(bearer),
+                    conversation=live.uid,
+                )
+            )
+        )
+    except SessionRefused as refused:
+        raise _refused(refused) from None
+
+
+@router.post("/{agent_uid}/sessions/{session_uid}/mcp-apps/{server_id}/resources/read")
+async def session_app_resource_read(
+    agent_uid: str,
+    session_uid: str,
+    server_id: str,
+    body: AppResourceRead,
+    request: Request,
+) -> Dict[str, Any]:
+    """An MCP App's page, or a resource the app asks for, read from the
+    server the app came from (`mcp.apps.app_resource_read`). The body is
+    MCP's ``resources/read`` params, ``{uri}``; the answer the
+    ``ReadResourceResult``.
+    """
+    from agent_runtimes.agents.sessions import SessionRefused
+    from agent_runtimes.mcp.apps import app_resource_read
+
+    # Whoever writes in the session acts in it: its driver, the agent's owner
+    # who joined, somebody it is shared with to write.
+    live, bearer = await _held(agent_uid, session_uid, request, shared=True)
+    try:
+        return await relayed(
+            live.acted_in(
+                lambda: app_resource_read(
+                    live.agent_id,
+                    server_id,
+                    body.uri,
+                    bearer=live.run_token(bearer),
+                    conversation=live.uid,
+                )
+            )
+        )
+    except SessionRefused as refused:
+        raise _refused(refused) from None
+
+
 @router.get("/{agent_uid}/sessions/{session_uid}/rules")
 async def session_rules_in_force(
     agent_uid: str, session_uid: str, request: Request
@@ -4472,6 +4681,22 @@ async def download_file(scope: str, ref: str, request: Request) -> Any:
 JOINER_RECHECK_SECONDS = 60.0
 
 
+#: The frame an attached agent's bridge asks a socket's nonce with, before
+#: its hello, and the one it is answered with (``{"t": "nonce", "nonce": …}``).
+NONCE_FRAME = "nonce"
+
+
+def _asks_nonce(text: Any) -> bool:
+    """Whether a socket's first frame asks for its nonce (``{"t": "nonce"}``)."""
+    if not isinstance(text, str) or len(text) > 64 or NONCE_FRAME not in text:
+        return False
+    try:
+        frame = json.loads(text)
+    except ValueError:
+        return False
+    return isinstance(frame, dict) and frame == {"t": NONCE_FRAME}
+
+
 class _JoinerSocket:
     """A ui socket whose subscriber did not open the session: the agent's
     owner, or somebody the session is shared with.
@@ -4498,6 +4723,11 @@ class _JoinerSocket:
         self._reader = ""
         #: An attached agent's session and caller, let go of when it closes.
         self._attached: Tuple[Any, Any] = (None, None)
+        #: The nonce sent on this connection when its first frame asked for
+        #: one: what an attached agent's proofs are signed over. ``""`` until
+        #: asked; never sent twice.
+        self.nonce = ""
+        self._first = True
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._websocket, name)
@@ -4515,8 +4745,27 @@ class _JoinerSocket:
         UiSocketRefused
             4403 for somebody who joins the session no more.
         """
-        from reactor.ui.ws import CLOSE_FORBIDDEN, UiSocketRefused
+        from reactor.ui.ws import (
+            CLOSE_FORBIDDEN,
+            CLOSE_UNAUTHORIZED,
+            UiSocketRefused,
+        )
 
+        live, caller = self._attached
+        if live is not None:
+            # An attached agent is let in as long as its token says, read
+            # from memory before each frame: nobody is asked.
+            from agent_runtimes.sessions import attached
+
+            why = attached.ended(caller)
+            if why:
+                raise UiSocketRefused(
+                    CLOSE_UNAUTHORIZED
+                    if why == attached.TOKEN_ENDED
+                    else CLOSE_FORBIDDEN,
+                    why,
+                )
+            return
         if self._authorized is None or time.monotonic() < self._until:
             return
         standing = await _standing(self._live, self._authorized, self._token)
@@ -4557,6 +4806,18 @@ class _JoinerSocket:
         frame costs one search.
         """
         message = await self._websocket.receive()
+        if self._first:
+            self._first = False
+            if _asks_nonce(message.get("text")):
+                # An attached agent's bridge asks for the nonce its hello's
+                # proof is signed over: said once, then its hello is read.
+                from agent_teams.mentions.proofs import new_nonce
+
+                self.nonce = new_nonce()
+                await self._websocket.send_text(
+                    json.dumps({"t": NONCE_FRAME, "nonce": self.nonce})
+                )
+                message = await self._websocket.receive()
         live, caller = self._attached
         text = message.get("text") if live is not None else None
         if text:
@@ -4570,7 +4831,11 @@ class _JoinerSocket:
             except ValueError as refused:
                 raise UiSocketRefused(CLOSE_REFUSED, str(refused)) from None
             if waits is not None:
+                # A token that ended says no wait: the socket closes instead.
+                await self.still_joined()
                 attached.waiting(live, caller, self._websocket, waits)
+                message = {"type": "websocket.receive", "text": '{"t":"pong"}'}
+            elif await self._renewed(live, caller, text):
                 message = {"type": "websocket.receive", "text": '{"t":"pong"}'}
         session_uid, connection = self._present
         if connection:
@@ -4582,6 +4847,66 @@ class _JoinerSocket:
     def attached(self, live: Any, caller: Any) -> None:
         """Say the subscriber is an attached agent of ``live`` (`sessions.attached`)."""
         self._attached = (live, caller)
+
+    async def _renewed(self, live: Any, caller: Any, text: str) -> bool:
+        """Read the frame an attached agent's bridge says a renewed token
+        with (`agent_teams.mentions.presented.renewed_of`): the token and a
+        proof over this connection's nonce, verified as its hello was. The
+        same agent, on the same invite, with the same key: the socket is
+        held as long as the new token says. Anything else closes it.
+
+        Returns
+        -------
+        bool
+            True for a renewal taken; False for any other frame.
+
+        Raises
+        ------
+        UiSocketRefused
+            4401 for a renewal refused, 4403 for another agent's or invite's.
+        """
+        from agent_teams.mentions import presented
+        from reactor.ui.ws import (
+            CLOSE_FORBIDDEN,
+            CLOSE_REFUSED,
+            CLOSE_UNAUTHORIZED,
+            UiSocketRefused,
+        )
+
+        from agent_runtimes.sessions import attached
+
+        try:
+            credential = presented.renewed_of(text)
+        except ValueError as refused:
+            raise UiSocketRefused(CLOSE_REFUSED, str(refused)) from None
+        if credential is None:
+            return False
+        try:
+            token, _ = await presented.hello(
+                credential, nonce=self.nonce, session=str(live.address)
+            )
+        except presented.PresentedRefused as refused:
+            raise UiSocketRefused(
+                CLOSE_UNAUTHORIZED if refused.status == 401 else CLOSE_FORBIDDEN,
+                refused.sentence,
+            ) from None
+        renewed = Caller(**attached.attached_caller(token))
+        if (renewed.uid, renewed.visit, renewed.key) != (
+            caller.uid,
+            caller.visit,
+            caller.key,
+        ):
+            raise UiSocketRefused(
+                CLOSE_FORBIDDEN,
+                "A renewal is of the agent, the invite and the key the socket was opened with.",
+            )
+        why = attached.ended(renewed)
+        if why:
+            raise UiSocketRefused(CLOSE_FORBIDDEN, why)
+        self._attached = (live, renewed)
+        if self._authorized is not None:
+            self._authorized = Authorized(renewed, self._authorized.app)
+        return True
 
     def leave(self) -> None:
         """The socket closed: its presence goes with it."""
@@ -4634,6 +4959,8 @@ async def session_ui(websocket: WebSocket) -> None:
                 live.app,
                 str(live.instance.get("agentspec_uid") or ""),
                 token=token,
+                session=live.address,
+                nonce=guarded.nonce,
             )
             _reaches(authorized.caller, live.agent_id)
         except HTTPException as refused:

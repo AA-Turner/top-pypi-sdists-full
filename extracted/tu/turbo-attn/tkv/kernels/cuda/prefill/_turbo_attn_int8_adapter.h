@@ -33,20 +33,7 @@ bool is_kernel(const std::string& mangled, const char* name)
     return mangled.rfind("_ZN", 0) == 0 && mangled.find(id + "E") != std::string::npos;
 }
 
-const char* role_kernel(int role)
-{
-    switch (role) {
-    case kNi8QuantizeQ: return "ni8_quantize_q_kernel";
-    case kNi8Vmax: return "ni8_vmax_kernel";
-    case kNi8Predecode: return "ni8_predecode_kernel";
-    case kNi8Prefill: return "ni8_prefill_kernel";
-    case kNi8PrefillPair: return "ni8_prefill_pair_kernel";
-    case kNi8SparseTiles: return "ni8_sparse_tiles_kernel";
-    case kNi8SparseMark: return "ni8_sparse_mark_kernel";
-    case kNi8SparseScan: return "ni8_sparse_scan_kernel";
-    }
-    return "";
-}
+using ni8_emit::role_kernel;
 
 bool role_needed(const Ni8Meta& m, int role)
 {

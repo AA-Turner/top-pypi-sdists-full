@@ -5,6 +5,7 @@ use crate::{
     Model,
 };
 
+use super::statistical::running_stats::RunningStats;
 use super::util::{compare_values, from_wildcard_to_regex, result_matches_regex};
 
 impl<'a> Model<'a> {
@@ -24,8 +25,8 @@ impl<'a> Model<'a> {
             Err(e) => return e,
         };
 
-        let criteria = match self.get_reference(&args[2], cell) {
-            Ok(r) => (r.left, r.right),
+        let criteria = match self.get_db_criteria(&args[2], cell) {
+            Ok(c) => c,
             Err(e) => return e,
         };
 
@@ -87,8 +88,8 @@ impl<'a> Model<'a> {
             Err(e) => return e,
         };
 
-        let criteria = match self.get_reference(&args[2], cell) {
-            Ok(r) => (r.left, r.right),
+        let criteria = match self.get_db_criteria(&args[2], cell) {
+            Ok(c) => c,
             Err(e) => return e,
         };
 
@@ -137,8 +138,8 @@ impl<'a> Model<'a> {
             Err(e) => return e,
         };
 
-        let criteria = match self.get_reference(&args[2], cell) {
-            Ok(r) => (r.left, r.right),
+        let criteria = match self.get_db_criteria(&args[2], cell) {
+            Ok(c) => c,
             Err(e) => return e,
         };
 
@@ -210,8 +211,8 @@ impl<'a> Model<'a> {
             Err(e) => return e,
         };
 
-        let criteria = match self.get_reference(&args[2], cell) {
-            Ok(r) => (r.left, r.right),
+        let criteria = match self.get_db_criteria(&args[2], cell) {
+            Ok(c) => c,
             Err(e) => return e,
         };
 
@@ -264,8 +265,8 @@ impl<'a> Model<'a> {
             Err(e) => return e,
         };
 
-        let criteria = match self.get_reference(&args[2], cell) {
-            Ok(r) => (r.left, r.right),
+        let criteria = match self.get_db_criteria(&args[2], cell) {
+            Ok(c) => c,
             Err(e) => return e,
         };
 
@@ -311,8 +312,8 @@ impl<'a> Model<'a> {
             Err(e) => return e,
         };
 
-        let criteria = match self.get_reference(&args[2], cell) {
-            Ok(r) => (r.left, r.right),
+        let criteria = match self.get_db_criteria(&args[2], cell) {
+            Ok(c) => c,
             Err(e) => return e,
         };
 
@@ -355,13 +356,13 @@ impl<'a> Model<'a> {
     }
 
     // Small internal helper for DSTDEV / DVAR
-    // Collects sum, sum of squares, and count of numeric values in the field
+    // Collects the statistics of the numeric values in the field
     // for rows that match the criteria.
     fn db_numeric_stats(
         &mut self,
         args: &[Node],
         cell: CellReferenceIndex,
-    ) -> Result<(f64, f64, usize), CalcResult> {
+    ) -> Result<RunningStats, CalcResult> {
         if args.len() != 3 {
             return Err(CalcResult::new_args_number_error(cell));
         }
@@ -373,10 +374,7 @@ impl<'a> Model<'a> {
 
         let field_col = self.resolve_db_field_column(db_left, db_right, &args[1], cell)?;
 
-        let criteria = {
-            let r = self.get_reference(&args[2], cell)?;
-            (r.left, r.right)
-        };
+        let criteria = self.get_db_criteria(&args[2], cell)?;
 
         if db_right.row <= db_left.row {
             // no data rows
@@ -387,9 +385,7 @@ impl<'a> Model<'a> {
             });
         }
 
-        let mut sum = 0.0f64;
-        let mut sumsq = 0.0f64;
-        let mut count = 0usize;
+        let mut stats = RunningStats::default();
 
         let mut row = db_left.row + 1; // skip header
         while row <= db_right.row {
@@ -401,28 +397,26 @@ impl<'a> Model<'a> {
                 });
                 if let CalcResult::Number(n) = v {
                     if n.is_finite() {
-                        sum += n;
-                        sumsq += n * n;
-                        count += 1;
+                        stats.add(n);
                     }
                 }
             }
             row += 1;
         }
 
-        Ok((sum, sumsq, count))
+        Ok(stats)
     }
 
     // =DSTDEV(database, field, criteria)
     // Sample standard deviation of matching numeric values
     pub(crate) fn fn_dstdev(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        let (sum, sumsq, count) = match self.db_numeric_stats(args, cell) {
+        let stats = match self.db_numeric_stats(args, cell) {
             Ok(stats) => stats,
             Err(e) => return e,
         };
 
         // Excel behaviour: #DIV/0! if 0 or 1 numeric values match
-        if count < 2 {
+        if stats.count() < 2 {
             return CalcResult::Error {
                 error: Error::DIV,
                 origin: cell,
@@ -430,22 +424,19 @@ impl<'a> Model<'a> {
             };
         }
 
-        let n = count as f64;
-        let var = (sumsq - (sum * sum) / n) / (n - 1.0);
-        let var = if var < 0.0 { 0.0 } else { var };
-        CalcResult::Number(var.sqrt())
+        CalcResult::Number(stats.var_s().sqrt())
     }
 
     // =DVAR(database, field, criteria)
     // Sample variance of matching numeric values
     pub(crate) fn fn_dvar(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        let (sum, sumsq, count) = match self.db_numeric_stats(args, cell) {
+        let stats = match self.db_numeric_stats(args, cell) {
             Ok(stats) => stats,
             Err(e) => return e,
         };
 
         // Excel behaviour: #DIV/0! if 0 or 1 numeric values match
-        if count < 2 {
+        if stats.count() < 2 {
             return CalcResult::Error {
                 error: Error::DIV,
                 origin: cell,
@@ -453,22 +444,19 @@ impl<'a> Model<'a> {
             };
         }
 
-        let n = count as f64;
-        let var = (sumsq - (sum * sum) / n) / (n - 1.0);
-        let var = if var < 0.0 { 0.0 } else { var };
-        CalcResult::Number(var)
+        CalcResult::Number(stats.var_s())
     }
 
     // =DSTDEVP(database, field, criteria)
     // Population standard deviation of matching numeric values
     pub(crate) fn fn_dstdevp(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        let (sum, sumsq, count) = match self.db_numeric_stats(args, cell) {
+        let stats = match self.db_numeric_stats(args, cell) {
             Ok(stats) => stats,
             Err(e) => return e,
         };
 
         // Excel behaviour: #DIV/0! if no numeric values match
-        if count == 0 {
+        if stats.count() == 0 {
             return CalcResult::Error {
                 error: Error::DIV,
                 origin: cell,
@@ -476,22 +464,19 @@ impl<'a> Model<'a> {
             };
         }
 
-        let n = count as f64;
-        let var = (sumsq - (sum * sum) / n) / n;
-        let var = if var < 0.0 { 0.0 } else { var };
-        CalcResult::Number(var.sqrt())
+        CalcResult::Number(stats.var_p().sqrt())
     }
 
     // =DVARP(database, field, criteria)
     // Population variance of matching numeric values
     pub(crate) fn fn_dvarp(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        let (sum, sumsq, count) = match self.db_numeric_stats(args, cell) {
+        let stats = match self.db_numeric_stats(args, cell) {
             Ok(stats) => stats,
             Err(e) => return e,
         };
 
         // Excel behaviour: #DIV/0! if no numeric values match
-        if count == 0 {
+        if stats.count() == 0 {
             return CalcResult::Error {
                 error: Error::DIV,
                 origin: cell,
@@ -499,10 +484,7 @@ impl<'a> Model<'a> {
             };
         }
 
-        let n = count as f64;
-        let var = (sumsq - (sum * sum) / n) / n;
-        let var = if var < 0.0 { 0.0 } else { var };
-        CalcResult::Number(var)
+        CalcResult::Number(stats.var_p())
     }
 
     /// Resolve the "field" (2nd arg) to an absolute column index (i32) within the sheet.
@@ -551,7 +533,7 @@ impl<'a> Model<'a> {
                 })
             }
             CalcResult::EmptyCell | CalcResult::EmptyArg => "".to_string(),
-            CalcResult::Array(_) | CalcResult::Lambda(_) => {
+            CalcResult::Array(_) | CalcResult::Lambda(_) | CalcResult::Union(_) => {
                 return Err(CalcResult::Error {
                     error: Error::NIMPL,
                     origin: cell,
@@ -588,7 +570,8 @@ impl<'a> Model<'a> {
                 | CalcResult::EmptyCell
                 | CalcResult::EmptyArg
                 | CalcResult::Array(_)
-                | CalcResult::Lambda(_) => {}
+                | CalcResult::Lambda(_)
+                | CalcResult::Union(_) => {}
             }
         }
 
@@ -597,6 +580,24 @@ impl<'a> Model<'a> {
             origin: cell,
             message: "Field header not found".to_string(),
         })
+    }
+
+    /// Reads the criteria range of a database function. It must hold the column labels
+    /// and at least one row of conditions below them, otherwise the result is #VALUE!.
+    fn get_db_criteria(
+        &mut self,
+        node: &Node,
+        cell: CellReferenceIndex,
+    ) -> Result<(CellReferenceIndex, CellReferenceIndex), CalcResult> {
+        let r = self.get_reference(node, cell)?;
+        if r.right.row <= r.left.row {
+            return Err(CalcResult::Error {
+                error: Error::VALUE,
+                origin: cell,
+                message: "Criteria range has no rows below the labels".to_string(),
+            });
+        }
+        Ok((r.left, r.right))
     }
 
     /// Check whether a database row matches the criteria range.
@@ -610,29 +611,18 @@ impl<'a> Model<'a> {
     ) -> bool {
         let (c_left, c_right) = criteria;
 
-        // Read criteria headers (first row of criteria range)
-        // Map header name (lowercased) -> db column (if exists)
-        let mut crit_cols: Vec<i32> = Vec::new();
-        let mut header_count = 0;
-        // We cover the criteria table:
-        //  headerA | headerB | ...
-        //  critA1  | critA2  | ...
-        //  critB1  | critB2  | ...
-        //  ...
+        // For each criteria column, the database column with the same label (if any).
+        let mut crit_cols: Vec<(i32, Option<i32>)> = Vec::new();
         for column in c_left.column..=c_right.column {
             let cell = CellReferenceIndex {
                 sheet: c_left.sheet,
                 row: c_left.row,
                 column,
             };
-            let criteria_header = self.evaluate_cell(cell);
-            if let Ok(s) = self.cast_to_string(criteria_header, cell) {
-                // Non-empty string header. If the header is non string we skip it
-                header_count += 1;
+            let label = self.evaluate_cell(cell);
+            let mut db_col = None;
+            if let Ok(s) = self.cast_to_string(label, cell) {
                 let wanted = s.to_lowercase();
-
-                // Find corresponding Database column
-                let mut found = false;
                 for db_column in db_left.column..=db_right.column {
                     let db_header = self.evaluate_cell(CellReferenceIndex {
                         sheet: db_left.sheet,
@@ -641,87 +631,49 @@ impl<'a> Model<'a> {
                     });
                     if let Ok(hs) = self.cast_to_string(db_header, cell) {
                         if hs.to_lowercase() == wanted {
-                            crit_cols.push(db_column);
-                            found = true;
+                            db_col = Some(db_column);
                             break;
                         }
                     }
                 }
-                if !found {
-                    // that means the criteria column has no matching DB column
-                    // If the criteria condition is empty then we remove this condition
-                    // otherwise this condition can never be satisfied
-                    // We evaluate all criteria rows to see if any is non-empty
-                    let mut has_non_empty = false;
-                    for r in (c_left.row + 1)..=c_right.row {
-                        let ccell = self.evaluate_cell(CellReferenceIndex {
-                            sheet: c_left.sheet,
-                            row: r,
-                            column,
-                        });
-                        if !matches!(ccell, CalcResult::EmptyCell | CalcResult::EmptyArg) {
-                            has_non_empty = true;
-                            break;
-                        }
-                    }
-                    if has_non_empty {
-                        // This criteria column can never be satisfied
-                        header_count -= 1;
-                    }
-                }
-            };
-        }
-
-        if c_right.row <= c_left.row {
-            // If no criteria rows (only headers), everything matches
-            return true;
-        }
-
-        if header_count == 0 {
-            // If there are not "String" headers, nothing matches
-            // NB: There might be String headers that do not match any DB columns,
-            // in that case everything matches.
-            return false;
+            }
+            crit_cols.push((column, db_col));
         }
 
         // Evaluate each criteria row (OR)
         for r in (c_left.row + 1)..=c_right.row {
-            // AND across columns for this criteria row
             let mut and_ok = true;
-
-            for (offset, db_col) in crit_cols.iter().enumerate() {
-                // Criteria cell
+            for &(column, db_col) in &crit_cols {
                 let ccell = self.evaluate_cell(CellReferenceIndex {
                     sheet: c_left.sheet,
                     row: r,
-                    column: c_left.column + offset as i32,
+                    column,
                 });
-
-                // Empty criteria cell -> ignored
+                // An empty condition always holds
                 if matches!(ccell, CalcResult::EmptyCell | CalcResult::EmptyArg) {
                     continue;
                 }
-
-                // Database value for this row/column
+                // A condition under a label that is not in the database never holds,
+                // so this row fails. Another row can still match.
+                // Excel also accepts a formula there, which is not supported.
+                let Some(db_col) = db_col else {
+                    and_ok = false;
+                    break;
+                };
                 let db_val = self.evaluate_cell(CellReferenceIndex {
                     sheet: db_left.sheet,
                     row,
-                    column: *db_col,
+                    column: db_col,
                 });
-
                 if !self.criteria_cell_matches(&db_val, &ccell) {
                     and_ok = false;
                     break;
                 }
             }
-
             if and_ok {
-                // This criteria row satisfied (OR)
                 return true;
             }
         }
-
-        // none matched
         false
     }
 
@@ -749,9 +701,10 @@ impl<'a> Model<'a> {
             }
             CalcResult::EmptyCell | CalcResult::EmptyArg => "".to_string(),
             CalcResult::Error { .. } => return false,
-            CalcResult::Range { .. } | CalcResult::Array(_) | CalcResult::Lambda(_) => {
-                return false
-            }
+            CalcResult::Range { .. }
+            | CalcResult::Array(_)
+            | CalcResult::Lambda(_)
+            | CalcResult::Union(_) => return false,
         };
 
         // Detect operator prefix
@@ -765,7 +718,8 @@ impl<'a> Model<'a> {
             }
         }
 
-        let formatted_number = parse_formatted_number(&criteria, &[], self.locale);
+        let formatted_number =
+            parse_formatted_number(&criteria, &[], self.locale, self.date_system());
 
         match op {
             ">" | ">=" | "<" | "<=" => {
@@ -874,8 +828,8 @@ impl<'a> Model<'a> {
             Err(e) => return e,
         };
 
-        let criteria = match self.get_reference(&args[2], cell) {
-            Ok(r) => (r.left, r.right),
+        let criteria = match self.get_db_criteria(&args[2], cell) {
+            Ok(c) => c,
             Err(e) => return e,
         };
 

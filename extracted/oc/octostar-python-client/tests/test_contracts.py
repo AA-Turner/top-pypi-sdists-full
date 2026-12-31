@@ -15,6 +15,7 @@ without making any network calls. Six test classes cover:
 9. TestModelSerialization / TestResponseModels — serialization round-trips
 """
 
+import asyncio
 import importlib
 import inspect
 import re
@@ -59,7 +60,6 @@ SPEC_ROUTES_WITHOUT_SDK = {
     # Auth / OAuth (browser-only flows)
     "/login": "Browser login page",
     "/logout": "Browser logout page",
-    "/internal/set_ontology_cookie": "Internal cookie management",
     "/api/v1/auth/auth/external": "External auth redirect",
     "/api/v1/auth/oauth2/callback": "OAuth2 callback",
     "/api/v1/auth/oauth2/login": "OAuth2 login redirect",
@@ -239,7 +239,7 @@ SPEC_ROUTES_WITHOUT_SDK = {
     # V2 Entities API (SDK-wrapped via write_file, read_file, write_attachment, read_attachment)
     "/api/v2/entities/{os_workspace}": "V2 entity creation",
     "/api/v2/entities/{os_workspace}/{entity_uid}": "V2 entity operations",
-    "/api/v2/entities/{os_workspace}/_records": "V2 records purge job (SDK follow-up in TEAM-9488)",
+    "/api/v2/entities/{os_workspace}/_records": "V2 records purge job (apps call it directly)",
     "/api/v2/entities/{os_workspace}/{entity_uid}/attachment": "V2 entity attachment",
     "/api/v2/entities/{os_workspace}/{entity_uid}/attachment/_thumbnail": "V2 entity attachment thumbnail (browser image URL, not an SDK call)",
     "/api/v2/entities/{os_workspace}/_attachments_batch": "V2 entity attachments batch",
@@ -279,6 +279,9 @@ UTILS_API_WIRING = [
     ),
     # Workspace data
     ("utils/workspace/delete_entities.py", "api.workspace_data.delete_entities"),
+    ("utils/workspace/delete_entity.py", "api.workspace_data.delete_entities"),
+    ("utils/workspace/delete_relationship.py", "api.workspace_data.delete_entities"),
+    ("utils/workspace/delete_relationships.py", "api.workspace_data.delete_entities"),
     ("utils/workspace/get_files_tree.py", "api.workspace_data.get_files_tree"),
     # Metadata
     ("utils/meta/get_whoami.py", "api.metadata.get_whoami"),
@@ -345,7 +348,6 @@ def get_example_params() -> dict:
         "ws_id": "workspace-abc",
         "wso_id": "wso-xyz-789",
         # JSON bodies keyed as "json_body:<endpoint_name>"
-        "json_body:delete_entities": ["entity-uid-1", "entity-uid-2"],
         "json_body:upsert_entities": [
             UpsertEntity(
                 entity=UpsertEntityBase(
@@ -628,26 +630,6 @@ class TestSpecificEndpoints:
         result.raise_if_invalid()
 
     # --- Workspace data ---
-
-    def test_delete_entities_request(self, request_validator, mock_client):
-        from octostar.api.workspace_data import delete_entities
-
-        with pytest.warns(FutureWarning) as warned:
-            kwargs = delete_entities._get_kwargs(
-                client=mock_client, json_body=["entity-uid-1", "entity-uid-2"]
-            )
-        message = str(warned[0].message)
-        for route in (
-            "/api/v2/entities/{os_workspace}/_records",
-            "/api/v2/files/delete",
-            "/api/v2/workspaces/{os_workspace}",
-            '{"ids": [...]}',
-        ):
-            assert route in message
-        result = request_validator.validate_request(
-            kwargs, expected_path="/api/v1/entities/delete"
-        )
-        result.raise_if_invalid()
 
     def test_upsert_entities_request(self, request_validator, mock_client):
         from octostar.api.workspace_data import upsert_entities
@@ -1280,3 +1262,27 @@ class TestApiModulesImport:
         errors: list = []
         assert import_api_module("octostar.api.no_such_module_x", errors) is None
         assert errors and errors[0][0] == "octostar.api.no_such_module_x"
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["delete_entities", "delete_entity", "delete_relationship", "delete_relationships"],
+)
+def test_removed_v1_deletes_raise_and_name_the_v2_routes(name):
+    """The delete helpers send no request: both calls raise and name the v2 routes."""
+    from octostar.errors import DeprecatedEndpointError
+
+    module = importlib.import_module(f"octostar.utils.workspace.{name}")
+    for call in (
+        lambda: module.sync("uid-1", client=None),
+        lambda: asyncio.run(module.asyncio("uid-1", client=None)),
+    ):
+        with pytest.raises(DeprecatedEndpointError) as raised:
+            call()
+        assert raised.value.endpoint_name == name
+        for route in (
+            "/api/v2/entities/{os_workspace}/_records",
+            "/api/v2/files/delete",
+            "/api/v2/workspaces/{os_workspace}",
+        ):
+            assert route in str(raised.value)

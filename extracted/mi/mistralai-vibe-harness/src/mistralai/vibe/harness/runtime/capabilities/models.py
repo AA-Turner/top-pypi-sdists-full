@@ -19,7 +19,7 @@ from pydantic_core import to_json
 from ...app_server.session.models import content as session_content
 from ...app_server.session.models.common import ToolKind
 from ...app_server.session.models.configuration import (
-    BuiltinsConfig,
+    BuiltinsHarnessState,
     PluginSourceDefinition,
     SandboxAccess,
     ToolAnnotations,
@@ -30,6 +30,12 @@ from ...session_values import PositiveFiniteSeconds, UnknownValue
 from ..content import to_core_content
 from ..logging import get_logger
 from ..model import RuntimeModel
+from ..sandbox.layout import (
+    PLUGIN_DATA_ROOT,
+    PLUGINS_ROOT,
+    plugin_data_root,
+    plugin_root,
+)
 from .file_pointers import FileInputPointer
 from .skills import SkillSnapshot, SkillSourceConfiguration
 
@@ -213,14 +219,6 @@ class McpHostSourceConfiguration(RuntimeModel):
         return None
 
 
-PLUGINS_ROOT = "/plugins"
-"""Sandbox path every mounted plugin lives under, at `<name>/<version>`. Outside the workdir, as
-the SDK's skills are, so nothing the model does in its workspace changes a plugin."""
-
-
-PLUGIN_DATA_ROOT = "/plugin-data"
-"""Sandbox path of the folders plugins may write to, one per plugin name, kept across versions."""
-
 PLUGIN_VARIABLES: frozenset[str] = frozenset({"PLUGIN_ROOT", "PLUGIN_DATA"})
 """The `${VARIABLE}`s the Runtime expands in a plugin server's configuration, and sets in its
 environment: the plugin's mounted root and its data folder."""
@@ -232,16 +230,6 @@ Python 3's standard library."""
 PLUGIN_SERVER_IDLE_SECONDS = 300.0
 """How long a Session stays idle before its plugins' stdio servers stop. A server starts again at
 its next tool call."""
-
-
-def plugin_root(name: str, version: str) -> str:
-    """The sandbox folder the plugin `name` at `version` is mounted in."""
-    return f"{PLUGINS_ROOT}/{name}/{version}"
-
-
-def plugin_data_root(name: str) -> str:
-    """The sandbox folder the plugin `name` may write to: its `${PLUGIN_DATA}`."""
-    return f"{PLUGIN_DATA_ROOT}/{name}"
 
 
 class PluginMountTarget(RuntimeModel):
@@ -558,7 +546,7 @@ class PluginCapabilityConfiguration(RuntimeModel):
 
 
 class CapabilityConfiguration(RuntimeModel):
-    """Runtime-private declarations derived by hosts from AgentConfig."""
+    """Runtime-private declarations derived by hosts from AgentHarnessState."""
 
     provided_tools: list[ProvidedToolDefinition] = Field(default_factory=list)
     guardrails: list[HarnessHookDefinition] = Field(
@@ -569,7 +557,7 @@ class CapabilityConfiguration(RuntimeModel):
     mcps: list[McpSourceConfiguration] = Field(default_factory=list)
     connectors: MistralConnectorConfiguration | None = None
     skill_sources: list[SkillSourceConfiguration] = Field(default_factory=list)
-    builtins: BuiltinsConfig = Field(default_factory=BuiltinsConfig)
+    builtins: BuiltinsHarnessState = Field(default_factory=BuiltinsHarnessState)
     sandbox_access: SandboxAccess | None = None
     # Left out when empty, so a materialization saved before plugins reads the same.
     plugins: list[PluginCapabilityConfiguration] = Field(
@@ -593,7 +581,7 @@ class CapabilityConfiguration(RuntimeModel):
         """Accept configurations persisted before built-ins replaced the flag list.
 
         Materializations are retained per capability revision and replayed on resume. A
-        restored AgentConfig with a non-empty flag list fails before this state is read.
+        restored AgentHarnessState with a non-empty flag list fails before this state is read.
         """
 
         if not isinstance(data, dict) or "flags" not in data:
@@ -1486,6 +1474,10 @@ def hook_not_run_result(invocation: HookInvocation) -> CapabilityInvocationResul
 
 __all__ = [
     "MCP_INSTRUCTIONS_MAX_CHARS",
+    "PLUGINS_ROOT",
+    "PLUGIN_DATA_ROOT",
+    "plugin_root",
+    "plugin_data_root",
     "ActionExecutionRoute",
     "AlwaysHookMatcher",
     "CapabilityAbandonment",

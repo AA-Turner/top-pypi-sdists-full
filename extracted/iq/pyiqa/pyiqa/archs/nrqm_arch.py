@@ -1,4 +1,4 @@
-r"""NRQM Metric, proposed in
+r"""NRQM metric, proposed in Ma et al. (2017).
 
 Chao Ma, Chih-Yuan Yang, Xiaokang Yang, Ming-Hsuan Yang
 "Learning a No-Reference Quality Metric for Single-Image Super-Resolution"
@@ -10,67 +10,45 @@ This PyTorch implementation by: Chaofeng Chen (https://github.com/chaofengc)
 """
 
 import math
+
 import scipy.io
 import torch
-from torch import Tensor
 import torch.nn.functional as F
+from torch import Tensor
 
-from pyiqa.utils.registry import ARCH_REGISTRY
-from pyiqa.utils.color_util import to_y_channel
-from pyiqa.utils.download_util import load_file_from_url
+from pyiqa.archs.arch_util import get_url_from_name
+from pyiqa.archs.niqe_arch import NIQE
+from pyiqa.archs.ssim_arch import ssim as ssim_func
 from pyiqa.matlab_utils import (
-    imresize,
-    fspecial,
     SCFpyr_PyTorch,
     dct2d,
     im2col,
-    ExactPadding2d,
+    imresize,
+    matlab_gray,
+    padded_blocks,
 )
-from pyiqa.archs.func_util import extract_2d_patches
-from pyiqa.archs.ssim_arch import ssim as ssim_func
-from pyiqa.archs.niqe_arch import NIQE
-from pyiqa.archs.arch_util import get_url_from_name
+from pyiqa.matlab_utils.nss_feature import coefficient_variation, ggd_moment_ratio
+from pyiqa.matlab_utils.pyramid import gaussian_pyramid
+from pyiqa.utils.color_util import to_y_channel
+from pyiqa.utils.download_util import load_file_from_url
+from pyiqa.utils.registry import ARCH_REGISTRY
 
 default_model_urls = {'url': get_url_from_name('NRQM_model.mat')}
-
-
-def get_gauss_pyramid(x: Tensor, scale: int = 2):
-    r"""Get gaussian pyramid images with gaussian kernel."""
-    pyr = [x]
-    kernel = fspecial(3, 0.5, x.shape[1]).to(x)
-    pad_func = ExactPadding2d(3, stride=1, mode='same')
-    for i in range(scale):
-        x = F.conv2d(pad_func(x), kernel, groups=x.shape[1])
-        x = x[:, :, 1::2, 1::2]
-        pyr.append(x)
-
-    return pyr
-
-
-def get_var_gen_gauss(x, eps=1e-7):
-    r"""Get mean and variance of input local patch."""
-    std = x.abs().std(dim=-1, unbiased=True)
-    mean = x.abs().mean(dim=-1)
-    rho = std / (mean + eps)
-    return rho
 
 
 def gamma_gen_gauss(x: Tensor, block_seg=1e4):
     r"""General gaussian distribution estimation.
 
     Args:
+        x (Tensor): Input feature blocks whose last dimension holds the values
+            used for the distribution estimate.
         block_seg: maximum number of blocks in parallel to avoid OOM
     """
     pshape = x.shape[:-1]
     x = x.reshape(-1, x.shape[-1])
     eps = 1e-7
     gamma = torch.arange(0.03, 10 + 0.001, 0.001).to(x)
-    r_table = (
-        torch.lgamma(1.0 / gamma)
-        + torch.lgamma(3.0 / gamma)
-        - 2 * torch.lgamma(2.0 / gamma)
-    ).exp()
-    r_table = r_table.unsqueeze(0)
+    r_table = ggd_moment_ratio(gamma).unsqueeze(0)
 
     def absolute(temporary):
         # Subtractions own their storage; preserve subclass dispatch otherwise.
@@ -149,7 +127,7 @@ def gamma_gen_gauss(x: Tensor, block_seg=1e4):
 
 
 def gamma_dct(dct_img_block: torch.Tensor):
-    r"""Generalized gaussian distribution features"""
+    r"""Generalized gaussian distribution features."""
     b, _, _, h, w = dct_img_block.shape
     dct_flatten = dct_img_block.reshape(b, -1, h * w)[:, :, 1:]
     g = gamma_gen_gauss(dct_flatten)
@@ -158,16 +136,16 @@ def gamma_dct(dct_img_block: torch.Tensor):
 
 
 def coeff_var_dct(dct_img_block: torch.Tensor):
-    r"""Gaussian var, mean features"""
+    r"""Gaussian var, mean features."""
     b, _, _, h, w = dct_img_block.shape
     dct_flatten = dct_img_block.reshape(b, -1, h * w)[:, :, 1:]
-    rho = get_var_gen_gauss(dct_flatten)
+    rho = coefficient_variation(dct_flatten)
     rho = torch.sort(rho, dim=-1)[0]
     return rho
 
 
 def oriented_dct_rho(dct_img_block: torch.Tensor):
-    r"""Oriented frequency features"""
+    r"""Oriented frequency features."""
     eps = 1e-8
 
     # oriented 1
@@ -180,7 +158,7 @@ def oriented_dct_rho(dct_img_block: torch.Tensor):
         ],
         dim=-1,
     ).squeeze(-2)
-    g1 = get_var_gen_gauss(feat1, eps)
+    g1 = coefficient_variation(feat1, eps)
 
     # oriented 2
     feat2 = torch.cat(
@@ -194,7 +172,7 @@ def oriented_dct_rho(dct_img_block: torch.Tensor):
         ],
         dim=-1,
     ).squeeze(-2)
-    g2 = get_var_gen_gauss(feat2, eps)
+    g2 = coefficient_variation(feat2, eps)
 
     # oriented 3
     feat3 = torch.cat(
@@ -206,7 +184,7 @@ def oriented_dct_rho(dct_img_block: torch.Tensor):
         ],
         dim=-1,
     ).squeeze(-2)
-    g3 = get_var_gen_gauss(feat3, eps)
+    g3 = coefficient_variation(feat3, eps)
 
     rho = torch.stack([g1, g2, g3], dim=-1).var(dim=-1)
     rho = torch.sort(rho, dim=-1)[0]
@@ -214,30 +192,30 @@ def oriented_dct_rho(dct_img_block: torch.Tensor):
 
 
 def block_dct(img: Tensor):
-    r"""Get local frequency features"""
-    img_blocks = extract_2d_patches(img, 3 + 2 * 2, 3)
+    r"""Get local frequency features."""
+    img_blocks = padded_blocks(img, 3, border=2).unsqueeze(2)
+    count = img_blocks.shape[1]
+    # MATLAB's inclusive 1:ceil(.1*n) and fix(.9*n):end are one-based.
+    low_end = math.ceil(0.1 * count)
+    high_start = max(0, math.floor(0.9 * count) - 1)
     dct_img_blocks = dct2d(img_blocks)
 
     features = []
     # general gaussian distribution features
     gamma_L1 = gamma_dct(dct_img_blocks)
-    p10_gamma_L1 = gamma_L1[:, : math.ceil(0.1 * gamma_L1.shape[-1]) + 1].mean(dim=-1)
+    p10_gamma_L1 = gamma_L1[:, :low_end].mean(dim=-1)
     p100_gamma_L1 = gamma_L1.mean(dim=-1)
     features += [p10_gamma_L1, p100_gamma_L1]
 
     # coefficient variation estimation
     coeff_var_L1 = coeff_var_dct(dct_img_blocks)
-    p10_last_cv_L1 = coeff_var_L1[:, math.floor(0.9 * coeff_var_L1.shape[-1]) :].mean(
-        dim=-1
-    )
+    p10_last_cv_L1 = coeff_var_L1[:, high_start:].mean(dim=-1)
     p100_cv_L1 = coeff_var_L1.mean(dim=-1)
     features += [p10_last_cv_L1, p100_cv_L1]
 
     # oriented dct features
     ori_dct_feat = oriented_dct_rho(dct_img_blocks)
-    p10_last_orientation_L1 = ori_dct_feat[
-        :, math.floor(0.9 * ori_dct_feat.shape[-1]) :
-    ].mean(dim=-1)
+    p10_last_orientation_L1 = ori_dct_feat[:, high_start:].mean(dim=-1)
     p100_orientation_L1 = ori_dct_feat.mean(dim=-1)
     features += [p10_last_orientation_L1, p100_orientation_L1]
 
@@ -246,7 +224,7 @@ def block_dct(img: Tensor):
 
 
 def norm_sender_normalized(pyr, num_scale=2, num_bands=6, blksz=3, eps=1e-12):
-    r"""Normalize pyramid with local spatial neighbor and band neighbor"""
+    r"""Normalize pyramid with local spatial neighbor and band neighbor."""
     border = blksz // 2
     guardband = 16
     subbands = []
@@ -263,7 +241,9 @@ def norm_sender_normalized(pyr, num_scale=2, num_bands=6, blksz=3, eps=1e-12):
             b, hw = tmp.shape[:2]
             # parent pixels
             parent_idx = idx + num_bands
-            if parent_idx < len(pyr):
+            # Ma et al. use the strict test nband < Nband - Nor, excluding
+            # the last orientation of the penultimate scale.
+            if parent_idx < len(pyr) - 1:
                 tmp_parent = pyr[parent_idx]
                 tmp_parent = imresize(tmp_parent, sizes=current_band.shape[-2:])
                 tmp_parent = tmp_parent[:, border:-border, border:-border].reshape(
@@ -297,16 +277,9 @@ def norm_sender_normalized(pyr, num_scale=2, num_bands=6, blksz=3, eps=1e-12):
             o_c = o_c.reshape(b, hw)
             o_c = o_c - o_c.mean(dim=1, keepdim=True)
 
-            tmp_y = (
-                torch.linalg.solve(C_x.transpose(1, 2), tmp.transpose(1, 2)).transpose(
-                    1, 2
-                )
-                * tmp
-                / N
-            )
-            tmp_y = tmp_y.to(o_c)
-
-            z = tmp_y.sum(dim=2).sqrt()
+            # The reference uses a pseudoinverse even for singular neighborhoods.
+            tmp_y = (tmp @ torch.linalg.pinv(C_x)) * tmp / N
+            z = tmp_y.sum(dim=2).clamp_min(0).sqrt()
             mask = z != 0
             g_c = o_c * mask / (z * mask + eps)
             g_c = g_c.reshape(b, h, w)
@@ -320,7 +293,7 @@ def norm_sender_normalized(pyr, num_scale=2, num_bands=6, blksz=3, eps=1e-12):
 
 
 def global_gsm(img: Tensor):
-    """Global feature from gassian scale mixture model"""
+    """Global feature from Gaussian scale mixture model."""
     batch_size = img.shape[0]
     num_bands = 6
     pyr = SCFpyr_PyTorch(height=2, nbands=num_bands, device=img.device).build(img)
@@ -344,7 +317,7 @@ def global_gsm(img: Tensor):
     for sb in lp_bands:
         curr_band = imresize(sb, sizes=hp_band.shape[1:]).unsqueeze(1)
         _, tmpscore = ssim_func(
-            curr_band, hp_band.unsqueeze(1), get_cs=True, data_range=255
+            curr_band, hp_band.unsqueeze(1), get_cs=True, data_range=255, nonnegative=False
         )
         feat.append(tmpscore)
 
@@ -356,6 +329,7 @@ def global_gsm(img: Tensor):
                 subbands[j].unsqueeze(1),
                 get_cs=True,
                 data_range=255,
+                nonnegative=False,
             )
             feat.append(tmpscore)
 
@@ -364,7 +338,7 @@ def global_gsm(img: Tensor):
 
 
 def tree_regression(feat, ldau, rdau, threshold_value, pred_value, best_attri):
-    r"""Simple decision tree regression."""
+    r"""Perform simple decision tree regression."""
     prev_k = k = 0
     for i in range(ldau.shape[0]):
         best_col = best_attri[k] - 1
@@ -379,7 +353,7 @@ def tree_regression(feat, ldau, rdau, threshold_value, pred_value, best_attri):
 
 
 def random_forest_regression(feat, ldau, rdau, threshold_value, pred_value, best_attri):
-    r"""Simple random forest regression.
+    r"""Perform simple random forest regression.
 
     Note: currently, this is non-differentiable and only support CPU.
     """
@@ -411,11 +385,15 @@ def nrqm(
     linear_param,
     rf_param,
 ) -> Tensor:
-    """Calculate NRQM
+    """Calculate the NRQM score.
+
     Args:
         img (Tensor): Input image.
         linear_param (np.array): (4, 1) linear regression params
         rf_param: params of 3 random forest for 3 kinds of features
+
+    Returns:
+        Tensor: NRQM scores for the batch.
     """
     assert img.ndim == 4, (
         'Input image must be a gray or Y (of YCbCr) image with shape (b, c, h, w).'
@@ -424,7 +402,7 @@ def nrqm(
     # crop image
     b, c, h, w = img.shape
     img = img.double()
-    img_pyr = get_gauss_pyramid(img / 255.0)
+    img_pyr = gaussian_pyramid(img / 255.0)
 
     # DCT features
     f1 = []
@@ -462,18 +440,24 @@ def calculate_nrqm(
     rf_params_list: list = None,
     **kwargs,
 ) -> torch.Tensor:
-    """Calculate NRQM
+    """Calculate the NRQM score.
+
     Args:
         img (Tensor): Input image whose quality needs to be computed.
         crop_border (int): Cropped pixels in each edge of an image. These
             pixels are not involved in the metric calculation.
         test_y_channel (Bool): Whether converted to 'y' (of MATLAB YCbCr) or 'gray'.
-        pretrained_model_path (String): The pretrained model path.
-    Returns:
-        Tensor: NIQE result.
-    """
+        color_space (str): Color space used for luminance conversion.
+        linear_param (Tensor): Linear regression parameters from the model file.
+        rf_params_list (list): Random forest parameters for the three feature groups.
+        **kwargs: Reserved keyword arguments kept for API compatibility.
 
-    if test_y_channel and img.shape[1] == 3:
+    Returns:
+        Tensor: NRQM result.
+    """
+    if img.shape[1] == 1 or (test_y_channel and color_space.lower() == 'yiq'):
+        img = matlab_gray(img)
+    elif test_y_channel and img.shape[1] == 3:
         img = to_y_channel(img, 255, color_space)
 
     if crop_border != 0:
@@ -486,7 +470,7 @@ def calculate_nrqm(
 
 @ARCH_REGISTRY.register()
 class NRQM(torch.nn.Module):
-    r"""NRQM metric
+    r"""NRQM metric.
 
     Ma, Chao, Chih-Yuan Yang, Xiaokang Yang, and Ming-Hsuan Yang.
     "Learning a no-reference quality metric for single-image super-resolution."
@@ -544,9 +528,11 @@ class NRQM(torch.nn.Module):
         self.rf_params_list = rf_params_list
 
     def forward(self, X: torch.Tensor) -> torch.Tensor:
-        r"""Computation of NRQM metric.
+        r"""Compute the NRQM metric for a batch of images.
+
         Args:
             X: An input tensor. Shape :math:`(N, C, H, W)`.
+
         Returns:
             Value of nrqm metric.
         """
@@ -563,7 +549,7 @@ class NRQM(torch.nn.Module):
 
 @ARCH_REGISTRY.register()
 class PI(torch.nn.Module):
-    r"""Perceptual Index (PI), introduced by
+    r"""Perceptual Index (PI), introduced by Blau et al. (2018).
 
     Blau, Yochai, Roey Mechrez, Radu Timofte, Tomer Michaeli, and Lihi Zelnik-Manor.
     "The 2018 pirm challenge on perceptual image super-resolution."
@@ -591,9 +577,11 @@ class PI(torch.nn.Module):
         self.niqe = NIQE(crop_border=crop_border, color_space=color_space)
 
     def forward(self, X: Tensor) -> Tensor:
-        r"""Computation of PI metric.
+        r"""Compute the PI metric for a batch of images.
+
         Args:
             X: An input tensor. Shape :math:`(N, C, H, W)`.
+
         Returns:
             Value of PI metric.
         """

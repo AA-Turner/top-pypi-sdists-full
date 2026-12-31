@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "agilicus"
-version = "1.467.6"
+version = "1.467.9"
 description = "Agilicus SDK"
 license = "MIT"
 homepage = "https://www.agilicus.com/"
@@ -36,7 +36,7 @@ pem = "26.1.0"
 babel = ">=2.19.0"
 click-shell = ">=2.1"
 appdirs = ">=1.4.4"
-shortuuid = ">=1.0.13"
+shortuuid = ">=1.1.0"
 httpx = ">=0.29.0"
 authlib = ">=1.10.0"
 

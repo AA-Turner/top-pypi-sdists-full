@@ -11,8 +11,10 @@ AGENTICSTAR Platform SDK - Security Base
 import logging
 import re
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from bisect import bisect_left
+from dataclasses import dataclass, field, replace
 from enum import Enum
+from heapq import heappop, heappush
 from typing import Any, Dict, List, Optional, Protocol, runtime_checkable
 
 logger = logging.getLogger(__name__)
@@ -288,9 +290,9 @@ class GCPSecurityConfig:
     # 未指定時は Vertex AI のデフォルト (通常 BLOCK_MEDIUM_AND_ABOVE) を使う。
     vertex_harm_thresholds: Dict[str, str] = field(default_factory=dict)
     # Prompt Injection / Jailbreak 判定に使うGeminiモデル。
-    # 空文字を渡しても _init_vertex_ai_clients が "gemini-2.5-flash" に
+    # 空文字を渡しても _vertex_model_name が "gemini-3.5-flash-lite" に
     # フォールバックするため judge は常に有効（judge を無効化する手段は現状なし）。
-    vertex_judge_model: str = "gemini-2.5-flash"
+    vertex_judge_model: str = "gemini-3.5-flash-lite"
 
     # Cloud DLP設定
     dlp_location: str = "global"
@@ -598,44 +600,56 @@ class SecurityClientBase(ABC):
                 ))
         return entities
 
+    @staticmethod
     def _merge_pii_entities(
-        self,
+        text: str,
         provider_entities: List["PIIEntity"],
         regex_entities: List["PIIEntity"],
     ) -> List["PIIEntity"]:
-        """プロバイダー検出結果と正規表現検出結果をマージ（重複排除）
+        """プロバイダーと正規表現の検出結果を 1 つのリストにまとめる。
 
-        オフセット範囲が重複するエンティティはプロバイダー側を優先する。
-
-        Args:
-            provider_entities: プロバイダーAPI由来のエンティティ
-            regex_entities: 正規表現由来のエンティティ
-
-        Returns:
-            マージ済みのエンティティリスト
+        プロバイダーの検出と重なる正規表現の物は足さない。プロバイダーが番号の一部だけを拾ったときは、
+        その検出の範囲を正規表現の範囲まで広げる。プロバイダーの検出どうしの重なりはそのまま返す
+        (まとめると、URL の中の API キーのように、短い方の種類が呼び出し元に伝わらない)。
         """
-        if not regex_entities:
-            return provider_entities
-
         merged = list(provider_entities)
-
-        for regex_entity in regex_entities:
-            r_start = regex_entity.offset
-            r_end = r_start + regex_entity.length
-
-            # プロバイダー検出済みエンティティとオフセット範囲が重複するか確認
-            is_duplicate = False
-            for existing in provider_entities:
-                e_start = existing.offset
-                e_end = e_start + existing.length
-                if r_start < e_end and r_end > e_start:
-                    is_duplicate = True
-                    break
-
-            if not is_duplicate:
-                merged.append(regex_entity)
-
+        # 重なる物だけを見る (検出 1 件ごとに全部を見ると、検出の多い長い文で件数の 2 乗の時間がかかる)
+        order = sorted(range(len(merged)), key=lambda i: merged[i].offset)
+        starts = [provider_entities[i].offset for i in order]
+        overlaps: Dict[int, List[int]] = {}
+        open_ones: List[tuple] = []  # 正規表現の検出より前に始まり、まだ終わっていない物 (終わり, 番号)
+        done = 0
+        for n in sorted(range(len(regex_entities)), key=lambda n: regex_entities[n].offset):
+            r = regex_entities[n]
+            upto = bisect_left(starts, r.offset)
+            for i in order[done:upto]:
+                heappush(open_ones, (provider_entities[i].offset + provider_entities[i].length, i))
+            done = max(done, upto)
+            while open_ones and open_ones[0][0] <= r.offset:
+                heappop(open_ones)
+            inside = order[upto:bisect_left(starts, r.offset + r.length)]
+            overlaps[n] = sorted([i for _end, i in open_ones] + [i for i in inside if provider_entities[i].offset + provider_entities[i].length > r.offset])
+        for n, r in enumerate(regex_entities):
+            hits = overlaps[n]
+            if not hits:
+                merged.append(r)
+            elif not any(merged[i].offset <= r.offset and r.offset + r.length <= merged[i].offset + merged[i].length
+                         for i in hits):
+                e = merged[hits[0]]
+                start, end = min(e.offset, r.offset), max(e.offset + e.length, r.offset + r.length)
+                merged[hits[0]] = replace(e, offset=start, length=end - start, text=text[start:end])
         return merged
+
+    @staticmethod
+    def _mask_pii_entities(text: str, entities: List["PIIEntity"], mask_string: str) -> str:
+        """entity の範囲を mask_string に置き換える。重なる範囲は 1 つの mask_string にする。"""
+        parts: List[str] = []
+        done = 0
+        for e in sorted(entities, key=lambda e: e.offset):
+            if e.offset >= done:
+                parts += [text[done:e.offset], mask_string]
+            done = max(done, e.offset + e.length)
+        return "".join(parts) + text[done:]
 
     # ================================================================
     # Abstract methods

@@ -25,16 +25,7 @@ Env vars:
   PROBE_PROJECT       the active project id/slug, overriding the context file
   PROBE_HEARTBEAT_SECONDS  run auto-heartbeat interval (default 60; <=0 disables —
                       see Run.start_heartbeat; env only, not read from this file)
-  PROBE_MODE          what probe.init() does: `online` (default), `disabled` (a
-                      no-op run, no network, no files; see sdk/run/disabled.py) or
-                      `offline` (record with no network, `probe sync` later;
-                      see sdk/delivery/offline/offline.py)
-  PROBE_INIT_FALLBACK `offline`: when an online probe.init() runs out of its
-                      budget, record offline (`probe sync`) instead of opening
-                      the run deferred in the outbox (T9.8)
-  PROBE_INIT_TIMEOUT_SEC  how long probe.init() retries an unreachable or failing
-                      API before it opens the run deferred, created by the outbox
-                      once Probe answers (default 90; 0 = a few quick retries only)
+  PROBE_MODE, PROBE_INIT_FALLBACK, PROBE_INIT_TIMEOUT_SEC  what probe.init() does (`init_mode/init_mode.py`)
 
 Config file: $XDG_CONFIG_HOME/probe/config.json (default ~/.config/probe/config.json),
 written by the Probe wizard's sign-in (``npx -y probe-research@latest``), which captures the token
@@ -93,6 +84,8 @@ from typing import TYPE_CHECKING, Callable
 from probe.foundation.compat.compat import StrEnum
 from pathlib import Path
 
+from probe.generated.units import BYTES_PER_KIB
+
 from ...foundation.durable import homedir
 from ...foundation.key_limit import LIMIT_ENV as KEY_LIMIT_ENV
 from ...foundation.machine_slot import (
@@ -103,8 +96,10 @@ from ...foundation.machine_slot import (
     choose_sign_in_place,
     drop_moved_mcp_token,
     get_slot,
+    has_any_key,
     is_machine_marked,
     is_shared_home,
+    load_waiting_server,
     pick_machine_credentials,
     remove_sign_in,
     update_context,
@@ -113,9 +108,11 @@ from ...foundation.machine_slot import (
 from ...foundation.tls.server_ca import note_asked_server, note_named_host
 from .ca_bundle import fit_ca_bundle
 from .credential_choice import choose_api_credential, rank_of
+from .init_mode import (  # noqa: F401 -- `settings.Mode` and the rest stay importable here
+    DEFAULT_INIT_TIMEOUT_SEC, INIT_TIMEOUT_ENV, MODE_ENV, Mode, init_timeout_seconds, resolve_mode,
+)
 from .key_home import drop_refused_keys, get_saved_server, is_key_move, leave_keys_behind
 from .key_home import keep_stored_keys_home as keep_stored_keys_home  # callers read it here
-from .read_only_seat import get_seat_mode
 from .workspace_limit import LIMIT_ENV
 
 if TYPE_CHECKING:
@@ -127,7 +124,7 @@ STOCK_MCP_URL = "https://mcp.prbe.ai/mcp"
 
 # Repository configs are preferences, so they are size-bounded: a repo symlink to a device or
 # a giant file must not exhaust a hook/CLI process. Machine configs stay unbounded (compat).
-FOLDER_CONFIG_MAX_BYTES = 64 * 1024
+FOLDER_CONFIG_MAX_BYTES = 64 * BYTES_PER_KIB
 
 CONFIG_VERSION = 2
 DEFAULT_CONTEXT = "default"
@@ -478,7 +475,10 @@ def load_context(name: str | None = None, *, is_strict: bool = False) -> dict:
 
     ``load_file()`` is the whole file, every context; `load_raw_context` one context with every computer's key.
     """
-    context = load_raw_context(name, is_strict=is_strict)
+    return _read_here(load_raw_context(name, is_strict=is_strict))
+
+
+def _read_here(context: dict) -> dict:
     if MACHINES_KEY in context or TOKEN_DEVICE_KEY in context:  # neither: the top-level key, and no id is read
         context = pick_machine_credentials(context, get_this_device_id())
     return drop_moved_mcp_token(context)
@@ -857,6 +857,12 @@ class Settings:
         return run_token_run_id(self.get_api_bearer())
 
 
+def _get_default_server(given: Mapping, env: Mapping[str, str]) -> str:
+    """The server when nothing names one: ours, or with no key at all (`given`: the file's, any computer's, and the caller's) the
+    self-hosted one the last sign-in here was for."""
+    return (None if has_any_key(given, env) else load_waiting_server(has_account=False)) or DEFAULT_BASE_URL
+
+
 def resolve(
     *,
     base_url: str | None = None,
@@ -881,7 +887,8 @@ def resolve(
     from .workspace_limit import Source, resolve_limit
 
     env = os.environ if env is None else env
-    file = {field: value for field, value in load_context(context, is_strict=is_strict).items() if field not in left_keys}
+    stored = load_raw_context(context, is_strict=is_strict)  # read once: a key and its server are never of two readings
+    file = {field: value for field, value in _read_here(stored).items() if field not in left_keys}
     anchor = file.get(WORKSPACE_KEY) if isinstance(file.get(WORKSPACE_KEY), dict) else {}
     limit = resolve_limit(file, env)
     # A job limited by `PROBE_WORKSPACE_LIMIT` files into that workspace too unless
@@ -916,7 +923,11 @@ def resolve(
     # point production at the wrong API while /healthz stays 200 (tests/test_config_contexts.py).
     if base_url:
         note_asked_server(base_url)
-    base_url = (base_url or env.get(BASE_URL_ENV) or file.get(BASE_URL_KEY) or DEFAULT_BASE_URL).rstrip("/")
+    base_url = (base_url or env.get(BASE_URL_ENV) or file.get(BASE_URL_KEY)
+                or _get_default_server({**stored, **{name: key for name, key in (
+                    (TOKEN_KEY, token or token_env), (SERVICE_TOKEN_KEY, service_token), (MCP_TOKEN_KEY, mcp_token),
+                    ("ingest_token", ingest_token), ("hmac_secret", hmac_secret)) if key}}, env)
+                ).rstrip("/")
     return drop_refused_keys(Settings(
         base_url=base_url,
         token=token or token_env or file.get(TOKEN_KEY),
@@ -940,55 +951,3 @@ def resolve(
         project_source=project_source,
         key_limit=(env.get(KEY_LIMIT_ENV) or "").strip() or None,
     ), file)
-
-
-# -- probe.init() behaviour (plan 2.5) ----------------------------------------
-MODE_ENV = "PROBE_MODE"
-INIT_TIMEOUT_ENV = "PROBE_INIT_TIMEOUT_SEC"
-DEFAULT_INIT_TIMEOUT_SEC = 90.0
-
-
-class Mode(StrEnum):
-    """What ``probe.init()`` does. W&B's ``WANDB_MODE`` vocabulary."""
-
-    #: Talk to the API (the default).
-    ONLINE = "online"
-    #: Return a run that does nothing: no client, no network, no outbox.
-    DISABLED = "disabled"
-    #: Train with no API and deliver later with `probe sync` (plan 2.12).
-    OFFLINE = "offline"
-
-
-def resolve_mode(explicit: str | None = None, *, token: str | None = None) -> Mode:
-    """``probe.init(mode=)``, else ``PROBE_MODE``, else online; disabled under a read-only seat (`get_seat_mode`).
-    ``token``: the caller's own key, when it is not the one this process finds.
-
-    An unknown value RAISES, not falls back to online: ``PROBE_MODE=disable`` must not quietly go online."""
-    raw = explicit if explicit is not None else os.environ.get(MODE_ENV, "")
-    value = str(raw).strip().lower() or Mode.ONLINE.value
-    try:
-        mode = Mode(value)
-    except ValueError:
-        from ..errors import ValidationError
-
-        choices = ", ".join(mode.value for mode in Mode)
-        raise ValidationError(f"{MODE_ENV}={raw!r} is not a mode; use one of: {choices}") from None
-    return get_seat_mode(mode, token)
-
-
-def init_timeout_seconds() -> float:
-    """``PROBE_INIT_TIMEOUT_SEC`` (default 90). 0 keeps the old quick-fail behaviour;
-    an unreadable value warns and keeps the default."""
-    raw = os.environ.get(INIT_TIMEOUT_ENV, "").strip()
-    if not raw:
-        return DEFAULT_INIT_TIMEOUT_SEC
-    try:
-        return max(0.0, float(raw))
-    except ValueError:
-        from ...foundation.safe_warn import safe_warn
-
-        safe_warn.warn(
-            f"{INIT_TIMEOUT_ENV}={raw!r} is not a number of seconds; "
-            f"using {DEFAULT_INIT_TIMEOUT_SEC:g}"
-        )
-        return DEFAULT_INIT_TIMEOUT_SEC

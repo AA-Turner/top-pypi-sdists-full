@@ -9,18 +9,21 @@ from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.error import Error
 from ...models.site_file_result import SiteFileResult
-from ...types import UNSET, Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     site_id: UUID,
     *,
     path: str,
+    subdomain: str | Unset = "",
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
 
     params["path"] = path
+
+    params["subdomain"] = subdomain
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -88,18 +91,20 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     path: str,
+    subdomain: str | Unset = "",
 ) -> Response[Error | SiteFileResult]:
     """The previous versions every save kept of one file.
 
      Each write through `putSiteFileContent` (or a restore) first copies the file to `.zinn-file-
-    backups/` (denied to the web). This lists the copies of ONE file, newest first: each `id`, when it
-    was saved (`saved_at`, UTC) and its size. Same path rules as `getSiteFileContent`. Requires
-    `sites.view` and `sites.panel_access`. Fleet only.
+    backups/` (denied to the web), and `deleteSiteFile` moves it there. This lists the copies of ONE
+    file, newest first: each `id`, when it was saved (`saved_at`, UTC) and its size. Same path rules as
+    `getSiteFileContent`. Requires `sites.view` and `sites.panel_access`. Fleet only.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         path (str):
+        subdomain (str | Unset):  Default: ''.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -112,6 +117,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         site_id=site_id,
         path=path,
+        subdomain=subdomain,
     )
 
     response = client.get_httpx_client().request(
@@ -126,18 +132,20 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     path: str,
+    subdomain: str | Unset = "",
 ) -> Error | SiteFileResult | None:
     """The previous versions every save kept of one file.
 
      Each write through `putSiteFileContent` (or a restore) first copies the file to `.zinn-file-
-    backups/` (denied to the web). This lists the copies of ONE file, newest first: each `id`, when it
-    was saved (`saved_at`, UTC) and its size. Same path rules as `getSiteFileContent`. Requires
-    `sites.view` and `sites.panel_access`. Fleet only.
+    backups/` (denied to the web), and `deleteSiteFile` moves it there. This lists the copies of ONE
+    file, newest first: each `id`, when it was saved (`saved_at`, UTC) and its size. Same path rules as
+    `getSiteFileContent`. Requires `sites.view` and `sites.panel_access`. Fleet only.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         path (str):
+        subdomain (str | Unset):  Default: ''.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -151,6 +159,7 @@ def sync(
         site_id=site_id,
         client=client,
         path=path,
+        subdomain=subdomain,
     ).parsed
 
 
@@ -159,18 +168,20 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     path: str,
+    subdomain: str | Unset = "",
 ) -> Response[Error | SiteFileResult]:
     """The previous versions every save kept of one file.
 
      Each write through `putSiteFileContent` (or a restore) first copies the file to `.zinn-file-
-    backups/` (denied to the web). This lists the copies of ONE file, newest first: each `id`, when it
-    was saved (`saved_at`, UTC) and its size. Same path rules as `getSiteFileContent`. Requires
-    `sites.view` and `sites.panel_access`. Fleet only.
+    backups/` (denied to the web), and `deleteSiteFile` moves it there. This lists the copies of ONE
+    file, newest first: each `id`, when it was saved (`saved_at`, UTC) and its size. Same path rules as
+    `getSiteFileContent`. Requires `sites.view` and `sites.panel_access`. Fleet only.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         path (str):
+        subdomain (str | Unset):  Default: ''.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -183,6 +194,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         site_id=site_id,
         path=path,
+        subdomain=subdomain,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -195,18 +207,20 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     path: str,
+    subdomain: str | Unset = "",
 ) -> Error | SiteFileResult | None:
     """The previous versions every save kept of one file.
 
      Each write through `putSiteFileContent` (or a restore) first copies the file to `.zinn-file-
-    backups/` (denied to the web). This lists the copies of ONE file, newest first: each `id`, when it
-    was saved (`saved_at`, UTC) and its size. Same path rules as `getSiteFileContent`. Requires
-    `sites.view` and `sites.panel_access`. Fleet only.
+    backups/` (denied to the web), and `deleteSiteFile` moves it there. This lists the copies of ONE
+    file, newest first: each `id`, when it was saved (`saved_at`, UTC) and its size. Same path rules as
+    `getSiteFileContent`. Requires `sites.view` and `sites.panel_access`. Fleet only.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
         path (str):
+        subdomain (str | Unset):  Default: ''.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -221,5 +235,6 @@ async def asyncio(
             site_id=site_id,
             client=client,
             path=path,
+            subdomain=subdomain,
         )
     ).parsed

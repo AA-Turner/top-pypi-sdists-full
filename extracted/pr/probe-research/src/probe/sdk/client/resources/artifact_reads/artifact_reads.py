@@ -9,6 +9,14 @@ from dataclasses import dataclass
 from typing import Any
 
 from probe.foundation.compat.compat import StrEnum
+from probe.generated.api_paths import (
+    ARTIFACT_CONTENT,
+    ARTIFACT_PREVIEW,
+    ARTIFACT_SESSIONS,
+    PAPER_ARTIFACTS,
+    PROJECT_ARTIFACTS_TREE,
+    SESSION_ARTIFACTS_TREE,
+)
 
 from .... import errors
 
@@ -82,15 +90,15 @@ class ArtifactReadsMixin:
 
     def get_artifact_content(self, artifact_id: str) -> bytes:
         """``GET /v1/artifacts/{id}/content``: the bytes through the API (up to 100 MiB; 413 past it)."""
-        return self.transport.request("GET", f"/v1/artifacts/{artifact_id}/content").content
+        return self.transport.request("GET", ARTIFACT_CONTENT.format(artifact_id=artifact_id)).content
 
     def get_artifact_preview(self, artifact_id: str) -> bytes:
         """``GET /v1/artifacts/{id}/preview``: bounded inline bytes of a text or image file."""
-        return self.transport.request("GET", f"/v1/artifacts/{artifact_id}/preview").content
+        return self.transport.request("GET", ARTIFACT_PREVIEW.format(artifact_id=artifact_id)).content
 
     def list_artifact_sessions(self, artifact_id: str, *, limit: int | None = None) -> dict:
         """``GET /v1/artifacts/{id}/sessions``: the agent sessions that read or wrote this file."""
-        return self.transport.get(f"/v1/artifacts/{artifact_id}/sessions", params=_clean({"limit": limit}))
+        return self.transport.get(ARTIFACT_SESSIONS.format(artifact_id=artifact_id), params=_clean({"limit": limit}))
 
     def list_project_artifact_tree(
         self, project_id: str, *, prefix: str | None = None, limit: int | None = None, offset: int | None = None,
@@ -99,7 +107,7 @@ class ArtifactReadsMixin:
         """``GET /v1/projects/{id}/artifacts/tree``: one folder level of a project's files."""
         filters = {"prefix": prefix, "limit": limit, "offset": offset, "q": query, "kind": kind,
                   "experiment_id": experiment_id}
-        return self.transport.get(f"/v1/projects/{project_id}/artifacts/tree", params=_clean(filters))
+        return self.transport.get(PROJECT_ARTIFACTS_TREE.format(project_id=project_id), params=_clean(filters))
 
     def list_session_artifact_tree(
         self, session_id: str, *, prefix: str | None = None, limit: int | None = None, offset: int | None = None,
@@ -107,11 +115,11 @@ class ArtifactReadsMixin:
     ) -> dict:
         """``GET /v1/sessions/{id}/artifacts/tree``: one folder level of the files an agent session made."""
         filters = {"prefix": prefix, "limit": limit, "offset": offset, "q": query, "kind": kind}
-        return self.transport.get(f"/v1/sessions/{session_id}/artifacts/tree", params=_clean(filters))
+        return self.transport.get(SESSION_ARTIFACTS_TREE.format(session_id=session_id), params=_clean(filters))
 
     def list_paper_artifacts(self, paper_id: str, *, prefix: str | None = None, limit: int | None = None) -> list[dict]:
         """``GET /v1/papers/{id}/artifacts``: the files filed on a paper."""
-        return self.transport.get(f"/v1/papers/{paper_id}/artifacts", params=_clean({"prefix": prefix, "limit": limit}))
+        return self.transport.get(PAPER_ARTIFACTS.format(paper_id=paper_id), params=_clean({"prefix": prefix, "limit": limit}))
 
     def _fetch_through_proxy(self, artifact_id: str, dest: str | None) -> bytes | dict | Reference:
         try:

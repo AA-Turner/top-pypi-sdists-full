@@ -121,11 +121,19 @@ def _set_session_state_locked(session_id: str, state: str, now: "float | None", 
     stored = state if budget is None else budget
     opens = budget is not None and not is_budget_inline(session_id, state)
     previous = _load_inline_text(session_id) if opens else None
+    try:
+        marker, is_unreadable = _load_inline_marker(session_id), False
+    except OSError:
+        if state == STATE_DAEMON:
+            return None  # its stretch cannot be logged, so the daemon would record it again
+        # A move that stops recording always works: the marker stays, and no budget one replaces it.
+        marker, is_unreadable, budget, stored, opens = None, True, None, state, False
     if budget is None:
-        keep = _close_inline(session_id, inline_marker(session_id), now)
+        keep = _close_inline(session_id, marker, now)
         if keep is None:
             return None
-    elif opens and not _log_replaced_stretch(session_id, inline_marker(session_id), now):
+        keep = keep or is_unreadable
+    elif opens and not _log_replaced_stretch(session_id, marker, now):
         return None  # a stretch whose log could not be written is never overwritten; nothing moved
     was_default = not explicit and state_source(session_id) == SOURCE_DEFAULT
     if opens and not _publish_budget_marker(session_id, state, budget, now):
@@ -486,7 +494,7 @@ def _drop_source(session_id: str) -> None:
 #     <sid>.moved-by            {"by": "agent", "at": <epoch>, "state": <stored state> | "inline", "told": bool}
 #     <state>/probe/kept-out/<sid>    `off` | `read-only`
 #
-# `moved-by`: the agent moved this chat's switch (`session state <target> --directed`, after the
+# `moved-by`: the agent moved this chat's switch (`session state <target> --manual`, after the
 # person asked). It stands only while the switch is where the agent put it and nothing wrote it
 # since (a typed `/probe`, pi, an older client: a `.state` newer than it). The Stop hook tells the
 # person once (`told`).
@@ -572,7 +580,7 @@ def get_switch_holder(session_id: str) -> "str | None":
 # (app/capture/sessions/switch_report.py), so "is this chat inline, and who put it
 # there" is a query rather than an inference. `by`, the last move:
 #   person      a typed `/probe ...` / `probe session state` (the environment override too)
-#   agent       the agent, when the person asked (`--directed`)
+#   agent       the agent, when the person asked (`--manual`)
 #   auto        the agent, in probe auto mode
 #   default     the machine's (the wizard's) or the shipped default; nobody moved it
 #   unrecorded  an older client wrote the state and left no source
@@ -656,16 +664,30 @@ MANUAL_TOLD_SUFFIX = ".manual-told"
 
 
 def claim_manual_line(session_id: str) -> "str | None":
-    """The claim's id (`get_manual_line_claim` reads it back) once per change of this chat's switch (its `.state` mtime)
-    and once more after a compaction: the researcher's state line (`MANUAL_STATE_LINE`) is due. None otherwise: two
-    stats when nothing changed; an unwritable folder or a chat with no `.state` claims nothing."""
+    """The claim's id (`get_manual_line_claim` reads it back) once per change of this chat's switch and once more after
+    a compaction: the researcher's state line (`MANUAL_STATE_LINE`) is due. None otherwise."""
+    return _claim_switch_change(session_id, MANUAL_TOLD_SUFFIX)
+
+
+#: The switch change this chat's agent was last told of beside its own first lookup in it (`claim_own_lookup_note`).
+OWN_LOOKUP_TOLD_SUFFIX = ".own-lookup-told"
+
+
+def claim_own_lookup_note(session_id: str) -> bool:
+    """True once per change of this chat's switch: `OWN_LOOKUP_NOTE` is due."""
+    return _claim_switch_change(session_id, OWN_LOOKUP_TOLD_SUFFIX) is not None
+
+
+def _claim_switch_change(session_id: str, suffix: str) -> "str | None":
+    """An id once per change of this chat's switch (its `.state` mtime), kept as the mtime of `<sid><suffix>`; None when
+    that change was claimed: two stats. An unwritable folder or a chat with no `.state` claims nothing."""
     if not valid_session_id(session_id):
         return None
     try:
         changed = state_path(session_id).stat().st_mtime_ns
     except OSError:
         return None
-    told = sessions_dir() / (session_id + MANUAL_TOLD_SUFFIX)
+    told = sessions_dir() / (session_id + suffix)
     try:
         if told.stat().st_mtime_ns == changed:
             return None

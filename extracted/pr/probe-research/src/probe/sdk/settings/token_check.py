@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from probe.foundation.compat.compat import StrEnum
+from probe.generated.api_paths import ME
 
 
 class TokenVerdict(StrEnum):
@@ -38,7 +39,7 @@ def check_token(token: str, base_url: str, *, surface: str | None = None,
         options["max_retries"] = max_retries
     try:
         with Transport(resolve(base_url=base_url, token=token), **options) as transport:
-            response = transport.request("GET", "/v1/me", idempotent=True)
+            response = transport.request("GET", ME, idempotent=True)
             if not 200 <= response.status_code < 300:
                 return TokenCheck(TokenVerdict.UNREACHABLE)
             return TokenCheck(TokenVerdict.OK, response.json() if response.content else {})

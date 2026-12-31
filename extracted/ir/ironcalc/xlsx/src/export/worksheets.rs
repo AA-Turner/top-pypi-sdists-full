@@ -1,5 +1,4 @@
 #![allow(clippy::unwrap_used)]
-#![allow(clippy::panic)]
 
 //! # A note on shared formulas
 //! Although both Excel and IronCalc uses shared formulas they are used in a slightly different way that cannot be mapped 1-1
@@ -31,21 +30,59 @@ use ironcalc_base::{
             stringify::{to_excel_array_formula_string, to_excel_string},
             Node,
         },
+        token::Error,
         types::CellReferenceRC,
         utils::number_to_column,
     },
     types::{ArrayKind, Cell, FormulaValue, Link, SpillValue, Worksheet},
 };
 
+use crate::export::auto_filter::get_auto_filter_xml;
 use crate::export::conditional_formatting::get_conditional_formatting_xml;
+use crate::export::styles_util::get_color_xml;
 
-use super::{escape::escape_xml, xml_constants::XML_DECLARATION};
+use super::{
+    escape::escape_xml, value_metadata::get_value_metadata_attribute,
+    xml_constants::XML_DECLARATION,
+};
 
 fn get_range_str(row: i32, column: i32, width: i32, height: i32) -> Option<String> {
     let column1 = number_to_column(column)?;
     let column2 = number_to_column(column + width - 1)?;
     let row2 = row + height - 1;
     Some(format!("{}{}:{}{}", column1, row, column2, row2))
+}
+
+/// The value of an error in a `t="e"` cell.
+/// Only the errors of the xlsx standard can be written there: with any other Excel offers
+/// to repair the file and other readers (calamine) do not read the sheet at all.
+/// Excel writes the errors older versions do not know (#SPILL!, #CALC!) as #VALUE!, with
+/// the actual error in the value metadata (see `value_metadata.rs`), and so do we.
+/// The errors only IronCalc has are also #VALUE!, but nothing says which one they were.
+fn get_xlsx_error(ei: &Error) -> &'static str {
+    match ei {
+        Error::NULL => "#NULL!",
+        Error::REF => "#REF!",
+        Error::NAME => "#NAME?",
+        Error::VALUE => "#VALUE!",
+        Error::DIV => "#DIV/0!",
+        Error::NA => "#N/A",
+        Error::NUM => "#NUM!",
+        Error::SPILL | Error::CALC | Error::ERROR | Error::NIMPL | Error::CIRC => "#VALUE!",
+    }
+}
+
+/// The attributes (`t="e"` and `vm`) and the cached `<v>` of a formula that evaluates to an error.
+/// Excel only knows the xlsx errors: a cached #CIRC!, #ERROR! or #N/IMPL makes it offer to
+/// repair the file, so for those both are left out and Excel calculates the formula itself.
+fn get_formula_error_parts(ei: &Error) -> (String, String) {
+    match ei {
+        Error::CIRC | Error::ERROR | Error::NIMPL => (String::new(), String::new()),
+        _ => (
+            format!(" t=\"e\"{}", get_value_metadata_attribute(ei)),
+            format!("<v>{}</v>", get_xlsx_error(ei)),
+        ),
+    }
 }
 
 fn get_cell_style_attribute(s: i32) -> String {
@@ -180,11 +217,18 @@ fn get_array_formula_attribute(
     escape_xml(formula).to_string()
 }
 
+// IronCalc does not know the size of the window the file will be opened in.
+// A selected cell further than this from the top left corner is scrolled into
+// view (it becomes the top left cell) when exporting.
+const SCROLL_TO_SELECTION_ROWS: i32 = 20;
+const SCROLL_TO_SELECTION_COLUMNS: i32 = 8;
+
 pub(crate) fn get_worksheet_xml(
     worksheet: &Worksheet,
     parsed_formulas: &[(std::sync::Arc<Node>, StaticResult)],
     dimension: &str,
     is_sheet_selected: bool,
+    selected_cell: (i32, i32),
 ) -> String {
     let mut sheet_data_str: Vec<String> = vec![];
     let mut cols_str: Vec<String> = vec![];
@@ -264,16 +308,23 @@ pub(crate) fn get_worksheet_xml(
                     let style = get_cell_style_attribute(*s);
                     row_data_str.push(format!("<c r=\"{cell_name}\"{style}><v>{v}</v></c>"));
                 }
-                Cell::ErrorCell { ei, s }
-                | Cell::SpillCell {
+                Cell::ErrorCell { ei, s } => {
+                    let style = get_cell_style_attribute(*s);
+                    let vm = get_value_metadata_attribute(ei);
+                    let v = get_xlsx_error(ei);
+                    row_data_str.push(format!(
+                        "<c r=\"{cell_name}\" t=\"e\"{style}{vm}><v>{v}</v></c>"
+                    ));
+                }
+                Cell::SpillCell {
                     v: SpillValue::Error(ei),
                     s,
                     ..
                 } => {
+                    // A spilled value is calculated again from its anchor formula
                     let style = get_cell_style_attribute(*s);
-                    row_data_str.push(format!(
-                        "<c r=\"{cell_name}\" t=\"e\"{style}><v>{ei}</v></c>"
-                    ));
+                    let (t, v) = get_formula_error_parts(ei);
+                    row_data_str.push(format!("<c r=\"{cell_name}\"{t}{style}>{v}</c>"));
                 }
                 Cell::SharedString { si, s } => {
                     // Example:
@@ -286,17 +337,53 @@ pub(crate) fn get_worksheet_xml(
                         "<c r=\"{cell_name}\" t=\"s\"{style}><v>{si}</v></c>"
                     ));
                 }
+                // A formula that was never evaluated (for instance typed while the
+                // evaluation was paused) is written without a cached value.
+                // Excel calculates it when it opens the file.
                 Cell::CellFormula {
+                    f,
                     v: FormulaValue::Unevaluated,
-                    ..
-                }
-                | Cell::ArrayFormula {
-                    v: FormulaValue::Unevaluated,
-                    ..
+                    s,
                 } => {
-                    // TODO: We should NOT panic here.
-                    // Is there like an "import error" we can set in Excel?
-                    panic!("Model needs to be evaluated before saving!");
+                    let formula = get_formula_attribute(
+                        worksheet.get_name(),
+                        row_index,
+                        column_index,
+                        &parsed_formulas[*f as usize].0,
+                    );
+                    let style = get_cell_style_attribute(*s);
+                    row_data_str.push(format!("<c r=\"{cell_name}\"{style}><f>{formula}</f></c>"));
+                }
+                Cell::ArrayFormula {
+                    f,
+                    v: FormulaValue::Unevaluated,
+                    s,
+                    r,
+                    kind,
+                } => {
+                    let node = match parsed_formulas.get(*f as usize) {
+                        Some(node) => node,
+                        None => continue,
+                    };
+                    let formula = get_array_formula_attribute(
+                        worksheet.get_name(),
+                        row_index,
+                        column_index,
+                        &node.0,
+                    );
+                    let style = get_cell_style_attribute(*s);
+                    let range = match get_range_str(row_index, column_index, r.0, r.1) {
+                        Some(range) => range,
+                        None => continue,
+                    };
+                    let cm = if matches!(kind, ArrayKind::Dynamic) {
+                        r#" cm="1""#
+                    } else {
+                        ""
+                    };
+                    row_data_str.push(format!(
+                        r#"<c r="{cell_name}"{style}{cm}><f t="array" ref="{range}">{formula}</f></c>"#
+                    ));
                 }
                 Cell::CellFormula {
                     f,
@@ -377,8 +464,9 @@ pub(crate) fn get_worksheet_xml(
                         &parsed_formulas[*f as usize].0,
                     );
                     let style = get_cell_style_attribute(*s);
+                    let (t, v) = get_formula_error_parts(ei);
                     row_data_str.push(format!(
-                        "<c r=\"{cell_name}\" t=\"e\"{style}><f>{formula}</f><v>{ei}</v></c>"
+                        "<c r=\"{cell_name}\"{t}{style}><f>{formula}</f>{v}</c>"
                     ));
                 }
                 Cell::SpillCell {
@@ -551,8 +639,9 @@ pub(crate) fn get_worksheet_xml(
                     } else {
                         ""
                     };
+                    let (t, v) = get_formula_error_parts(ei);
                     row_data_str.push(format!(
-                        r#"<c r="{cell_name}"{style} t="e"{cm}><f t="array" ref="{range}">{formula}</f><v>{ei}</v></c>"#
+                        r#"<c r="{cell_name}"{style}{t}{cm}><f t="array" ref="{range}">{formula}</f>{v}</c>"#
                     ));
                 }
             }
@@ -612,9 +701,20 @@ pub(crate) fn get_worksheet_xml(
         ""
     };
 
-    // IronCalc does not keep track of the selection: it is always A1.
-    let active_cell = "A1";
-    let sqref = "A1";
+    // IronCalc does not keep track of the selection: it is A1 unless this is
+    // the sheet the workbook focuses on when opened. The selection is a single
+    // cell, or the whole merged cell if it is in one.
+    let (selected_row, selected_column) = worksheet.merge_anchor(selected_cell.0, selected_cell.1);
+    let selected_column_name = number_to_column(selected_column).unwrap_or("A".to_string());
+    let active_cell = &format!("{selected_column_name}{selected_row}");
+    let sqref = &match worksheet.merged_cell_containing(selected_row, selected_column) {
+        Some(m) => format!(
+            "{active_cell}:{}{}",
+            number_to_column(m.last_column()).unwrap_or("A".to_string()),
+            m.last_row()
+        ),
+        None => active_cell.to_string(),
+    };
 
     let merge_cells_section = if merged_cells_count > 0 {
         format!(
@@ -629,41 +729,62 @@ pub(crate) fn get_worksheet_xml(
     let frozen_rows = worksheet.frozen_rows;
     let frozen_columns = worksheet.frozen_columns;
 
-    let pane = if frozen_rows > 0 && frozen_columns > 0 {
+    // Where the sheet is scrolled to: the first row and column after the
+    // frozen panes. If the selected cell is far from there we scroll to it,
+    // otherwise it might not be visible when the file is opened.
+    let scroll_row = if selected_row > frozen_rows + SCROLL_TO_SELECTION_ROWS {
+        selected_row
+    } else {
+        frozen_rows + 1
+    };
+    let scroll_column = if selected_column > frozen_columns + SCROLL_TO_SELECTION_COLUMNS {
+        selected_column
+    } else {
+        frozen_columns + 1
+    };
+    let scroll_column_name = number_to_column(scroll_column).unwrap_or("A".to_string());
+    // The top left cell of the scrollable (bottom right) pane.
+    let top_left_cell = format!("{scroll_column_name}{scroll_row}");
+
+    // The `topLeftCell` of the sheet view is the top left cell of the top left
+    // pane: it shares its rows with the top right pane and its columns with
+    // the bottom left one.
+    let (sheet_view_top_left_cell, pane) = if frozen_rows > 0 && frozen_columns > 0 {
         // There are both frozen rows and columns. There are four panes.
         // The first column is the first column after the last frozen column.
         let first_column = number_to_column(frozen_columns + 1).unwrap_or("A".to_string());
-        // This is the top left cell of the bottom right pane.
-        let top_left_cell = format!("{}{}", first_column, frozen_rows + 1);
         // The meaning of the next two is irrelevant for IronCalc.
         let top_right_active_cell = format!("{first_column}1");
         let bottom_left_active_cell = format!("A{}", frozen_rows + 1);
         // The bottom right active cell is the "true" selected cell and it does not need to reside on this pane.
-        format!(
+        ("A1".to_string(), format!(
             "<pane xSplit=\"{frozen_columns}\" ySplit=\"{frozen_rows}\" topLeftCell=\"{top_left_cell}\" activePane=\"bottomRight\" state=\"frozen\"/>\
              <selection pane=\"topRight\" activeCell=\"{top_right_active_cell}\" sqref=\"{top_right_active_cell}\"/>\
              <selection pane=\"bottomLeft\" activeCell=\"{bottom_left_active_cell}\" sqref=\"{bottom_left_active_cell}\"/>\
              <selection pane=\"bottomRight\" activeCell=\"{active_cell}\" sqref=\"{sqref}\"/>",
-        )
+        ))
     } else if frozen_rows > 0 {
         // Only frozen rows
-        let top_left_cell = format!("A{}", frozen_rows + 1);
-        format!(
+        (format!("{scroll_column_name}1"), format!(
             "<pane ySplit=\"{frozen_rows}\" topLeftCell=\"{top_left_cell}\" activePane=\"bottomLeft\" state=\"frozen\"/>\
             <selection pane=\"bottomLeft\" activeCell=\"{active_cell}\" sqref=\"{sqref}\"/>",
-        )
+        ))
     } else if frozen_columns > 0 {
-        let top_left_cell = format!(
-            "{}1",
-            number_to_column(frozen_columns + 1).unwrap_or("A".to_string())
-        );
-        format!(
+        (format!("A{scroll_row}"), format!(
             "<pane xSplit=\"{frozen_columns}\" topLeftCell=\"{top_left_cell}\" activePane=\"topRight\" state=\"frozen\"/>\
              <selection pane=\"topRight\" activeCell=\"{active_cell}\" sqref=\"{sqref}\"/>"
-        )
+        ))
     } else {
         // No frozen rows or columns
-        format!(r#"<selection activeCell="{active_cell}" sqref="{sqref}"/>"#)
+        (
+            top_left_cell,
+            format!(r#"<selection activeCell="{active_cell}" sqref="{sqref}"/>"#),
+        )
+    };
+    let sheet_view_top_left_cell = if sheet_view_top_left_cell == "A1" {
+        "".to_string()
+    } else {
+        format!(" topLeftCell=\"{sheet_view_top_left_cell}\"")
     };
 
     let (cf_sections, cf_ext_lst) =
@@ -671,12 +792,22 @@ pub(crate) fn get_worksheet_xml(
 
     let hyperlinks_section = get_hyperlinks_section(worksheet);
 
+    // The tab colour is read on import (`load_sheet_color`); without this it
+    // was lost on every save. `<sheetPr>` comes first in a worksheet.
+    let sheet_pr = match get_color_xml(&worksheet.color, "tabColor") {
+        tab_color if tab_color.is_empty() => String::new(),
+        tab_color => format!("<sheetPr>{tab_color}</sheetPr>"),
+    };
+
+    let auto_filter_section = get_auto_filter_xml(&worksheet.auto_filter);
+
     format!(
         "{XML_DECLARATION}\
 <worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\
+  {sheet_pr}\
   <dimension ref=\"{dimension}\"/>\
   <sheetViews>\
-    <sheetView workbookViewId=\"0\"{show_grid_lines}{tab_selected}>\
+    <sheetView workbookViewId=\"0\"{show_grid_lines}{tab_selected}{sheet_view_top_left_cell}>\
         {pane}\
     </sheetView>\
   </sheetViews>\
@@ -684,6 +815,7 @@ pub(crate) fn get_worksheet_xml(
   <sheetData>\
   {sheet_data}\
   </sheetData>\
+  {auto_filter_section}\
   {merge_cells_section}\
   {cf_sections}\
   {hyperlinks_section}\

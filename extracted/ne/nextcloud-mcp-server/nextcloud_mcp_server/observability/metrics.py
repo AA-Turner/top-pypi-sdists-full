@@ -381,6 +381,15 @@ vector_store_commits_total = Counter(
     "Lance commits of the vector store, counted once per commit",
     ["store", "result"],  # result: success | conflict | failed
 )
+# One per ``write_placeholder_points`` call that reached the store, so the
+# scanner's placeholder commits can be told apart from a document write's
+# two commits (ADR-047 §8). A placeholder write that shares a commit with
+# chunk upserts is counted in both.
+vector_placeholder_writes_total = Counter(
+    "mcp_vector_placeholder_writes_total",
+    "Placeholder writes that reached the vector store, one per call",
+    ["store"],
+)
 vector_store_commit_duration_seconds = Histogram(
     "mcp_vector_store_commit_duration_seconds",
     "Duration of one Lance commit of the vector store",
@@ -399,6 +408,70 @@ vector_store_maintenance_last_success = Gauge(
     "mcp_vector_store_maintenance_last_success_timestamp_seconds",
     "Unix time of the last successful Lance maintenance run of the vector store",
     ["store"],
+)
+vector_store_fragments = Gauge(
+    "mcp_vector_store_fragments",
+    "Fragments of the Lance table of the vector store",
+    ["store"],
+)
+vector_store_unindexed_rows = Gauge(
+    "mcp_vector_store_unindexed_rows",
+    "Live rows of the Lance table not yet in its least current text index",
+    ["store"],
+)
+vector_store_upkeep_runs_total = Counter(
+    "mcp_vector_store_upkeep_runs_total",
+    "Lance upkeep runs of the vector store during imports",
+    ["store", "result"],  # result: done | skipped | busy | conflict | failed
+)
+vector_store_vector_index_missing = Gauge(
+    "mcp_vector_store_vector_index_missing",
+    "1 when the Lance table has more rows than an exact scan serves and no "
+    "vector index",
+    ["store"],
+)
+vector_store_vector_builds_total = Counter(
+    "mcp_vector_store_vector_builds_total",
+    "Vector index builds of the Lance upkeep",
+    ["store", "result"],  # done | conflict | failed | too_large | shortfall | backoff
+)
+vector_store_upkeep_write_hold_seconds = Histogram(
+    "mcp_vector_store_upkeep_write_hold_seconds",
+    "Seconds the Lance upkeep's last compaction attempt held this process's writes",
+    ["store"],
+    buckets=(0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300, 600),
+)
+# Batched writes that may wait (ADR-047 §8).
+vector_store_write_wait_seconds = Histogram(
+    "mcp_vector_store_write_wait_seconds",
+    "Seconds from a store operation's arrival to the start of its Lance commit",
+    ["store"],
+    buckets=(0.01, 0.05, 0.1, 0.5, 1, 2, 5, 10, 20, 30, 60, 120),
+)
+vector_store_write_queue_rows = Gauge(
+    "mcp_vector_store_write_queue_rows",
+    "Rows queued in the Lance writer of the vector store",
+    ["store"],
+)
+vector_store_commit_rows = Histogram(
+    "mcp_vector_store_commit_rows",
+    "Rows in one Lance upsert commit of the vector store",
+    ["store"],
+    buckets=(1, 5, 10, 50, 100, 200, 500, 1000, 2000, 5000),
+)
+vector_store_batches_total = Counter(
+    "mcp_vector_store_batches_total",
+    "Lance write batches of the vector store, by why they committed",
+    ["store", "reason"],  # min_rows | max_wait | all_waiting | unmarked | cancelled
+)
+vector_store_split_commits_total = Counter(
+    "mcp_vector_store_split_commits_total",
+    "Extra Lance commits made to isolate the failing operations of an upsert",
+    ["store"],
+)
+ingest_prepare_deferrals_total = Counter(
+    "mcp_ingest_prepare_deferrals_total",
+    "Ingest document jobs deferred because no prepare slot was free",
 )
 vector_store_search_duration_seconds = Histogram(
     "mcp_vector_store_search_duration_seconds",
@@ -1005,6 +1078,16 @@ oidc_discovery_state = Gauge(
     ["state"],
 )
 
+#: States of the Nextcloud brute-force allowlist check (Deck card #2853).
+BRUTEFORCE_ALLOWLIST_STATES = ("allowlisted", "not_allowlisted", "unknown")
+
+nextcloud_bruteforce_allowlist_state = Gauge(
+    "mcp_nextcloud_bruteforce_allowlist_state",
+    "Nextcloud brute-force allowlist state for this server's address "
+    "(1 on the current state, 0 on the others)",
+    ["state"],
+)
+
 dependency_check_duration_seconds = Histogram(
     "mcp_dependency_check_duration_seconds",
     "Dependency health check duration in seconds",
@@ -1567,6 +1650,14 @@ def set_oidc_discovery_state(state: str) -> None:
     """Put 1 on ``state`` and 0 on every other OIDC discovery state."""
     for name in OIDC_DISCOVERY_STATES:
         oidc_discovery_state.labels(state=name).set(1 if name == state else 0)
+
+
+def set_bruteforce_allowlist_state(state: str) -> None:
+    """Put 1 on ``state`` and 0 on every other brute-force allowlist state."""
+    for name in BRUTEFORCE_ALLOWLIST_STATES:
+        nextcloud_bruteforce_allowlist_state.labels(state=name).set(
+            1 if name == state else 0
+        )
 
 
 def record_dependency_check(dependency: str, duration: float) -> None:

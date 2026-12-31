@@ -214,6 +214,16 @@ _REGISTRY: dict[str, FlagSpec] = {
         "risk).",
         _parse_not_zero,
     ),
+    "first_use_tuning": _spec(
+        "TKV_FIRST_USE_TUNING",
+        True,
+        "bool",
+        "Let the first launch of a shape without a split table read it from disk, or time it "
+        "on the card. Off: that launch takes the built-in split, which is counted and logged "
+        "once per shape. An engine turns it off when it starts to serve, after its warm, and "
+        "on again while it warms another model.",
+        _parse_bool,
+    ),
     "autotune_force_resweep": _spec(
         "TKV_AUTOTUNE_FORCE_RESWEEP",
         False,
@@ -691,6 +701,7 @@ class TkvFlags:
     recent_ring_policy: str = "comb"
     autotune_splits: bool = True
     warm_autotune_full: bool = False
+    first_use_tuning: bool = True
     autotune_force_resweep: bool = False
     autotune_max_batch: int = 0
     autotune_max_context: int = 0
@@ -771,6 +782,7 @@ class TkvFlags:
     prefill_int8_window_build: bool = True
     prefill_int8_predec_window: int = -1  # auto: predec_scratch.predec_window_keys
     prefill_int8_jbound: str = "auto"
+    prefill_int8_vfold: str = "auto"
     prefill_int8_split: str = "auto"
     prefill_cute_split: str = "auto"
     prefill_int8_split_fidelity: float = 0.0

@@ -8,11 +8,11 @@ import json
 
 version_json = '''
 {
- "date": "2026-12-23T17:45:45+0800",
+ "date": "2026-12-30T23:56:33+0800",
  "dirty": false,
  "error": null,
- "full-revisionid": "fd265d71336850c6976a82b7337ecced2a861cc7",
- "version": "5.1.0.post1"
+ "full-revisionid": "c7f0c4e0a2df5d0d72c3e40a261c144d2db04dc5",
+ "version": "5.2.0"
 }
 '''  # END VERSION_JSON
 

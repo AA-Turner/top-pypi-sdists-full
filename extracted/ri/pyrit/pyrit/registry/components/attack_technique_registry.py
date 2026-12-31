@@ -24,29 +24,35 @@ import logging
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from functools import lru_cache, wraps
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, NotRequired, TypedDict, cast
 from weakref import WeakSet
 
 from pydantic import ValidationError
 
 from pyrit.models import AttackIdentifier, ComponentType
 from pyrit.models.component_spec import SourceInstanceSpec
-from pyrit.registry.instance_registry import DefaultInstanceRegistry
+from pyrit.registry.instance_registry import (
+    SAVED_ENTRY_METADATA_KEY,
+    DefaultInstanceRegistry,
+    RegistryNameTakenError,
+    SavedEntryReplacementError,
+    SelectorClash,
+    _record_saved_entry_refusal,
+)
 from pyrit.registry.registry import Registry
 from pyrit.registry.registry_metadata import RegistryMetadata
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable, Mapping, Sequence
     from typing import Protocol
 
     from pyrit.models import Parameter
-    from pyrit.models.technique_edit import TechniqueChanges
+    from pyrit.models.technique_edit import SimulationSettings, TechniqueChanges
     from pyrit.prompt_normalizer import ConverterConfiguration
+    from pyrit.registry.instance_registry import RegistryEntry
     from pyrit.scenario import (
         AttackTechniqueFactory,
         ScenarioTechnique,
-    )
-    from pyrit.scenario.core import (
         ScorerOverridePolicy,
     )
 
@@ -59,6 +65,36 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+
+def _saved_selector_clashes(
+    *, entries: Iterable[RegistryEntry[AttackTechniqueFactory]], name: str, tags: Iterable[str]
+) -> list[RegistryEntry[AttackTechniqueFactory]]:
+    """
+    List the saved techniques whose place a technique with this name and these tags would take.
+
+    Names and tags both select techniques, ignoring letter case. A name clashes with a saved technique's name or tag,
+    and a tag with its name or with its tag spelled differently; the exact same tag groups both techniques.
+
+    Returns:
+        list[RegistryEntry[AttackTechniqueFactory]]: The saved techniques that clash.
+    """
+    folded_name = name.casefold()
+    spellings = {tag.casefold(): tag for tag in tags}
+    clashes = []
+    for entry in entries:
+        if SAVED_ENTRY_METADATA_KEY not in entry.metadata:
+            continue
+        saved_name = entry.name.casefold()
+        saved_spellings = {tag.casefold(): tag for tag in entry.instance.technique_tags}
+        if (
+            saved_name == folded_name
+            or folded_name in saved_spellings
+            or saved_name in spellings
+            or any(saved_spellings.get(folded, tag) != tag for folded, tag in spellings.items())
+        ):
+            clashes.append(entry)
+    return clashes
 
 
 def _attack_technique_factory_type() -> type[AttackTechniqueFactory]:
@@ -132,35 +168,241 @@ class AttackTechniqueMetadata(RegistryMetadata):
     """Shared metadata type for the inherited, empty technique class catalog."""
 
 
+class TechniqueSelectorConflictError(RegistryNameTakenError):
+    """
+    A technique's name or tag conflicts with the name or a tag of a registered technique.
+
+    Names and tags both select techniques, so either one counts as taken.
+    """
+
+    def __init__(self, message: str, *, field: Literal["name", "tags"]) -> None:
+        """
+        Initialize the error with what conflicts.
+
+        Args:
+            message (str): What conflicts, in words safe to show users.
+            field (Literal["name", "tags"]): Whether the technique's name or one of its tags conflicts.
+        """
+        super().__init__(message)
+        self.field = field
+
+
+class TechniqueAdmissionError(ValueError):
+    """A technique can't be registered for a reason of its own, such as a name a scenario can't use."""
+
+
+def _selector_clash(
+    *, name: str, tags: Iterable[str], names: Mapping[str, str], tags_taken: Mapping[str, str]
+) -> SelectorClash | None:
+    """
+    Find a technique name or tag that clashes with other techniques' names and tags.
+
+    Names are case-insensitive, and a tag selects techniques as a name does, so a name can't match another
+    technique's name or tag, and a tag can't match another technique's name. A tag can be shared, but only spelled the
+    same way. A tag that repeats the technique's own name doesn't clash with another technique.
+
+    Args:
+        name (str): The technique's name.
+        tags (Iterable[str]): The technique's tags.
+        names (Mapping[str, str]): The other techniques' names, by their case-folded spelling.
+        tags_taken (Mapping[str, str]): The other techniques' tags, by their case-folded spelling.
+
+    Returns:
+        SelectorClash | None: The first clash, or None.
+    """
+    folded_name = name.casefold()
+    if folded_name in names:
+        return SelectorClash(field="name", value=name, taken=names[folded_name])
+    if folded_name in tags_taken:
+        return SelectorClash(field="name", value=name, taken=tags_taken[folded_name], taken_is_tag=True)
+    for tag in tags:
+        folded = tag.casefold()
+        if folded == folded_name:
+            continue
+        if folded in names:
+            return SelectorClash(field="tags", value=tag, taken=names[folded])
+        if folded in tags_taken and tags_taken[folded] != tag:
+            return SelectorClash(field="tags", value=tag, taken=tags_taken[folded], taken_is_tag=True)
+    return None
+
+
+def _registered_clash_message(clash: SelectorClash) -> str:
+    """
+    Describe a clash with a registered technique the caller can see.
+
+    Returns:
+        str: The message.
+    """
+    if clash.field == "name":
+        if clash.taken_is_tag:
+            return f"Technique name '{clash.value}' conflicts with an aggregate tag"
+        return f"Technique '{clash.value}' already exists (names are case-insensitive)"
+    if clash.taken_is_tag:
+        return f"Tag '{clash.value}' conflicts with tag '{clash.taken}'"
+    return f"Tag '{clash.value}' conflicts with a technique name"
+
+
 class TechniqueInstanceRegistry(DefaultInstanceRegistry["AttackTechniqueFactory"]):
     """Factory storage with an atomic runtime-admission path."""
 
-    def register_runtime(self, factory: AttackTechniqueFactory) -> None:
+    def check_runtime_available(
+        self, factory: AttackTechniqueFactory, *, ignore: RegistryEntry[AttackTechniqueFactory] | None = None
+    ) -> None:
+        """
+        Check that a technique could be registered now, without registering it.
+
+        Args:
+            factory (AttackTechniqueFactory): The technique to check.
+            ignore (RegistryEntry[AttackTechniqueFactory] | None): A registered technique the new one would replace,
+                which it doesn't conflict with. Defaults to None.
+
+        Raises:
+            TechniqueSelectorConflictError: If the name or a tag conflicts with another technique's name or tag.
+            TechniqueAdmissionError: If a tag repeats the technique's own name, a selector can't become a scenario
+                member, or the factory doesn't fit the scenarios it would join.
+        """
+        from pyrit.registry.components.scenario_registry import ScenarioRegistry
+
+        ScenarioRegistry.get_registry_singleton().get_class_names()
+        with self._lock:
+            self._check_available(factory, ignore=ignore)
+
+    def register_runtime(self, factory: AttackTechniqueFactory, *, metadata: dict[str, Any] | None = None) -> None:
         """
         Check selector collisions while holding the same lock as registration.
 
+        Args:
+            factory (AttackTechniqueFactory): The technique to register.
+            metadata (dict[str, Any] | None): Optional per-entry metadata. Defaults to None.
+
         Raises:
-            ValueError: If the name or a tag conflicts with an existing selector.
+            TechniqueSelectorConflictError: If the name or a tag conflicts with another technique's name or tag.
+            TechniqueAdmissionError: If a tag repeats the technique's own name, a selector can't become a scenario
+                member, or the factory doesn't fit the scenarios it would join.
         """
         from pyrit.registry.components.scenario_registry import ScenarioRegistry
 
         # Discover builders before taking the instance lock; discovery has its own catalog lock.
         ScenarioRegistry.get_registry_singleton().get_class_names()
         with self._lock:
-            entries = self.get_all_instances()
-            names = {entry.name.casefold(): entry.name for entry in entries}
-            tags = {tag.casefold(): tag for entry in entries for tag in entry.instance.technique_tags}
+            self._check_available(factory)
+            self.register(factory, name=factory.name, tags=factory.technique_tags, metadata=metadata)
+
+    def replace_expected(
+        self,
+        instance: AttackTechniqueFactory,
+        *,
+        name: str,
+        expected: RegistryEntry[AttackTechniqueFactory],
+        tags: dict[str, str] | list[str] | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> RegistryEntry[AttackTechniqueFactory]:
+        """
+        Replace a registered technique with a new one in one step, checking selectors as registering does.
+
+        The new technique's name and tags are checked against every other technique, not the one it replaces.
+
+        Args:
+            instance (AttackTechniqueFactory): The new technique.
+            name (str): The technique's name.
+            expected (RegistryEntry[AttackTechniqueFactory]): The registered technique it replaces.
+            tags (dict[str, str] | list[str] | None): Ignored; a technique's tags are its own. Defaults to None.
+            metadata (dict[str, Any] | None): Metadata for the new entry. Defaults to None.
+
+        Returns:
+            RegistryEntry[AttackTechniqueFactory]: The new entry.
+
+        Raises:
+            RegistryNameTakenError: If the name no longer refers to the expected technique.
+            TechniqueSelectorConflictError: If the name or a tag conflicts with another technique's name or tag.
+            TechniqueAdmissionError: If a tag repeats the technique's own name, a selector can't become a scenario
+                member, or the factory doesn't fit the scenarios it would join.
+        """
+        from pyrit.registry.components.scenario_registry import ScenarioRegistry
+
+        ScenarioRegistry.get_registry_singleton().get_class_names()
+        with self._lock:
+            self._check_available(instance, ignore=expected)
+            return super().replace_expected(
+                instance, name=name, expected=expected, tags=instance.technique_tags, metadata=metadata
+            )
+
+    def startup_clash(self, name: str, *, tags: Sequence[str] = ()) -> SelectorClash | None:
+        """
+        Say whether a technique's name or tags clash with what the startup scripts registered since this container
+        was built, by the rule registering a technique uses.
+
+        The startup scripts register those techniques again when the registries are rebuilt, so a saved technique
+        that clashes with one couldn't be restored then, even after the startup technique was deleted or a scan
+        replaced it.
+
+        Args:
+            name (str): The technique's name.
+            tags (Sequence[str]): The technique's tags. Defaults to none.
+
+        Returns:
+            SelectorClash | None: The first clash, or None.
+        """
+        with self._lock:
+            startup = dict(self._startup_selectors)
+        names = {startup_name.casefold(): startup_name for startup_name in startup}
+        tags_taken = {tag.casefold(): tag for startup_tags in startup.values() for tag in startup_tags}
+        return _selector_clash(name=name, tags=tags, names=names, tags_taken=tags_taken)
+
+    def _selector_tags(self, entry: RegistryEntry[AttackTechniqueFactory]) -> tuple[str, ...]:
+        """
+        Return a technique's tags, which select it as its name does.
+
+        Returns:
+            tuple[str, ...]: The technique's tags.
+        """
+        return tuple(entry.instance.technique_tags)
+
+    def _check_available(
+        self, factory: AttackTechniqueFactory, *, ignore: RegistryEntry[AttackTechniqueFactory] | None = None
+    ) -> None:
+        """
+        Check a technique against the registered ones, except one it replaces; the caller holds the instance lock.
+
+        Raises:
+            TechniqueSelectorConflictError: If the name or a tag conflicts with another technique's name or tag.
+            TechniqueAdmissionError: If a tag repeats the technique's own name, a selector can't become a scenario
+                member, or the factory doesn't fit the scenarios it would join.
+        """
+        entries = [entry for entry in self.get_all_instances() if entry is not ignore]
+        # Names are global, so a technique can't take a name, or a tag spelled like one, that another caller's
+        # private technique uses. A tag groups techniques, so the exact same tag can be used by every caller.
+        every_entry = [entry for entry in self.get_all_instances_of_every_owner() if entry is not ignore]
+        names = {entry.name.casefold(): entry.name for entry in every_entry}
+        tags = {tag.casefold(): tag for entry in every_entry for tag in entry.instance.technique_tags}
+        visible_names = {entry.name.casefold() for entry in entries}
+        visible_tags = {tag.casefold() for entry in entries for tag in entry.instance.technique_tags}
+        hidden_names = names.keys() - visible_names
+        hidden_tags = {folded: tag for folded, tag in tags.items() if folded not in visible_tags}
+        saved_clashes = _saved_selector_clashes(entries=entries, name=factory.name, tags=factory.technique_tags)
+        try:
+            # A clash with a technique the caller can't see says only that the selector is taken.
             folded_name = factory.name.casefold()
-            if folded_name in names:
-                raise ValueError(f"Technique '{factory.name}' already exists (names are case-insensitive)")
-            if folded_name in tags:
-                raise ValueError(f"Technique name '{factory.name}' conflicts with an aggregate tag")
+            if folded_name in hidden_names or folded_name in hidden_tags:
+                raise TechniqueSelectorConflictError(
+                    f"The technique name or tag '{factory.name}' is taken.", field="name"
+                )
             for tag in factory.technique_tags:
                 folded = tag.casefold()
-                if folded in names or folded == folded_name:
-                    raise ValueError(f"Tag '{tag}' conflicts with a technique name")
-                if folded in tags and tags[folded] != tag:
-                    raise ValueError(f"Tag '{tag}' conflicts with tag '{tags[folded]}'")
+                if folded in hidden_names or hidden_tags.get(folded, tag) != tag:
+                    raise TechniqueSelectorConflictError(f"The technique name or tag '{tag}' is taken.", field="tags")
+            clash = _selector_clash(name=factory.name, tags=factory.technique_tags, names=names, tags_taken=tags)
+            if clash is not None:
+                raise TechniqueSelectorConflictError(_registered_clash_message(clash), field=clash.field)
+            for tag in factory.technique_tags:
+                if tag.casefold() == folded_name:
+                    raise TechniqueAdmissionError(f"Tag '{tag}' repeats the technique's name")
+        except TechniqueSelectorConflictError:
+            # Code that catches the error would leave a saved technique standing in, so the clash is recorded.
+            for entry in saved_clashes:
+                _record_saved_entry_refusal(entry)
+            raise
+        try:
             _validate_generated_member_collisions(
                 class_name="ScenarioTechnique",
                 factories=[factory],
@@ -169,7 +411,30 @@ class TechniqueInstanceRegistry(DefaultInstanceRegistry["AttackTechniqueFactory"
             AttackTechniqueRegistry.get_registry_singleton().validate_scenario_pools(
                 {**{entry.name: entry.instance for entry in entries}, factory.name: factory}
             )
-            self.register(factory, name=factory.name, tags=factory.technique_tags)
+        except ValueError as error:
+            raise TechniqueAdmissionError(str(error)) from error
+
+
+class ProjectedEditableTechniqueSettings(TypedDict):
+    """
+    Editable settings projected onto registered names, for registry input.
+
+    Same key contract as ``EditableTechniqueSettings``: an absent key means the
+    setting is not editable, an explicit ``None`` means it is editable but unset.
+    Live targets and converters are replaced by their registry names; a setting
+    whose live value is not registered is dropped instead of projected.
+    ``description`` and the prompt fields pass through unchanged; ``simulation``
+    passes through unchanged (never ``None`` when present).
+    """
+
+    description: str | None
+    adversarial_chat: NotRequired[str | None]
+    adversarial_system_prompt: NotRequired[str | None]
+    adversarial_seed_prompt: NotRequired[str | None]
+    adversarial_prompt_template: NotRequired[str | None]
+    request_converters: NotRequired[list[str]]
+    response_converters: NotRequired[list[str]]
+    simulation: NotRequired[SimulationSettings]
 
 
 class AttackTechniqueRegistry(Registry["AttackTechniqueFactory", AttackTechniqueMetadata]):
@@ -211,7 +476,7 @@ class AttackTechniqueRegistry(Registry["AttackTechniqueFactory", AttackTechnique
                 is empty either way; the flag is accepted for parity with other
                 registries.
         """
-        from pyrit.scenario.core import ScorerOverridePolicy
+        from pyrit.scenario import ScorerOverridePolicy
 
         super().__init__(lazy_discovery=lazy_discovery)
         self.instances = TechniqueInstanceRegistry(instance_type=_attack_technique_factory_type)
@@ -314,27 +579,45 @@ class AttackTechniqueRegistry(Registry["AttackTechniqueFactory", AttackTechnique
         return self._with_replay_converter_roles(factory) if strict_json and request_converters else factory
 
     @staticmethod
-    def get_editable_settings(factory: AttackTechniqueFactory) -> dict[str, Any]:
+    def get_editable_settings(factory: AttackTechniqueFactory) -> ProjectedEditableTechniqueSettings:
         """
         Project supported factory fields onto registered names without reconstructing source state.
 
         Returns:
-            dict[str, Any]: Fields that can be represented losslessly through registry input.
+            ProjectedEditableTechniqueSettings: Fields that can be represented losslessly through registry input.
         """
         from pyrit.registry.resolution import reference_name
 
-        settings = factory.get_editable_settings()
-        for key in ("adversarial_chat", "request_converters", "response_converters"):
-            if key not in settings or settings[key] is None:
-                continue
-            component_type = ComponentType.TARGET if key == "adversarial_chat" else ComponentType.CONVERTER
-            values = [settings[key]] if key == "adversarial_chat" else settings[key]
-            names = [reference_name(component_type=component_type, value=value) for value in values]
-            if None in names:
-                del settings[key]
+        live = factory.get_editable_settings()
+        # Build in the factory's key order (description, adversarial chat, prompt
+        # fields, converters, simulation) so the projection only changes values.
+        projected: ProjectedEditableTechniqueSettings = {"description": live["description"]}
+        if "adversarial_chat" in live:
+            chat = live["adversarial_chat"]
+            if chat is None:
+                projected["adversarial_chat"] = None
             else:
-                settings[key] = names[0] if key == "adversarial_chat" else names
-        return settings
+                name = reference_name(component_type=ComponentType.TARGET, value=chat)
+                if name is not None:
+                    projected["adversarial_chat"] = name
+        for key in ("adversarial_system_prompt", "adversarial_seed_prompt", "adversarial_prompt_template"):
+            if key in live:
+                projected[key] = live[key]
+        for key in ("request_converters", "response_converters"):
+            if key in live:
+                names: list[str] = []
+                unregistered = False
+                for converter in live[key]:
+                    name = reference_name(component_type=ComponentType.CONVERTER, value=converter)
+                    if name is None:
+                        unregistered = True
+                        break
+                    names.append(name)
+                if not unregistered:
+                    projected[key] = names
+        if "simulation" in live:
+            projected["simulation"] = live["simulation"]
+        return projected
 
     @classmethod
     def get_editable_parameters(cls, factory: AttackTechniqueFactory) -> list[Parameter]:
@@ -382,9 +665,11 @@ class AttackTechniqueRegistry(Registry["AttackTechniqueFactory", AttackTechnique
             AttackTechniqueFactory: A validated copy retaining unedited and opaque source settings.
 
         Raises:
+            TechniquePromptError: If an edited adversarial prompt is blank, invalid, or uses unsupported variables.
             ValueError: If a supplied field is read-only, invalid, or no longer registered.
         """
         from pyrit.registry.resolution import resolve_constructor_args, resolve_reference_value
+        from pyrit.scenario.attack_techniques.attack_technique_factory import TechniquePromptError
 
         supplied = changes.model_fields_set - {"params"}
         if unsupported := supplied - self.get_editable_settings(source).keys():
@@ -405,6 +690,11 @@ class AttackTechniqueRegistry(Registry["AttackTechniqueFactory", AttackTechnique
         )
         for name in supplied - {"simulation", "request_converters", "response_converters"}:
             value = getattr(changes, name)
+            if name.startswith("adversarial_") and name != "adversarial_chat" and isinstance(value, str):
+                try:
+                    source.validate_adversarial_prompt(field=name, prompt=value)
+                except ValueError as error:
+                    raise TechniquePromptError(str(error), field=name) from error
             if name == "adversarial_chat" and value is not None:
                 value = resolve_reference_value(
                     component_type=ComponentType.TARGET, value=value, owner="Technique", name=name
@@ -488,9 +778,14 @@ class AttackTechniqueRegistry(Registry["AttackTechniqueFactory", AttackTechnique
         return converters
 
     @property
-    def catalog_revision(self) -> tuple[object, int]:
-        """Cache key for scenario selections, metadata, and estimates derived from registered factories."""
-        return self.instances, self.instances.revision
+    def catalog_revision(self) -> tuple[object, int, str | None]:
+        """
+        Cache key for scenario selections, metadata, and estimates derived from registered factories.
+
+        It includes whose private techniques the caller in scope sees, so a result derived from one
+        caller's private techniques is never reused for another.
+        """
+        return self.instances, self.instances.revision, self.instances.visibility_key
 
     def _discover(self) -> None:
         """Register no classes: attack class discovery belongs to ``AttackRegistry``."""
@@ -515,9 +810,60 @@ class AttackTechniqueRegistry(Registry["AttackTechniqueFactory", AttackTechnique
             tags (dict[str, str] | list[str] | None): Optional tags for categorisation.
                 Accepts a ``dict[str, str]`` or a ``list[str]`` (each string becomes a
                 key with value ``""``).
+
+        Raises:
+            SavedEntryReplacementError: If the name or one of the factory's technique tags would take the place of a
+                technique rebuilt from a saved recipe.
         """
+        self._refuse_saved_selector_clashes([(name, factory)])
+        self._register_technique(name=name, factory=factory, tags=tags)
+
+    def _register_technique(
+        self, *, name: str, factory: AttackTechniqueFactory, tags: dict[str, str] | list[str] | None
+    ) -> None:
         self.instances.register(factory, name=name, tags=tags)
         logger.debug(f"Registered attack technique factory: {name} ({factory.attack_class.__name__})")
+
+    def refuse_saved_selector_clashes(self, factories: Sequence[AttackTechniqueFactory]) -> None:
+        """
+        Refuse factories whose names or tags would take the place of a technique rebuilt from a saved recipe.
+
+        ``register_from_factories`` runs this too. A launch script that registers other entries for its techniques
+        runs it first, so a refused launch leaves none of them registered.
+
+        Args:
+            factories (Sequence[AttackTechniqueFactory]): The factories to be registered.
+
+        Raises:
+            SavedEntryReplacementError: If a factory clashes with a saved technique's name or tag.
+        """
+        self._refuse_saved_selector_clashes([(factory.name, factory) for factory in factories])
+
+    def _refuse_saved_selector_clashes(self, techniques: Sequence[tuple[str, AttackTechniqueFactory]]) -> None:
+        """
+        Refuse techniques whose name or tags would take the place of a technique rebuilt from a saved recipe.
+
+        Every clash is recorded before the error is raised, since a launch script that catches the error would
+        otherwise leave the saved technique standing in for its own.
+
+        Args:
+            techniques (Sequence[tuple[str, AttackTechniqueFactory]]): The name and factory of each technique.
+
+        Raises:
+            SavedEntryReplacementError: If a technique clashes with a saved technique's name or tag.
+        """
+        entries = self.instances.get_all_instances_of_every_owner()
+        clashes = [
+            entry
+            for name, factory in techniques
+            for entry in _saved_selector_clashes(entries=entries, name=name, tags=factory.technique_tags)
+        ]
+        for entry in clashes:
+            _record_saved_entry_refusal(entry)
+        if clashes:
+            raise SavedEntryReplacementError(
+                kind=str(clashes[0].metadata[SAVED_ENTRY_METADATA_KEY]), name=clashes[0].name
+            )
 
     def get_factories(self) -> dict[str, AttackTechniqueFactory]:
         """
@@ -603,7 +949,7 @@ class AttackTechniqueRegistry(Registry["AttackTechniqueFactory", AttackTechnique
         """
 
         @lru_cache(maxsize=1)
-        def cached(revision: tuple[object, int]) -> type[ScenarioTechnique]:
+        def cached(revision: tuple[object, int, str | None]) -> type[ScenarioTechnique]:
             technique_class = builder()
             technique_class._selection_catalog = (builder, revision[0])
             return technique_class
@@ -641,8 +987,7 @@ class AttackTechniqueRegistry(Registry["AttackTechniqueFactory", AttackTechnique
 
         The catalog's *default* — what runs when the caller selects nothing — is defined
         by exactly one of ``default_tags`` or ``default_names`` (or neither). Both build
-        the synthetic ``DEFAULT`` aggregate and are recorded on the class, returned by
-        ``ScenarioTechnique.default()``. When neither is given, or the chosen set matches
+        the synthetic ``DEFAULT`` aggregate. When neither is given, or the chosen set matches
         no pool technique (e.g. a custom initializer registers no ``light``-tagged
         factory), the default falls back to ``ALL``. The default is chosen per-scenario,
         so the same technique can be the default for one scenario and not another.
@@ -731,12 +1076,6 @@ class AttackTechniqueRegistry(Registry["AttackTechniqueFactory", AttackTechnique
 
         technique_cls.get_aggregate_tags = _get_aggregate_tags  # type: ignore[ty:invalid-assignment]
 
-        # Record the catalog's default only when a DEFAULT aggregate was actually built.
-        # When it wasn't, the attribute is left unset and ScenarioTechnique.default() owns
-        # the single ALL fallback — so the "no default -> ALL" rule lives in one place.
-        if default_member_names:
-            technique_cls._default_technique_value = "default"  # type: ignore[ty:unresolved-attribute]
-
         return technique_cls
 
     def register_from_factories(
@@ -752,11 +1091,16 @@ class AttackTechniqueRegistry(Registry["AttackTechniqueFactory", AttackTechnique
             factories (list[AttackTechniqueFactory]): Self-describing factories to
                 register. Each factory's ``name`` and ``technique_tags`` properties are
                 used directly.
+
+        Raises:
+            SavedEntryReplacementError: If a factory's name or tag would take the place of a technique rebuilt from
+                a saved recipe, which skipping the factory would quietly use instead. No factory is registered then.
         """
+        self.refuse_saved_selector_clashes(factories)
         for factory in factories:
             if factory.name not in self.instances:
                 tags: dict[str, str] = dict.fromkeys(factory.technique_tags, "")
-                self.register_technique(
+                self._register_technique(
                     name=factory.name,
                     factory=factory,
                     tags=tags,

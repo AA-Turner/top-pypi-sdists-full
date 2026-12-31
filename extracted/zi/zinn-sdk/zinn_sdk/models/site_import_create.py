@@ -36,6 +36,12 @@ class SiteImportCreate:
             so one 400,000-capture domain cannot consume the platform's whole archive allowance. Default: 2000.
         ownership_attested (bool | Unset): ⚠️ The customer's assertion that they control the domain, recorded because it
             cannot be reconstructed afterwards. It is **not** a legal control and is not presented as one. Default: False.
+        confirm_without_backup (bool | Unset): Go on although no backup of the target site can be made. The import
+            replaces the site's files. Where we can back the site up we always do that first and this field changes nothing.
+            Where we cannot, the request is refused with 422 and the code `backup_not_possible` or `backup_not_connected`
+            until this is true, except while the site is still being set up. Ask the site's owner before sending true. A
+            site that is not on our servers is always refused with 422 and the code `site_hosted_elsewhere`; leave `site_id`
+            out to get a download. Default: False.
     """
 
     source: SiteImportSource
@@ -48,6 +54,7 @@ class SiteImportCreate:
     crawl_depth: int | Unset = 2
     request_budget: int | Unset = 2000
     ownership_attested: bool | Unset = False
+    confirm_without_backup: bool | Unset = False
 
     def to_dict(self) -> dict[str, Any]:
         source = self.source.value
@@ -80,6 +87,8 @@ class SiteImportCreate:
 
         ownership_attested = self.ownership_attested
 
+        confirm_without_backup = self.confirm_without_backup
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -103,6 +112,8 @@ class SiteImportCreate:
             field_dict["request_budget"] = request_budget
         if ownership_attested is not UNSET:
             field_dict["ownership_attested"] = ownership_attested
+        if confirm_without_backup is not UNSET:
+            field_dict["confirm_without_backup"] = confirm_without_backup
 
         return field_dict
 
@@ -154,6 +165,8 @@ class SiteImportCreate:
 
         ownership_attested = d.pop("ownership_attested", UNSET)
 
+        confirm_without_backup = d.pop("confirm_without_backup", UNSET)
+
         site_import_create = cls(
             source=source,
             output=output,
@@ -165,6 +178,7 @@ class SiteImportCreate:
             crawl_depth=crawl_depth,
             request_budget=request_budget,
             ownership_attested=ownership_attested,
+            confirm_without_backup=confirm_without_backup,
         )
 
         return site_import_create

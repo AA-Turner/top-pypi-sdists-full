@@ -1,0 +1,1 @@
+import{t as e}from"./css-S8EyvLT4.js";import{o as t}from"./vendor-codemirror-DQgAIVpO.js";var n=t();function r({className:t,...r}){return(0,n.jsx)(`div`,{"data-slot":`skeleton`,className:e(`bg-muted animate-pulse rounded-md`,t),...r})}export{r as t};

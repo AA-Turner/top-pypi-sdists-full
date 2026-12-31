@@ -10,6 +10,8 @@ from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
+from probe.generated.units import BYTES_PER_MIB
+
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ...delivery.sender import track_call_writes
 from ...keep_secrets import make_text_scrub
@@ -19,16 +21,15 @@ from .attempts import AttemptBeats
 from .barrier import wait_for_last_seals
 from .bundles import Bundles, SealedBundle
 from .file_uploads import FileUploads
-from .phases import Phase, send_phase_spans
+from .pass_mark import PassMarkMixin
+from .phases import Phase, send_phase_events
 from .points import PointWriter
 from .prepare import PartPreparer, PendingBlob, PreparedPart
 from ....generated.samples import AttemptKind, AttemptOutcome, AttemptProgress, PartRole
 from ....generated.samples.capture import MAX_REFUSAL_CHARS, CaptureField
-from ....generated.samples.result import to_verdict
-from .wire import (  # PASS_MARK_ENV, read_env_pass_mark: `samples.read_env_pass_mark` stays importable
+from .wire import (  # noqa: F401 -- read_env_pass_mark: `samples.read_env_pass_mark` stays importable
     ITEM_MAX_BYTES,
     MAX_LOG_TAIL_BYTES,
-    PASS_MARK_ENV,
     PLAN_CAPTURE_FIELD,
     PLAN_FIELD,
     PLAN_FIELDS,
@@ -58,7 +59,7 @@ if TYPE_CHECKING:
 
 #: Items and bytes per journaled op; the drain merges ops up to the same caps (`coalesce.py`).
 OP_MAX_ITEMS = 1_000
-OP_MAX_BYTES = 4 * 1024 * 1024
+OP_MAX_BYTES = 4 * BYTES_PER_MIB
 #: Parts held for one step's bundles before the step's bundles close early (memory bound).
 WAITING_MAX = 5_000
 #: Seconds a part may wait on its step's bundles before they close early (S1): a kill loses at most this much.
@@ -76,7 +77,7 @@ def _get_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-class RunSamples:
+class RunSamples(PassMarkMixin):
     """One producer's view of a run's samples. Every method fails open: a Probe error warns once
     per method, is counted on ``failures``, and never reaches the trainer."""
 
@@ -492,9 +493,9 @@ class RunSamples:
         self._guard("weights", self._send, {BatchList.WEIGHTS: [row]})
 
     def record_phases(self, step: int, phases: Iterable[Phase | Mapping[str, Any]]) -> None:
-        """What each rank did during ``step`` (rollout, train, weight sync, eval), as `phase` spans
-        in ONE spans POST."""
-        self._guard("record_phases", send_phase_spans, self._run, step, list(phases))
+        """What each rank did during ``step`` (rollout, train, weight sync, eval), as `phase` timeline_events
+        in ONE timeline_events POST."""
+        self._guard("record_phases", send_phase_events, self._run, step, list(phases))
 
     def wait_for_producers(self, *, timeout: float | None = None) -> bool:
         """The owner's close barrier: wait (default `PROBE_SAMPLES_CLOSE_WAIT`, 120 s) until capture
@@ -535,89 +536,6 @@ class RunSamples:
                 f"({', '.join(field.value for field in CaptureField)}) with a reason. The other entries were sent."
             )
         return kept
-
-    def get_code_pass_mark(self) -> float | None:
-        """The pass mark this process's code sent (`plan(reward_max=)`, any producer of the run), else None."""
-        return self._root._code_mark
-
-    def _add_pass_mark(self, plan: dict) -> None:
-        """Until a mark went out, a plan with no code `reward_max` carries `PROBE_PASS_MARK` as `default_reward_max`,
-        which only fills a run with no mark (D22): a worker's env never replaces a code mark. Latched by the caller."""
-        root = self._root
-        if plan.get("reward_max") is not None:
-            return
-        if root._is_code_mark_due:
-            plan["reward_max"] = root._code_mark  # a code mark whose write was lost goes again, never the env's
-        elif (not root._has_pass_mark and plan.get("default_reward_max") is None
-              and (mark := self._read_pass_mark()) is not None):
-            plan["default_reward_max"] = mark
-
-    def _send_pass_mark(self, is_unjudged: bool) -> None:
-        """A lost code mark goes again (after any write); unjudged rewards (``is_unjudged``) get the env's mark when
-        no plan carried one, else one warning per run (D17) unless a task carries its own mark. Never guessed."""
-        root = self._root
-        if not root._is_code_mark_due and (root._has_pass_mark or not is_unjudged):
-            return
-        with root._mark_lock:
-            self._send_owed_mark(is_unjudged)
-
-    def _send_owed_mark(self, is_unjudged: bool) -> None:
-        """`_send_pass_mark` under the mark lock, which a newer `plan()` mark waits on."""
-        root = self._root
-        if root._is_code_mark_due:
-            if self._write_op({}, plan=to_wire_plan({"reward_max": root._code_mark})):
-                root._is_code_mark_due, root._has_pass_mark = False, True
-            return
-        if root._has_pass_mark or not is_unjudged:
-            return
-        mark = self._read_pass_mark()
-        if mark is not None:
-            if self._write_op({}, plan=to_wire_plan({"default_reward_max": mark})):
-                root._has_pass_mark = True
-            return
-        if root._has_task_mark:
-            return
-        self._warn_pass_mark(
-            f"probe: rewards went out with no pass mark and no `passed` check, so these rollouts read 'No pass/fail'. "
-            f"Set {PASS_MARK_ENV}=<mark> (the reward a rollout passes at) in the job's environment, or send each "
-            f"rollout's own check as `passed`. Training continues."
-        )
-
-    def _read_pass_mark(self) -> float | None:
-        """`PROBE_PASS_MARK`; a value that is not a finite number is left out with the one warning (never echoed)."""
-        mark, is_bad = read_env_pass_mark()
-        if is_bad:
-            self._warn_pass_mark(f"probe: {PASS_MARK_ENV} is set but is not a finite number, so it was left out and "
-                                 f"rollouts with no `passed` check read 'No pass/fail'. Training continues.")
-        return mark
-
-    def _check_verdict(self, part: dict) -> None:
-        """A part's `passed` is the grader's own check only as a real bool (a numpy bool too, made a bool): anything
-        else is left out, never coerced (`1.0` is a score, not a check), with one warning per process."""
-        if part.get("passed") is None:  # no check (a mapper's None too): nothing to say
-            part.pop("passed", None)
-            return
-        verdict = to_verdict(part["passed"])
-        if verdict is not None:
-            part["passed"] = verdict
-            return
-        del part["passed"]
-        root = self._root
-        with root._lock:
-            if "passed not bool" in root._warned:
-                return
-            root._warned.add("passed not bool")
-        _diagnostics.warn("probe: a sample's `passed` was not a bool, so it was left out (only True or False is a "
-                          "check; a number is a score). Later ones are not shown. Training continues.")
-
-    def _warn_pass_mark(self, message: str) -> None:
-        """The run's one pass-mark warning; never under a view's `_lock` (`log()` holds it while samples `plan()`)."""
-        root = self._root
-        with root._warn_lock:
-            if "pass mark" in root._warned:
-                return
-            root._warned.add("pass mark")
-        _diagnostics.warn(message)
 
     def _guard(self, what: str, call, *args):
         try:

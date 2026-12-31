@@ -23,6 +23,8 @@ from agntspace.security.prompt_guard import (
 )
 from agntspace.text.slug import ascii_slug
 from agntspace.vault.file_links import file_link, is_linkable_vault_path
+from agntspace.vault.output_versions import record_version
+from agntspace.vault.project_output import save_project_output
 from agntspace.vault.reader import dump_frontmatter, dump_frontmatter_block
 
 if TYPE_CHECKING:
@@ -3738,7 +3740,9 @@ TOOL_DEFINITIONS = [
             "failed, cancelled, stopped) and its steps' states. Call this BEFORE saying anything about "
             "a workflow run's progress or outcome; NEVER claim a run finished, failed or is running "
             "from memory. The result carries a true `total` and a count per status — NEVER report the "
-            "number of returned rows as the number of runs; page with offset."
+            "number of returned rows as the number of runs; page with offset. Each run's `standing` "
+            "holds `counts` (total, passed and a count per state), `at` (the step it is at: id, number, "
+            "label), `strip` (one state per counted step) and `next` (the action its page offers)."
         ),
         "input_schema": {
             "type": "object",
@@ -3756,7 +3760,11 @@ TOOL_DEFINITIONS = [
         "description": (
             "One stored workflow run in full: every step with its state, turn, attempts and the start "
             "of its result, why a step failed, the supervisor's moves and the files produced. Use the "
-            "run id that run_workflow or list_workflow_runs returned."
+            "run id that run_workflow or list_workflow_runs returned. To answer 'where is my run?' read "
+            "`standing`: `counts` gives 'N of M steps' (passed of total), `phases` each phase's own "
+            "counts, `next` the step the run is at and the action its page offers (open, deciding, "
+            "retry; null when it finished), and a failed step's `failure` says why and what can be "
+            "done. These are the numbers the run page shows; NEVER estimate progress yourself."
         ),
         "input_schema": {
             "type": "object",
@@ -5369,6 +5377,13 @@ class ToolExecutor:
                 return {"error": f"Contract blocked: {result.reason}"}
             if result.requires_confirmation or contract_action == "delete_transaction":
                 gate_fn = getattr(self, "_confirmation_gate_fn", None)
+                if tool_name == "send_email" and tool_input.get("attachments"):
+                    from agntspace.integrations.email_outbound import prepare_attachment_review
+
+                    tool_input = dict(tool_input)
+                    refusal = prepare_attachment_review(self, tool_input)
+                    if refusal:
+                        return refusal
                 if tool_name == "browser_submit" and isinstance(tool_input, dict) and "_preview" not in tool_input:
                     # B3: this path runs on a worker thread, so the sync bridge is
                     # safe here (it refuses by itself if it ever finds a loop).
@@ -5755,12 +5770,24 @@ class ToolExecutor:
         return {"ok": True, **await learning.guidance(to)}
 
     def _exec_send_email(self, inp: dict) -> dict:
+        from agntspace.integrations.email_outbound import ReviewedAttachments
+
         em, aid, refusal = self._email_account(inp)
         if refusal:
             return refusal
         atts, refusal = self._email_attachments(inp, em)
         if refusal:
             return refusal
+        reviewed = inp.get("attachments")
+        if isinstance(reviewed, ReviewedAttachments):
+            # Verify the exact in-memory bytes handed to the adapter. A file
+            # can change between the approval check and this worker's read.
+            current = ReviewedAttachments(reviewed, aid, self._mailbox_of(em), atts)
+            if current.binding != reviewed.binding:
+                return {
+                    "ok": False, "sent": False, "reason": "attachment_revision_changed",
+                    "error": "The mailbox or attachments changed after review. Ask again. Nothing was sent.",
+                }
         policy = self._outbound_policy()
         reply_to = str(inp.get("reply_to_uid") or "").strip() or None
         result = em.send_email(
@@ -14270,19 +14297,17 @@ class ToolExecutor:
         # different themes write to the same path → second wins, first
         # disappears (the 2026-04-28 archer-futura regression). The
         # theme-name itself is already slug-safe (alnum + hyphen).
-        slug = re.sub(r"[^a-zA-Z0-9]+", "-", title).strip("-")[:80].lower()
+        slug = re.sub(r"[^a-zA-Z0-9]+", "-", title).strip("-")[:80].lower() or "presentation"
         if theme_cfg is not None and theme_name and theme_name != "default":
             theme_slug = re.sub(r"[^a-zA-Z0-9]+", "-", theme_name).strip("-").lower()
             filename = f"{slug}__{theme_slug}.pptx"
         else:
             filename = f"{slug}.pptx"
 
-        out_dir = self._vault.paths.resolve(f"projects/{project_slug}/output")
-        out_dir.mkdir(parents=True, exist_ok=True)
-        out_path = out_dir / filename
-
         try:
-            prs.save(str(out_path))
+            output = save_project_output(self._writer, project_slug, filename, prs.save)
+            out_path = output.path
+            filename = out_path.name
         except Exception as e:
             return {"error": f"Failed to save presentation: {e}"}
 
@@ -14313,7 +14338,7 @@ class ToolExecutor:
         deck_preview: dict | None = None
         try:
             deck_html = self._render_deck_html(theme_cfg, title, subtitle, slides_data)
-            preview_rel = self._write_deck_preview(out_path, deck_html)
+            preview_rel = str(output.write_preview(deck_html).relative_to(vault_root))
             deck_preview = {
                 "id": f"deck:{rel_path}",
                 "title": title,
@@ -14351,7 +14376,10 @@ class ToolExecutor:
                 f" Say 'ingest this into <kb>' to add it to a knowledge base."
             ),
         }
-        self._refresh_presentation_summary(result, out_path, vault_root, metadata=companion_metadata)
+        self._refresh_presentation_summary(
+            result, out_path, vault_root, metadata=companion_metadata, create_companion=output.write_companion,
+        )
+        result.update(record_version(output, title))
         if deck_preview is not None:
             self._attach_deck_preview(result, deck_preview)
         return result
@@ -14410,12 +14438,10 @@ class ToolExecutor:
                     doc.add_paragraph(bullet.strip(), style="List Bullet")
 
         slug = re.sub(r"[^a-zA-Z0-9]+", "-", title).strip("-")[:80].lower() or "document"
-        filename = f"{slug}.docx"
-        out_dir = self._vault.paths.resolve(f"projects/{project_slug}/output")
-        out_dir.mkdir(parents=True, exist_ok=True)
-        out_path = out_dir / filename
         try:
-            doc.save(str(out_path))
+            output = save_project_output(self._writer, project_slug, f"{slug}.docx", doc.save)
+            out_path = output.path
+            filename = out_path.name
         except Exception as e:
             return {"error": f"Failed to save document: {e}"}
 
@@ -14449,8 +14475,7 @@ class ToolExecutor:
                 if isinstance(bullet, str) and bullet.strip():
                     lines.append(f"- {bullet.strip()}")
             lines.append("")
-        companion_path = out_dir / f"{slug}.docx.md"
-        companion_path.write_text("\n".join(lines), encoding="utf-8")
+        companion_path = output.write_companion("\n".join(lines))
 
         vault_root = self._vault.paths.root_dir if self._vault.paths else self._vault.vault_dir.parent
         try:
@@ -14479,6 +14504,7 @@ class ToolExecutor:
         }
         result = {
             "created": True,
+            **record_version(output, title),
             "path": rel_path,
             "companion": companion_rel,
             "project": project_slug,
@@ -14571,12 +14597,10 @@ class ToolExecutor:
             wb.create_sheet(title="Sheet1")
 
         slug = re.sub(r"[^a-zA-Z0-9]+", "-", title).strip("-")[:80].lower() or "spreadsheet"
-        filename = f"{slug}.xlsx"
-        out_dir = self._vault.paths.resolve(f"projects/{project_slug}/output")
-        out_dir.mkdir(parents=True, exist_ok=True)
-        out_path = out_dir / filename
         try:
-            wb.save(str(out_path))
+            output = save_project_output(self._writer, project_slug, f"{slug}.xlsx", wb.save)
+            out_path = output.path
+            filename = out_path.name
         except Exception as e:
             return {"error": f"Failed to save spreadsheet: {e}"}
 
@@ -14612,8 +14636,7 @@ class ToolExecutor:
                     lines.append("")
                     lines.append(f"*Showing 50 of {len(_rows)} rows — the full sheet is in {filename}.*")
             lines.append("")
-        companion_path = out_dir / f"{slug}.xlsx.md"
-        companion_path.write_text("\n".join(lines), encoding="utf-8")
+        companion_path = output.write_companion("\n".join(lines))
 
         vault_root = self._vault.paths.root_dir if self._vault.paths else self._vault.vault_dir.parent
         try:
@@ -14632,6 +14655,7 @@ class ToolExecutor:
         rel_posix = rel_path.replace("\\", "/")
         return {
             "created": True,
+            **record_version(output, title),
             "path": rel_path,
             "companion": companion_rel,
             "project": project_slug,
@@ -15306,14 +15330,12 @@ class ToolExecutor:
 
         # Save to project output/.
         slug = re.sub(r"[^a-zA-Z0-9]+", "-", title).strip("-")[:80].lower() or "infographic"
-        filename = f"{slug}.svg"
-
-        out_dir = self._vault.paths.resolve(f"projects/{project_slug}/output")
-        out_dir.mkdir(parents=True, exist_ok=True)
-        out_path = out_dir / filename
-
         try:
-            out_path.write_text(svg, encoding="utf-8")
+            output = save_project_output(
+                self._writer, project_slug, f"{slug}.svg", lambda stream: stream.write(svg.encode("utf-8")),
+            )
+            out_path = output.path
+            filename = out_path.name
         except Exception as e:
             return {"error": f"Failed to save infographic: {e}"}
 
@@ -15371,9 +15393,8 @@ class ToolExecutor:
                     companion_lines.append(f"{prefix}{text}")
                 companion_lines.append("")
 
-        companion_path = out_dir / f"{slug}.svg.md"
         try:
-            companion_path.write_text("\n".join(companion_lines), encoding="utf-8")
+            companion_path = output.write_companion("\n".join(companion_lines))
         except Exception as e:
             log.warning("Failed to write infographic companion .md: %s", e)
             companion_path = None  # type: ignore[assignment]
@@ -15407,6 +15428,7 @@ class ToolExecutor:
 
         return {
             "created": True,
+            **record_version(output, title),
             "path": rel_path,
             "companion": companion_rel,
             "project": project_slug,
@@ -15994,12 +16016,16 @@ class ToolExecutor:
             return {"pushed": 0, "skipped": f"schedule_error: {exc.__class__.__name__}"}
 
     @staticmethod
-    def _refresh_presentation_summary(result, pptx_path, vault_root, *, metadata=None, previous_deck=None):
+    def _refresh_presentation_summary(
+        result, pptx_path, vault_root, *, metadata=None, previous_deck=None, create_companion=None,
+    ):
         """Report summary failures separately from a successfully saved presentation."""
         from agntspace.agent.deck_summary import SummaryConflict, refresh_summary
 
         try:
-            companion = refresh_summary(pptx_path, metadata=metadata, previous_deck=previous_deck)
+            companion = refresh_summary(
+                pptx_path, metadata=metadata, previous_deck=previous_deck, create_companion=create_companion,
+            )
             try:
                 result["companion"] = str(companion.relative_to(vault_root))
             except ValueError:

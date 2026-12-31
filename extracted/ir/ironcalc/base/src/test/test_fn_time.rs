@@ -192,7 +192,7 @@ fn test_time_function_precision_edge_cases() {
         ("B3", "=MINUTE(999.75)"),    // Multiple days, extract minute
         // Boundary conditions at rollover points
         ("C1", "=TIME(24,60,60)"), // Should normalize to next day (00:01:00)
-        ("C2", "=HOUR(0.999999999)"), // Almost 24 hours should be 23
+        ("C2", "=HOUR(0.999999999)"), // 23:59:59.9999 rounds to midnight
         ("C3", "=MINUTE(0.999999999)"), // Almost 24 hours, extract minutes
         ("C4", "=SECOND(0.999999999)"), // Almost 24 hours, extract seconds
         // Precision at boundaries
@@ -208,7 +208,7 @@ fn test_time_function_precision_edge_cases() {
 
     // Boundary normalization
     assert_eq!(model._get_text("C1"), *"0.042361111"); // 24:60:60 = 01:01:00 (normalized)
-    assert_eq!(model._get_text("C2"), *"23"); // Almost 24 hours = 23:xx:xx
+    assert_eq!(model._get_text("C2"), *"0"); // Rounded to the second: 00:00:00
 
     // High precision should be handled correctly
     let result_d1 = model._get_text("D1").parse::<f64>().unwrap();
@@ -374,8 +374,15 @@ fn test_time_component_extraction_comprehensive() {
     );
 
     // Test precision at boundaries
-    let (hour, _, _) = test_component_extraction("0.041666666"); // Just under 1:00 AM
-    assert_eq!(hour, "0");
+    // 00:59:59.99994 rounds to the second: 1:00:00
+    let (hour, _, _) = test_component_extraction("0.041666666");
+    assert_eq!(hour, "1");
+
+    let (hour, minute, second) = test_component_extraction("0.04166"); // 00:59:59.42
+    assert_eq!(
+        (hour, minute, second),
+        ("0".to_string(), "59".to_string(), "59".to_string())
+    );
 
     let (hour, _, _) = test_component_extraction("0.041666667"); // Exactly 1:00 AM
     assert_eq!(hour, "1");
@@ -401,7 +408,7 @@ fn test_time_component_function_errors() {
         ("A4", "=HOUR(1, 2)"),   // Too many arguments
         ("A5", "=MINUTE(1, 2)"), // Too many arguments
         ("A6", "=SECOND(1, 2)"), // Too many arguments
-        // Negative values should return #NUM!
+        // Negative values are times of day on dates before the epoch
         ("B1", "=HOUR(-0.5)"),        // Negative value
         ("B2", "=MINUTE(-1)"),        // Negative value
         ("B3", "=SECOND(-1)"),        // Negative value
@@ -418,13 +425,14 @@ fn test_time_component_function_errors() {
     assert_eq!(model._get_text("A5"), *"#ERROR!");
     assert_eq!(model._get_text("A6"), *"#ERROR!");
 
-    // Negative values should return #NUM!
-    assert_eq!(model._get_text("B1"), *"#NUM!");
-    assert_eq!(model._get_text("B2"), *"#NUM!");
-    assert_eq!(model._get_text("B3"), *"#NUM!");
-    assert_eq!(model._get_text("B4"), *"#NUM!");
-    assert_eq!(model._get_text("B5"), *"#NUM!");
-    assert_eq!(model._get_text("B6"), *"#NUM!");
+    // In the IronCalc date system -0.5 is 1899-12-29 12:00 and -0.000001 is
+    // 1899-12-29 23:59:59.91, which rounds to the second: 1899-12-30 00:00:00
+    assert_eq!(model._get_text("B1"), *"12");
+    assert_eq!(model._get_text("B2"), *"0");
+    assert_eq!(model._get_text("B3"), *"0");
+    assert_eq!(model._get_text("B4"), *"0");
+    assert_eq!(model._get_text("B5"), *"0");
+    assert_eq!(model._get_text("B6"), *"0");
 }
 
 #[test]
@@ -488,12 +496,9 @@ fn test_time_function_extreme_values() {
         ("D3", "=SECOND(0.999999999999)"),
     ]);
 
-    // Large fractional inputs should be floored and normalized
-    let result_a1 = model._get_text("A1").parse::<f64>().unwrap();
-    assert!(
-        (0.0..1.0).contains(&result_a1),
-        "Result should be valid time fraction"
-    );
+    // Large fractional inputs are floored, then rejected above 32767
+    assert_eq!(model._get_text("A1"), *"#NUM!");
+    assert_eq!(model._get_text("A2"), *"#NUM!");
 
     // Component extraction should work with very large values
     let hour_b1 = model._get_text("B1").parse::<i32>().unwrap();
@@ -575,37 +580,42 @@ fn test_performance_stress_with_extreme_values() {
         ("B2", "=MINUTE(1e15)"),
         ("B3", "=SECOND(1e15)"),
         // Edge of floating point precision
-        ("C1", "=HOUR(1.7976931348623157e+308)"), // Near max f64
-        ("C2", "=HOUR(2.2250738585072014e-308)"), // Near min positive f64
+        ("C1", "=HOUR(1.7976931348623157e+307)"), // Near max f64
+        ("C2", "=HOUR(2.2250738585072014e-307)"), // Near min positive f64
         // Multiple TIME function calls with large values
         ("D1", "=TIME(1000000, 1000000, 1000000)"), // Large normalized values
         ("D2", "=HOUR(D1)"),                        // Extract from large TIME result
         ("D3", "=MINUTE(D1)"),
         ("D4", "=SECOND(D1)"),
+        // Boundary of the accepted component range
+        ("E1", "=TIME(32767, 0, 0)"),
+        ("E2", "=TIME(32768, 0, 0)"),
     ]);
 
-    // All results should be valid (not errors) even with extreme inputs
-    for cell in ["A1", "A2", "A3", "B1", "B2", "B3", "D1", "D2", "D3", "D4"] {
-        let result = model._get_text(cell);
-        assert!(
-            result != *"#ERROR!" && result != *"#NUM!" && result != *"#VALUE!",
-            "Cell {cell} should not error with extreme values: {result}",
-        );
-    }
+    // Compared against TIME_HOUR_MINUTE_SECOND_issue_1362.xlsx
+    assert_eq!(model._get_text("A1"), *"#NUM!");
+    assert_eq!(model._get_text("A2"), *"#NUM!");
+    assert_eq!(model._get_text("A3"), *"#NUM!");
 
-    // Results should be mathematically valid
-    let hour_b1 = model._get_text("B1").parse::<i32>().unwrap();
-    let minute_b2 = model._get_text("B2").parse::<i32>().unwrap();
-    let second_b3 = model._get_text("B3").parse::<i32>().unwrap();
+    assert_eq!(model._get_text("B1"), *"#NUM!");
+    assert_eq!(model._get_text("B2"), *"#NUM!");
+    assert_eq!(model._get_text("B3"), *"#NUM!");
 
-    assert!((0..=23).contains(&hour_b1));
-    assert!((0..=59).contains(&minute_b2));
-    assert!((0..=59).contains(&second_b3));
+    assert_eq!(model._get_text("C1"), *"#NUM!");
+    assert_eq!(model._get_text("C2"), *"0");
 
-    // TIME function results should be valid time fractions
-    let time_d1 = model._get_text("D1").parse::<f64>().unwrap();
+    assert_eq!(model._get_text("D1"), *"#NUM!");
+    assert_eq!(model._get_text("D2"), *"#NUM!");
+    assert_eq!(model._get_text("D3"), *"#NUM!");
+    assert_eq!(model._get_text("D4"), *"#NUM!");
+
+    assert_eq!(model._get_text("E1"), *"0.291666667");
+    assert_eq!(model._get_text("E2"), *"#NUM!");
+
+    // TIME at the upper boundary should be a valid time fraction
+    let time_e1 = model._get_text("E1").parse::<f64>().unwrap();
     assert!(
-        (0.0..1.0).contains(&time_d1),
+        (0.0..1.0).contains(&time_e1),
         "TIME result should be valid fraction"
     );
 }

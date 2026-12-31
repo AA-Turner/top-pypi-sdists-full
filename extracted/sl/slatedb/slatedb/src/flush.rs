@@ -1,14 +1,13 @@
 use crate::db::DbInner;
-use crate::db_state::{SsTableHandle, SsTableId};
+use crate::db_state::{SsTableHandle, SsTableId, SstEpoch};
 use crate::error::SlateDBError;
 #[cfg(test)]
 use crate::format::sst::EncodedSsTable;
-use crate::iter::RowEntryIterator;
-use crate::mem_table::KVTable;
+use crate::iter::{row_entry_iterator_enum, RowEntryIterator};
+use crate::mem_table::{KVTable, MemTableIterator};
 use crate::merge_operator::{MergeOperatorIterator, MergeOperatorRequiredIterator};
 use crate::oracle::Oracle;
 use crate::read_trace::ReadTrace;
-use crate::reader::DbStateReader;
 use crate::retention_iterator::RetentionIterator;
 use crate::retrying_object_store::RetryingObjectStore;
 use crate::tablestore::EncodedSsTableWriter;
@@ -20,6 +19,15 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::{JoinError, JoinSet};
 use tokio_util::sync::CancellationToken;
 use ulid::Ulid;
+
+row_entry_iterator_enum! {
+    /// The entries of an immutable memtable that a flush writes, with or without
+    /// a merge operator.
+    enum FlushMerge {
+        MergeOperator(Box<MergeOperatorIterator<MemTableIterator>>),
+        MergeOperatorRequired(Box<MergeOperatorRequiredIterator<MemTableIterator>>),
+    }
+}
 
 /// Best-effort cleanup after a writer fails partway through.
 ///
@@ -204,6 +212,7 @@ impl DbInner {
         let Some(mut prefix) = prefixes.next() else {
             return Ok(Vec::new());
         };
+        let writer_epoch = self.state.read().state().manifest.value.writer_epoch;
         let mut entries = self.iter_imm_table(imm_table, min_retention_seq).await?;
         let mut uploads = PendingSstUploads::new(upload_slots);
         let mut active: Option<(EncodedSsTableWriter, OwnedSemaphorePermit)> = None;
@@ -222,8 +231,11 @@ impl DbInner {
                         .ok_or(SlateDBError::InvalidDBState)?;
                     let permit = uploads.acquire().await?;
                     active = Some((
-                        self.table_store
-                            .table_writer(SsTableId::from(id), Some(prefix.clone())),
+                        self.table_store.table_writer(
+                            SsTableId::from(id),
+                            Some(prefix.clone()),
+                            SstEpoch::Writer(writer_epoch),
+                        ),
                         permit,
                     ));
                 }
@@ -358,29 +370,25 @@ impl DbInner {
         &self,
         imm_table: Arc<KVTable>,
         min_retention_seq: Option<u64>,
-    ) -> Result<RetentionIterator<Box<dyn RowEntryIterator>>, SlateDBError> {
-        let state = self.state.read().view();
-
+    ) -> Result<RetentionIterator<FlushMerge>, SlateDBError> {
         let merge_iter = if let Some(merge_operator) = self.flush_merge_operator.clone() {
-            Box::new(MergeOperatorIterator::new(
+            FlushMerge::MergeOperator(Box::new(MergeOperatorIterator::new(
                 merge_operator,
                 imm_table.iter(),
                 false,
                 min_retention_seq,
                 ReadTrace::none(),
-            ))
+            )))
         } else {
-            Box::new(MergeOperatorRequiredIterator::new(imm_table.iter()))
-                as Box<dyn RowEntryIterator>
+            FlushMerge::MergeOperatorRequired(Box::new(MergeOperatorRequiredIterator::new(
+                imm_table.iter(),
+            )))
         };
         let mut iter = RetentionIterator::new(
             merge_iter,
-            None,
             min_retention_seq,
             false,
             imm_table.last_tick(),
-            self.system_clock.clone(),
-            Arc::new(state.core().sequence_tracker.clone()),
             None,
         )
         .await?;
@@ -468,7 +476,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let block_count = index.borrow().block_meta().len();
+        let block_count = index.len();
         let blocks = db
             .inner
             .table_store

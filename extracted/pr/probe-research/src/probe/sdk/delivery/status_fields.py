@@ -26,6 +26,7 @@ class StatusField(StrEnum):
     AUTH_BLOCKED_SINCE = "auth_blocked_since"
     REFUSED_FINGERPRINTS = "refused_fingerprints"
     SCOPE_REFUSED_FINGERPRINTS = "scope_refused_fingerprints"
+    REFUSED_KEY_VARIABLES = "refused_key_variables"
     HELD = "held"
     CLOSE_HELD = "close_held"
     SCOPE_HELD = "scope_held"
@@ -88,6 +89,8 @@ class WrittenStatus(TypedDict, total=False):
     refused_fingerprints: dict[str, str]
     #: Subset of `refused_fingerprints` whose refusal was a scope/project 403, not a dead credential.
     scope_refused_fingerprints: dict[str, str]
+    #: Credential fingerprint of `refused_fingerprints` -> the variables that send what it holds; [] when a sign-in may.
+    refused_key_variables: dict[str, list[str]]
     held: int
     #: Of `held`, closes waiting on their run's writes in another queue.
     close_held: int

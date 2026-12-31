@@ -140,9 +140,10 @@ def get_task_class(task: str, framework: str) -> Any:
         # to the right pip install command.
         from tracebloc.compat.frameworks import (
             extra_for_module,
+            import_failure,
+            is_missing,
             require_framework,
         )
-        from tracebloc.exceptions import FrameworkNotInstalledError
 
         require_framework(framework, purpose=f"uploading {task} models")
 
@@ -151,19 +152,14 @@ def get_task_class(task: str, framework: str) -> Any:
             mod = importlib.import_module(module_path)
         except ImportError as exc:
             # A secondary optional dep (e.g. peft, transformers, timm)
-            # might be missing even after the primary framework check.
-            # Re-raise with extras guidance if we recognise the name.
-            missing = getattr(exc, "name", None)
-            extra = extra_for_module(missing) if missing else None
-            if extra:
-                raise FrameworkNotInstalledError(
-                    f"'{missing}' is not installed (required for "
-                    f"uploading {task} models).\n"
-                    f"\n"
-                    f"Install it with:\n"
-                    f"    pip install 'tracebloc[{extra}]'"
-                ) from None
-            raise
+            # might be missing, or installed and broken, even after the
+            # primary framework check. Re-raise with extras guidance if we
+            # recognise the name.
+            failed = (exc.name or "").split(".", 1)[0]
+            if not failed or not extra_for_module(failed):
+                raise
+            cause = None if is_missing(failed, exc) else exc
+            raise import_failure(failed, exc, f"uploading {task} models") from cause
         cls = getattr(mod, class_name)
         _TASK_CLASS_REGISTRY[key] = cls
         return cls

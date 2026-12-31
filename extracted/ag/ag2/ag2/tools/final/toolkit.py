@@ -12,6 +12,7 @@ from ag2.exceptions import ToolConflictError
 from ag2.middleware import BaseMiddleware, ToolMiddleware
 from ag2.tools.schemas import ToolSchema
 from ag2.tools.tool import Tool
+from ag2.types import Omittable, omit
 
 from .function_tool import FunctionParameters, FunctionTool, tool
 
@@ -44,9 +45,15 @@ class Toolkit(Tool):
         """Copy the discovered state before resolving members for one turn."""
         return copy(self)
 
+    def _bind_registration(self, declaration: Tool) -> None:
+        super()._bind_registration(declaration)
+        if isinstance(declaration, Toolkit):
+            for name, member in self._tools.items():
+                member._bind_registration(declaration._tools[name])
+
     def _add_tool(self, tool: Tool | Callable[..., Any], *, unsafe: bool = False) -> None:
         t = FunctionTool.ensure_tool(tool)
-        if isinstance(t, FunctionTool):
+        if self._middleware and isinstance(t, FunctionTool):
             t = t.with_middleware(*self._middleware)
 
         if not unsafe and t.name in self._tools:
@@ -74,6 +81,7 @@ class Toolkit(Tool):
         name: str | None = None,
         description: str | None = None,
         schema: FunctionParameters | None = None,
+        output_schema: Omittable[dict[str, Any] | None] = omit,
         sync_to_thread: bool = True,
         timeout: float | None = None,
         middleware: Iterable[ToolMiddleware] = (),
@@ -87,6 +95,7 @@ class Toolkit(Tool):
         name: str | None = None,
         description: str | None = None,
         schema: FunctionParameters | None = None,
+        output_schema: Omittable[dict[str, Any] | None] = omit,
         sync_to_thread: bool = True,
         timeout: float | None = None,
         middleware: Iterable[ToolMiddleware] = (),
@@ -99,6 +108,7 @@ class Toolkit(Tool):
         name: str | None = None,
         description: str | None = None,
         schema: FunctionParameters | None = None,
+        output_schema: Omittable[dict[str, Any] | None] = omit,
         sync_to_thread: bool = True,
         timeout: float | None = None,
         middleware: Iterable[ToolMiddleware] = (),
@@ -109,6 +119,7 @@ class Toolkit(Tool):
                 name=name,
                 description=description,
                 schema=schema,
+                output_schema=output_schema,
                 sync_to_thread=sync_to_thread,
                 timeout=timeout,
                 middleware=middleware,

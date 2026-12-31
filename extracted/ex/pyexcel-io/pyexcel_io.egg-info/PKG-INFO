@@ -1,9 +1,9 @@
 Metadata-Version: 2.4
 Name: pyexcel-io
-Version: 0.6.13
+Version: 0.6.14
 Summary: A python library to read and write structured data in csv, zipped csvformat and to/from databases
 Home-page: https://github.com/pyexcel/pyexcel-io
-Download-URL: https://github.com/pyexcel/pyexcel-io/archive/0.6.13.tar.gz
+Download-URL: https://github.com/pyexcel/pyexcel-io/archive/0.6.14.tar.gz
 Author: C.W.
 Author-email: info@pyexcel.org
 License: New BSD
@@ -282,7 +282,7 @@ New BSD License
 
 
 
-23 contributors
+26 contributors
 ================================================================================
 
 In alphabetical order:
@@ -300,6 +300,9 @@ In alphabetical order:
 * `Nash Aschenbath <https://github.com/Aschenbath>`_
 * `Orxan Mammadov <https://github.com/orxanmammadov>`_
 * `Quantai <https://github.com/quantai1314>`_
+* `resenorlando <https://github.com/resenorlando>`_
+* `sangcodex <https://github.com/sangcodex>`_
+* `ScrolListry <https://github.com/ScrolListry>`_
 * `ShaheedHaque <https://github.com/ShaheedHaque>`_
 * `SleepyBeethoven <https://github.com/SleepyBeethoven>`_
 * `Stephen J. Fuhry <https://github.com/fuhrysteve>`_
@@ -313,6 +316,27 @@ In alphabetical order:
 
 Change log
 ================================================================================
+
+0.6.14 - 30.12.2026
+--------------------------------------------------------------------------------
+
+**updated**
+
+#. Import a row into a SQL table when its last cells are missing.
+#. Honor the requested encoding when writing CSVZ and TSVZ sheets.
+#. Read a CSV cell with commas as an integer only when they group thousands, so
+   12,50 and 1,2,3 stay as text.
+#. Read a signed CSV integer with grouped thousands, such as -1,234, as an
+   integer.
+#. Keep the leading zeros of a signed CSV cell, such as -007, as already done
+   without the sign.
+#. Read CR-delimited CSV and TSV from text, bytes, BytesIO and UTF-8 memory maps
+   without changing quoted line breaks.
+#. Pass bulk_size of save_data on to the SQL table writer.
+#. Write ODS dates with four-digit years on platforms where strftime drops
+   leading zeros.
+#. Reject trailing text after positive ODS times and durations, as for negative
+   durations.
 
 0.6.13 - 29.12.2026
 --------------------------------------------------------------------------------

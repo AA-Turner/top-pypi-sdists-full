@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from probe.generated.api_paths import FEEDBACK, SERVER_FEATURES
+
 from ...foundation.keep_secrets import (
     KEEP_SECRETS_FEATURE,
     KEEP_SECRETS_HEADER,
@@ -44,7 +46,7 @@ MAX_SHOWN_PATH_CHARS = 160
 _MAX_FIELDS = 1000
 _CONFIG_PATH = re.compile(r"(?:^|/)config(?:/|$)")
 #: Stores its text as sent, unchecked, so its answer cannot say what was kept.
-_UNCHECKED_ROUTE = "/v1/feedback"
+_UNCHECKED_ROUTE = FEEDBACK
 _PANE_ROUTE = re.compile(r"/(?:panes|visuals)(?:/|$)")
 _KEPT_ONCE_ADVICE = "A config, pane or visual needs it again on each later save."
 _LOCK = threading.RLock()
@@ -304,7 +306,7 @@ def can_server_keep_over(transport: Any) -> bool | None:
     from .. import errors
 
     try:
-        listed = transport.get("/v1/server/features")
+        listed = transport.get(SERVER_FEATURES)
     except errors.NotFoundError:
         return False  # a server from before the list
     except Exception:  # noqa: BLE001 -- a notice never fails a command

@@ -8,10 +8,12 @@ import json
 from dataclasses import dataclass
 from http import HTTPStatus
 
+from probe.generated.units import BYTES_PER_KIB, BYTES_PER_MIB
+
 #: A request head at most (the stream's buffer limit too).
-MAX_HEAD_BYTES = 64 * 1024
+MAX_HEAD_BYTES = 64 * BYTES_PER_KIB
 #: A request body at most; a bigger one answers 413.
-MAX_BODY_BYTES = 64 * 1024 * 1024
+MAX_BODY_BYTES = 64 * BYTES_PER_MIB
 #: Headers that describe one hop, never passed on (RFC 9110 §7.6.1), plus the framing this side redoes.
 HOP_HEADERS = frozenset({"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection",
                          "te", "trailer", "transfer-encoding", "upgrade", "host", "content-length", "expect"})  # fmt: skip

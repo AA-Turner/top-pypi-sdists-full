@@ -20,6 +20,8 @@ class EmailMarketingColdEnrolResult:
         bought_google_signin (int): Leads bought through Find leads that were not enrolled because every mailbox on the
             sequence is connected with Sign in with Google; bought leads are never sent through the Google sign-in (connect
             an SMTP or Microsoft mailbox to email them).
+        no_agreement (int): Leads saved from an email message in Gmail that were not enrolled because nobody confirmed
+            that the person agreed to receive emails. No sequence writes to them.
     """
 
     added: int
@@ -27,6 +29,7 @@ class EmailMarketingColdEnrolResult:
     suppressed: int
     invalid: int
     bought_google_signin: int
+    no_agreement: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -40,6 +43,8 @@ class EmailMarketingColdEnrolResult:
 
         bought_google_signin = self.bought_google_signin
 
+        no_agreement = self.no_agreement
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -49,6 +54,7 @@ class EmailMarketingColdEnrolResult:
                 "suppressed": suppressed,
                 "invalid": invalid,
                 "bought_google_signin": bought_google_signin,
+                "no_agreement": no_agreement,
             }
         )
 
@@ -67,12 +73,15 @@ class EmailMarketingColdEnrolResult:
 
         bought_google_signin = d.pop("bought_google_signin")
 
+        no_agreement = d.pop("no_agreement")
+
         email_marketing_cold_enrol_result = cls(
             added=added,
             already_enrolled=already_enrolled,
             suppressed=suppressed,
             invalid=invalid,
             bought_google_signin=bought_google_signin,
+            no_agreement=no_agreement,
         )
 
         email_marketing_cold_enrol_result.additional_properties = d

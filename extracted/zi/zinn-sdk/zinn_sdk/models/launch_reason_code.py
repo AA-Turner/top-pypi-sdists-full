@@ -16,6 +16,8 @@ class LaunchReasonCode(StrEnum):
     NO_DESCRIPTION = "no_description"
     NO_OWN_DOMAIN = "no_own_domain"
     NO_TITLE = "no_title"
+    ONE_PRODUCT_PER_PERSON = "one_product_per_person"
+    ON_TRIAL = "on_trial"
     RESELLER_OFF = "reseller_off"
     SAMPLE_TEXT = "sample_text"
     SEND_FAILED = "send_failed"

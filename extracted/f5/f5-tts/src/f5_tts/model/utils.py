@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import random
 import string
+import unicodedata
 from collections import defaultdict
 from importlib.resources import files
 
@@ -159,10 +160,16 @@ def convert_char_to_pinyin(text_list, polyphone=True):
     for text in text_list:
         char_list = []
         text = text.translate(_PINYIN_TRANSLATION)
+        prev_char = ""
         for seg in rjieba.cut(text):
             seg_byte_len = len(bytes(seg, "UTF-8"))
             if seg_byte_len == len(seg):  # if pure alphabets and symbols
-                if char_list and seg_byte_len > 1 and char_list[-1] not in " :'\"":
+                if (
+                    seg_byte_len > 1
+                    and seg[0].isalnum()
+                    and prev_char.isalpha()
+                    and not unicodedata.name(prev_char, "").startswith("LATIN ")
+                ):
                     char_list.append(" ")
                 char_list.extend(seg)
             elif polyphone and seg_byte_len == 3 * len(seg):  # if pure east asian characters
@@ -180,6 +187,12 @@ def convert_char_to_pinyin(text_list, polyphone=True):
                         char_list.extend(lazy_pinyin(c, style=Style.TONE3, tone_sandhi=True))
                     else:
                         char_list.append(c)
+
+            # A combining mark can form a separate segment. Keep its base character for the spacing check.
+            for c in reversed(seg):
+                if not unicodedata.category(c).startswith("M"):
+                    prev_char = c
+                    break
         final_text_list.append(char_list)
 
     return final_text_list

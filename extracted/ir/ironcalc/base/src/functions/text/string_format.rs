@@ -12,6 +12,7 @@ use crate::{
 };
 
 use super::common::broadcast_text;
+use super::util::{lowercase_char, uppercase_char};
 use crate::number_format::parse_finite_number;
 
 fn format_thousands(n: u64) -> String {
@@ -152,30 +153,74 @@ impl<'a> Model<'a> {
             ",".to_string()
         };
 
-        if decimal_sep.is_empty() || decimal_sep == group_sep {
+        // Only the first character of each separator is used
+        let decimal_sep = match decimal_sep.chars().next() {
+            Some(c) => c,
+            None => {
+                return CalcResult::new_error(Error::VALUE, cell, "Invalid separators".to_string())
+            }
+        };
+        let group_sep = group_sep.chars().next();
+        if group_sep == Some(decimal_sep) {
             return CalcResult::new_error(Error::VALUE, cell, "Invalid separators".to_string());
         }
 
-        let trimmed = text.trim();
+        // Spaces, tabs and line breaks are ignored anywhere in the text when there is
+        // a group separator. With an empty group separator they are only trimmed from
+        // the ends. Other characters, like the non-breaking space (CHAR(160)), are not.
+        let is_space = |c: char| matches!(c, ' ' | '\t'..='\r');
+        let text: String = if group_sep.is_some() {
+            text.chars().filter(|&c| !is_space(c)).collect()
+        } else {
+            text.trim_matches(is_space).to_string()
+        };
 
         // Handle percentage suffix
         let (trimmed, pct_count) = {
-            let mut t = trimmed;
+            let mut t = text.as_str();
             let mut count = 0u32;
-            while t.ends_with('%') {
-                t = &t[..t.len() - 1];
+            while let Some(rest) = t.strip_suffix('%') {
+                t = rest.trim_end_matches(is_space);
                 count += 1;
             }
-            (t.trim_end(), count)
+            (t, count)
         };
 
+        // An empty text, or one with only percent signs, is 0
         if trimmed.is_empty() {
-            return CalcResult::new_error(Error::VALUE, cell, "Empty string".to_string());
+            return CalcResult::Number(0.0);
         }
 
-        // Remove group separators, replace decimal separator with '.'
-        let cleaned = trimmed.replace(&group_sep, "");
-        let cleaned = cleaned.replace(&decimal_sep, ".");
+        // Group separators are ignored before the decimal separator,
+        // but are not allowed after it
+        let (integer_part, fraction_part) = match trimmed.split_once(decimal_sep) {
+            Some((integer_part, fraction_part)) => (integer_part, Some(fraction_part)),
+            None => (trimmed, None),
+        };
+        let integer_part: String = integer_part
+            .chars()
+            .filter(|&c| Some(c) != group_sep)
+            .collect();
+        let cleaned = match fraction_part {
+            Some(fraction_part) => {
+                if fraction_part.contains(decimal_sep) {
+                    return CalcResult::new_error(
+                        Error::VALUE,
+                        cell,
+                        "Multiple decimal separators".to_string(),
+                    );
+                }
+                if group_sep.is_some_and(|g| fraction_part.contains(g)) {
+                    return CalcResult::new_error(
+                        Error::VALUE,
+                        cell,
+                        "Group separator after the decimal separator".to_string(),
+                    );
+                }
+                format!("{integer_part}.{fraction_part}")
+            }
+            None => integer_part,
+        };
 
         // Reject if more than one '.' after replacement
         if cleaned.matches('.').count() > 1 {
@@ -278,10 +323,10 @@ fn proper_case(s: &str) -> String {
     for c in s.chars() {
         if c.is_alphabetic() {
             if capitalize_next {
-                result.extend(c.to_uppercase());
+                result.push(uppercase_char(c));
                 capitalize_next = false;
             } else {
-                result.extend(c.to_lowercase());
+                result.push(lowercase_char(c));
             }
         } else {
             result.push(c);

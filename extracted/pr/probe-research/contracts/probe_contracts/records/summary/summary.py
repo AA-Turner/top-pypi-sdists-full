@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import Field
 
+from ..experiment.vocabulary import FieldSource
 from ..field_facts import FieldFacts, Key, ValueType, Worked
 from ..records import Record
 
@@ -26,7 +27,7 @@ class Summary(Record):
     blurb: Annotated[str | None, FieldFacts("In one line", ValueType.TEXT)] = None
     series: Annotated[dict | None, FieldFacts("Charts", ValueType.BLOCK, is_public=True, public_cut="app.shared.blocks.visuals:page_series_for_wire")] = None
     visuals: Annotated[dict | None, FieldFacts("Charts it draws", ValueType.BLOCK, home=Key("series", "visuals"))] = None
-    source: Annotated[str | None, FieldFacts("Written by a", ValueType.CHOICE, is_public=True)] = None
+    source: Annotated[FieldSource | None, FieldFacts("Written by a", ValueType.CHOICE, is_public=True)] = None
     model: Annotated[str | None, FieldFacts("Written by", ValueType.TEXT, is_public=True)] = None
     prompt_version: Annotated[str | None, FieldFacts("Prompt version", ValueType.TEXT)] = None
     generated_at: Annotated[datetime | None, FieldFacts("Written", ValueType.TIME, is_public=True)] = None

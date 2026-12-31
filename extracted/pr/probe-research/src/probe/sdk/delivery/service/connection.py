@@ -7,9 +7,10 @@ from __future__ import annotations
 import asyncio
 
 from probe.foundation.service_api.wire import encode
+from probe.generated.units import BYTES_PER_MIB
 
 #: A client whose unread messages pass this is dropped, not buffered forever.
-MAX_SUBSCRIBER_BUFFER = 4 * 1024 * 1024
+MAX_SUBSCRIBER_BUFFER = 4 * BYTES_PER_MIB
 #: A reply's flush to a client that stopped reading, at most: past it the connection is dropped, never held
 #: with its buffer for good (memory-leak audit B6).
 SEND_TIMEOUT_S = 30.0

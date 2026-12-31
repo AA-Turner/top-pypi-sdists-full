@@ -15,7 +15,6 @@ from lintro.tools.pytest.collection import (
 from lintro.tools.pytest.coverage_source import (
     resolve_coverage_sources,
 )
-from lintro.tools.pytest.markers import check_plugin_installed
 from lintro.utils.option_paths import option_path_value
 
 if TYPE_CHECKING:
@@ -24,6 +23,9 @@ if TYPE_CHECKING:
 # Constants for pytest configuration
 PYTEST_TEST_MODE_ENV: str = "LINTRO_TEST_MODE"
 PYTEST_TEST_MODE_VALUE: str = "1"
+
+#: Internal option: plugins that the pytest running the tests does not have.
+MISSING_PLUGINS: str = "_missing_plugins"
 
 
 def build_base_command(tool: "PytestPlugin") -> list[str]:
@@ -112,14 +114,15 @@ def add_output_options(cmd: list[str], options: dict[str, Any]) -> str | None:
     return auto_junitxml_path
 
 
-def add_parallel_options(cmd: list[str], options: dict[str, Any]) -> None:
-    """Add parallel execution options to command.
+def resolve_workers(options: dict[str, Any]) -> str:
+    """Resolve how many pytest-xdist workers a run uses.
 
     Args:
-        cmd: Command list to modify.
         options: Options dictionary.
+
+    Returns:
+        str: Worker count for ``-n``, or ``"0"`` for a run without the plugin.
     """
-    # Add pytest-xdist parallel execution
     # Priority: parallel_preset > workers > default (auto)
     workers = options.get("workers")
     parallel_preset = options.get("parallel_preset")
@@ -132,8 +135,19 @@ def add_parallel_options(cmd: list[str], options: dict[str, Any]) -> None:
     # Default to auto if not explicitly disabled (workers=0 or workers="0")
     if workers is None:
         workers = "auto"
-    if workers and str(workers) != "0":
-        cmd.extend(["-n", str(workers)])
+    return str(workers or "0")
+
+
+def add_parallel_options(cmd: list[str], options: dict[str, Any]) -> None:
+    """Add parallel execution options to command.
+
+    Args:
+        cmd: Command list to modify.
+        options: Options dictionary.
+    """
+    workers = resolve_workers(options)
+    if workers != "0":
+        cmd.extend(["-n", workers])
 
 
 def add_coverage_options(cmd: list[str], options: dict[str, Any]) -> None:
@@ -199,21 +213,12 @@ def add_coverage_options(cmd: list[str], options: dict[str, Any]) -> None:
 
     # Add coverage XML report
     if coverage_xml:
-        # pytest-cov uses --cov-report=xml or --cov-report=xml:file
-        # (without .xml extension)
+        # pytest-cov uses --cov-report=xml or --cov-report=xml:file, and writes
+        # to that file name literally, so a custom path is passed unchanged
         if coverage_xml == "coverage.xml":
             cmd.append("--cov-report=xml")
         else:
-            # Custom file path (remove .xml extension for the flag)
-            xml_file = (
-                coverage_xml.replace(".xml", "")
-                if coverage_xml.endswith(".xml")
-                else coverage_xml
-            )
-            if xml_file:
-                cmd.extend(["--cov-report", f"xml:{xml_file}"])
-            else:
-                cmd.append("--cov-report=xml")
+            cmd.extend(["--cov-report", f"xml:{coverage_xml}"])
         logger.debug(f"Coverage XML report enabled: {coverage_xml}")
 
     # Add terminal coverage report with missing lines
@@ -234,6 +239,19 @@ def add_test_mode_options(cmd: list[str]) -> None:
         cmd.append("--strict-config")
 
 
+def resolve_test_timeout(options: dict[str, Any]) -> object:
+    """Resolve the deadline that pytest-timeout sets for each test.
+
+    Args:
+        options: Options dictionary.
+
+    Returns:
+        object: The deadline in seconds, or None for a run without one.
+    """
+    timeout = options.get("test_timeout")
+    return options.get("timeout") if timeout is None else timeout
+
+
 def add_plugin_options(cmd: list[str], options: dict[str, Any]) -> None:
     """Add plugin-specific options to command.
 
@@ -242,14 +260,12 @@ def add_plugin_options(cmd: list[str], options: dict[str, Any]) -> None:
         options: Options dictionary.
     """
     # Add pytest-timeout options if timeout is specified
-    # Only add timeout arguments if pytest-timeout plugin is installed
+    # Only add timeout arguments if pytest has the pytest-timeout plugin
     # ``test_timeout`` is the per-test deadline; ``timeout`` bounds the whole run
     # and doubles as the per-test deadline only when ``test_timeout`` is unset.
-    timeout = options.get("test_timeout")
-    if timeout is None:
-        timeout = options.get("timeout")
+    timeout = resolve_test_timeout(options)
     if timeout is not None:
-        if check_plugin_installed("pytest-timeout"):
+        if "pytest-timeout" not in options.get(MISSING_PLUGINS, ()):
             cmd.extend(["--timeout", str(timeout)])
             # Default timeout method to 'signal' if not specified
             timeout_method = options.get("timeout_method", "signal")
@@ -257,8 +273,8 @@ def add_plugin_options(cmd: list[str], options: dict[str, Any]) -> None:
             logger.debug(f"Timeout enabled: {timeout}s (method: {timeout_method})")
         else:
             logger.warning(
-                "pytest-timeout plugin not installed; timeout option ignored. "
-                "Install with: pip install pytest-timeout",
+                "pytest does not load the pytest-timeout plugin, so single tests "
+                "have no time limit. The limit for the whole run still applies.",
             )
 
     # Add pytest-rerunfailures options

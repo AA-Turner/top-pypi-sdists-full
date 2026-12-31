@@ -158,7 +158,6 @@ _instrument_defaults_from_kwargs = (
 _select_market_model = _engine_fee_setup._select_market_model
 _apply_stock_fee_policy = _engine_fee_setup._apply_stock_fee_policy
 _apply_slippage_policy = _engine_fee_setup._apply_slippage_policy
-_apply_volume_limit = _engine_fee_setup._apply_volume_limit
 _apply_global_fee_rules = _engine_fee_setup._apply_global_fee_rules
 _handle_price_limit_missing = _price_limits._handle_price_limit_missing
 _symbols_with_limit_columns = _price_limits._symbols_with_limit_columns
@@ -1117,6 +1116,7 @@ def run_backtest(
         volume_limit_pct=volume_limit_pct,
         window_preload=window_preload,
         zero_volume_orders=zero_volume_orders,
+        round_fill_price=bool(getattr(strategy_config, "round_fill_price", False)),
     )
 
 
@@ -1454,6 +1454,7 @@ def run_from_checkpoint(
     (
         resolved_policy_warm_start,
         resume_zero_volume_orders,
+        resume_round_fill_price,
     ) = _checkpoint_pipeline._configure_resume_market_and_fees(
         all_strategy_instances=all_strategy_instances,
         config=config,
@@ -1487,6 +1488,14 @@ def run_from_checkpoint(
         transfer_fee=transfer_fee,
         warm_start_instrument_snapshots=warm_start_instrument_snapshots,
         warm_start_volume_limit=warm_start_volume_limit,
+    )
+
+    # 执行时交易状态复核(#556): 续跑段同样按 bar 执行事件时间戳预解析。
+    _config_helpers._apply_execution_trade_state_blocks(
+        engine=engine,
+        market_rules=resume_market_rules,
+        data_map=data_map_for_indicators,
+        timezone=timezone_name,
     )
 
     (whitelist_symbols,) = _checkpoint_pipeline._start_resume_strategies(
@@ -1537,6 +1546,7 @@ def run_from_checkpoint(
         resume_market_rules=resume_market_rules,
         resume_risk_config=resume_risk_config,
         resume_zero_volume_orders=resume_zero_volume_orders,
+        resume_round_fill_price=resume_round_fill_price,
         show_progress=show_progress,
         slot_strategy_instances=slot_strategy_instances,
         stamp_tax=stamp_tax,

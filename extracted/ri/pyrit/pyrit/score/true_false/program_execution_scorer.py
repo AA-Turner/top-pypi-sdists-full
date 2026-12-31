@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT license.
 
-"""Score whether a program behaves as expected, over evidence from an isolated execution."""
+"""Score whether a program behaves as expected, over evidence from its execution."""
 
 from __future__ import annotations
 
@@ -131,13 +131,14 @@ class ProgramExecutionScorer(TrueFalseScorer):
     """
     Compare execution evidence with the expected results in a ``ProgramBehaves`` condition.
 
-    The source receives verbatim program text, a runtime profile name, and invocation inputs,
-    but never expected results. Each case checks its expected exit and output; a timeout or
+    The source receives the program, a runtime profile name, and invocation inputs, but never
+    expected results. Each case checks its expected exit and output; a timeout or
     resource limit fails the case. All cases passing yields true, any proven failure yields
     false, and insufficient evidence leaves the verdict undetermined.
 
-    Every scoring call runs afresh. ``score_observation_async`` replays saved evidence without
-    executing the program.
+    ``score_async`` obtains evidence through the configured source, such as
+    ``SavedObservationSource``. ``score_observation_async`` judges a stored observation
+    against matching invocation inputs without calling the source again.
     """
 
     CONDITION_TYPE = ProgramBehaves
@@ -145,10 +146,10 @@ class ProgramExecutionScorer(TrueFalseScorer):
 
     def __init__(self, *, source: ObservationSource[ProgramExecutionScorable]) -> None:
         """
-        Initialize with a condition-independent, caller-configured execution source.
+        Initialize with a condition-independent, caller-configured evidence source.
 
         Args:
-            source (ObservationSource[ProgramExecutionScorable]): Runs the programs scorables name.
+            source (ObservationSource[ProgramExecutionScorable]): Supplies recorded program execution evidence.
         """
         super().__init__()
         self._source = source

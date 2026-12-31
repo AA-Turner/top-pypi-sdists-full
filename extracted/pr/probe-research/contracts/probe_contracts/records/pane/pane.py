@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import Field
 
+from ...pane_api import PaneShowsOn, PaneWidth, PaneWriterKind
 from ..field_facts import Column, FieldFacts, ValueType
 from ..records import Record
 
@@ -29,10 +30,10 @@ class Pane(Record):
     color: Annotated[str | None, FieldFacts("Color", ValueType.CHOICE, is_public=True)] = None
     version: Annotated[int | None, FieldFacts("Version", ValueType.NUMBER, home=Column("version", table="pane_versions"))] = None
     position: Annotated[int, FieldFacts("Position", ValueType.NUMBER, is_public=True)]
-    width: Annotated[str, FieldFacts("Width", ValueType.CHOICE, is_public=True)]
-    shows_on: Annotated[str, FieldFacts("Shows on", ValueType.CHOICE, is_public=True)]
+    width: Annotated[PaneWidth, FieldFacts("Width", ValueType.CHOICE, is_public=True)]
+    shows_on: Annotated[PaneShowsOn, FieldFacts("Shows on", ValueType.CHOICE, is_public=True)]
     created_by: Annotated[str | None, FieldFacts("Created by", ValueType.PERSON)] = None
     updated_by: Annotated[str | None, FieldFacts("Changed by", ValueType.PERSON)] = None
-    updated_via: Annotated[str, FieldFacts("Changed with", ValueType.CHOICE, is_public=True)]
+    updated_via: Annotated[PaneWriterKind, FieldFacts("Changed with", ValueType.CHOICE, is_public=True)]
     created_at: Annotated[datetime, FieldFacts("Created", ValueType.TIME, is_public=True)]
     updated_at: Annotated[datetime, FieldFacts("Updated", ValueType.TIME, is_public=True)]

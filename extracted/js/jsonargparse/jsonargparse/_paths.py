@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from io import StringIO
 from typing import IO, Any
 
-from ._deprecated import PathDeprecations
 from ._optionals import (
     fsspec_support,
     import_fsspec,
@@ -18,7 +17,9 @@ from ._optionals import (
     url_support,
 )
 
+current_local_dir: ContextVar[str | None] = ContextVar("current_local_dir", default=None)
 _current_path_dir: ContextVar[str | None] = ContextVar("_current_path_dir", default=None)
+_remote_relative_disabled: ContextVar[bool] = ContextVar("_remote_relative_disabled", default=False)
 
 
 class _CachedStdin(StringIO):
@@ -71,6 +72,22 @@ def _resolve_relative_path(path: str) -> str:
     return "/".join(resolved)
 
 
+def _log_remote_relative_skip(cwd_url_data: _UrlData) -> None:
+    """Debug logs that a relative path was kept local because the type includes a secret.
+
+    The path is not included in the message, since it could be the secret itself.
+    """
+    from ._common import parent_parser
+
+    parser = parent_parser.get()
+    if parser:
+        parent = cwd_url_data.scheme + cwd_url_data.url_path
+        parser.logger.debug(
+            f"Relative path not resolved against remote parent {parent!r} because the type includes a secret, "
+            "give an absolute path to fetch it"
+        )
+
+
 def _known_to_fsspec(path: str) -> bool:
     import_fsspec("_known_to_fsspec")
     from fsspec.registry import known_implementations
@@ -85,27 +102,23 @@ class PathError(TypeError):
     """Exception raised for errors in the Path class."""
 
 
-class Path(PathDeprecations):
+class Path:
     """Base class for Path types. Stores a (possibly relative) path and the corresponding absolute path.
 
-    From the object the absolute path can be obtained without having to remember
-    the working directory (or parent remote path) from when the object was
-    created.
+    The absolute path can be obtained without having to remember the working
+    directory (or parent remote path) from when the object was created.
 
-    When a Path instance is created, it is checked that: the path exists,
-    whether it is a file or directory and whether it has the required access
-    permissions (f=file, d=directory, r=readable, w=writable, x=executable,
-    c=creatable, u=url, s=fsspec or in uppercase meaning not, i.e., F=not-file,
-    D=not-directory, R=not-readable, W=not-writable and X=not-executable).
+    On creation, the path is checked according to the mode flags: f=file,
+    d=directory, r=readable, w=writable, x=executable, c=creatable, u=URL,
+    s=fsspec, and in uppercase their negation, i.e. F=not-file,
+    D=not-directory, R=not-readable, W=not-writable and X=not-executable.
 
-    The creatable flag "c" can be given one or two times. If given once, the
-    parent directory must exist and be writable. If given twice, the parent
-    directory does not have to exist, but should be allowed to create.
+    The flag ``c`` can be given once or twice. Once, the parent directory must
+    exist and be writable. Twice, the parent directory doesn't need to exist,
+    but it must be possible to create it.
 
-    An instance of Path class can also refer to the standard input or output.
-    To do that, path must be set with the value "-"; it is a common practice.
-    Then, getting the content or opening it will automatically be done on
-    standard input or output.
+    The path ``-`` refers to the standard input or output, which is then used
+    when reading or opening it.
     """
 
     _url_data: _UrlData | None
@@ -116,20 +129,18 @@ class Path(PathDeprecations):
         path: "str | os.PathLike | Path",
         mode: str = "fr",
         cwd: str | os.PathLike | None = None,
-        **kwargs,
     ):
         """Initializer for Path instance.
 
         Args:
             path: The path to check and store.
-            mode: The required type and access permissions among ``[fdrwxcuFDRWX]``.
+            mode: The required type and access permissions among ``[fdrwxcusFDRWX]``.
             cwd: Working directory for relative paths. If ``None`` then ``os.getcwd()`` is used.
 
         Raises:
             ValueError: If the provided mode is invalid.
-            PathError: If the path does not exist or does not agree with the mode.
+            TypeError: If the path does not agree with the mode.
         """
-        self._deprecated_kwargs(kwargs)
         self._check_mode(mode)
         self._std_io = False
 
@@ -154,8 +165,11 @@ class Path(PathDeprecations):
             is_absolute = _is_absolute_path(abs_path)
             url_data = _parse_url(abs_path)
             cwd_url_data = _parse_url(cwd or _current_path_dir.get() or os.getcwd())
-            if ("u" in mode or "s" in mode) and (url_data or (cwd_url_data and not is_absolute)):
-                if cwd_url_data and not is_absolute:
+            remote_relative = not is_absolute and not _remote_relative_disabled.get()
+            if ("u" in mode or "s" in mode) and cwd_url_data and not is_absolute and not remote_relative:
+                _log_remote_relative_skip(cwd_url_data)
+            if ("u" in mode or "s" in mode) and (url_data or (cwd_url_data and remote_relative)):
+                if cwd_url_data and remote_relative:
                     abs_path = _resolve_relative_path(cwd_url_data.url_path + "/" + path)
                     abs_path = cwd_url_data.scheme + abs_path
                     url_data = _parse_url(abs_path)
@@ -167,20 +181,20 @@ class Path(PathDeprecations):
                     is_fsspec = True
             else:
                 if cwd is None:
-                    cwd = os.getcwd()
+                    cwd = current_local_dir.get() or os.getcwd()
                 abs_path = abs_path if is_absolute else os.path.join(cwd, abs_path)
                 url_data = None
         else:
             raise PathError("Expected path to be a string, os.PathLike or a Path object.")
 
-        if not self._skip_check and is_url:
+        if is_url:
             if "r" in mode:
                 requests = import_requests("Path with URL support")
                 try:
                     requests.head(abs_path).raise_for_status()
                 except requests.HTTPError as ex:
                     raise PathError(f"{abs_path} HEAD not accessible :: {ex}") from ex
-        elif not self._skip_check and is_fsspec:
+        elif is_fsspec:
             fsspec_mode = "".join(c for c in mode if c in {"r", "w"})
             if fsspec_mode:
                 fsspec = import_fsspec("Path")
@@ -192,7 +206,7 @@ class Path(PathDeprecations):
                     raise PathError(f"Path does not exist: {abs_path!r}") from ex
                 except PermissionError as ex:
                     raise PathError(f"Path exists but no permission to access: {abs_path!r}") from ex
-        elif not self._skip_check and not self._std_io:
+        elif not self._std_io:
             ptype = "Directory" if "d" in mode else "File"
             if "c" in mode:
                 pdir = os.path.realpath(os.path.join(abs_path, ".."))
@@ -254,14 +268,22 @@ class Path(PathDeprecations):
 
     @property
     def mode(self) -> str:
+        """The mode that the path was checked with."""
         return self._mode
 
     @property
+    def cwd(self) -> str:
+        """The working directory (or parent remote path) for the relative path."""
+        return self._cwd
+
+    @property
     def is_url(self) -> bool:
+        """Whether the path is a URL."""
         return self._is_url
 
     @property
     def is_fsspec(self) -> bool:
+        """Whether the path is for an fsspec file system."""
         return self._is_fsspec
 
     def __str__(self):
@@ -269,7 +291,6 @@ class Path(PathDeprecations):
 
     def __repr__(self):
         name = "Path_" + self._mode
-        name = self._repr_skip_check(name)
         cwd = ""
         if self._relative != self._absolute:
             cwd = ", cwd=" + self._cwd
@@ -296,16 +317,15 @@ class Path(PathDeprecations):
             return response.text
         elif self._is_fsspec:
             fsspec = import_fsspec("Path.read_text")
-            with fsspec.open(self._absolute, "r") as handle:
-                with handle as input_file:
-                    return input_file.read()
+            with fsspec.open(self._absolute, "r", encoding="utf-8") as input_file:
+                return input_file.read()
         else:
-            with open(self._absolute) as input_file:
+            with open(self._absolute, encoding="utf-8") as input_file:
                 return input_file.read()
 
     @contextmanager
     def open(self, mode: str = "r") -> Iterator[IO]:
-        """Return an opened file object for the path."""
+        """Context manager that opens the path and yields the file object."""
         if self._std_io:
             if "r" in mode:
                 yield _get_cached_stdin()
@@ -324,7 +344,7 @@ class Path(PathDeprecations):
     @contextmanager
     def relative_path_context(self) -> Iterator[str]:
         """Context manager to use this path's parent (directory or URL) for relative paths defined within."""
-        with change_to_path_dir(self) as path_dir:
+        with path_dir_context(self) as path_dir:
             assert isinstance(path_dir, str)
             yield path_dir
 
@@ -346,33 +366,75 @@ class Path(PathDeprecations):
 
 
 @contextmanager
-def change_to_path_dir(path: Path | str | None) -> Iterator[str | None]:
-    """A context manager for running code in the directory of a path."""
+def disable_remote_relative_paths(disable: bool = True) -> Iterator[None]:
+    """A context manager that keeps relative paths from being resolved against a remote parent.
+
+    Used when a value could be a secret, so that it is never sent to a remote
+    filesystem or server just to check whether it is an existing path.
+    """
+    if not disable:
+        yield
+        return
+    token = _remote_relative_disabled.set(True)
+    try:
+        yield
+    finally:
+        _remote_relative_disabled.reset(token)
+
+
+def cwd_relative_path(path: Path) -> str:
+    """Returns a path as a string, relative to the working directory if it was given relative.
+
+    An absolute path is returned with ``~`` for the home directory if inside it, a URL or fsspec path as
+    absolute, and ``-`` as given.
+    """
+    if path._std_io:
+        return path.relative
+    if path.is_url or path.is_fsspec:
+        return path.absolute
+    given = os.path.expanduser(path.relative)
+    if os.path.isabs(given):
+        home = os.path.expanduser("~")
+        if given.startswith(home) and given[len(home) : len(home) + 1] in {os.sep, os.altsep or os.sep}:
+            return "~" + given[len(home) :]
+        return given
+    try:
+        if path.cwd == os.getcwd():  # as given, since normalizing would change the file with symlinks and '..'
+            return path.relative
+        return os.path.relpath(path.absolute)
+    except (OSError, ValueError):  # the working directory was removed, or on Windows a different drive
+        return path.absolute
+
+
+@contextmanager
+def path_dir_context(path: Path | None) -> Iterator[str | None]:
+    """A context manager to resolve relative paths with respect to the directory of a path.
+
+    The process working directory is not modified, so that concurrent parsing and
+    removal of the original directory are not a problem.
+    """
+    local_dir = current_local_dir.get()
     path_dir = _current_path_dir.get()
-    chdir: bool | str = False
+    is_local = False
     if path is not None:
-        if isinstance(path, str):
-            path = Path(path, mode="d")
         if path._url_data and (path.is_url or path.is_fsspec):
             scheme = path._url_data.scheme
             path_dir = path._url_data.url_path
         else:
             scheme = ""
             path_dir = path.absolute
-            chdir = True
+            is_local = True
         if "d" not in path.mode:
             path_dir = os.path.dirname(path_dir)
         path_dir = scheme + path_dir
 
-    token = _current_path_dir.set(path_dir)
-    if chdir and path_dir:
-        chdir = os.getcwd()
-        path_dir = os.path.abspath(path_dir)
-        os.chdir(path_dir)
+    if is_local and path_dir:
+        path_dir = local_dir = os.path.abspath(path_dir)
 
+    token = _current_path_dir.set(path_dir)
+    local_token = current_local_dir.set(local_dir)
     try:
         yield path_dir
     finally:
+        current_local_dir.reset(local_token)
         _current_path_dir.reset(token)
-        if chdir:
-            os.chdir(chdir)

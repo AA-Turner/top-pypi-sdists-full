@@ -5,10 +5,20 @@ workspaces, the computer workspace, access groups
 from __future__ import annotations
 import builtins
 from collections.abc import Iterable
-from ....generated.models import AccessGroupOut, BestPickOut, WorkspaceIconEdit, WorkspaceOut, WorkspaceWriters
+from ....generated.sdk_models import AccessGroupOut, BestPickOut, WorkspaceIconEdit, WorkspaceOut, WorkspaceWriters
 from ..resource import Resource
 import sys
 import uuid
+
+from probe.generated.api_paths import (
+    ACCESS_GROUP,
+    ACCESS_GROUPS,
+    ACCESS_GROUP_MEMBER,
+    WORKSPACE,
+    WORKSPACES,
+    WORKSPACE_DEFAULT,
+    WORKSPACE_WRITERS,
+)
 
 from ... import errors
 
@@ -49,10 +59,10 @@ class WorkspacesMixin:
 
         The server sorts alphabetically, equally for every team member.
         """
-        return self.transport.get("/v1/workspaces")
+        return self.transport.get(WORKSPACES)
 
     def get_workspace(self, workspace_id: str) -> dict:
-        return self.transport.get(f"/v1/workspaces/{workspace_id}")
+        return self.transport.get(WORKSPACE.format(workspace_id=workspace_id))
 
     def computer_workspace_id(self) -> str | None:
         """The workspace this computer files new projects into, as an id, or None.
@@ -101,7 +111,7 @@ class WorkspacesMixin:
         This computer's workspace (`probe workspace use`) is separate and unchanged.
         Only a workspace you may write (`home_eligible`) can be a home (403 else).
         """
-        return self.transport.put(f"/v1/workspaces/{workspace_id}/default", None)
+        return self.transport.put(WORKSPACE_DEFAULT.format(workspace_id=workspace_id), None)
 
     def _pin_home_workspace(self) -> str | None:
         """Pin the caller's home workspace on this computer; its id, or None when none.
@@ -218,14 +228,14 @@ class WorkspacesMixin:
         body: dict = {"slug": slug}
         if name is not None:
             body["name"] = name
-        return self.transport.post("/v1/workspaces", body)
+        return self.transport.post(WORKSPACES, body)
 
     def rename_workspace(self, workspace_id: str, name: str) -> dict:
         """PATCH /v1/workspaces/{id}. Any team member may rename any workspace.
 
         ``name`` is the only editable field; the slug stays unchanged.
         """
-        return self.transport.patch(f"/v1/workspaces/{workspace_id}", {"name": name})
+        return self.transport.patch(WORKSPACE.format(workspace_id=workspace_id), {"name": name})
 
     def save_workspace_icon(self, workspace_id: str, icon: WorkspaceIconEdit | None) -> dict:
         """PATCH /v1/workspaces/{id}: set the icon everyone on the team sees; None removes it.
@@ -238,7 +248,7 @@ class WorkspacesMixin:
         if icon is not None:
             check_workspace_icon(icon)
         body = {"icon": None if icon is None else icon.model_dump(mode="json", exclude_none=True)}
-        return self.transport.patch(f"/v1/workspaces/{workspace_id}", body)
+        return self.transport.patch(WORKSPACE.format(workspace_id=workspace_id), body)
 
     def set_workspace_generation(self, workspace_id: str, is_enabled: bool) -> dict:
         """PATCH /v1/workspaces/{id}: turn AI-written text on or off for the work whose home is this workspace.
@@ -246,7 +256,7 @@ class WorkspacesMixin:
         Off: no search words or crash explanations. Text already written stays; turning it back on covers
         new work only. Read `generation_enabled` in the answer: a server older than the setting sends none.
         """
-        return self.transport.patch(f"/v1/workspaces/{workspace_id}", {"generation_enabled": is_enabled})
+        return self.transport.patch(WORKSPACE.format(workspace_id=workspace_id), {"generation_enabled": is_enabled})
 
     def delete_workspace(self, workspace_id: str) -> None:
         """DELETE /v1/workspaces/{id}. Any workspace, only while empty.
@@ -255,7 +265,7 @@ class WorkspacesMixin:
         and disconnect integrations first. If none remain, the next write without
         a workspace creates a Default workspace.
         """
-        self.transport.delete(f"/v1/workspaces/{workspace_id}")
+        self.transport.delete(WORKSPACE.format(workspace_id=workspace_id))
 
     # -- write permissions (0214) -------------------------------------------
     #
@@ -272,7 +282,7 @@ class WorkspacesMixin:
         Names and emails come from the team roster, not from here -- a group
         stores ids so a rename or an email change cannot strand a grant.
         """
-        return self.transport.get("/v1/access-groups")
+        return self.transport.get(ACCESS_GROUPS)
 
     def create_access_group(self, name: str) -> dict:
         """POST /v1/access-groups. The slug is derived from the name.
@@ -280,10 +290,10 @@ class WorkspacesMixin:
         NOT `groups`: that word already means a RUN group (a sweep) everywhere
         else in this client.
         """
-        return self.transport.post("/v1/access-groups", {"name": name})
+        return self.transport.post(ACCESS_GROUPS, {"name": name})
 
     def rename_access_group(self, group_id: str, name: str) -> dict:
-        return self.transport.patch(f"/v1/access-groups/{group_id}", {"name": name})
+        return self.transport.patch(ACCESS_GROUP.format(group_id=group_id), {"name": name})
 
     def delete_access_group(self, group_id: str) -> None:
         """Deleting a group drops it from every writer list it guards.
@@ -291,15 +301,15 @@ class WorkspacesMixin:
         That can only NARROW access: a restricted workspace left with no writers
         is writable by nobody, never by everybody.
         """
-        self.transport.delete(f"/v1/access-groups/{group_id}")
+        self.transport.delete(ACCESS_GROUP.format(group_id=group_id))
 
     def add_access_group_member(self, group_id: str, user_id: str) -> None:
         """Idempotent. A user may belong to several groups."""
-        self.transport.put(f"/v1/access-groups/{group_id}/members/{user_id}", None)
+        self.transport.put(ACCESS_GROUP_MEMBER.format(group_id=group_id, user_id=user_id), None)
 
     def remove_access_group_member(self, group_id: str, user_id: str) -> None:
         """Idempotent."""
-        self.transport.delete(f"/v1/access-groups/{group_id}/members/{user_id}")
+        self.transport.delete(ACCESS_GROUP_MEMBER.format(group_id=group_id, user_id=user_id))
 
     def get_workspace_writers(self, workspace_id: str) -> dict:
         """`{mode, users, groups}` — who may EDIT this workspace.
@@ -307,7 +317,7 @@ class WorkspacesMixin:
         Readable by every member: a permission nobody can see is a save that
         mysteriously fails.
         """
-        return self.transport.get(f"/v1/workspaces/{workspace_id}/writers")
+        return self.transport.get(WORKSPACE_WRITERS.format(workspace_id=workspace_id))
 
     def set_workspace_writers(
         self,
@@ -326,7 +336,7 @@ class WorkspacesMixin:
         `mode='open'` restores the default: every team member may edit.
         """
         return self.transport.put(
-            f"/v1/workspaces/{workspace_id}/writers",
+            WORKSPACE_WRITERS.format(workspace_id=workspace_id),
             {"mode": mode, "users": users or [], "groups": groups or []},
         )
 

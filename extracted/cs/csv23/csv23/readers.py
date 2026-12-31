@@ -3,10 +3,11 @@
 import csv
 
 from ._common import ENCODING, DIALECT, none_encoding, is_8bit_clean
-from ._dispatch import register_reader
+from ._dispatch import register_reader, get_reader
 
-__all__ = ['reader', 'DictReader',
-           'UnicodeTextReader', 'UnicodeBytesReader']
+__all__ = ['reader',
+           'DictReader',
+           'UnicodeBytesReader']
 
 
 def reader(stream, dialect=DIALECT, encoding=False, **fmtparams):
@@ -27,7 +28,7 @@ def reader(stream, dialect=DIALECT, encoding=False, **fmtparams):
         (PY3: :class:`py3:str`) for each row.
 
     >>> import io
-    >>> text = u'Spam!,Spam!,Spam!\r\nSpam!,Lovely Spam!,Lovely Spam!\r\n'
+    >>> text = 'Spam!,Spam!,Spam!\r\nSpam!,Lovely Spam!,Lovely Spam!\r\n'
     >>> with io.StringIO(text, newline='') as f:
     ...     for row in reader(f):
     ...         print(', '.join(row))
@@ -38,12 +39,15 @@ def reader(stream, dialect=DIALECT, encoding=False, **fmtparams):
         NotImplementedError: If ``encoding`` is not 8-bit clean.
     """
     if encoding is False:
-        return UnicodeTextReader(stream, dialect, **fmtparams)
+        return get_reader('list', 'text')(stream, dialect, **fmtparams)
     if encoding is None:
         encoding = none_encoding()
     if not is_8bit_clean(encoding):
         raise NotImplementedError
-    return UnicodeBytesReader(stream, dialect, encoding, **fmtparams)
+    return get_reader('list', 'bytes')(stream, dialect, encoding, **fmtparams)
+
+
+register_reader('list', 'text')(csv.reader)
 
 
 @register_reader('dict', 'bytes', 'text')
@@ -56,7 +60,7 @@ class DictReader(csv.DictReader):
         self.reader = reader(f, dialect, encoding, **kwds)
 
 
-class Reader(object):
+class Reader:
     """Proxy for ``csv.reader``."""
 
     def __init__(self, stream, dialect=DIALECT, **kwargs):
@@ -81,14 +85,10 @@ class UnicodeReader(Reader):
         return next(self._reader)
 
 
-#: Unicode CSV reader for iterables of text (``str``) lines.
-UnicodeTextReader = csv.reader
-register_reader('list', 'text')(UnicodeTextReader)
-
-
 @register_reader('list', 'bytes')
 class UnicodeBytesReader(UnicodeReader):
     """Unicode CSV reader for iterables of 8-bit clean encoded (``bytes``) lines."""
+
     def __init__(self, stream, dialect=DIALECT, encoding=ENCODING, **kwargs):
         text_stream = (str(line, encoding) for line in stream)
         super(UnicodeBytesReader, self).__init__(text_stream, dialect, **kwargs)

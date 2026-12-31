@@ -315,7 +315,7 @@ class CloseDrainMixin:
             set_aside=queued.set_aside,
             deadline=deadline,
         )
-        # Best-effort writes count while in line (the exit span lands before the close): waited for,
+        # Best-effort writes count while in line (the exit event lands before the close): waited for,
         # never a reason to raise (one that fails is set aside at once). Refused, set-aside or held
         # writes send the close through the waiter too, so the outcome says what is missing.
         left = queued.pending + queued.held + queued.best_effort + len(stuck)
@@ -461,6 +461,7 @@ class CloseDrainMixin:
         marking them (D28); within a sliver when the caller's limit left no time at all (``queue_only``).
         The capture check ends by ``warn_by``, the close's deadline less its reserve (skipped once it passed); the
         draining beat by the caller's limit, else ``deadline`` (past either: only its own 1 s floor)."""
+        from ...delivery.outbox.drain.credentials import get_own_key_variables, render_job_key
         from ...delivery.outbox.waiter import DeliveryIncomplete, WaitOutcome, get_recovery_server, render_drain_command
         from ...delivery.transport.deadlines import deadline_scope
         from ..launch import preempt
@@ -495,6 +496,7 @@ class CloseDrainMixin:
             result.outcome = WaitOutcome.KEY_NOT_HANDED
             result.outbox = str(self._client.journal.outbox_root)
             result.server = get_recovery_server(self._client.settings.base_url)
+            result.key = render_job_key(get_own_key_variables((self._client.journal.context or {}).get("principal")), whose="that")
         if lost_with is not None:
             # The queued close (a lease's release) is one of them: what is lost is the rest, the run's data.
             terminal = self._latest_terminal_patch()

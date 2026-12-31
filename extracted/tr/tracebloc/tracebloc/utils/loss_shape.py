@@ -2,6 +2,8 @@
 
 from typing import Any
 
+from tracebloc.utils.custom_loss_probe import assert_scalar_finite
+
 #: The user's custom loss: typed only by its ``loss.py``.
 UserLoss = Any
 
@@ -48,19 +50,4 @@ def assert_custom_loss_shape_robust(
                 f"pads every batch to the declared sequence_length, so a "
                 f"shape-coupled loss that passes upload would crash on the edge."
             ) from e
-        if not (torch.is_tensor(result) and result.dim() == 0):
-            shape = tuple(result.shape) if torch.is_tensor(result) else None
-            raise ValueError(
-                f"loss_function: the custom loss must return a scalar tensor for "
-                f"any input shape; on a {batch} batch it returned "
-                f"{type(result).__name__}"
-                + (f" of shape {shape}" if shape is not None else "")
-                + "."
-            )
-        if not torch.isfinite(result):
-            raise ValueError(
-                f"loss_function: the custom loss returned a non-finite value "
-                f"({result.item()}) on a valid {batch} batch. A loss that is "
-                f"NaN/Inf trains the model to garbage on every site — fix the "
-                f"loss so it is finite for normal inputs."
-            )
+        assert_scalar_finite(result, batch)

@@ -205,6 +205,15 @@ def is_stale_epoch_letter(error: str) -> bool:
     return bool(_STALE_EPOCH_LETTER.match(error))
 
 
+def _is_refused_agent_bundle(op: dict) -> bool:
+    """A debug log an agent sent with no person asking (`get_agent_sent_at`), from before the person's last No: one sent
+    after a later Yes stays."""
+    from probe.sdk import session_marker
+
+    asked_at = get_agent_sent_at(op) if op.get("kind") == DIAGNOSTIC_BUNDLE else None
+    return isinstance(asked_at, (int, float)) and session_marker.is_from_before_feedback_off(asked_at)
+
+
 def _is_create(op: dict) -> bool:
     # Imported only for a refusal that could be final: the offline module is heavy on its own.
     from probe.sdk.delivery.offline.offline import CREATE_KINDS
@@ -527,6 +536,42 @@ class DiscardsMixin:
             counts.merge(queue._discard_held_here(credential))
         return counts
 
+    def discard_agent_bundles(self, *, wait_s: float = 5.0) -> int:
+        """Move to ``discarded/`` every debug log an agent sent, queued or a dead letter: the person just said no to
+        product feedback, and saying yes again sends none of them (agent-feedback-setting D7). A queue whose drain stays
+        busy past ``wait_s`` is left: that drain asks for the answer itself (`diagnostic_bundle._check_choice`). Returns
+        how many moved."""
+        queued = sum(queue._discard_agent_bundles_here(wait_s) for queue in self.namespaces())
+        return queued + self._drop_letters(lambda op, _error: _is_refused_agent_bundle(op), folders=("failed",)).writes
+
+    def _discard_agent_bundles_here(self, wait_s: float) -> int:
+        def find_bundles() -> list[tuple[Path, dict]]:
+            return [(path, op) for path, op in self._read_dir(self.ops_dir) if _is_refused_agent_bundle(op)]
+
+        if not self.ops_dir.exists() or not find_bundles():
+            return 0
+        with self.drain_lock.open("a+") as handle:
+            if not _take_drain_lock(handle, wait_for_lock=True, timeout=wait_s):
+                return 0
+            target, settled, moved = self._discard_dir(), [], 0
+            try:
+                with file_lock(self.append_lock):
+                    target.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    try:
+                        for path, _op in find_bundles():
+                            marked = self._move_settled_locked(path, target / path.name)
+                            self._scan_forget(path.name)
+                            moved += 1
+                            if marked is not None:
+                                settled.append(marked)
+                    finally:
+                        self._count_moved_settled_locked(settled, target, self.ops_dir)
+                    self._write_status_locked()
+            finally:
+                oscompat.flock(handle.fileno(), oscompat.LOCK_UN)
+        self.gc_blobs()
+        return moved
+
     def _discard_held_here(self, credential: str | None) -> DiscardCounts:
         from ....settings.settings import load_context
 
@@ -619,9 +664,11 @@ class DiscardsMixin:
                     on_disk = json.loads(self.status_file.read_text())
                     written = on_disk.get(StatusField.REFUSED_FINGERPRINTS) or {}
                     scope_written = on_disk.get(StatusField.SCOPE_REFUSED_FINGERPRINTS) or {}
+                    variables_written = on_disk.get(StatusField.REFUSED_KEY_VARIABLES) or {}
                 except (OSError, ValueError, AttributeError):
                     written = {}
                     scope_written = {}
+                    variables_written = {}
                 self._write_status_locked(
                     held=0,
                     close_held=0,
@@ -630,6 +677,7 @@ class DiscardsMixin:
                     # A credential with nothing left here is refused nothing.
                     refused_fingerprints={fp: at for fp, at in dict(written).items() if fp not in emptied},
                     scope_refused_fingerprints={fp: at for fp, at in dict(scope_written).items() if fp not in emptied},
+                    refused_key_variables={fp: names for fp, names in dict(variables_written).items() if fp not in emptied},
                 )
         finally:
             try:
@@ -643,8 +691,10 @@ from probe.sdk.delivery.journal.paths import _credential_queue_dirs  # noqa: E40
 from probe.sdk.delivery.journal.status_file import _status_count  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import (  # noqa: E402 -- pieces need each other; the front door loads this one first
     CREDENTIAL_NAMESPACE,
+    DIAGNOSTIC_BUNDLE,
     _is_run_close,
     _read_op_file,
+    get_agent_sent_at,
     op_base_url,
     op_day,
 )

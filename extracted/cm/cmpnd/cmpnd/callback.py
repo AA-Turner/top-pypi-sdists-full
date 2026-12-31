@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextvars
+import dataclasses
 import logging
 import math
 import re
@@ -1630,6 +1631,10 @@ class _ModuleMixin(_CallbackBase):
                     components.append({"name": attr_name, "inputs": list(inputs), "outputs": list(outputs)})
                 trace.component_signatures = components
 
+        described = context.describe_trace(trace.optimization_run_id, str(trace.trace_id))
+        # The run's own word on one of its traces wins over the program the run optimizes.
+        if described.program_name is not None:
+            trace.program_id, trace.declared_name = None, described.program_name
         # A trace that declares neither an id nor a name takes the program of the
         # optimization run it belongs to, so a run's judge modules land in the program it
         # optimizes. Otherwise a root module call is where a program runs, so it is where
@@ -1657,11 +1662,12 @@ class _ModuleMixin(_CallbackBase):
         # A trace opened while this callback traces a phase, or while a local run
         # calls its metric, is the metric's or the proposer's, never a rollout, even
         # when its module is the program's own class.
-        phase = self._optimization_phase or context.get_current_optimization_phase()
+        phase = self._optimization_phase or context.get_current_optimization_phase() or described.phase
         # Any other trace a run of this process owns runs the program it optimizes.
         if phase is None and trace.optimization_run_id is not None:
             phase = "rollout"
         trace.optimization_phase = phase
+        trace.labels.update(described.labels)
         trace.labels.update(context.get_current_trace_labels())
         return trace
 
@@ -1940,7 +1946,8 @@ class _LMMixin(_CallbackBase):
         judge that calls the LM directly, run during evaluation after the
         program's trace has closed; ``_new_span`` tells them apart by whether an
         eval run is active. A metric that grades through a dspy module instead
-        opens an ordinary trace at that module. A callback built with an
+        opens an ordinary trace at that module. A run's describer can say that a call
+        is a "rollout", and its trace is then named for the LM's class. A callback built with an
         ``optimization_phase`` takes its phase from that, and may have no run id:
         it traces the metric or the proposer of a run whose id the ingest key the
         trace is pushed with decides. Serve accounts for these calls' cost from
@@ -1948,13 +1955,23 @@ class _LMMixin(_CallbackBase):
         """
         span_context = span.context
         projects, tags, phase = self._untraced_trace_labels()
-        if phase is not None:
+        described = context.describe_trace(span_context.optimization_run_id, str(span.trace_id))
+        if described.phase is not None and self._optimization_phase is None:
+            phase = described.phase
+            tags["optimization_phase"] = phase
+        # The span opened just now and no record holds its context yet, so its program can still change.
+        if described.program_name is not None and dict(self._producer_references).get("program_id") is None:
+            span_context = span.context = dataclasses.replace(span_context, program_id=None)
+            span.export_context = ExportContext(ProgramName(described.program_name))
+        # A described rollout is the program's own call, which ``on_lm_start`` gave its role.
+        optimizers_own = phase in _OPTIMIZATION_PHASE_ROLES
+        if optimizers_own:
             span.attributes["gepa.phase"] = phase
             span.attributes["optimization.role"] = _OPTIMIZATION_PHASE_ROLES[phase]
 
         draft = TraceDraft(
             trace_id=span.trace_id,
-            module_class="GEPA" if phase is not None else instance.__class__.__name__,
+            module_class="GEPA" if optimizers_own else instance.__class__.__name__,
             signature_name=span.model_name or phase,
             program_id=span_context.program_id,
             deployment_id=span_context.deployment_id,
@@ -1966,7 +1983,12 @@ class _LMMixin(_CallbackBase):
             project_tags=list(projects),
             tags=tags,
             metadata=dict(self._producer_metadata),
-            labels={**self._resolve_labels(), **self._producer_labels, **context.get_current_trace_labels()},
+            labels={
+                **self._resolve_labels(),
+                **self._producer_labels,
+                **described.labels,
+                **context.get_current_trace_labels(),
+            },
             optimization_phase=phase,
             # The call's span already holds the trace's program decision.
             export_context=span.export_context,

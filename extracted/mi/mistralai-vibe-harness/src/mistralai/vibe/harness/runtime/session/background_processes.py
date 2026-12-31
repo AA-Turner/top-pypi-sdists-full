@@ -61,6 +61,7 @@ def public_background_process(
     return BackgroundProcess(
         process_id=record.process_id,
         command=record.command,
+        description=record.description,
         status=record.status,
         exit_code=record.exit_code,
         started_at=state.event_producer.session_created_at if started_at is None else started_at,

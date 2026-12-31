@@ -12,6 +12,14 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from probe.generated.metric_names import (
+    ACTOR_DISTILLATION_LOSS,
+    ACTOR_ENTROPY_LOSS,
+    ACTOR_KL_LOSS,
+    ACTOR_PG_LOSS,
+    CRITIC_VF_LOSS,
+)
+
 from probe.generated.samples.points import ContributionSource, Dtype, hash_mask
 from probe.sdk.run.samples.points import MicroBatchCapture, RowCapture, Share, copy_to_host, get_lowest_dtype
 
@@ -20,12 +28,12 @@ from .plan import DECLARED_KEYS
 #: `ppo_loss`'s terms by the local name the reduced matrix has in its caller (`losses.py:56-180`,
 #: `core_algos.py:1286-1375`): the key verl logs it under and how it enters `policy_loss`.
 TERMS = {
-    "pg_losses": "actor/pg_loss",
-    "entropy": "actor/entropy_loss",
-    "kld": "actor/kl_loss",
-    "clipped_vf_losses": "critic/vf_loss",  # the critic's `compute_value_loss` (`core_algos.py:2174`, D4)
-    "distillation_losses": "actor/distillation/loss",  # `distillation_loss`'s own `agg_loss` (`losses.py:333`)
-    "distillation_pg_losses": "actor/distillation/loss",  # under `use_policy_gradient` (`DISTILLATION_PG_TERM`)
+    "pg_losses": ACTOR_PG_LOSS,
+    "entropy": ACTOR_ENTROPY_LOSS,
+    "kld": ACTOR_KL_LOSS,
+    "clipped_vf_losses": CRITIC_VF_LOSS,  # the critic's `compute_value_loss` (`core_algos.py:2174`, D4)
+    "distillation_losses": ACTOR_DISTILLATION_LOSS,  # `distillation_loss`'s own `agg_loss` (`losses.py:333`)
+    "distillation_pg_losses": ACTOR_DISTILLATION_LOSS,  # under `use_policy_gradient` (`DISTILLATION_PG_TERM`)
 }
 #: `use_policy_gradient`: the distillation term is a policy loss over `-distillation_losses` (`losses.py:309-327`),
 #: reduced as a second `pg_losses`; one reduced inside `distillation_loss` is named this (T2c).
@@ -36,7 +44,7 @@ DISTILLATION_MODULE = "verl.trainer.distillation.losses"
 DISTILLATION_DEPTH = 8
 #: A term verl logs scaled: `vf_loss = 0.5 * agg_loss(clipped_vf_losses)` (`core_algos.py:2175`). Its coefficient
 #: carries the 0.5 into the contribution; its logged value carries it here.
-VALUE_SCALES = {"critic/vf_loss": 0.5}
+VALUE_SCALES = {CRITIC_VF_LOSS: 0.5}
 #: verl modules whose `agg_loss` / `masked_mean` the loss reaches through a module global.
 AGG_LOSS_MODULES = ("verl.trainer.ppo.core_algos", "verl.workers.utils.losses", DISTILLATION_MODULE)
 MASKED_MEAN_MODULE = "verl.utils.torch_functional"
@@ -254,7 +262,7 @@ def _is_inside_distillation(frame: Any) -> bool:
 def _get_metric_name(key: str) -> str:
     """verl returns `kl_loss` and `distillation/loss` without the prefix its driver adds (`rename_dict(...,
     "actor/")`)."""
-    return {"actor/kl_loss": "kl_loss", "actor/distillation/loss": "distillation/loss"}.get(key, key)
+    return {ACTOR_KL_LOSS: "kl_loss", ACTOR_DISTILLATION_LOSS: "distillation/loss"}.get(key, key)
 
 
 def _get_aggregation(metric: Any, prefix: str = "actor/") -> Share | None:
@@ -322,7 +330,7 @@ def add_geo_mean_pg(captured: MicroBatchCapture, config: Any, data: Any, model_o
         raise ValueError(f"geo_mean rebuilt {rows} rows for a micro-batch of {len(captured.rows)}")
     for row, value in zip(captured.rows, pg_losses, strict=True):
         row.contribution += value / rows
-        row.contribution_terms["actor/pg_loss"] = value / rows
-        row.values["actor/pg_loss"] = value if row.token_count else None
-        row.bases["actor/pg_loss"] = (1.0 / rows, Share.RANK_MEAN)
+        row.contribution_terms[ACTOR_PG_LOSS] = value / rows
+        row.values[ACTOR_PG_LOSS] = value if row.token_count else None
+        row.bases[ACTOR_PG_LOSS] = (1.0 / rows, Share.RANK_MEAN)
     captured.source = ContributionSource.PROBE_REDUCER

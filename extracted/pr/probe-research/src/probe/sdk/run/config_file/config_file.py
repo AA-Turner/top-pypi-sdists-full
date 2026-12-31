@@ -12,11 +12,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from probe.generated.units import BYTES_PER_MIB
+
 from ...keep_secrets import get_keep_reason, scrub_unless_kept
 from .formats import ConfigFormat, ConfigParseError, get_format, parse_config_text, write_config_text
 
 #: Largest config file read: a config, not a dataset.
-MAX_CONFIG_FILE_BYTES = 1 << 20
+MAX_CONFIG_FILE_BYTES = BYTES_PER_MIB
 #: A `key: value` / `key = value` line of YAML or TOML, so a scrubbed value keeps the line valid.
 _ASSIGNMENT = re.compile(r"""^(?P<head>\s*(?:-\s+)?["']?[A-Za-z0-9_.-]+["']?\s*[:=]\s*)\S""")
 #: What replaces a scrubbed YAML or TOML value.

@@ -18,6 +18,16 @@ class GridRowOut(UniversalBaseModel):
     What it is, in a sentence.
     """
 
+    facts: typing.Optional[typing.Dict[str, typing.Optional[typing.Any]]] = pydantic.Field(default=None)
+    """
+    What the search service says of it, of the `facts` the request names; `get_row` answers them all. Null where it says none of them.
+    """
+
+    found_at: str = pydantic.Field()
+    """
+    When it was found (ISO 8601).
+    """
+
     found_by_run_id: typing.Optional[str] = pydantic.Field(default=None)
     """
     The run that found it.

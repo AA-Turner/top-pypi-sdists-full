@@ -26,6 +26,8 @@ set their prefix (or use bare names) directly.
 
 import logging
 import os
+from collections.abc import Mapping
+from typing import Any
 
 from scalo._bools import FALSE_WORDS, TRUE_WORDS
 from scalo._ignored import warn_ignored
@@ -83,6 +85,17 @@ def env_prefix() -> str:
 def _standard_name(suffix: str) -> str:
     prefix = env_prefix()
     return f"{prefix}_{suffix}" if prefix else suffix
+
+
+def lower_keys(section: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Return ``section`` with its own keys in lower case, because one set by an env var arrives in upper case.
+
+    A key already in lower case wins over another spelling of it.
+    """
+    given = section or {}
+    # By key, because Dynaconf's ``items()`` gives an interpolated value unresolved.
+    read = {str(key): given[key] for key in given}
+    return {key.lower(): value for key, value in read.items()} | {k: v for k, v in read.items() if k == k.lower()}
 
 
 def control_var(suffix: str, *, default: str | None = None) -> str | None:

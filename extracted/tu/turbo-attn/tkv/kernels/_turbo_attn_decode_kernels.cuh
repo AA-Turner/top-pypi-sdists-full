@@ -194,7 +194,7 @@ constexpr TqDecodeMeta tq_decode_meta_value()
     m.emit_lse = EMIT_LSE ? 1 : 0;
     m.fuse_oscar_q = TQ_FUSE_OSCAR_Q ? 1 : 0;
     m.fuse_oscar_out = TQ_FUSE_OSCAR_OUT ? 1 : 0;
-    m.ring = TQ_RING ? 1 : 0;
+    m.ring = TQ_RING;
     m.ring_map = TQ_RING_MAP;
     m.reduce_nchunk = TQ_REDUCE_NCHUNK;
     m.alibi = TQ_ALIBI ? 1 : 0;

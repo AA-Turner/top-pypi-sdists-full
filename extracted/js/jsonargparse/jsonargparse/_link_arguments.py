@@ -3,10 +3,10 @@
 import re
 from argparse import SUPPRESS
 from argparse import Action as ArgparseAction
-from collections import defaultdict
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
+from graphlib import CycleError, TopologicalSorter
 from typing import Any
 
 from ._actions import (
@@ -17,11 +17,20 @@ from ._actions import (
     filter_non_parsing_actions,
 )
 from ._common import parser_context
-from ._namespace import Namespace, split_key, split_key_leaf
+from ._namespace import (
+    Namespace,
+    ValueSource,
+    get_provenance,
+    replace_provenance,
+    split_key,
+    split_key_leaf,
+    value_source_context,
+)
 from ._parameter_resolvers import get_signature_parameters
 from ._required import clear_required
 from ._subcommands import (
     ActionSubCommands,
+    find_action,
     find_parent_action,
     find_parent_action_and_subcommand,
     get_subcommand,
@@ -78,40 +87,61 @@ def skip_apply_links():
 
 
 class DirectedGraph:
+    """Graph of source --> target edges, to get an order in which sources come before their targets."""
+
     def __init__(self):
-        self.nodes = []
-        self.edges_dict = defaultdict(list)
+        self.predecessors: dict[Any, list] = {}
 
     def add_edge(self, source, target):
-        for node in [source, target]:
-            if node not in self.nodes:
-                self.nodes.append(node)
-        source_targets_list = self.edges_dict[self.nodes.index(source)]
-        target_index = self.nodes.index(target)
-        if target_index not in source_targets_list:
-            source_targets_list.append(target_index)
+        self.predecessors.setdefault(source, [])
+        targets = self.predecessors.setdefault(target, [])
+        if source not in targets:
+            targets.append(source)
 
     def get_topological_order(self):
-        exploring = [False] * len(self.nodes)
-        visited = [False] * len(self.nodes)
-        order = []
-        for source in range(len(self.nodes)):
-            if not visited[source]:
-                self.topological_sort(source, exploring, visited, order)
-        return [self.nodes[n] for n in order]
+        try:
+            return list(TopologicalSorter(self.predecessors).static_order())
+        except CycleError as ex:
+            cycle = " --> ".join(str(node) for node in reversed(ex.args[1]))
+            raise ValueError(f"Graph has cycles, found while checking {cycle}") from ex
 
-    def topological_sort(self, source, exploring, visited, order):
-        exploring[source] = True
-        for target in self.edges_dict[source]:
-            if exploring[target]:
-                raise ValueError(
-                    f"Graph has cycles, found while checking {self.nodes[source]} --> {self.nodes[target]}"
-                )
-            elif not visited[target]:
-                self.topological_sort(target, exploring, visited, order)
-        visited[source] = True
-        exploring[source] = False
-        order.insert(0, source)
+
+def get_target_subclass_spec(action: "ActionLink", cfg: Namespace) -> Namespace | None:
+    """Returns the subclass spec that holds the target init arg of a link.
+
+    None is returned when the subclass currently in the config does not have the target
+    parameter. Required init args that are targets of links are not in the parsed
+    namespace, so a missing target key does not mean that the subclass lacks it.
+    """
+    from ._typehints import ActionTypeHint, is_subclass_spec
+
+    target_key, target_action = action.target
+    assert target_action
+    parent_key, param = target_key.rsplit(".init_args.", 1)
+    spec: Any = cfg
+    for subkey in split_key(parent_key):  # not cfg[parent_key], since the spec can be inside a mapping
+        if not isinstance(spec, (Namespace, dict)):
+            return None
+        spec = spec.get(subkey)
+    if not is_subclass_spec(spec):
+        return None
+    sub_add_kwargs = getattr(target_action, "sub_add_kwargs", {}) if parent_key == target_action.dest else {}
+    with parser_context(parent_parser=action.parser, nested_links=[]):
+        parser = ActionTypeHint.get_class_parser(spec["class_path"], sub_add_kwargs)
+    return spec if find_action(parser, param) else None
+
+
+def discard_default_init_arg(action: ArgparseAction, init_arg: str) -> None:
+    """Removes from the default of a subclass action an init arg that a link sets."""
+    from ._typehints import is_subclass_spec
+
+    default = action.default
+    if not is_subclass_spec(default) or "init_args" not in default:
+        return
+    init_args = default["init_args"]
+    init_args.pop(init_arg, None)
+    if not init_args:
+        del default["init_args"]
 
 
 class ActionLink(Action):
@@ -201,6 +231,7 @@ class ActionLink(Action):
                 sub_add_kwargs["linked_targets"] = set()
             subtarget = target.split(".init_args.", 1)[1]
             sub_add_kwargs["linked_targets"].add(subtarget)
+            discard_default_init_arg(self.target[1], subtarget)  # type: ignore[arg-type]
 
         # Add link action to group to show in help
         parser._links_group._group_actions.append(self)
@@ -257,6 +288,8 @@ class ActionLink(Action):
             raise ValueError("apply_on must be 'parse' or 'instantiate'.")
 
         # Check compute function
+        if self.compute_fn is not None and not callable(self.compute_fn):
+            raise ValueError(f"compute_fn must be callable, got {self.compute_fn!r}.")
         if self.compute_fn is None and not (isinstance(source, str) or len(source) == 1):
             raise ValueError("Multiple source keys requires a compute function.")
 
@@ -279,16 +312,39 @@ class ActionLink(Action):
         raise TypeError(f'Linked "{self.target[0]}" must be given via "{source}".')
 
     def _check_type(self, value, cfg=None):
-        return self.parser._check_value_key(self.target[1], value, self.target[0], cfg)
+        try:
+            return self.parser._check_value_key(self.target[1], value, self.target[0], cfg)
+        except (TypeError, ValueError) as ex:
+            link = self.option_strings[0]
+            raise type(ex)(f"Invalid value for link '{link}': {ex}") from ex
 
     def call_compute_fn(self, args):
+        assert callable(self.compute_fn)
         try:
-            assert callable(self.compute_fn)
             return self.compute_fn(*args)
         except Exception as ex:
             link = self.option_strings[0]
             args = ", ".join(str(a) for a in args)
             raise ValueError(f"Call to compute_fn of link '{link}' with args ({args}) failed: {ex}") from ex
+
+    def validate_value(self, value) -> None:
+        from ._core import ArgumentGroup
+        from ._typehints import ActionTypeHint, adapt_typehints
+
+        # no type hint to validate against, e.g. subclass init args are validated on instantiation
+        if self.type is None or not isinstance(self.target[1], (ActionTypeHint, ArgumentGroup)):
+            return
+        try:
+            with parser_context(parent_parser=self.parser):
+                adapt_typehints(
+                    value,
+                    self.type,
+                    sub_add_kwargs=getattr(self.target[1], "sub_add_kwargs", {}),
+                    logger=self.parser.logger,
+                )
+        except Exception as ex:
+            link = self.option_strings[0]
+            raise ValueError(f"Invalid value for link '{link}': {ex}") from ex
 
     @staticmethod
     def apply_parsing_links(parser: ArgumentParser, cfg: Namespace) -> None:
@@ -340,7 +396,14 @@ class ActionLink(Action):
                         args[n] = args[n].as_dict()
                 # Compute value
                 value = action.call_compute_fn(args)
-            ActionLink.set_target_value(action, value, cfg, parser.logger)
+            # the source of a value from a single source key is followed, e.g. to the line of a config file
+            implied_by = get_provenance(cfg).get(action.source[0][0]) if len(action.source) == 1 else None
+            source = ValueSource("link from", ", ".join(k for k, _ in action.source), implied_by=implied_by)
+            if isinstance(value, Namespace):  # a copy, so that the sources of the linked namespace are kept
+                value = value.clone()
+                replace_provenance(value, source)
+            with value_source_context(source):
+                ActionLink.set_target_value(action, value, cfg, parser.logger)
             parser.logger.debug(f"Applied link '{action.option_strings[0]}'.")
 
     @staticmethod
@@ -382,6 +445,7 @@ class ActionLink(Action):
                 value = source_objects[0]
             else:
                 value = action.call_compute_fn(source_objects)
+            action.validate_value(value)
             ActionLink.set_target_value(action, value, cfg, parser.logger)
             action.applied_value = value
             applied_links.add(action)
@@ -412,7 +476,8 @@ class ActionLink(Action):
 
         if ActionTypeHint.is_subclass_typehint(target_action, all_subtypes=False, also_lists=True):
             if target_key == target_action.dest:
-                target_action._check_type(value)  # type: ignore[union-attr]
+                if action.apply_on == "parse":  # instantiate links are checked by validate_value
+                    action._check_type(value)
             else:
                 assert isinstance(target_action.dest, str)
                 parent = cfg.get(target_action.dest)
@@ -423,7 +488,12 @@ class ActionLink(Action):
                             item[child_key] = value
                     return
                 if target_key not in cfg:
-                    logger.debug(f"Link '{action.option_strings[0]}' ignored since target not found.")
+                    spec = get_target_subclass_spec(action, cfg)
+                    if spec is None:
+                        logger.debug(f"Link '{action.option_strings[0]}' ignored since target not found.")
+                        return
+                    # set in the spec, since the path to it can go through a mapping
+                    spec[f"init_args.{target_key.rsplit('.init_args.', 1)[1]}"] = value
                     return
         cfg[target_key] = value
 
@@ -487,7 +557,7 @@ class ActionLink(Action):
                 del_target_key(f"{action.dest}.init_args.{key}")
 
         with parser_context(single_subcommand=False):
-            subcommands, subparsers = get_subcommands(parser, cfg)
+            subcommands, subparsers = get_subcommands(parser, cfg, fail_no_subcommand=False)
         if subcommands is not None:
             for num, subcommand in enumerate(subcommands):
                 if subcommand in cfg:

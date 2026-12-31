@@ -462,3 +462,100 @@ fn computed_database_and_criteria_references() {
     assert_eq!(model._get_text("D2"), *"2");
     assert_eq!(model._get_text("D3"), *"2100");
 }
+
+// "You can use any range for the criteria argument, as long as it includes at least one
+// column label and at least one cell below the column label for specifying the condition."
+// Expected values captured from Excel for Mac 16.113.3 (en-US).
+#[test]
+fn criteria_with_labels_only() {
+    let mut model = new_empty_model();
+    let data = [
+        ["Fruit", "Region", "Sales"],
+        ["Apple", "East", "100"],
+        ["Apple", "West", "200"],
+        ["Pear", "East", "50"],
+        ["Banana", "West", "300"],
+    ];
+    for (row, values) in data.iter().enumerate() {
+        for (column, value) in ["A", "B", "C"].iter().zip(values) {
+            model._set(&format!("{column}{}", row + 1), value);
+        }
+    }
+    model._set("E1", "Fruit");
+
+    model._set("G1", "=DCOUNT(A1:C5, \"Sales\", E1:E1)");
+    model._set("G2", "=DCOUNTA(A1:C5, \"Sales\", E1:E1)");
+    model._set("G3", "=DSUM(A1:C5, \"Sales\", E1:E1)");
+    model.evaluate();
+
+    assert_eq!(model._get_text("G1"), *"#VALUE!");
+    assert_eq!(model._get_text("G2"), *"#VALUE!");
+    assert_eq!(model._get_text("G3"), *"#VALUE!");
+}
+
+#[test]
+fn variance_of_values_far_from_zero() {
+    let mut model = new_empty_model();
+    model._set("A1", "ID");
+    model._set("B1", "Amount");
+    for row in 2..=5 {
+        model._set(&format!("A{row}"), "1");
+        model._set(&format!("B{row}"), &format!("=1000000000+{row}"));
+    }
+    model._set("D1", "ID");
+    model._set("D2", "1");
+    model._set("E1", "=DVAR(A1:B5, \"Amount\", D1:D2)");
+    model._set("E2", "=DVARP(A1:B5, \"Amount\", D1:D2)");
+    model._set("E3", "=DSTDEV(A1:B5, \"Amount\", D1:D2)");
+    model._set("E4", "=DSTDEVP(A1:B5, \"Amount\", D1:D2)");
+    model.evaluate();
+    assert_eq!(model._get_text("E1"), *"1.666666667");
+    assert_eq!(model._get_text("E2"), *"1.25");
+    assert_eq!(model._get_text("E3"), *"1.290994449");
+    assert_eq!(model._get_text("E4"), *"1.118033989");
+}
+
+#[test]
+fn criteria_columns_without_a_database_column() {
+    let mut model = new_empty_model();
+    let data = [
+        ["Fruit", "Region", "Sales"],
+        ["Apple", "East", "100"],
+        ["Apple", "West", "200"],
+        ["Pear", "East", "50"],
+        ["Banana", "West", "300"],
+    ];
+    for (row, values) in data.iter().enumerate() {
+        for (column, value) in ["A", "B", "C"].iter().zip(values) {
+            model._set(&format!("{column}{}", row + 1), value);
+        }
+    }
+
+    // A blank column between two conditions
+    model._set("E1", "Fruit");
+    model._set("E2", "Apple");
+    model._set("G1", "Sales");
+    model._set("G2", ">150");
+    model._set("M1", "=DSUM(A1:C5, \"Sales\", E1:G2)");
+    model._set("M2", "=DCOUNT(A1:C5, \"Sales\", E1:G2)");
+
+    // A label that is not in the database, with no condition below it
+    model._set("I1", "Note");
+    model._set("J1", "Fruit");
+    model._set("J2", "Apple");
+    model._set("M3", "=DSUM(A1:C5, \"Sales\", I1:J2)");
+
+    // The same label with a condition, which no row can meet
+    model._set("I4", "Note");
+    model._set("J4", "Fruit");
+    model._set("I5", "x");
+    model._set("J5", "Apple");
+    model._set("M4", "=DSUM(A1:C5, \"Sales\", I4:J5)");
+
+    model.evaluate();
+
+    assert_eq!(model._get_text("M1"), *"200");
+    assert_eq!(model._get_text("M2"), *"1");
+    assert_eq!(model._get_text("M3"), *"300");
+    assert_eq!(model._get_text("M4"), *"0");
+}

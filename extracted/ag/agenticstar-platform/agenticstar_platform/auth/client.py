@@ -519,6 +519,37 @@ class AgenticStarAuthClient:
                 error_code="UNKNOWN_ERROR",
             )
 
+    async def get_provider_tokens(
+        self,
+        user_id: str,
+        provider_ids: List[str],
+        rejected_token_sha256: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """
+        接続先の ID (provider ID) ごとの OAuth トークンを取得
+
+        get_mcp_tokens は接続先の種類 (例: "github") で引く。こちらは登録した接続先 1 件ずつの ID で引く。
+
+        Args:
+            user_id: ユーザーID
+            provider_ids: 接続先の ID
+            rejected_token_sha256: 接続先の ID → 401 で拒否されたアクセストークンの SHA-256 (get_mcp_tokens と同じ)
+
+        Returns:
+            Dict[str, Any]: 認証サーバーの応答 (tokens と errors)。中身の形は確かめずにそのまま返す
+
+        Raises:
+            ValueError: user_id か provider_ids が空
+            AuthNotFoundError: 認証サーバーにこの入口が無い (古い版)
+            AuthAPIError: そのほかの失敗 (AuthUnauthorizedError・AuthRateLimitError を含む)
+        """
+        if not user_id or not provider_ids:
+            raise ValueError("user_id and provider_ids are required")
+        body: Dict[str, Any] = {"user_id": user_id, "provider_ids": list(provider_ids)}
+        if rejected_token_sha256:
+            body["rejected_token_sha256"] = dict(rejected_token_sha256)
+        return await self._request("POST", "/api/v1/oauth/mcp/provider-tokens", json_body=body)
+
     # ============================================================
     # リソースクローズ
     # ============================================================

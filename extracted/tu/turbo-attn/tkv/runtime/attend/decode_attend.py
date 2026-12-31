@@ -10,6 +10,7 @@ import torch
 
 from tkv.config import tkv_flags
 from tkv.runtime._autotune_dispatch import mtp_verify_most_splits
+from tkv.runtime._autotune_first_use import first_use_refused, shape_name
 from tkv.runtime._autotune_sweep import _AUTOTUNE_SEQ_LEN_BUCKETS
 from tkv.runtime.attend._decode_memo import (
     cached_fingerprint,
@@ -203,7 +204,9 @@ class DecodeAttend:
         heads = int(core._num_kv_heads)
         if tkv_flags().autotune_splits:
             fp = cached_fingerprint(self, kv_cache, _autotune_fingerprint)
-            table = _AUTOTUNE_TABLES.get(fp) or _load_cached_table(fp) or {}
+            table = _AUTOTUNE_TABLES.get(fp) or {}
+            if not table and tkv_flags().first_use_tuning:
+                table = _load_cached_table(fp) or {}
         return [
             (b, max(1, int(ns)))
             for b in range(1, batch + 1)
@@ -535,7 +538,7 @@ class DecodeAttend:
         if autotune_on:
             fp = cached_fingerprint(self, kv_cache, _autotune_fingerprint)
             table = _AUTOTUNE_TABLES.get(fp)
-            if not table:
+            if not table and not first_use_refused(shape_name(self, kv_cache)):
                 table = _load_cached_table(fp)
                 if not table:
                     # Autotune MUST run before CG capture starts — once
@@ -599,7 +602,12 @@ class DecodeAttend:
                             del scratch
                             torch.cuda.empty_cache()
                         except Exception as e:
-                            logger.warning("[TKV autotune] failed: %s: %s", type(e).__name__, e)
+                            logger.warning(
+                                "[TKV autotune] failed for %s: %s: %s",
+                                shape_name(self, kv_cache),
+                                type(e).__name__,
+                                e,
+                            )
                             table = {}
                     # Persist ONLY a table this call actually swept. `resolution`
                     # and `generation` are bound in this branch alone, so hoisting
@@ -782,6 +790,7 @@ class DecodeAttend:
                 # tensor-core); None resolves the SIMT defaults.
                 min_blocks_per_sm=lbmb,
                 hpw=hpw,
+                max_seq_len=cur_max_seq_len,
             )
             return True
 

@@ -1,8 +1,11 @@
-"""Who a message is from, and how far it got."""
+"""Who a message is from, how long it may be, and how far it got."""
 
 from __future__ import annotations
 
 from ...compat import StrEnum
+
+#: The longest message, in characters, wherever it is said.
+MAX_MESSAGE_CHARS = 2_000
 
 
 class SenderKind(StrEnum):
@@ -12,6 +15,7 @@ class SenderKind(StrEnum):
     AGENT = "agent"
     COMPUTE = "compute"  # Probe compute, about a GPU job of the session (experiment)
     SUPERVISOR = "supervisor"  # one of the team's supervisors, by name (0549, `supervisors.py`)
+    THREAD = "thread"  # a comment on a research thread the session is part of (0791)
 
 
 class MessageState(StrEnum):

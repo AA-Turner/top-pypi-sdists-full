@@ -16,6 +16,10 @@ from ...types import UNSET, Response, Unset
 def _get_kwargs(
     app_id: UUID,
     *,
+    q: str | Unset = UNSET,
+    errors: bool | Unset = False,
+    since: str | Unset = UNSET,
+    until: str | Unset = UNSET,
     release: int | Unset = UNSET,
     part: GetContainerLogsPart | Unset = UNSET,
     lines: int | Unset = 200,
@@ -25,6 +29,14 @@ def _get_kwargs(
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
+
+    params["q"] = q
+
+    params["errors"] = errors
+
+    params["since"] = since
+
+    params["until"] = until
 
     params["release"] = release
 
@@ -71,6 +83,11 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
 
         return response_404
 
+    if response.status_code == 422:
+        response_422 = Error.from_dict(response.json())
+
+        return response_422
+
     if response.status_code == 503:
         response_503 = Error.from_dict(response.json())
 
@@ -97,6 +114,10 @@ def sync_detailed(
     app_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    q: str | Unset = UNSET,
+    errors: bool | Unset = False,
+    since: str | Unset = UNSET,
+    until: str | Unset = UNSET,
     release: int | Unset = UNSET,
     part: GetContainerLogsPart | Unset = UNSET,
     lines: int | Unset = 200,
@@ -118,10 +139,17 @@ def sync_detailed(
     releases, also after it was replaced (`source` is then `kept`): `part=failed` is the output of a
     release that failed, `last` what it printed before it was stopped, `start` its first output; without
     `part` the first of these that exists. Nothing kept answers no pods. The app's own secret values are
-    hidden in kept output.
+    hidden in kept output. `q`, `errors`, `since` and `until` search the output, live or kept, and may
+    be combined: up to 1000 lines per pod are read (all of a kept file) and the last `lines` that match
+    are answered; `filter` then counts what was searched and what matched. A time that cannot be read,
+    or a search over 200 characters, answers 422.
 
     Args:
         app_id (UUID):
+        q (str | Unset):
+        errors (bool | Unset):  Default: False.
+        since (str | Unset):
+        until (str | Unset):
         release (int | Unset):
         part (GetContainerLogsPart | Unset):
         lines (int | Unset):  Default: 200.
@@ -139,6 +167,10 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         app_id=app_id,
+        q=q,
+        errors=errors,
+        since=since,
+        until=until,
         release=release,
         part=part,
         lines=lines,
@@ -158,6 +190,10 @@ def sync(
     app_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    q: str | Unset = UNSET,
+    errors: bool | Unset = False,
+    since: str | Unset = UNSET,
+    until: str | Unset = UNSET,
     release: int | Unset = UNSET,
     part: GetContainerLogsPart | Unset = UNSET,
     lines: int | Unset = 200,
@@ -179,10 +215,17 @@ def sync(
     releases, also after it was replaced (`source` is then `kept`): `part=failed` is the output of a
     release that failed, `last` what it printed before it was stopped, `start` its first output; without
     `part` the first of these that exists. Nothing kept answers no pods. The app's own secret values are
-    hidden in kept output.
+    hidden in kept output. `q`, `errors`, `since` and `until` search the output, live or kept, and may
+    be combined: up to 1000 lines per pod are read (all of a kept file) and the last `lines` that match
+    are answered; `filter` then counts what was searched and what matched. A time that cannot be read,
+    or a search over 200 characters, answers 422.
 
     Args:
         app_id (UUID):
+        q (str | Unset):
+        errors (bool | Unset):  Default: False.
+        since (str | Unset):
+        until (str | Unset):
         release (int | Unset):
         part (GetContainerLogsPart | Unset):
         lines (int | Unset):  Default: 200.
@@ -201,6 +244,10 @@ def sync(
     return sync_detailed(
         app_id=app_id,
         client=client,
+        q=q,
+        errors=errors,
+        since=since,
+        until=until,
         release=release,
         part=part,
         lines=lines,
@@ -214,6 +261,10 @@ async def asyncio_detailed(
     app_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    q: str | Unset = UNSET,
+    errors: bool | Unset = False,
+    since: str | Unset = UNSET,
+    until: str | Unset = UNSET,
     release: int | Unset = UNSET,
     part: GetContainerLogsPart | Unset = UNSET,
     lines: int | Unset = 200,
@@ -235,10 +286,17 @@ async def asyncio_detailed(
     releases, also after it was replaced (`source` is then `kept`): `part=failed` is the output of a
     release that failed, `last` what it printed before it was stopped, `start` its first output; without
     `part` the first of these that exists. Nothing kept answers no pods. The app's own secret values are
-    hidden in kept output.
+    hidden in kept output. `q`, `errors`, `since` and `until` search the output, live or kept, and may
+    be combined: up to 1000 lines per pod are read (all of a kept file) and the last `lines` that match
+    are answered; `filter` then counts what was searched and what matched. A time that cannot be read,
+    or a search over 200 characters, answers 422.
 
     Args:
         app_id (UUID):
+        q (str | Unset):
+        errors (bool | Unset):  Default: False.
+        since (str | Unset):
+        until (str | Unset):
         release (int | Unset):
         part (GetContainerLogsPart | Unset):
         lines (int | Unset):  Default: 200.
@@ -256,6 +314,10 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         app_id=app_id,
+        q=q,
+        errors=errors,
+        since=since,
+        until=until,
         release=release,
         part=part,
         lines=lines,
@@ -273,6 +335,10 @@ async def asyncio(
     app_id: UUID,
     *,
     client: AuthenticatedClient | Client,
+    q: str | Unset = UNSET,
+    errors: bool | Unset = False,
+    since: str | Unset = UNSET,
+    until: str | Unset = UNSET,
     release: int | Unset = UNSET,
     part: GetContainerLogsPart | Unset = UNSET,
     lines: int | Unset = 200,
@@ -294,10 +360,17 @@ async def asyncio(
     releases, also after it was replaced (`source` is then `kept`): `part=failed` is the output of a
     release that failed, `last` what it printed before it was stopped, `start` its first output; without
     `part` the first of these that exists. Nothing kept answers no pods. The app's own secret values are
-    hidden in kept output.
+    hidden in kept output. `q`, `errors`, `since` and `until` search the output, live or kept, and may
+    be combined: up to 1000 lines per pod are read (all of a kept file) and the last `lines` that match
+    are answered; `filter` then counts what was searched and what matched. A time that cannot be read,
+    or a search over 200 characters, answers 422.
 
     Args:
         app_id (UUID):
+        q (str | Unset):
+        errors (bool | Unset):  Default: False.
+        since (str | Unset):
+        until (str | Unset):
         release (int | Unset):
         part (GetContainerLogsPart | Unset):
         lines (int | Unset):  Default: 200.
@@ -317,6 +390,10 @@ async def asyncio(
         await asyncio_detailed(
             app_id=app_id,
             client=client,
+            q=q,
+            errors=errors,
+            since=since,
+            until=until,
             release=release,
             part=part,
             lines=lines,

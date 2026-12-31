@@ -11,8 +11,12 @@ from typing import Protocol
 from pydantic import Field, JsonValue, field_validator
 
 from ....sandbox_helpers import (
+    filesystem as helper_filesystem,
+)
+from ....sandbox_helpers import (
     images,
     line_endings,
+    text_encodings,
 )
 from ....sandbox_helpers.results import (
     SandboxToolError,
@@ -22,8 +26,8 @@ from ....sandbox_helpers.results import (
 )
 from ... import file_reads
 from ...model import RuntimeModel
+from ..layout import DEFAULT_WORKSPACE as _DEFAULT_WORKSPACE
 
-_DEFAULT_WORKSPACE = "/workspace"
 _MAX_FILE_BYTES = 64_000
 _SNIFF_BYTES = 4_096
 # Bashkit reads a whole file at once, so a larger file is refused before it is loaded.
@@ -288,16 +292,20 @@ async def _read_file(
     if mime_type is not None:
         if len(raw) > images.MAX_IMAGE_BYTES:
             raise images.image_too_large(path, len(raw))
-        output, content = images.image_read(path, raw, mime_type)
-        return build_sandbox_tool_response(output=output, content=content)
+        image_output, content = images.image_read(path, raw, mime_type)
+        return build_sandbox_tool_response(output=image_output, content=content)
     if images.is_binary(raw[:_SNIFF_BYTES]):
         raise images.binary_file(path)
     try:
-        text = file_reads.decode_text(raw)
+        text, encoding = file_reads.decode_text_with_encoding(raw, path=path)
     except ValueError as error:
+        if b"\x00" in raw[:_SNIFF_BYTES]:
+            raise images.binary_file(path) from error
         raise ValueError(f"Could not decode text file with supported encodings: {path}") from error
     page = file_reads.page_text(text, offset=offset, limit=limit, max_bytes=_MAX_FILE_BYTES)
-    return {
+    if not encoding.is_unicode and helper_filesystem.has_control_characters(page.content):
+        raise images.binary_file(path)
+    output: dict[str, JsonValue] = {
         "path": path,
         "content": page.content,
         "file_size_bytes": len(raw),
@@ -306,6 +314,16 @@ async def _read_file(
         "lines_read": page.lines_read,
         "was_truncated": page.was_truncated,
     }
+    if not encoding.is_unicode:
+        output["warnings"] = [
+            f"the file is not UTF-8 and reads as {encoding.codec}; write_file keeps that encoding"
+        ]
+    elif page.escaped_bytes:
+        output["warnings"] = [
+            f"the file has bytes that are not valid UTF-8 ({page.escaped_bytes} in this read):"
+            " they read as U+FFFD"
+        ]
+    return output
 
 
 async def _write_file(
@@ -325,27 +343,40 @@ async def _write_file(
     filesystem = interpreter.fs()
     file_existed = filesystem.exists(path)
     newline = None
+    encoding = text_encodings.UTF8
     if file_existed:
         metadata = filesystem.stat(path)
         if metadata["file_type"] == "directory":
             raise ValueError(f"Path is a directory, not a file: {path}")
-        newline = await _existing_newline(interpreter, path, metadata)
-    content_bytes = line_endings.from_lf(line_endings.to_lf(content), newline or "\n").encode(
-        "utf-8"
-    )
+        newline, encoding = await _existing_format(interpreter, path, metadata)
+    content_text = line_endings.from_lf(line_endings.to_lf(content), newline or "\n")
+    if encoding.bom:
+        content_text = content_text.removeprefix("\ufeff")
+    warnings: list[JsonValue] = []
+    try:
+        content_bytes = encoding.encode(content_text)
+    except UnicodeEncodeError as error:
+        content_bytes = content_text.encode("utf-8")
+        warnings.append(
+            f"the file was {encoding.codec}, which cannot hold"
+            f" {text_encodings.unencodable(error)!r}, so it was written as UTF-8"
+        )
     filesystem.mkdir(posixpath.dirname(path), recursive=True)
     filesystem.write_file(path, content_bytes)
-    return {
+    output: dict[str, JsonValue] = {
         "path": path,
         "bytes_written": len(content_bytes),
         "file_existed": file_existed,
     }
+    if warnings:
+        output["warnings"] = warnings
+    return output
 
 
-async def _existing_newline(
+async def _existing_format(
     interpreter: BashkitInterpreter, path: str, metadata: dict[str, JsonValue]
-) -> str | None:
-    """The dominant line ending of the file at ``path``, if it can be read.
+) -> tuple[str | None, text_encodings.TextEncoding]:
+    """The dominant line ending and encoding of the file at ``path``, if it can be read.
 
     Bashkit's filesystem reads a whole file at once, so only the start of a file
     too large to load is read, through ``head``.
@@ -354,13 +385,24 @@ async def _existing_newline(
     if isinstance(size, int) and size > _MAX_SOURCE_BYTES:
         start = await _read_file_start(interpreter, path)
         if start is None:
-            return None
-        return line_endings.sniff_newline(io.BytesIO(start).read, limit=_LARGE_FILE_SNIFF_BYTES)
+            return None, text_encodings.UTF8
+        newline = line_endings.sniff_newline(io.BytesIO(start).read, limit=_LARGE_FILE_SNIFF_BYTES)
+        encoding = helper_filesystem.sniff_encoding(
+            start[:_LARGE_FILE_SNIFF_BYTES],
+            lookahead=start[_LARGE_FILE_SNIFF_BYTES : _LARGE_FILE_SNIFF_BYTES + 3],
+        )
+        return newline, encoding
     try:
         raw = interpreter.fs().read_file(path)
     except RuntimeError:
-        return None
-    return line_endings.sniff_newline(io.BytesIO(raw).read)
+        return None, text_encodings.UTF8
+    newline = line_endings.sniff_newline(io.BytesIO(raw).read)
+    sniff_limit = line_endings.MAX_NEWLINE_SNIFF_BYTES
+    encoding = helper_filesystem.sniff_encoding(
+        raw[:sniff_limit],
+        lookahead=raw[sniff_limit : sniff_limit + 3],
+    )
+    return newline, encoding
 
 
 async def _read_file_start(interpreter: BashkitInterpreter, path: str) -> bytes | None:

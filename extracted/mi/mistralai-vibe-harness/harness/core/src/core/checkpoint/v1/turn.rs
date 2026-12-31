@@ -30,6 +30,7 @@ use super::validate_derived_hook_action_id;
 /// What restoring a pending compaction needs from the restored session.
 pub(super) struct CompactionRestore<'a> {
     pub generated_system: StoredMessage,
+    pub conversation: &'a [StoredMessage],
     pub tools: &'a [ToolDefinition],
     pub budget: CompactionBudget,
     pub prompts: &'a CompactionPrompts,
@@ -468,6 +469,8 @@ impl CheckpointCompactionProjection {
         for message in &mut messages {
             normalize_images(message);
         }
+        let conversation_indices =
+            CompactionProjection::restored_conversation_indices(&messages, compaction.conversation);
         match CompactionProjection::restore(
             messages,
             self.attempt,
@@ -479,7 +482,11 @@ impl CheckpointCompactionProjection {
         )
         .map_err(|error| error.detail().to_string())?
         {
-            CompactionProjectionFit::Fitted(projection) => Ok(projection.with_unknown(unknown)),
+            CompactionProjectionFit::Fitted(projection) => {
+                Ok(projection.with_unknown(unknown).with_conversation_indices(
+                    conversation_indices.map(|indices| indices.into_boxed_slice()),
+                ))
+            }
             CompactionProjectionFit::TooLarge => {
                 Err("token threshold cannot fit the smallest compaction request".to_string())
             }

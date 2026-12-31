@@ -160,9 +160,8 @@ def welcome_card(
         head_lines.append(command_line("/check UPI_UTR_HERE", "share your UPI transaction reference after paying", "💳"))
     items = [command_line(cmd, label) for cmd, label in commands]
     footer = _assemble([
-        "📜 By using this software you agree to the "
+        "📜 By using this, you agreed to the "
         f"{link('Disclaimer', DISCLAIMER_URL)} and {link('Terms of Service', TOS_URL)}. "
-        "If not, please stop using PKScreener and exit now.",
         "🔄 /start restarts the session.",
     ])
     return card(f"PKScreener{ver}", icon="📈", lines=head_lines, items=items, footer=footer)
@@ -422,8 +421,8 @@ def compliance_footer() -> str:
     """Bot link, Disclaimer and TOS hyperlinks, plus the agreement and exit notice."""
     return (
         f"🤖 {link('@nse_pkscreener_bot', BOT_URL)} for more scans · "
-        f"📜 You agree you have read the {link('Disclaimer', DISCLAIMER_URL)} and accept the "
-        f"{link('TOS', TOS_URL)}; otherwise please STOP and EXIT this channel/group."
+        f"By using this, you agreed to 📜 {link('Disclaimer', DISCLAIMER_URL)} | "
+        f"{link('TOS', TOS_URL)}."
     )
 
 
@@ -588,6 +587,82 @@ def renew_choice_card(plan_name: str, price) -> str:
                        f"If yes, when its validity ends the same ₹ {price} is deducted from your alerts balance at the next "
                        "market open, for as long as your balance lasts.",
                        "You can turn it off any time from the Subscriptions button."])
+
+
+def scan_alert_card(
+    option_name: str,
+    chosen_menu: str,
+    timestamp: str = "",
+    table_text: str = "",
+    stock_count: Optional[int] = None,
+    limit: int = MAX_HTML_LENGTH,
+) -> str:
+    """
+    UI card for live intraday scan-alert Telegram notifications (and Intraday Monitor output).
+    Trims trailing table rows if needed so the message always fits ``limit`` with valid HTML.
+    """
+    heading = f"Scan Alert · {option_name}" if option_name else "Scan Alert"
+    lines = []
+    if chosen_menu:
+        lines.append(kv("🎯", "Scan", chosen_menu))
+    meta_parts = []
+    if timestamp:
+        meta_parts.append(f"🕒 <b>Time</b>  {esc(timestamp)} IST")
+    if stock_count is not None:
+        n = int(stock_count)
+        meta_parts.append(f"🔎 <b>{n}</b> {'new stock' if n == 1 else 'new stocks'}")
+    if meta_parts:
+        lines.append(" · ".join(meta_parts))
+
+    footer = (
+        # f"🤖 {link('@nse_pkscreener_bot', BOT_URL)} · "
+        f"📜 {link('Disclaimer', DISCLAIMER_URL)} · {link('TOS', TOS_URL)}"
+    )
+    table_lines = [ln for ln in str(table_text or "").splitlines() if ln.strip()]
+
+    def build(rows: int) -> str:
+        body = list(lines)
+        if rows > 0:
+            body.append(f"<pre>{esc(chr(10).join(table_lines[:rows]))}</pre>")
+        return card(heading, icon="🔔", lines=body, footer=footer, limit=limit)
+
+    if not table_lines or len(build(len(table_lines))) <= limit:
+        return build(len(table_lines))
+    for rows in range(len(table_lines) - 1, 1, -1):
+        candidate = build(rows)
+        if len(candidate) <= limit:
+            return candidate
+    return build(0)
+
+def telegram_table_widths(df, max_total_width: int = 34, showindex: bool = True, min_stock_width: int = 8):
+    """
+    Compute ``maxcolwidths`` for a compact Telegram ``<pre>`` table.
+
+    All numeric columns (LTP, Ch%, Vol, Hgh, EoD) stay uncapped (``None``) so 2–3 digit %
+    changes and 4–5 char volumes never wrap; only the Stock column is capped if needed so
+    the total table width fits within ``max_total_width`` on standard smartphones.
+    """
+    if df is None or len(df) == 0 or len(df.columns) == 0:
+        return None
+    cols = list(df.columns)
+    if showindex:
+        total_cols = 1 + len(cols)
+        stock_vals = [str(df.index.name or "")] + [str(v) for v in df.index]
+        other_cols = cols
+    else:
+        total_cols = len(cols)
+        stock_vals = [str(cols[0])] + [str(v) for v in df[cols[0]]]
+        other_cols = cols[1:]
+    borders = total_cols + 1
+    other_width = sum(
+        max([len(str(c))] + [len(str(v)) for v in df[c]])
+        for c in other_cols
+    )
+    budget = max(min_stock_width, max_total_width - other_width - borders)
+    stock_width = max((len(s) for s in stock_vals), default=0)
+    if stock_width <= budget:
+        return None
+    return [budget] + [None] * (total_cols - 1)
 
 
 def plan_details_html(subscription_name: str, balance, scanner_jobs: str = "", plan_list_html: str = "") -> str:

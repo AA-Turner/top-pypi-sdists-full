@@ -16,15 +16,13 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, cast
 
 from tracebloc.convert.families.vision._matching import (
-    FitResult,
     fit,
+    match,
     model_source,
     predicts_more_than_boxes,
     read_shapes,
     timm_candidate,
-    timm_candidates,
     timm_model_args,
-    torchvision_candidates,
     write_weights,
 )
 from tracebloc.convert.interfaces import ComparedOutput, ConversionInput, Proof
@@ -32,6 +30,8 @@ from tracebloc.convert.interfaces import ConversionRefusedError, RefusalCause
 from tracebloc.convert.interfaces import GeneratedFile, GeneratedPackage, Recognition
 from tracebloc.convert.interfaces import Provenance, SourcedValue, ValueSource
 from tracebloc.convert.interfaces import UseCaseTask
+from tracebloc.convert.owncode.claim import holds_own_model
+from tracebloc.convert.weights_choice import choice_note, ranked
 from tracebloc.utils.constants import TORCHVISION_DETECTION, Framework, TaskCategory
 from tracebloc.validation.header_rules import SHAPE_VALUES
 
@@ -44,8 +44,6 @@ DEFAULT_BATCH_SIZE = 16
 TIMM_CONFIG = "config.json"
 HF_PREPROCESSOR = "preprocessor_config.json"
 WEIGHT_SUFFIXES = (".safetensors", ".pth", ".pt", ".bin", ".ckpt")
-#: The weights files a hub folder names, preferred in this order.
-FOLDER_WEIGHTS = ("model.safetensors", "pytorch_model.bin")
 #: The tasks whose input is an image: those whose header reads ``image_size``.
 IMAGE_TASKS = frozenset(SHAPE_VALUES["image_size"])
 _DEFAULT = Provenance(ValueSource.DEFAULT, "default")
@@ -83,7 +81,7 @@ def _image_values(mean: Any, std: Any, side: Any, detail: str) -> dict[str, Sour
 
 
 def _json(path: Path) -> dict[str, Any]:
-    loaded = json.loads(path.read_text()) if path.is_file() else None
+    loaded = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
     return cast("dict[str, Any]", loaded) if isinstance(loaded, dict) else {}
 
 
@@ -110,19 +108,21 @@ def read_normalisation(folder: Path) -> dict[str, SourcedValue]:
     return _image_values(mean, std, side, HF_PREPROCESSOR)
 
 
-def _folder_weights(folder: Path) -> Path | None:
-    for name in FOLDER_WEIGHTS:
-        if (folder / name).is_file():
-            return folder / name
-    found = sorted(p for p in folder.iterdir() if p.suffix.lower() in WEIGHT_SUFFIXES)
-    if len(found) > 1:
-        names = ", ".join(p.name for p in found)
-        raise ConversionRefusedError(
-            RefusalCause.NO_SOURCE,
-            f"{folder.name} holds several weights files ({names}) and none named "
-            f"{' or '.join(FOLDER_WEIGHTS)}; keep the one to upload in the folder",
-        )
-    return found[0] if found else None
+def _has_shapes(path: Path) -> bool:
+    try:
+        return bool(read_shapes(path)[0])
+    except (OSError, ValueError, struct.error):
+        return False
+
+
+def _folder_weights(folder: Path) -> tuple[Path | None, list[str]]:
+    """The folder's own weights file, chosen as own code chooses it, and the note
+    that names it when there were several."""
+    found = ranked(sorted(p for p in folder.iterdir() if p.suffix.lower() in WEIGHT_SUFFIXES))
+    if len(found) < 2:
+        return (found[0] if found else None), []
+    chosen = next((p for p in found if _has_shapes(p)), found[0])
+    return chosen, choice_note(chosen, found, folder)
 
 
 def _timm_folder(
@@ -147,19 +147,13 @@ def _timm_folder(
     if weights_path is None:
         return state, (), int(config.get("num_classes") or 0), values
     found = fit([state], weights)
-    if not found:
-        return None
-    state["notes"] = notes + state["notes"]
-    return *found, values
+    return (*found, values) if found else None
 
 
 def _by_keys(weights_path: Path) -> Found | None:
     """``(state, head keys, class count, values)`` the weights' keys name."""
     weights, arch = read_shapes(weights_path)
-    found: FitResult | None = None
-    if weights:
-        found = fit(torchvision_candidates(weights), weights)
-        found = found or fit(timm_candidates(weights, arch), weights)
+    found = match(weights, arch) if weights else None
     if not found:
         return None
     if found[0]["library"] == "torchvision":
@@ -186,25 +180,27 @@ class VisionFamily:
             return None
         weights_path = path if path.suffix.lower() in WEIGHT_SUFFIXES else None
         found: Found | None = None
+        chosen: list[str] = []
         try:  # unreadable input is not ours; refusals are not ValueErrors
             config = _json(path / TIMM_CONFIG) if path.is_dir() else {}
             if isinstance(config.get("architecture"), str):
-                weights_path = _folder_weights(path)
+                weights_path, chosen = _folder_weights(path)
                 found = _timm_folder(path, config, weights_path)
             elif not config:  # a config here is Hugging Face's
-                weights_path = _folder_weights(path) if path.is_dir() else weights_path
+                if path.is_dir():
+                    weights_path, chosen = _folder_weights(path)
                 found = _by_keys(weights_path) if weights_path else None
         except (OSError, ValueError, struct.error):
             return None
-        if not found:
-            return None
+        if not found or (path.is_dir() and holds_own_model(path, weights_path)):
+            return None  # a model of the peer's own is the own-code converter's
         state, head, count, values = found
         detail = "the weights' key names and shapes" if weights_path else TIMM_CONFIG
         label, verified = f"{state['library']} {state['name']}", bool(weights_path)
         values["entry_point"] = _sourced(label, detail, verified)
         if count:
             values["output_classes"] = _sourced(count, detail, verified)
-        state.update(weights=weights_path, head=head, notes=tuple(state["notes"]))
+        state.update(weights=weights_path, head=head, notes=(*state["notes"], *chosen))
         return Recognition(
             family=self.name,
             source=source,

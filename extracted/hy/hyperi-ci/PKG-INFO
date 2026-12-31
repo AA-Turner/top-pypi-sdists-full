@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: hyperi-ci
-Version: 2.17.87
+Version: 2.17.94
 Summary: HyperI CI/CD CLI tool - multi-language build, test, and publish automation
 Project-URL: Homepage, https://github.com/hyperi-io/hyperi-ci
 Project-URL: Repository, https://github.com/hyperi-io/hyperi-ci
@@ -10,6 +10,8 @@ Project-URL: Changelog, https://github.com/hyperi-io/hyperi-ci/blob/main/CHANGEL
 Author-email: HyperI Team <dev@hyperi.io>
 Maintainer-email: HyperI Team <dev@hyperi.io>
 License-Expression: LicenseRef-BUSL-1.1-HyperI
+License-File: AI-TRAINING-POLICY.md
+License-File: COMMERCIAL.md
 License-File: LICENSE
 Keywords: build,cd,ci,continuous-integration,github-actions,golang,monorepo,packaging,publish,python,release,rust,semantic-release,test,typescript
 Classifier: Development Status :: 4 - Beta

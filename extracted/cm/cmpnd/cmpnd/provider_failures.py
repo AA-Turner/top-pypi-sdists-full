@@ -28,7 +28,8 @@ def failed_call_lines(answer: Mapping[str, Any] | None) -> list[str]:
     """One line per model and provider status for the calls a provider refused or failed.
 
     A program that catches a provider's error and goes on completes, so these lines are
-    how its user learns that calls failed. Empty when every call succeeded.
+    how its user learns that calls failed. Empty when every call succeeded. A share serve
+    marks ``resolved``, such as a refused key its user replaced, gets no line.
     """
     if not isinstance(answer, Mapping):
         return []
@@ -47,7 +48,7 @@ def failed_call_lines(answer: Mapping[str, Any] | None) -> list[str]:
         if binding and binding != "default-lm":
             target = f"{target} ({binding})"
         for share in failed:
-            if not isinstance(share, Mapping):
+            if not isinstance(share, Mapping) or share.get("resolved") is True:
                 continue
             line = f"{share.get('calls')} of {entry.get('calls')} calls to {target} failed."
             status = share.get("provider_status")

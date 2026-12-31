@@ -139,7 +139,11 @@ from ..completion.config import CompletionConfig, completion_config_type
 from ..completion.models import ModelCompletionDelta
 from ..completion.profile import CompletionWarning
 from ..completion.retry_notices import ModelCallRetry
-from ..completion.route_catalogue import CompactionRoute, compaction_shares_image_route
+from ..completion.route_catalogue import (
+    CompactionRoute,
+    compaction_shares_image_route,
+    image_route_endpoint,
+)
 from ..completion.state import CompletionCatalogueSnapshot
 from ..configuration import agent_type_definitions
 from ..errors import (
@@ -311,6 +315,8 @@ from .transaction import (
     SessionTransaction,
     moved_checkpoint,
     session_uuid_namespace,
+    with_bash,
+    with_catalogs,
 )
 from .turn_policy import DEFAULT_TURN_EXECUTION_POLICY, TurnExecutionPolicy
 from .turn_times import TurnTimes
@@ -777,6 +783,14 @@ class SessionRuntime(SessionCommandHandler):
         self._message_intake_closed = False
         # In memory only, as above: a single-turn Host sets it again on every run.
         self._intake_closes_at_turn_end = False
+        # In memory only: Host settings whose adoption changes messages[0] are deferred while a
+        # Turn runs and applied once Core is idle (ADR 0041).
+        self._desired_catalogs: core_protocol.CatalogPlacement | None = (
+            self._transaction.committed_state.base_config.settings.context.catalogs
+        )
+        self._desired_bash: core_protocol.BashSettings = (
+            self._transaction.committed_state.base_config.settings.tools.bash
+        )
 
     @property
     def background_processes(self) -> BackgroundProcessControl:
@@ -925,6 +939,8 @@ class SessionRuntime(SessionCommandHandler):
         # The configuration the saved checkpoint was taken under: Core moves the
         # restored Session from it, as a reconfiguration would.
         checkpoint_config = restored_state.config if restored_state is not None else None
+        desired_catalogs = config.settings.context.catalogs
+        desired_bash = config.settings.tools.bash
         prepared: list[PreparedCapabilities] = []
         kept_restore: KeptRestore | None = None
         try:
@@ -980,10 +996,34 @@ class SessionRuntime(SessionCommandHandler):
                     restored_state.base_config, bash_timeout
                 )
                 restored_state.config = _with_bash_timeout(restored_state.config, bash_timeout)
-                # So are its bash settings, such as whether bash offers a description.
-                bash = config.settings.tools.bash
-                restored_state.base_config = _with_bash(restored_state.base_config, bash)
-                restored_state.config = _with_bash(restored_state.config, bash)
+                # So are its bash settings, such as whether bash and process.start offer a
+                # description. When background processes are enabled, changing descriptions
+                # rewrites messages[0] on restore and changes ToolContracts for process.start,
+                # so a mid-turn restore keeps the running Turn's setting until idle.
+                saved_bash = restored_state.base_config.settings.tools.bash
+                restored_mid_turn = _is_restored_mid_turn(restored_state)
+                if (
+                    restored_mid_turn
+                    and restored_state.base_config.settings.tools.background_processes.mode
+                    == "enabled"
+                    and desired_bash != saved_bash
+                ):
+                    config = with_bash(config, saved_bash)
+                else:
+                    restored_state.base_config = with_bash(restored_state.base_config, desired_bash)
+                    restored_state.config = with_bash(restored_state.config, desired_bash)
+                # And its catalog placement (system prompt or keyed instructions). Core rebuilds
+                # messages[0] on restore while catalogs::sync runs only from Idle | Terminal
+                # (ADR 0041), so a mid-turn restore keeps the running Turn's placement and defers
+                # the Host's desired placement to the next idle boundary.
+                saved_catalogs = restored_state.base_config.settings.context.catalogs
+                if restored_mid_turn and desired_catalogs != saved_catalogs:
+                    config = with_catalogs(config, saved_catalogs)
+                else:
+                    restored_state.base_config = with_catalogs(
+                        restored_state.base_config, desired_catalogs
+                    )
+                    restored_state.config = with_catalogs(restored_state.config, desired_catalogs)
                 # The command environment is the Host's current shell profile; a restored
                 # Session adopts an enabled profile while preserving the enabled-vs-disabled
                 # boundary.
@@ -1236,6 +1276,8 @@ class SessionRuntime(SessionCommandHandler):
         runtime._compaction_route = compaction_route
         runtime._route_executor = executor
         runtime._kept_restore = kept_restore
+        runtime._desired_catalogs = desired_catalogs
+        runtime._desired_bash = desired_bash
         try:
             if interrupt_restored_tool_calls and restored_state is not None and start_new_actions:
                 async with runtime._input_lock:
@@ -3479,6 +3521,7 @@ class SessionRuntime(SessionCommandHandler):
 
         if apply_staged:
             await self._apply_staged_action_result(start_new_actions=start_new_actions)
+        await self._apply_pending_catalogs_if_idle_locked()
         if (
             isinstance(command, SteerTurnCommand)
             and command.context_only
@@ -3554,8 +3597,8 @@ class SessionRuntime(SessionCommandHandler):
             # Hook that sends it, even after the Turn's answer, cannot loop the Turn.
             context_entry = "context"
         starts_turn = isinstance(command, StartTurnCommand) or context_entry == "start"
-        # A client's Turn or steer lifts a stop's hold and delivers capability context; a
-        # context-only `turn/steer`, such as the context a Hook sends, does neither.
+        # A client's Turn or steer lifts a stop's hold; a context-only `turn/steer`, such as the
+        # context a Hook sends, does not.
         controller_turn_input = (
             starts_turn
             or steered
@@ -3584,23 +3627,29 @@ class SessionRuntime(SessionCommandHandler):
                     state="compacting",
                 ),
             )
-        if controller_turn_input and self._sandbox_coordinator is not None:
-            # The sandbox notice is Host context: it rides with client Turn input, after capability
-            # context.
-            command = _with_host_context(command, self._sandbox_coordinator.context_messages())
+        public_user_message = _build_public_user_message(command, context_entry)
+        if (
+            public_user_message is not None
+            and self._sandbox_coordinator is not None
+            and (sandbox_context := self._sandbox_coordinator.context_messages())
+        ):
+            # The sandbox notice is Host context: it rides with inputs that record public history,
+            # after capability context.
+            command = _with_host_context(command, sandbox_context)
+            public_user_message = _build_public_user_message(command, context_entry)
         turn_id = _entered_turn_id(command, context_entry, self.inspection.active_turn_id)
         accepted_result = SessionCommandAccepted(
             turn_id=turn_id,
             steered=steered,
             message_entry_id=message_entry_id,
         )
-        pending_context = list(
-            capability_context_to_deliver(self._transaction.committed_state).values()
+        pending_context = (
+            list(capability_context_to_deliver(self._transaction.committed_state).values())
+            if public_user_message is not None
+            else []
         )
         # Capability context is the Runtime's own, so it goes first, with the host's context.
-        effective_command = _with_host_context(
-            command, pending_context if controller_turn_input else []
-        )
+        effective_command = _with_host_context(command, pending_context)
         core_commands = _session_command_to_core_events(
             effective_command, context_entry=context_entry, turn_id=turn_id
         )
@@ -3628,8 +3677,8 @@ class SessionRuntime(SessionCommandHandler):
                     if receipt_key is not None
                     else None
                 ),
-                consume_capability_context_messages=bool(pending_context and controller_turn_input),
-                public_user_message=_build_public_user_message(command, context_entry),
+                consume_capability_context_messages=bool(pending_context),
+                public_user_message=public_user_message,
                 admitted_turn_id=turn_id if starts_turn else None,
                 admitted_turn_genai_parent=(
                     command.genai_trace_parent
@@ -4069,6 +4118,7 @@ class SessionRuntime(SessionCommandHandler):
                 )
             self._compaction.raise_if_stuck()
             await self._apply_staged_action_result(start_new_actions=True)
+            await self._apply_pending_catalogs_if_idle_locked()
             try:
                 transition = await self._transaction.apply(
                     core_protocol.CompactEvent(extra_instructions=extra_instructions),
@@ -4109,6 +4159,7 @@ class SessionRuntime(SessionCommandHandler):
         on_install: Callable[[], None] | None = None,
         context_messages: Sequence[ContextMessage] = (),
         agents: AgentRuntimeBinding | None = None,
+        updates_host_catalogs: bool = True,
     ) -> "_CatalogRefresh":
         """Atomically install a prepared catalog; return what it did and the stdio sources it
         replaced.
@@ -4226,7 +4277,9 @@ class SessionRuntime(SessionCommandHandler):
                     configuration.builtins != previous.configuration.builtins
                     or configuration.sandbox_access != previous.configuration.sandbox_access
                 ):
-                    raise ValueError("refresh cannot change AgentConfig builtins or sandbox_access")
+                    raise ValueError(
+                        "refresh cannot change AgentHarnessState builtins or sandbox_access"
+                    )
                 if (
                     reuse_listings == "active"
                     and previous is not None
@@ -4250,6 +4303,13 @@ class SessionRuntime(SessionCommandHandler):
                     and changes_only_catalog
                     and previous is not None
                     and prepared_base_config == state.base_config
+                    and (
+                        not updates_host_catalogs
+                        or (
+                            prepared_base_config.settings.context.catalogs == self._desired_catalogs
+                            and prepared_base_config.settings.tools.bash == self._desired_bash
+                        )
+                    )
                     and _same_catalog(candidate.materialization, previous)
                 ):
                     await candidate.close()
@@ -4277,9 +4337,37 @@ class SessionRuntime(SessionCommandHandler):
                             )
                         if revision != self._transaction.committed_state.next_capability_revision:
                             raise RuntimeError("capability revision changed during preparation")
+                        committed_base = self._transaction.committed_state.base_config
+                        committed_catalogs = committed_base.settings.context.catalogs
+                        committed_bash = committed_base.settings.tools.bash
+                        next_desired_catalogs = (
+                            prepared_base_config.settings.context.catalogs
+                            if updates_host_catalogs
+                            else self._desired_catalogs
+                        )
+                        next_desired_bash = (
+                            prepared_base_config.settings.tools.bash
+                            if updates_host_catalogs
+                            else self._desired_bash
+                        )
+                        if self._at_idle_catalog_boundary():
+                            install_base_config = with_bash(
+                                with_catalogs(prepared_base_config, next_desired_catalogs),
+                                next_desired_bash,
+                            )
+                        else:
+                            install_base_config = with_catalogs(
+                                prepared_base_config, committed_catalogs
+                            )
+                            if committed_base.settings.tools.background_processes.mode == "enabled":
+                                install_base_config = with_bash(install_base_config, committed_bash)
+                            else:
+                                install_base_config = with_bash(
+                                    install_base_config, next_desired_bash
+                                )
                         await self._transaction.install_capability_materialization(
                             candidate.materialization,
-                            base_config=prepared_base_config,
+                            base_config=install_base_config,
                             emitted_at=self._determinism.next().time_unix_ms,
                             agent_definition=agent_definition,
                             completion_catalogue=completion_catalogue,
@@ -4300,9 +4388,12 @@ class SessionRuntime(SessionCommandHandler):
                                     compaction_route.config if compaction_route else None,
                                 )
                             ),
+                            image_limit_route=self._image_limit_route(completion_config),
                         )
                         self._capability_installation.install(candidate)
                         self._capability_manager = capability_manager
+                        self._desired_catalogs = next_desired_catalogs
+                        self._desired_bash = next_desired_bash
                         if binding_agents is not None:
                             self._bind_agents(binding_agents)
                         if switch_route is not None:
@@ -4549,6 +4640,7 @@ class SessionRuntime(SessionCommandHandler):
                             emitted_at=determinism.time_unix_ms,
                             non_quiescent_action_ids=self._scheduler.non_quiescent_action_ids,
                             compaction=self._compaction_shares_image_route(),
+                            route=self._image_limit_route(),
                         )
                     except ValueError as error:
                         # Core refused the lower limit. The result is already taken from the
@@ -5465,6 +5557,7 @@ class SessionRuntime(SessionCommandHandler):
             # The install lists nothing again: a source that hangs would stall it.
             known_mcp_listings=_known_mcp_listings(active, listed.mcp),
             known_connector_listing=_known_connector_listing(active, listed.connectors),
+            updates_host_catalogs=False,
         )
         await self._stop_stdio_mcp_sources(refresh.replaced_stdio_sources)
         return refresh.outcome
@@ -5506,6 +5599,7 @@ class SessionRuntime(SessionCommandHandler):
                     base_config=self._transaction.committed_state.base_config,
                     capability_manager=self._capability_manager,
                     start_new_actions=start_new_actions,
+                    updates_host_catalogs=False,
                 )
                 self._emit_refreshed_tool_finished(pending, staged.command)
                 await self._stop_stdio_mcp_sources(refresh.replaced_stdio_sources)
@@ -5741,6 +5835,13 @@ class SessionRuntime(SessionCommandHandler):
         if self._completion_config is None or self._compaction_route is None:
             return False
         return compaction_shares_image_route(self._completion_config, self._compaction_route.config)
+
+    def _image_limit_route(self, config: CompletionConfig | None = None) -> tuple[str, str] | None:
+        target = self._completion_config if config is None else config
+        if target is None:
+            return None
+        endpoint = image_route_endpoint(target)
+        return None if endpoint is None else (endpoint, target.model)
 
     def _emit_compaction_outcomes(
         self,
@@ -6048,6 +6149,14 @@ class SessionRuntime(SessionCommandHandler):
         assert supervisor is not None
         change_cursor = self._transaction.committed_state.process_change_cursor
         failed_waits = 0
+
+        async def _wait_before_retry() -> None:
+            nonlocal failed_waits
+            failed_waits += 1
+            delay = self._process_watcher_policy.retry_delay(failed_waits)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._process_watcher_wake.wait(), timeout=delay)
+
         while not self._closing and not self._disposing:
             # Cleared before the wait, so a state commit during a failed wait still cuts the
             # backoff after it short.
@@ -6071,7 +6180,7 @@ class SessionRuntime(SessionCommandHandler):
             except asyncio.CancelledError:
                 raise
             except BackgroundProcessOperationCancelledError:
-                await asyncio.sleep(1)
+                await _wait_before_retry()
                 continue
             except BackgroundProcessOperationError as error:
                 self._log_process_supervision_error(state.session_id, error)
@@ -6089,16 +6198,11 @@ class SessionRuntime(SessionCommandHandler):
                         state.process_records,
                         state.abandoned_process_starts,
                     )
-                elif not error.retryable:
-                    # A quick retry fails the same way: wait longer after each such failure,
-                    # or until the next state commit.
-                    failed_waits += 1
-                    delay = self._process_watcher_policy.retry_delay(failed_waits)
-                    with contextlib.suppress(TimeoutError):
-                        await asyncio.wait_for(self._process_watcher_wake.wait(), timeout=delay)
-                    continue
                 else:
-                    await asyncio.sleep(1)
+                    # Wait briefly at first, then double the delay up to the policy cap (or
+                    # wake on the next state commit), so brief blips recover fast without
+                    # spinning indefinitely during a sustained sandbox or host failure.
+                    await _wait_before_retry()
                     continue
             else:
                 self._logged_process_supervision_errors.clear()
@@ -6281,6 +6385,30 @@ class SessionRuntime(SessionCommandHandler):
                 record_receipt=False,
             )
 
+    def _at_idle_catalog_boundary(self) -> bool:
+        state = self._transaction.committed_state
+        return (
+            self.inspection.status in ("idle", "completed", "failed")
+            and state.pending_command is None
+            and not state.pending_actions
+        )
+
+    async def _apply_pending_catalogs_if_idle_locked(self) -> None:
+        if not self._at_idle_catalog_boundary():
+            return
+        committed_settings = self._transaction.committed_state.base_config.settings
+        if (
+            self._desired_catalogs == committed_settings.context.catalogs
+            and self._desired_bash == committed_settings.tools.bash
+        ):
+            return
+        await self._transaction.apply_idle_host_settings(
+            catalogs=self._desired_catalogs,
+            bash=self._desired_bash,
+            emitted_at=self._determinism.next().time_unix_ms,
+            non_quiescent_action_ids=self._scheduler.non_quiescent_action_ids,
+        )
+
     async def _start_turn_on_process_end_locked(
         self, notification: core_protocol.HarnessNotification
     ) -> SessionCommandResult:
@@ -6290,6 +6418,7 @@ class SessionRuntime(SessionCommandHandler):
         Turn; the commit marks the end submitted, so a replay starts none.
         """
 
+        await self._apply_pending_catalogs_if_idle_locked()
         state = self._transaction.committed_state
         turn_id = _derived_turn_id(state.session_id, notification.id)
         core_commands: list[core_protocol.Event] = [
@@ -6715,7 +6844,7 @@ class SessionRuntime(SessionCommandHandler):
             return None
         if not isinstance(self._route_executor, CompletionRouteExecutor):
             raise ValueError(
-                "refresh cannot change AgentConfig completion on this Host; "
+                "refresh cannot change AgentHarnessState completion on this Host; "
                 "open a new Session to use another completion route"
             )
         return self._route_executor.prepare_completion_route(
@@ -6732,14 +6861,14 @@ class SessionRuntime(SessionCommandHandler):
         # A stale cursor only restarts the listing from the beginning.
         if error.code == "invalid_cursor":
             return
-        # Supervision restarts after every commit and retries every second, so one line per
-        # error code until a reconciliation succeeds or nothing is left to supervise, even
+        # Supervision restarts after every commit and retries with backoff, so emit one line
+        # per error code until a reconciliation succeeds or nothing is left to supervise, even
         # when the codes alternate.
         if error.code in self._logged_process_supervision_errors:
             return
         self._logged_process_supervision_errors.add(error.code)
-        # A lost Sandbox orphans the processes; another non-retryable error is a bug, and
-        # supervision waits longer after each such failure.
+        # A lost or unavailable Sandbox orphans the processes immediately; non-retryable
+        # bugs and retryable transport/sandbox failures both back off on retry.
         is_bug = not error.retryable and error.code not in {"sandbox_lost", "sandbox_unavailable"}
         emit = logger.error if is_bug else logger.warning
         # A diagnostic line never stops supervision from handling the error.
@@ -6876,21 +7005,27 @@ def _with_model_facts_of(
     return config.model_copy(update={"settings": settings})
 
 
+def _with_tool_settings(
+    config: core_protocol.HarnessConfig, **updates: object
+) -> core_protocol.HarnessConfig:
+    tools = config.settings.tools.model_copy(update=updates)
+    settings = config.settings.model_copy(update={"tools": tools})
+    return config.model_copy(update={"settings": settings})
+
+
 def _with_bash_timeout(
     config: core_protocol.HarnessConfig,
     bash_timeout: core_protocol.BashTimeoutSettings | None,
 ) -> core_protocol.HarnessConfig:
-    tools = config.settings.tools.model_copy(update={"bash_timeout": bash_timeout})
-    settings = config.settings.model_copy(update={"tools": tools})
-    return config.model_copy(update={"settings": settings})
+    return _with_tool_settings(config, bash_timeout=bash_timeout)
 
 
-def _with_bash(
-    config: core_protocol.HarnessConfig, bash: core_protocol.BashSettings
-) -> core_protocol.HarnessConfig:
-    tools = config.settings.tools.model_copy(update={"bash": bash})
-    settings = config.settings.model_copy(update={"tools": tools})
-    return config.model_copy(update={"settings": settings})
+def _is_restored_mid_turn(state: RuntimeSessionState) -> bool:
+    return (
+        state.event_producer.active_turn is not None
+        or state.pending_command is not None
+        or bool(state.pending_actions)
+    )
 
 
 def _with_large_output_of(
@@ -6899,9 +7034,7 @@ def _with_large_output_of(
     large_output: core_protocol.LargeOutputPolicy = requested.settings.tools.large_output
     if config.settings.tools.file_system.mode != "enabled":
         large_output = core_protocol.DisabledLargeOutputPolicy()
-    tools = config.settings.tools.model_copy(update={"large_output": large_output})
-    settings = config.settings.model_copy(update={"tools": tools})
-    return config.model_copy(update={"settings": settings})
+    return _with_tool_settings(config, large_output=large_output)
 
 
 def _with_command_environment_of(
@@ -6915,9 +7048,7 @@ def _with_command_environment_of(
         or current == wanted
     ):
         return config
-    tools = config.settings.tools.model_copy(update={"command_environment": wanted})
-    settings = config.settings.model_copy(update={"tools": tools})
-    return config.model_copy(update={"settings": settings})
+    return _with_tool_settings(config, command_environment=wanted)
 
 
 def _journal_agent_types(

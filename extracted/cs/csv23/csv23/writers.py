@@ -4,12 +4,13 @@ import csv
 import io
 
 from ._common import ENCODING, DIALECT, none_encoding, is_8bit_clean
-from ._dispatch import register_writer
+from ._dispatch import register_writer, get_writer
 
 from unittest import mock
 
-__all__ = ['writer', 'DictWriter',
-           'UnicodeTextWriter', 'UnicodeBytesWriter']
+__all__ = ['writer',
+           'DictWriter',
+           'UnicodeBytesWriter']
 
 
 def writer(stream, dialect=DIALECT, encoding=False, **fmtparams):
@@ -30,21 +31,24 @@ def writer(stream, dialect=DIALECT, encoding=False, **fmtparams):
     >>> import io
     >>> with io.StringIO(newline='') as f:  # doctest: +SKIP
     ...     w = writer(f)
-    ...     w.writerow([u'Wonderful Spam', u'Lovely Spam'])
-    ...     w.writerow([u'Spam!', u'Spam!', u'Spam!'])
+    ...     w.writerow(['Wonderful Spam', 'Lovely Spam'])
+    ...     w.writerow(['Spam!', 'Spam!', 'Spam!'])
     ...     f.getvalue()
-    u'Spam!,Spam!,Spam!\r\nWonderful Spam,Lovely Spam\r\n'
+    'Spam!,Spam!,Spam!\r\nWonderful Spam,Lovely Spam\r\n'
 
     Raises:
         NotImplementedError: If ``encoding`` is not 8-bit clean.
     """
     if encoding is False:
-        return UnicodeTextWriter(stream, dialect, **fmtparams)
+        return get_writer('list', 'text')(stream, dialect, **fmtparams)
     if encoding is None:
         encoding = none_encoding()
     if not is_8bit_clean(encoding):
         raise NotImplementedError
-    return UnicodeBytesWriter(stream, dialect, encoding, **fmtparams)
+    return get_writer('list', 'bytes')(stream, dialect, encoding, **fmtparams)
+
+
+register_writer('list', 'text')(csv.writer)
 
 
 @register_writer('dict', 'bytes', 'text')
@@ -57,11 +61,11 @@ class DictWriter(csv.DictWriter):
         self.writer = writer(f, dialect, encoding, **kwds)
 
 
-class Writer(object):
+class Writer:
     """Proxy for ``csv.writer``."""
 
     def __init__(self, stream, dialect=DIALECT, **kwargs):
-        self._writer = csv.writer(stream, dialect, **kwargs)
+        self._writer = writer(stream, dialect, **kwargs)
 
     @property
     def dialect(self):
@@ -74,13 +78,6 @@ class UnicodeWriter(Writer):
     def writerows(self, rows):
         for r in rows:
             self.writerow(r)
-
-
-@register_writer('list', 'text')
-def UnicodeTextWriter(stream, dialect=DIALECT, **kwargs):  # noqa: N802
-    """Unicode CSV writer for writing text (``str``) lines."""
-    writer = csv.writer(stream, dialect, **kwargs)
-    return writer
 
 
 @register_writer('list', 'bytes')

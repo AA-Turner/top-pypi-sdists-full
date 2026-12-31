@@ -64,6 +64,8 @@ class EngineCaps:
     pipeline_parallel: bool = False
     #: The engine can supply activations for a first-boot calibration.
     calibration_bootstrap: bool = False
+    #: Ring staging receives slots alone and cannot seed a pool from the prompt's Q/K.
+    ring_slots_only: bool = False
 
 
 @dataclass(frozen=True)

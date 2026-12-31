@@ -10,13 +10,13 @@ from ....sdk.values.run_command_words import CommandListPart
 from ....shared.reads.search_contract import (
     EntityType,
     MissingMarker)
-from ....shared.reads.status_labels import add_status_labels
+from ....shared.reads.status_labels import add_event_labels, add_status_labels
 from probe.mcp.tools.shaping.cards import _entity_projection, _record_field
 from probe.mcp.tools.view import _Req, _ViewData
 from probe.mcp.tools.views.files import _PAGE_FETCH
 
 # `limit` ceilings from schema/openapi.json.
-_SPAN_BACKEND_MAX = 10_000  # GET /v1/runs/{id}/spans
+_EVENT_BACKEND_MAX = 10_000  # GET /v1/runs/{id}/timeline/events
 #: `GET /v1/runs/{id}/commands` serves at most 500 a call (`after=` cursor, by seq); the view walks up to 2,000.
 _COMMAND_ROUTE_PAGE = 500
 _COMMAND_BACKEND_MAX = 2_000
@@ -48,14 +48,14 @@ _COMMAND_FIELDS = (
 _COMMAND_WRITER_FIELDS = ("accepts", "writer", "writer_seen_at", "writer_role")
 
 #: The bundle's metric part alone: `BundleInclude.METRICS` (app/runs/reads/run_bundle.py). Sessions, files and
-#: span counts cost ~650 ms p50 the metrics view never reads; an older server ignores it.
+#: event counts cost ~650 ms p50 the metrics view never reads; an older server ignores it.
 _BUNDLE_METRICS = "metrics"
 
 
 #: Machine telemetry rails: never a trainer's curve, whatever its key (R15).
 _TELEMETRY_KINDS = frozenset({PinMetricKind.HARDWARE, PinMetricKind.SYSTEM})
-#: What an `is_other_reward` key is called, and all that is said: its writer is unknown (span anchors and trial
-#: links come from any `run.log(span_id=...)`, not only Harbor).
+#: What an `is_other_reward` key is called, and all that is said: its writer is unknown (event anchors and trial
+#: links come from any `run.log(timeline_event_id=...)`, not only Harbor).
 _OTHER_REWARD_NOTE = "not this trainer's score"
 
 
@@ -124,20 +124,20 @@ class RunViewsMixin:
         return _ViewData(payload={"record": value, "field": path})
 
     def _view_trajectory(self, entity: dict, request: _Req) -> _ViewData:
-        """The spans themselves. The run bundle carries span_type COUNTS, so before
+        """The events on the run timeline. The run bundle carries event_type COUNTS, so before
         this an agent could see that 500 rollouts happened and not one of what they
         did — the sharpest gap for an RL-pitched product."""
         run_id = str(entity["id"])
-        spans, more, capped = self._bounded(
-            lambda limit: self.source.run_spans(run_id, limit=limit, **request.filters),
+        timeline_events, more, capped = self._bounded(
+            lambda limit: self.source.run_timeline_events(run_id, limit=limit, **request.filters),
             request.offset,
-            _SPAN_BACKEND_MAX,
+            _EVENT_BACKEND_MAX,
         )
         return _ViewData(
             payload={"filters": request.filters or None},
-            rows=spans,
-            rows_key="spans",
-            missing=[MissingMarker.SPANS_BEYOND_BACKEND_LIMIT] if capped else [],
+            rows=timeline_events,
+            rows_key="timeline_events",
+            missing=[MissingMarker.EVENTS_BEYOND_BACKEND_LIMIT] if capped else [],
             more_beyond=more,
         )
 
@@ -296,7 +296,7 @@ class RunViewsMixin:
         client-side re-derivation. This used to hand back the same bundle as three
         other views, then assembled the manifest here; now the backend — the one
         place that reads execution record, launch, code snapshot, inputs, lockfiles,
-        edges and span envs together — assembles it and this view delegates.
+        edges and event environments together — assembles it and this view delegates.
 
         Atomic: never truncated. A reproduction manifest with fields dropped to fit
         reproduces nothing, so overflow is REPORTED by ``get_entity``
@@ -317,7 +317,7 @@ class RunViewsMixin:
         """What a new session needs to continue.
 
         This is the one view the run bundle was always right for — state, series,
-        lineage, and span_type counts that say a trajectory EXISTS and is worth a
+        lineage, and event_type counts that say a trajectory EXISTS and is worth a
         view="trajectory" call. The bug was never the bundle; it was four views
         sharing it. Artifacts are the part that scales, so they are the rows."""
         bundle = self.source.bundle(str(entity["id"]))
@@ -342,7 +342,7 @@ class RunViewsMixin:
                 "run": _entity_projection(EntityType.RUN, bundle.get("run") or {}, card=True),
                 "series": bundle.get("series"),
                 **({"catalog_series_count": bundle.get("catalog_series_count")} if catalog_cut else {}),
-                "span_types": bundle.get("span_types"),
+                "event_types": bundle.get("event_types"),
                 "artifact_total": total,
                 "parent_run_id": bundle.get("parent_run_id"),
                 "child_run_ids": bundle.get("child_run_ids"),
@@ -361,7 +361,7 @@ class RunViewsMixin:
         )
 
     def _view_events(self, entity: dict, request: _Req) -> _ViewData:
-        return _ViewData(rows=self.source.run_events(str(entity["id"])), rows_key="events")
+        return _ViewData(rows=add_event_labels(self.source.run_events(str(entity["id"])), entity), rows_key="events")
 
     def _view_run_views(self, entity: dict, request: _Req) -> _ViewData:
         """The metric views saved on this run, each with its expression `spec`.

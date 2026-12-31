@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Annotated, ClassVar
 from uuid import UUID
 
+from ...transcript_switch import SwitchedBy, TranscriptState
 from ..field_facts import Column, FieldFacts, Key, ValueType, Worked
 from ..records import Record
 
@@ -32,8 +33,8 @@ class Computer(Record):
     hostname: Annotated[str | None, FieldFacts("Hostname", ValueType.TEXT, home=Key("device_metadata", "hostname", table="ingest_tokens"))] = None
     os: Annotated[str | None, FieldFacts("System", ValueType.TEXT, home=Key("device_metadata", "os", table="ingest_tokens"))] = None
     source: Annotated[str | None, FieldFacts("Agent", ValueType.CHOICE, home=Key("device_metadata", "source", table="ingest_tokens"))] = None
-    transcript_state: Annotated[str | None, FieldFacts("Transcripts", ValueType.CHOICE)] = None
-    transcript_off_by: Annotated[str | None, FieldFacts("Transcripts turned off by", ValueType.CHOICE)] = None
+    transcript_state: Annotated[TranscriptState | None, FieldFacts("Transcripts", ValueType.CHOICE)] = None
+    transcript_off_by: Annotated[SwitchedBy | None, FieldFacts("Transcripts turned off by", ValueType.CHOICE)] = None
     transcript_off_at: Annotated[datetime | None, FieldFacts("Transcripts turned off", ValueType.TIME)] = None
     capabilities_reported_at: Annotated[datetime | None, FieldFacts("Reported", ValueType.TIME)] = None
     install_completed_at: Annotated[datetime | None, FieldFacts("Set up", ValueType.TIME)] = None

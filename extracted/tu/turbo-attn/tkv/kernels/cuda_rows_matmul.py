@@ -41,8 +41,8 @@ const tkv_aux::RowsMmVariant& _rm_inproc() {
 }
 }  // namespace
 void tkv_rows_matmul(torch::Tensor x, torch::Tensor w, torch::Tensor out,
-                     c10::optional<torch::Tensor> gate) {
-    tkv_aux::rows_matmul(_rm_inproc(), x, w, out, gate);
+                     c10::optional<torch::Tensor> gate, bool one_order) {
+    tkv_aux::rows_matmul(_rm_inproc(), x, w, out, gate, one_order);
 }
 void tkv_rel_logits(torch::Tensor factors, torch::Tensor table, torch::Tensor out) {
     tkv_aux::rel_logits(_rm_inproc(), factors, table, out);
@@ -78,13 +78,18 @@ def _get_module(*, device_only: bool = False, in_process: bool = False):
 
 
 def rows_matmul_cuda(
-    x: torch.Tensor, w: torch.Tensor, out: torch.Tensor, gate: torch.Tensor | None = None
+    x: torch.Tensor,
+    w: torch.Tensor,
+    out: torch.Tensor,
+    gate: torch.Tensor | None = None,
+    one_order: bool = False,
 ) -> torch.Tensor:
     """``out[t, h] = x[t, h] @ w`` (``w[h]`` when ``w`` is per head) in bf16 or fp16; ``out`` may be ``x``.
 
     With a ``gate`` of ``out``'s shape the product is multiplied by its sigmoid before the one rounding.
+    ``one_order``: a row has the same bits whatever rows stand beside it.
     """
-    _get_module().tkv_rows_matmul(x, w, out, gate)
+    _get_module().tkv_rows_matmul(x, w, out, gate, one_order)
     return out
 
 

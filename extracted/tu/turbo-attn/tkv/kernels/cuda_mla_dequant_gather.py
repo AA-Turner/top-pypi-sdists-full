@@ -126,6 +126,14 @@ def _in_process_module(nope_head_dim: int, rope_head_dim: int, k_bit_width: int)
         commit_build(
             cache_name, _dir, _roots, src_dirs=[_KERNELS_DIR], sources=_sources, cflags=extra_cflags
         )
+    from tkv.kernels._jit_recipe import record_call
+
+    record_call(
+        f"{__name__}:_in_process_module",
+        nope_head_dim=nope_head_dim,
+        rope_head_dim=rope_head_dim,
+        k_bit_width=k_bit_width,
+    )
     return mod
 
 

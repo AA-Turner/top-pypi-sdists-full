@@ -2,6 +2,7 @@ from enum import StrEnum
 
 
 class SiteRenameFailureReason(StrEnum):
+    ACCOUNT_ON_HOLD = "account_on_hold"
     CERTIFICATE_NOT_ISSUED = "certificate_not_issued"
     DNS_NEVER_POINTED = "dns_never_pointed"
     DOMAIN_ENDING_NOT_REAL = "domain_ending_not_real"

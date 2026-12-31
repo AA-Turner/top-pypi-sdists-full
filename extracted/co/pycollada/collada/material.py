@@ -26,7 +26,7 @@ import numpy
 from collada.common import DaeObject, E, tag
 from collada.common import DaeIncompleteError, DaeBrokenRefError, \
     DaeMalformedError, DaeUnsupportedError
-from collada.util import falmostEqual
+from collada.util import falmostEqual, _correctValInNode
 
 try:
     from PIL import Image as pil
@@ -117,9 +117,12 @@ class CImage(DaeObject):
         if not img:
             self._uintarray = _FAILED
             return None
+        if img.mode == '1':
+            # Expand packed bits to the 0/255 luminance samples expected by this API.
+            img = img.convert('L')
         nchan = len(img.mode)
         self._uintarray = numpy.frombuffer(img.tobytes(), dtype=numpy.uint8)
-        self._uintarray.shape = (img.size[1], img.size[0], nchan)
+        self._uintarray = self._uintarray.reshape((img.size[1], img.size[0], nchan))
         return self._uintarray
 
     def getFloatArray(self):
@@ -149,7 +152,8 @@ class CImage(DaeObject):
     pilimage = property(getImage)
     """PIL Image object if PIL is available and the file is readable."""
     uintarray = property(getUintArray)
-    """Numpy array (height, width, nchannels) in integer format."""
+    """Numpy array (height, width, nchannels) in integer format.
+    Bilevel images are expanded to 8-bit luminance samples (0 or 255)."""
     floatarray = property(getFloatArray)
     """Numpy float array (height, width, nchannels) with the image data normalized to 1.0."""
 
@@ -312,7 +316,7 @@ class Sampler2D(DaeObject):
         if samplernode is None:
             raise DaeIncompleteError('No sampler found in newparam')
         sourcenode = samplernode.find(collada.tag('source'))
-        if sourcenode is None:
+        if sourcenode is None or sourcenode.text is None:
             raise DaeIncompleteError('No source found in sampler')
         minnode = samplernode.find(collada.tag('minfilter'))
         if minnode is None:
@@ -336,12 +340,13 @@ class Sampler2D(DaeObject):
         """Saves the sampler data back to :attr:`xmlnode`"""
         samplernode = self.xmlnode.find(tag('sampler2D'))
         sourcenode = samplernode.find(tag('source'))
-        if self.minfilter:
-            minnode = samplernode.find(tag('minfilter'))
-            minnode.text = self.minfilter
-        if self.magfilter:
-            maxnode = samplernode.find(tag('magfilter'))
-            maxnode.text = self.magfilter
+        _correctValInNode(samplernode, 'minfilter', self.minfilter)
+        _correctValInNode(samplernode, 'magfilter', self.magfilter)
+        # Newly inserted optional filters must precede later sampler settings.
+        fields = ('source', 'wrap_s', 'wrap_t', 'minfilter', 'magfilter', 'mipfilter',
+                  'border_color', 'mipmap_maxlevel', 'mipmap_bias', 'extra')
+        order = {tag(name): index for index, name in enumerate(fields)}
+        samplernode[:] = sorted(samplernode, key=lambda child: order.get(child.tag, len(order)))
         sourcenode.text = self.surface.id
         self.xmlnode.set('sid', self.id)
 
@@ -387,6 +392,8 @@ class Map(DaeObject):
     @staticmethod
     def load(collada, localscope, node):
         samplerid = node.get('texture')
+        if samplerid is None:
+            raise DaeIncompleteError('No texture reference found in texture')
         texcoord = node.get('texcoord')
         sampler = localscope.get(samplerid)
         # Check for the sampler ID as the texture ID because some exporters suck
@@ -754,6 +761,7 @@ class Effect(DaeObject):
             if prop == 'transparent' and self.opaque_mode == OPAQUE_MODE.RGB_ZERO:
                 propnode.set('opaque', OPAQUE_MODE.RGB_ZERO)
             if isinstance(value, Map):
+                value.save()
                 propnode.append(copy.deepcopy(value.xmlnode))
             elif isinstance(value, float):
                 propnode.append(E.float(str(value)))
@@ -778,6 +786,30 @@ class Effect(DaeObject):
                     shadnode.remove(propnode)
                 if value is not None:
                     shadnode.append(getPropNode(prop, value))
+
+        if self.bumpmap is None:
+            for extranode in self.xmlnode.findall('.//' + tag('extra')):
+                for extension in extranode.findall(tag('technique')):
+                    for bumpnode in extension.findall(tag('bump')):
+                        extension.remove(bumpnode)
+        else:
+            bumpnode = self.xmlnode.find(f".//{tag('extra')}//{tag('bump')}")
+            if bumpnode is None:
+                extranode = tecnode.find(tag('extra'))
+                if extranode is None:
+                    extranode = E.extra()
+                    tecnode.append(extranode)
+                extension = next((child for child in extranode.findall(tag('technique'))
+                                  if child.get('profile') == 'FCOLLADA'), None)
+                if extension is None:
+                    extension = E.technique(profile='FCOLLADA')
+                    extranode.append(extension)
+                bumpnode = E.bump()
+                extension.append(bumpnode)
+            self.bumpmap.save()
+            for texture in bumpnode.findall(tag('texture')):
+                bumpnode.remove(texture)
+            bumpnode.append(copy.deepcopy(self.bumpmap.xmlnode))
 
         double_sided_node = profilenode.find(f".//{tag('extra')}//{tag('double_sided')}")
         if double_sided_node is None or double_sided_node.text is None:

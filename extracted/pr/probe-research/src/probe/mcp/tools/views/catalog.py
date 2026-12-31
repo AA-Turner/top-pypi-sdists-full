@@ -6,6 +6,7 @@ from ....sdk import errors
 from ....shared.reads.search_contract import (
     MissingMarker,
     ProvenanceDirection)
+from ....shared.reads.status_labels import add_provenance_labels
 from ...source.catalog import CATALOG_NO_MATCH
 from probe.mcp.tools.view import _Req, _ViewData
 #: GET /v1/provenance's depth bound (C4): default 4, at most 8 hops.
@@ -165,7 +166,7 @@ class CatalogViewsMixin:
                     f"{' or '.join(shaping)}; drop steps for the graph",
                     status=422,
                 )
-            return _ViewData(payload=self.source.provenance_steps(root))
+            return _ViewData(payload=add_provenance_labels(self.source.provenance_steps(root)))
         direction = options.get("direction", ProvenanceDirection.UPSTREAM)
         try:
             direction = ProvenanceDirection(direction)
@@ -186,5 +187,5 @@ class CatalogViewsMixin:
                 status=422,
             )
         return _ViewData(
-            payload=self.source.provenance(root, direction=direction.value, depth=depth)
+            payload=add_provenance_labels(self.source.provenance(root, direction=direction.value, depth=depth))
         )

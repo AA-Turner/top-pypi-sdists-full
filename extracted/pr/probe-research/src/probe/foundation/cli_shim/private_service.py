@@ -10,11 +10,11 @@ import shutil
 import socket
 import struct
 import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path
 
+from probe.foundation import own_python
 from probe.foundation.service_api import paths, start
 from probe.foundation.service_api.service_api import Connection, ServiceError
 from probe.foundation.service_api.vocabularies import Client
@@ -79,6 +79,8 @@ class PrivateService:
             raise
 
     def _start(self) -> None:
+        python = own_python.get_own_python()  # the machine's, asked before the root is this service's own
+        is_ready, is_there = own_python.is_own_python_current(), os.path.exists(python)
         self.root = _make_root()
         paths.set_root(str(self.root))
         with _report_blocked("writing", self.root):
@@ -90,7 +92,10 @@ class PrivateService:
             log_fd = os.open(paths.log_path(), os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0),
                              0o600)
         try:
-            argv = start.build_module_argv(sys.executable, start.MACHINE_MODULE, [], start.get_package_dir())
+            if not is_ready:  # none made yet, this sandbox hides it, or this shell has packages that it lacks
+                with _report_blocked("writing", self.root):
+                    python = own_python.make_own_python(python if is_there else None)  # its children run on it with `-I`
+            argv = start.build_module_argv(python, start.MACHINE_MODULE, [], start.get_package_dir())
             # Its own session: a Ctrl-C reaches the command through it (`SignalForwarder`), never the service.
             with _report_blocked("starting", argv[0]):
                 self.process = subprocess.Popen(  # noqa: S603 -- this probe's own interpreter and module

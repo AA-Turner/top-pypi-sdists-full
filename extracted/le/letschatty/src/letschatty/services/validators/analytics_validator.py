@@ -3,10 +3,9 @@ from typing import List, Optional, TYPE_CHECKING
 
 from letschatty.models.analytics.sources.google_ad_utm_source import GoogleAdUtmSource
 from letschatty.models.analytics.sources.utm_source import UTMSource
-from ...models.analytics.sources import Source, WhatsAppDefaultSource, TopicDefaultSource, PureAd, OtherSource, PureAdUtmSource, MetaPostSource, InstagramCommentSource
-from ...models.utils.custom_exceptions.custom_exceptions import ConflictedSource, DuplicatedMessage, RepeatedSourceWord
+from ...models.analytics.sources import Source, WhatsAppDefaultSource, TopicDefaultSource, PureAd, OtherSource, PureAdUtmSource, MetaPostSource
+from ...models.utils.custom_exceptions.custom_exceptions import ConflictedSource, DuplicatedMessage
 from ...models.whatsapp.ownership import same_account
-from ...domain.sources.instagram_words import find_repeated_word
 if TYPE_CHECKING:
     from ...models.analytics.smart_messages.topic import Topic
 
@@ -34,10 +33,7 @@ class SourcesAndTopicsValidator:
     def validate_source_against_sources(sources: List[Source], source: Source, existing_source_id: str | None = None) -> None:
         """This method checks that no duplicated source is created.
         For Pure Ads, it checks that the ad_id is unique and doesn't exist already.
-        For Other Sources, it checks that exact trigger doesn't exist already.
-        For Instagram comment sources, that no word is repeated on the same publications. """
-        if isinstance(source, InstagramCommentSource):
-            SourcesAndTopicsValidator.validate_comment_words(sources=sources, source=source, existing_source_id=existing_source_id)
+        For Other Sources, it checks that exact trigger doesn't exist already. """
         for source_to_check in sources:
             if str(source_to_check.id) == existing_source_id:
                 continue
@@ -55,14 +51,6 @@ class SourcesAndTopicsValidator:
                 if isinstance(source, WhatsAppDefaultSource):
                     raise ConflictedSource(f":warning: WhatsApp default source already exists, id={source_to_check.id}", conflicting_source_id=source_to_check.id)
         return None
-
-    @staticmethod
-    def validate_comment_words(sources: List[Source], source: InstagramCommentSource, existing_source_id: str | None = None) -> None:
-        others = [other for other in sources if str(other.id) != existing_source_id]
-        repeated = find_repeated_word(source, others)
-        if repeated:
-            other, word = repeated
-            raise RepeatedSourceWord(word, message=f"La palabra «{word}» ya la usa la fuente '{other.name}' (id {other.id})", conflicting_source_id=other.id)
 
     @staticmethod
     def validate_source_against_topics(topics: List[Topic], source: Source, default_account_id: Optional[str] = None) -> None:

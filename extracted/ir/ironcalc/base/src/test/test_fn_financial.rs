@@ -23,7 +23,7 @@ fn fn_arguments() {
 
     model._set("E1", "=RATE()");
     model._set("E2", "=RATE(1,1)");
-    model._set("E3", "=RATE(1,1,1,1,1,1)");
+    model._set("E3", "=RATE(1,1,1,1,1,1,1)");
 
     model.evaluate();
 
@@ -46,6 +46,40 @@ fn fn_arguments() {
     assert_eq!(model._get_text("E1"), *"#ERROR!");
     assert_eq!(model._get_text("E2"), *"#ERROR!");
     assert_eq!(model._get_text("E3"), *"#ERROR!");
+}
+
+#[test]
+fn fn_rate_guess() {
+    let mut model = new_empty_model();
+    // cash flows -100, 230, -132 have two rates: 10% and 20%
+    model._set("A1", "=RATE(2,230,-100,-362,0,0.05)");
+    model._set("A2", "=RATE(2,230,-100,-362,0,0.25)");
+    // a zero guess (explicit, empty argument or empty cell) still converges
+    model._set("A3", "=RATE(48,-200,8000,0,0,0)");
+    model._set("A4", "=RATE(48,-200,8000,0,0,)");
+    model._set("A5", "=RATE(48,-200,8000,0,0,Z1)");
+    model._set("A6", "=RATE(12,-1000,10000,0,1,0)");
+    model._set("A7", "=RATE(48,-200,8000,0,0,-1)");
+
+    model.evaluate();
+
+    // Values from Excel
+    let expected = [
+        ("A1", 0.09999999999201492),
+        ("A2", 0.2000000000113404),
+        ("A3", 0.007701472488195906),
+        ("A4", 0.007701472488195906),
+        ("A5", 0.007701472488195906),
+        ("A6", 0.03503153036128806),
+    ];
+    for (cell, value) in expected {
+        let result = model.get_cell_value_by_ref(&format!("Sheet1!{cell}"));
+        assert!(
+            matches!(result, Ok(CellValue::Number(v)) if (v - value).abs() < 1e-9),
+            "{cell}: {result:?}"
+        );
+    }
+    assert_eq!(model._get_text("A7"), *"#VALUE!");
 }
 
 #[test]
@@ -93,6 +127,47 @@ fn fn_irr_npv_arguments() {
     assert_eq!(model._get_text("B3"), *"#ERROR!");
     // r = 5/2-1 = 1.5
     assert_eq!(model._get_text("B4"), *"150%");
+}
+
+#[test]
+fn fn_npv_rate_minus_one() {
+    // Every discount factor is 1/(1+rate)^i, so a rate of -1 divides by zero.
+    // Excel returns #DIV/0! whatever the values are, but an error in the
+    // values still comes first.
+    let mut model = new_empty_model();
+    model._set("B1", "1");
+    model._set("B2", "2");
+    model._set("B3", "3");
+    model._set("B4", "text");
+    model._set("B6", "=NA()");
+
+    model._set("A1", "=NPV(-1,1)");
+    model._set("A2", "=NPV(-1,0)");
+    model._set("A3", "=NPV(-1,1,2)");
+    model._set("A4", "=NPV(-1,B1:B3)");
+    model._set("A5", "=NPV(-1,B4)");
+    model._set("A6", "=NPV(-1,B5)");
+    model._set("A7", "=ISERROR(NPV(-1,1))");
+    model._set("A8", "=ERROR.TYPE(NPV(-1,1))");
+    model._set("A9", "=NPV(-1,B6)");
+    model._set("A10", "=NPV(-1,B1:B3,NA())");
+    model._set("A11", "=NPV(-2,1,2)");
+    model._set("A12", "=NPV(-1.5,1,2)");
+
+    model.evaluate();
+
+    assert_eq!(model._get_text("A1"), *"#DIV/0!");
+    assert_eq!(model._get_text("A2"), *"#DIV/0!");
+    assert_eq!(model._get_text("A3"), *"#DIV/0!");
+    assert_eq!(model._get_text("A4"), *"#DIV/0!");
+    assert_eq!(model._get_text("A5"), *"#DIV/0!");
+    assert_eq!(model._get_text("A6"), *"#DIV/0!");
+    assert_eq!(model._get_text("A7"), *"TRUE");
+    assert_eq!(model._get_text("A8"), *"2");
+    assert_eq!(model._get_text("A9"), *"#N/A");
+    assert_eq!(model._get_text("A10"), *"#N/A");
+    assert_eq!(model._get_text("A11"), *"$1.00");
+    assert_eq!(model._get_text("A12"), *"$6.00");
 }
 
 #[test]
@@ -488,4 +563,20 @@ fn fn_npv_whole_column_sees_a_spill_beyond_the_used_area() {
     model.evaluate();
     assert_eq!(model._get_text("A1"), "10.652588311");
     assert_eq!(model.evaluation.restarts_in_last_evaluation, 0);
+}
+
+#[test]
+fn fn_xnpv_wrong_number_of_arguments() {
+    let mut model = new_empty_model();
+    model._set("B1", "1");
+    model._set("B2", "2");
+    model._set("A1", "=XNPV(0.1)");
+    model._set("A2", "=XNPV(0.1,B1:B2)");
+    model._set("A3", "=XNPV(1,1)");
+    model._set("A4", "=XNPV(0.1,B1:B2,B1:B2,1)");
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), *"#ERROR!");
+    assert_eq!(model._get_text("A2"), *"#ERROR!");
+    assert_eq!(model._get_text("A3"), *"#ERROR!");
+    assert_eq!(model._get_text("A4"), *"#ERROR!");
 }

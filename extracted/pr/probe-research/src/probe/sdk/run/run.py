@@ -4,7 +4,7 @@ Wraps a run row and exposes the write verbs from the SDK/CLI sketch, each mapped
 to a v3 endpoint:
 
   log()/log_hw() -> POST /v1/runs/{id}/metrics       (first-class dimensions, fold #9)
-  span()/step()  -> POST /v1/runs/{id}/spans | /steps      (trajectory)
+  timeline_event()/step()  -> POST /v1/runs/{id}/timeline/events | /steps      (trajectory)
   log_artifact() -> POST /v1/runs/{id}/artifacts, or the presign upload flow
                     (fold #16: fingerprint -> presign -> PUT to R2 -> confirm)
   link()         -> PATCH /v1/runs/{id} (per-key new-wins merge into the real
@@ -58,7 +58,7 @@ from probe.sdk.run.metrics.derived import DerivedMetricsMixin
 from probe.sdk.run.metrics.metrics import MetricsMixin
 from probe.sdk.run.metrics.pending import PendingRowsMixin, _PendingRow, add_run_with_rows
 from probe.sdk.run.metrics.resume import ResumeGuardMixin
-from probe.sdk.run.metrics.spans import SpansMixin
+from probe.sdk.run.metrics.timeline import TimelineMixin
 from probe.sdk.run.metrics.step_records import StepRecords
 from probe.sdk.run.samples.mixin import SamplesMixin
 from probe.sdk.run.losses import LossKind, RunLosses, count_superseded_write
@@ -75,7 +75,7 @@ class Run(
     PendingRowsMixin,
     ResumeGuardMixin,
     DerivedMetricsMixin,
-    SpansMixin,
+    TimelineMixin,
     SamplesMixin,
     FilesMixin,
     ArtifactRegistryMixin,
@@ -265,7 +265,7 @@ class Run(
             body["write_epoch"] = self.write_epoch
         return body
 
-    #: Plan 2.4 (D6): what the warning, the resume line and the `resume_guard` span
+    #: Plan 2.4 (D6): what the warning, the resume line and the `resume_guard` event
     #: report of the calls dropped below the resume point. Class defaults, so a
     #: handle that never resumes carries nothing.
     _resume_first_dropped: int | None = None
@@ -465,10 +465,10 @@ def _return_run(run: Run, *_args: Any, **_kwargs: Any) -> Run:
     return run
 
 
-def _make_disabled_span(*_args: Any, **_kwargs: Any) -> Any:
-    from .disabled import DisabledSpan
+def _make_disabled_event(*_args: Any, **_kwargs: Any) -> Any:
+    from .disabled import DisabledTimelineEvent
 
-    return DisabledSpan()
+    return DisabledTimelineEvent()
 
 
 def _make_disabled_child(run: Run, name: str | None = None, **_kwargs: Any) -> Any:
@@ -490,7 +490,7 @@ def _make_no_failure_context(*_args: Any, **_kwargs: Any) -> FailureContext:
 #: What a guarded `Run` method returns when Probe failed below the bar; None for the rest.
 RUN_FALLBACKS = {
     "__enter__": _return_run,
-    "span": _make_disabled_span,
+    "timeline_event": _make_disabled_event,
     "child": _make_disabled_child,
     "unit": _make_no_context,
     "context": _make_no_failure_context,

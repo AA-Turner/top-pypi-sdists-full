@@ -17,6 +17,29 @@ pub(super) fn get_attribute<'a>(node: &'a XmlNode, attr_name: &str) -> Result<&'
         .ok_or_else(|| XlsxError::Xml(format!("Missing \"{attr_name}\" XML attribute")))
 }
 
+/// The path in the archive of a relationship's `Target`. An absolute target
+/// starts at the root of the package; a relative one at `folder`, the folder
+/// of the part the relationship belongs to (ECMA-376 Part 2, §9.3):
+/// "../comments1.xml" from "xl/worksheets" and "/xl/comments1.xml" are both
+/// "xl/comments1.xml".
+pub(super) fn resolve_target(folder: &str, target: &str) -> String {
+    let mut path: Vec<&str> = if target.starts_with('/') {
+        Vec::new()
+    } else {
+        folder.split('/').filter(|s| !s.is_empty()).collect()
+    };
+    for segment in target.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                path.pop();
+            }
+            _ => path.push(segment),
+        }
+    }
+    path.join("/")
+}
+
 pub(super) fn get_value_or_default(node: &XmlNode, tag_name: &str, default: &str) -> String {
     let application_nodes = node
         .children()
@@ -55,8 +78,9 @@ pub(super) fn get_color_indexed(
         Ok(Color::Rgb(hex))
     } else if node.has_attribute("indexed") {
         let index = node.attribute("indexed").unwrap().parse::<i32>()?;
-        if index == 64 {
-            // 64 is "transparent" in OOXML, but we don't have a good way to represent that, so we'll just ignore it
+        if index == 64 || index == 65 {
+            // 64 and 65 are the system foreground and background colours (ECMA-376 §18.8.27),
+            // not palette entries: we read them as no colour, which leaves the default one
             return Ok(Color::None);
         }
         if index < 0 {
@@ -199,5 +223,34 @@ mod tests {
         assert!(get_bool(node, "empty"));
         assert!(get_bool(node, "yes"));
         assert!(get_bool(node, "other"));
+    }
+
+    #[test]
+    fn relationship_targets() {
+        let sheets = "xl/worksheets";
+        assert_eq!(
+            resolve_target(sheets, "../comments1.xml"),
+            "xl/comments1.xml"
+        );
+        assert_eq!(
+            resolve_target(sheets, "/xl/comments/comment1.xml"),
+            "xl/comments/comment1.xml"
+        );
+        assert_eq!(
+            resolve_target(sheets, "../tables/./table1.xml"),
+            "xl/tables/table1.xml"
+        );
+        // A target in the folder of the part itself
+        assert_eq!(resolve_target(sheets, "x"), "xl/worksheets/x");
+        assert_eq!(
+            resolve_target("xl", "worksheets/sheet1.xml"),
+            "xl/worksheets/sheet1.xml"
+        );
+        assert_eq!(
+            resolve_target("xl", "/xl/worksheets/sheet1.xml"),
+            "xl/worksheets/sheet1.xml"
+        );
+        // There is nothing above the root of the package
+        assert_eq!(resolve_target("xl", "../../a.xml"), "a.xml");
     }
 }

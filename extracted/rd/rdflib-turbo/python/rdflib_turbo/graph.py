@@ -45,7 +45,15 @@ from ._parsing import (
     JsonLdOptions,
     as_file,
     bytes_encoding,
+    document_base,
     given_bytes,
+)
+from ._pickling import (
+    PickledDataset,
+    PickledGraph,
+    dataset_settings,
+    initial_names,
+    restore_dataset,
 )
 from ._prepared import UnsupportedPrepared, snapshot
 from ._reads import (
@@ -102,6 +110,15 @@ class RDFLibStore(ReferenceStore):
                 namespaces = NamespaceBindings(namespaces)
             self.backend._rdflib_namespaces = namespaces
         self._namespaces = namespaces
+
+    def __getstate__(self):
+        return {
+            name: self.__dict__[name] for name in ("backend", "default_identifier", "_namespaces")
+        }
+
+    def __setstate__(self, state):
+        super().__init__()
+        self.__dict__.update(state)
 
     def _graph(self, context):
         if context is None:
@@ -214,6 +231,16 @@ class RDFLibStore(ReferenceStore):
     def bind(self, prefix, namespace, override=True):
         self._namespaces.bind(prefix, namespace, override)
 
+    def _has_own_names(self):
+        """Whether a caller has put something in the place of a method for prefixes."""
+        own, kind = self.__dict__, type(self)
+        return (
+            "bind" in own
+            or "prefix" in own
+            or "namespace" in own
+            or (kind.bind, kind.prefix, kind.namespace) != _NAME_METHODS
+        )
+
     def prefix(self, namespace):
         return self._namespaces.prefix(namespace)
 
@@ -294,9 +321,13 @@ class RDFLibStore(ReferenceStore):
             ]
         else:
             # A requested graph result is newly owned output, never a copy of input storage.
-            result.graph = Graph(conformance=result.conformance.requested).parse(
-                data=payload, format="nt"
-            )
+            result.graph = Graph._from_result(payload)
+            if kind == "DESCRIBE":
+                # Binding those of a new graph again costs more than a small query.
+                known = dict(result.graph.namespaces())
+                for prefix, namespace in self.namespaces():
+                    if known.get(prefix) != namespace:
+                        result.graph.bind(prefix, namespace)
         return result
 
     def _query_in_rdflib(self, query, bindings, name, graph):
@@ -363,7 +394,11 @@ class RDFLibStore(ReferenceStore):
         self.backend.close()
 
 
+_NAME_METHODS = RDFLibStore.bind, RDFLibStore.prefix, RDFLibStore.namespace
+
+
 class Graph(
+    PickledGraph,
     GraphOwnership,
     GraphCanonicalization,
     GraphInference,
@@ -375,6 +410,12 @@ class Graph(
     """RDFLib Graph facade with exact-term native storage and native SPARQL."""
 
     _turbo_native_graph = True
+
+    @classmethod
+    def _from_result(cls, native):
+        """Own the statements of a CONSTRUCT or DESCRIBE, which are in the default graph."""
+        name = BNode()
+        return cls(RDFLibStore(Store._from_native(native), default_identifier=name), name)
 
     def __init__(
         self,
@@ -500,14 +541,12 @@ class Graph(
                     format=format,
                 )
                 try:
-                    reader = Reader.of(format, input_source)
+                    reader = Reader.of(format, input_source).with_options(args.keys())
                     if reader.native is None:
                         with self._sink() as (sink, home):
                             reader.parse(input_source, sink, args, home)
                         return self
-                    options = JsonLdOptions(
-                        reader.native, args, publicID or input_source.getPublicId() or self.base
-                    )
+                    options = JsonLdOptions(reader.native, args)
                     # RDFLib's Turtle/TriG parser accesses the manager while
                     # resolving its base, even when the document has no prefixes.
                     if options.format in {"turtle", "trig"}:
@@ -528,11 +567,14 @@ class Graph(
                                 )
                     if options.parse_remote_contexts(document, input_source, self):
                         return self
+                    base = options.base or document_base(
+                        input_source, options.format, document, self.base
+                    )
                     try:
                         found = self.store.backend._native.load_graph(
                             document,
                             options.format,
-                            options.base,
+                            base,
                             "" if isinstance(self, StoreDataset) else self.store._graph(self),
                             encoding,
                         )
@@ -540,7 +582,7 @@ class Graph(
                         # Inside another document, moving this graph would lose the rest.
                         if getattr(self, "_target", None) is None:
                             raise FormulaGraphError("An explicit transaction") from None
-                        raise FormulaDocument(document, options.base) from None
+                        raise FormulaDocument(document, base) from None
                     prefixes, ignored = json.loads(found)
                     if prefixes:
                         self.namespace_manager  # Binds the initial set.
@@ -662,6 +704,7 @@ class Graph(
 
 
 class StoreDataset(
+    PickledDataset,
     GraphOwnership,
     GraphCanonicalization,
     GraphInference,
@@ -721,6 +764,7 @@ class StoreDataset(
         # native factory has resolved the profile and established its writer.
         def records():
             if dataset:
+                # SPARQL reads the unnamed graph, so the default graph has to become that one.
                 default = graph.default_graph.identifier
                 for subject, predicate, obj, context in graph.quads((None,) * 4):
                     yield subject, predicate, obj, None if context == default else context
@@ -750,16 +794,19 @@ class StoreDataset(
         """Fork a native scope, placing an ordinary Graph's rows in the default graph."""
         graph.store.backend._require_conformance(conformance)
         if isinstance(graph, RDFLibDataset):
-            return cls._from_store(
-                graph.copy().store,
-                default_union=graph.default_union,
-                default_graph_base=graph.default_graph.base,
-            )
+            union, chosen, base, *names = dataset_settings(graph)
+            # Only RDFLib, which evaluates the queries if there are formulas, reads the chosen graph.
+            if not holds_formulas(graph):
+                chosen = DATASET_DEFAULT_GRAPH_ID
+            return restore_dataset(cls, graph.copy().store, union, chosen, base, *names)
         native = graph.store.backend._native.fork_graph(
             graph.store._graph(graph), into_default=True
         )
         store = RDFLibStore(Store._from_native(native), namespaces=graph.store._namespaces)
-        return cls._from_store(store, default_graph_base=graph.base)
+        names = initial_names(graph)
+        return restore_dataset(
+            cls, store, False, DATASET_DEFAULT_GRAPH_ID, graph.base, names, names
+        )
 
     def infer_delta(
         self,

@@ -115,6 +115,9 @@ class RuleConfig(BaseModel):
     takes_text: StrictBool = False
     login: StrictBool = False
     deliver_after: StrictBool = False
+    # A question of the agent's that the runtime's `[deny]` keys leave whole, at once, seen on the real agent: the owner
+    # may skip it and send a held message in its place (`PendingAction.can_skip`). Off for every other dialog.
+    skippable: StrictBool = False
     # This dialog (or panel) replaces the normal input box, so it cannot be one above it: not tried while the box shows.
     replaces_prompt: StrictBool = False
     # This dialog shows under the input box, which stays drawn above it (Antigravity's quota dialog): tried only
@@ -179,6 +182,15 @@ class RuleConfig(BaseModel):
             raise ValueError("a panel asks nothing: give it a state that is no prompt, and no dialog flags")
         if self.deliver_after and (self.takes_text or self.login):
             raise ValueError("text and login dialogs cannot deliver held input")
+        if self.skippable and (
+            self.state != AgentState.NEEDS_ANSWER
+            or self.deny is not None
+            or self.kind
+            or self.takes_text
+            or self.login
+            or self.unnamed
+        ):
+            raise ValueError("skippable is for a question told by its name, left by the runtime's own deny keys")
         if (self.deny is not None or self.hold_input or self.unnamed) and self.state not in APPROVABLE_STATES:
             raise ValueError("deny, hold_input and unnamed are for a dialog: give it a dialog state")
         if self.team_trust and (self.state != AgentState.NEEDS_TRUST or not self.detail or not self.trust_option):
@@ -345,6 +357,20 @@ class SendQueuedConfig(BaseModel):
     @classmethod
     def anchored_patterns(cls, pattern: str) -> str:
         return _anchored(pattern)
+
+
+class BackgroundTasksConfig(BaseModel):
+    """What an agent still runs in the background, as its status bar says it under the input box: only shown
+    (`Session.background_tasks`), never a part of its state. Each pattern in `lines` is searched along each line below
+    the box, and its group 1 is one thing told: a count and a kind the pattern names, no other words of the screen.
+    Nothing is told while the box does not show: there the conversation's words could be taken for the bar's."""
+
+    lines: Annotated[list[str], ATOMIC]
+
+    @field_validator("lines")
+    @classmethod
+    def anchored_task_patterns(cls, patterns: list[str]) -> list[str]:
+        return [_anchored(p) for p in patterns]
 
 
 class SubmitConfig(BaseModel):
@@ -516,6 +542,9 @@ class PermissionMode(BaseModel):
     args: Annotated[list[str], ATOMIC]
     dangerous: bool = False  # nothing asked, or nothing sandboxed: warned about, never an agent's to pick
     usual: bool = False  # what the agent does when its own settings say nothing (its place in the order)
+    # Nothing asked and nothing sandboxed: a session in it may hand the same on to one of another runtime that has such
+    # a mode (`sessions/inherit.py`). Read from the shipped file only (`Runtime.unrestricted_mode`).
+    unrestricted: bool = False
     # The version of its CLI that no longer has this mode (asked with `RuntimeConfig.version_args`): from it on a start
     # in this mode is refused, saying so, never made in another one instead. An older CLI still starts in it.
     gone_in: str | None = Field(default=None, pattern=r"^\d+(\.\d+)*$")
@@ -792,6 +821,7 @@ class RuntimeConfig(BaseModel):
     context: Annotated[ContextConfig, MERGE_TABLE] = Field(default_factory=ContextConfig)
     suggestion: Annotated[SuggestionConfig | None, MERGE_TABLE] = None
     send_queued: Annotated[SendQueuedConfig | None, MERGE_TABLE] = None
+    background_tasks: Annotated[BackgroundTasksConfig | None, MERGE_TABLE] = None
     approve: Annotated[ApproveConfig, MERGE_TABLE] = Field(default_factory=ApproveConfig)
     deny: Annotated[DenyConfig, MERGE_TABLE] = Field(default_factory=DenyConfig)
     panel: Annotated[PanelConfig, MERGE_TABLE] = Field(default_factory=PanelConfig)
@@ -990,6 +1020,7 @@ def _notes(lines: list[str], block: range, cursor: int, column: int, is_choice: 
     return {i for i, c in values.items() if c is None and i != cursor}
 
 
+MOST_BACKGROUND_TASKS = 4  # told of one session: its line is one line
 INTERACTION_RULE = "interaction"  # `matched_rule` of a dialog told by its live interaction area (`[interaction]`)
 CHOSEN = "✔"  # marks the choice in effect (Claude Code's theme), next to the cursor or on its own
 
@@ -1050,6 +1081,8 @@ class Runtime:
         queued = config.send_queued
         self.queued_shown = one("send_queued.shown", queued.shown) if queued else None
         self.queued_box_empty = one("send_queued.box_empty", queued.box_empty) if queued else None
+        bg = config.background_tasks
+        self.background_task_patterns = each("background_tasks.lines", bg.lines) if bg else []
         submit = config.submit
         self.submit_box = maybe("submit.box", submit.box, MULTILINE) if submit else None
         self._two_boxes_logged = False
@@ -1096,6 +1129,20 @@ class Runtime:
         """A shipped runtime, as shipped or under an owner's file (an overlay, `replace = true`); not one of the
         owner's own. Only such a runtime hosts the concierge unless the owner names another (`concierge/launch.py`)."""
         return self.source.startswith("builtin:") or self.shipped is not None
+
+    @property
+    def unrestricted_mode(self) -> str | None:
+        """The mode its shipped file marks `unrestricted`; None once an owner's file starts that mode otherwise, and
+        for a runtime of the owner's own."""
+        shipped = self.shipped or (self.config if self.source.startswith("builtin:") else None)
+        marked = next((m for m in shipped.permission_modes if m.unrestricted), None) if shipped else None
+        if marked is None:
+            return None
+        return (
+            marked.id
+            if any(m.id == marked.id and m.args == marked.args for m in self.config.permission_modes)
+            else None
+        )
 
     def for_concierge(self) -> "Runtime":
         """This runtime as the concierge is started with it: what else goes on its command line or into its
@@ -2001,6 +2048,28 @@ class Runtime:
             return Queue.NONE
         return Queue.READY if self.queued_box_empty.match("\n".join(lines[box:])) else Queue.DRAFT
 
+    def background_tasks_of(self, screen: str) -> list[str]:
+        """What its status bar says still runs in the background (`BackgroundTasksConfig`), as "1 shell"; none when a
+        pattern ran out of time, as half a list would be a wrong one."""
+        if not self.background_task_patterns:
+            return []
+        lines = self.chat_of(screen)[0].rstrip().splitlines()
+        span = self._box_span(lines)
+        if not isinstance(span, tuple):
+            return []
+        told: list[str] = []
+        for line in lines[span[1] + 1 :]:
+            for pattern in self.background_task_patterns:
+                rest = line
+                while rest and (found := pattern.search(rest)) is not None:
+                    if found is TIMED_OUT:
+                        return []
+                    text = " ".join((found.group(1) if found.re.groups else found.group()).split())
+                    if text and text not in told:
+                        told.append(text)
+                    rest = rest[max(found.end(), 1) :]
+        return told[:MOST_BACKGROUND_TASKS]
+
     def _hint(self, style: re.Match[str], typed: str) -> bool:
         """A rule with a named 'faint' group checks the attributes of its span. Another
         branch may match a literal hint. Neither can hide more lines or a pasted image."""
@@ -2603,6 +2672,10 @@ class Runtime:
 
     def has_own_deny(self, rule: str | None) -> bool:
         return any(r.deny for r in self.config.rules if r.name == rule)
+
+    def skips(self, rule: str | None) -> bool:
+        """Whether `rule` names a question that the deny keys leave whole (`RuleConfig.skippable`)."""
+        return any(r.skippable for r in self.config.rules if r.name == rule) and bool(self.deny_keys(rule))
 
     def deny_keys(self, rule: str | None) -> list[Step]:
         """The keys that say no to the dialog `rule` matched: its own (`deny`), else the runtime's."""

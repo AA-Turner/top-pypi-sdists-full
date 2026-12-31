@@ -4,6 +4,8 @@ Events form this phase order during execution::
 
     CrawlEvent                                      # internal lifecycle root
     ├── CrawlSetupEvent                             # plugin on_CrawlSetup hooks run here
+    │   ├── InstallEvent
+    │   │   └── BinaryRequestEvent × N
     │   ├── ProcessEvent (on_CrawlSetup hooks)
     │   └── ProcessCompletedEvent
     ├── CrawlStartEvent                             # triggers snapshot phase
@@ -68,11 +70,7 @@ def slow_warning_timeout(timeout: float | int | None) -> float | None:
 
 
 class InstallEvent(BaseEvent):
-    """Root pre-run phase for required binary resolution.
-
-    Emitted by the orchestrator before CrawlEvent. BinaryService handles it by
-    reading enabled plugins' ``config.json > required_binaries`` declarations.
-    """
+    """Resolve plugin requirements during crawl setup or as a standalone command."""
 
     url: str
     snapshot_id: str

@@ -3,8 +3,10 @@
 import random
 import re
 import time
+from itertools import chain
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
+from urllib.parse import urlsplit
 
 from django.apps import apps
 from django.conf import settings
@@ -78,24 +80,88 @@ def offer(scope, query, name, count) -> dict[str, Any]:
     )
 
 
-def listing(data):
+def removable(peer, defaults):
+    from . import bittorrent
+
+    # Disabling a built-in source returns it to Available. Only user-added
+    # connections have credentials or settings that can be removed.
+    return (
+        peer.adapter in ("kiwix", "browsertrix", "linkwarden")
+        and peer.pk.hex not in defaults
+    ) or bittorrent.custom(peer)
+
+
+def peer_type(peer, trackers):
+    """Use the same short label in the Library and the Peers list."""
+    from . import kiwix
+
+    if tracker := trackers.get(peer.adapter):
+        return tracker.title
+    if peer.adapter == "kiwix" and peer.addresses[0] == kiwix.IIAB:
+        return "Internet-in-a-Box"
+    return {
+        "archivebox": "ArchiveBox",
+        "bittorrent": "BitTorrent",
+        "browsertrix": "Browsertrix",
+        "kiwix": "Kiwix",
+        "linkwarden": "Linkwarden",
+    }.get(peer.adapter, "Web archive")
+
+
+def listing(data, trackers, defaults):
+    from . import adapters, bittorrent, kiwix
     from .archivebox import message
     from .discovery import reachable
     from .models import Peer
 
     cache = caches["progress"]
     rows = data["discovered"].copy()
-    for peer in Peer.objects.select_related("folder"):
+    saved = Peer.objects.filter(adapter__in=[*adapters(), *trackers]).select_related(
+        "folder",
+    )
+    # Saved decisions override the available entries with the same ID.
+    for peer in chain(defaults.values(), saved):
         key = peer.pk.hex
         if peer.adapter != "archivebox":
-            from .bittorrent import custom
-
+            title = peer_type(peer, trackers)
+            if peer.adapter == "bittorrent":
+                title += " / BitTorrent v2"
+            elif peer.adapter == "kiwix":
+                title += " · " + (
+                    "Wikipedia"
+                    if peer.addresses[0] == kiwix.IIAB
+                    else peer.addresses[0].partition("/content/")[0]
+                )
+            elif peer.adapter == "browsertrix":
+                title += " · " + urlsplit(peer.addresses[0]).netloc
+            # Describe what can be queried without exposing catalog URLs or keys.
+            access = {
+                "archiveorg": "Catalog search",
+                "arquivo": "Full-text and URL search",
+                "archivetoday": "URL lookup",
+                "ghostarchive": "Archive search",
+                "kiwix": "Full-text search",
+                "browsertrix": "Page and URL search",
+                "linkwarden": "Bookmark search",
+            }.get(peer.adapter, "Info hash lookup")
+            if peer.adapter in trackers or (
+                peer.adapter == "bittorrent"
+                and (peer.catalog_url or peer.addresses[0] == bittorrent.TRACKER)
+            ):
+                access = "Catalog search and info hash lookup"
             rows[key] = dict(
                 key=key,
                 id=peer.name,
                 state=peer.status,
                 adapter=peer.adapter,
-                removable=custom(peer),
+                removable=removable(peer, defaults),
+                title=title,
+                access=access,
+                # Only expose the publisher's public link. User-configured
+                # feed URLs can contain private indexer paths.
+                catalog=trackers[peer.adapter].catalog_url
+                if peer.adapter in trackers
+                else "",
             )
             continue
         source = rows.get(key, {}).get("source", 2)

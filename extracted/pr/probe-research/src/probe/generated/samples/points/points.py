@@ -12,6 +12,7 @@ from typing import Annotated
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from probe.foundation.compat.compat import StrEnum
+from probe.generated.metric_vocabulary import MetricAgg
 from ..outcome import SampleSplit
 from ..provenance import Sha256
 from ..samples import MAX_KEY_CHARS
@@ -70,16 +71,6 @@ def hash_mask(mask: Iterable[object]) -> str:
     """The loss mask's digest both sides compute: one byte (0 or 1) a token, trailing zeros (padding) left off."""
     flags = bytes(1 if value else 0 for value in mask).rstrip(b"\x00")
     return hashlib.sha256(flags).hexdigest()
-
-
-class MetricAgg(StrEnum):
-    """How a key's series folds (`run.log`'s `agg`); the first declaration per run and key is kept."""
-
-    MEAN = "mean"  # the weighted mean: sum(value x weight) / sum(weight)
-    SUM = "sum"  # sum(value x weight)
-    MIN = "min"
-    MAX = "max"
-    COUNT = "count"
 
 
 class LossRole(StrEnum):

@@ -1,10 +1,30 @@
+import dataclasses
 import time
-from duplocloud.controller import DuploCtl
-from duplocloud.resource import DuploResourceV2
-from duplocloud.errors import DuploError, DuploFailedResource, DuploNotFound, DuploStillWaiting
+from json import JSONDecodeError, dumps, loads
+from typing import Optional
+
+from duplocloud import args
 from duplocloud.commander import Command, Resource
-from json import dumps, loads
-import duplocloud.args as args
+from duplocloud.controller import DuploCtl
+from duplocloud.errors import (
+  DuploError,
+  DuploFailedResource,
+  DuploNotFound,
+  DuploStillWaiting,
+)
+from duplocloud.resource import DuploResourceV2
+from duplo_resource.service_rollout import (
+  RolloutBaseline,
+  count_rollout,
+  is_new_pod,
+  normalize_image,
+  replicasets_of,
+  server_time,
+  tracks_replicasets,
+)
+
+# Template.AgentPlatform value for EKS (Platform.EKS_LINUX in the backend).
+EKS_LINUX_PLATFORM = 7
 
 _STATUS_CODES = {
   "1": "Running",
@@ -76,6 +96,20 @@ class DuploService(DuploResourceV2):
       return None
     return cb.get("NativeId", None)
 
+  def _baseline(self, name: str) -> RolloutBaseline:
+    """Capture the ReplicaSets that own the service's pods.
+
+    Taken before a change is sent so the wait can tell old pods from new ones.
+    The start time is added from the change's response.
+
+    Args:
+      name: The name of the service.
+
+    Returns:
+      The baseline without a start time.
+    """
+    return RolloutBaseline(replicasets_of(self.pods(name)))
+
   def image_from_body(self, body: dict) -> str:
     """Get the image from a service body.
 
@@ -93,8 +127,7 @@ class DuploService(DuploResourceV2):
     for c in containers:
       if c["Name"] == body["Name"]:
         return c["Image"]
-    else:
-      return body.get("DockerImage", body.get("Image", None))
+    return body.get("DockerImage", body.get("Image", None))
 
   @Command()
   def find(self,
@@ -156,9 +189,10 @@ class DuploService(DuploResourceV2):
       body = self.find(name)
     # before patching, save the original body if we need to wait
     old = None
+    baseline = None
     if self.duplo.wait:
       old = self.find(name) # should use the cache
-      old["Replicaset"] = self.current_replicaset(name)
+      baseline = self._baseline(name)
     if patches:
       body = self.duplo.jsonpatch(body, patches)
     template = body.get("Template", body)
@@ -175,9 +209,10 @@ class DuploService(DuploResourceV2):
       body["OtherDockerConfig"] = existing.get("OtherDockerConfig") or "{}"
     if "AgentPlatform" not in body:
       body["AgentPlatform"] = existing.get("AgentPlatform", 0)
-    self.client.post(self.endpoint("ReplicationControllerChangeAll"), body)
+    response = self.client.post(self.endpoint("ReplicationControllerChangeAll"), body)
     if self.duplo.wait:
-      self._wait(old, body)
+      baseline = dataclasses.replace(baseline, started_at=server_time(response))
+      self._wait(old, body, baseline=baseline)
     return {
       "message": f"Successfully updated service '{body['Name']}'"
     }
@@ -223,6 +258,12 @@ class DuploService(DuploResourceV2):
     docker_config = self.duplo.jsonpatch(docker_config, patches)
     body["Template"]["OtherDockerConfig"] = dumps(docker_config)
     body["OtherDockerConfig"] = body["Template"]["OtherDockerConfig"]
+    # ChangeAll reads these from the top level; without them the backend
+    # defaults to AgentPlatform 0 and validates replicas against host count.
+    body["AgentPlatform"] = body["Template"].get("AgentPlatform", 0)
+    if ((ttags := body["Template"].get("AllocationTags", None))
+        and not body.get("AllocationTags", None)):
+      body["AllocationTags"] = ttags
     self.client.post(self.endpoint("ReplicationControllerChangeAll"), body)
     return {
       "message": f"Successfully updated OtherDockerConfig for service '{name}'"
@@ -341,10 +382,15 @@ class DuploService(DuploResourceV2):
       ```
 
     Example: Update Image and Wait
-      Waits till the desired count of pods all reach the running state with the new image.
+      Waits until pods of the new ReplicaSet run and no pod of the previous one is left.
       ```sh
       duploctl service update_image myapp myimage:latest --wait --loglevel INFO
       ```
+
+    info:
+      Sidecar and init container images can only be updated on Kubernetes
+      services (EKS, AKS and GKE). Other platforms, such as native Docker,
+      support the main image only.
 
     Args:
       name: The name of the service to update.
@@ -358,6 +404,19 @@ class DuploService(DuploResourceV2):
     if not any([image, container_image, init_container_image]):
       raise DuploError("Provide a service image, container images, or init container images.")
     self.duplo.logger.debug("UPDATE IMAGE")
+    old = self.find(name)
+    platform = old.get("Template", {}).get("AgentPlatform", 0)
+    # The V3 containerimage endpoint only applies the request on EKS. On
+    # every other platform it keeps the current image and still records a
+    # deploy, so those services must go through the V2 endpoint.
+    if platform != EKS_LINUX_PLATFORM:
+      if container_image or init_container_image:
+        raise DuploError(
+          "Sidecar and init container image updates are only supported "
+          f"for EKS services. Service '{name}' has AgentPlatform {platform}."
+        )
+      self._update_image_v2(name, image, old)
+      return {"message": f"Successfully updated image for service '{name}'."}
     payload = []
     if image:
       payload.append({"ContainerName": "duplo-main-container", "ImageName": image})
@@ -366,39 +425,69 @@ class DuploService(DuploResourceV2):
     for cname, cimage in (init_container_image or []):
       payload.append({"ContainerName": cname, "ImageName": cimage})
     endpoint = f"v3/subscriptions/{self.tenant_id}/containers/replicationController/{name}/containerimage"
-    old = None
-    if self.duplo.wait:
-      old = self.find(name)
+    baseline = self._baseline(name) if self.duplo.wait else None
     try:
-      self.client.put(endpoint, payload)
-    except DuploNotFound:
+      response = self.client.put(endpoint, payload)
+    except DuploNotFound as e:
+      # A 404 is either an older backend without the V3 route or a sidecar
+      # or init container name that does not exist on the service. V2 can
+      # only update the main image, so only fall back for that case.
+      if container_image or init_container_image:
+        raise DuploError(
+          f"Failed to update container images for service '{name}': "
+          f"{self._backend_message(e.name)}",
+          404
+        ) from e
       self.duplo.logger.debug("V3 containerimage endpoint not found, falling back to V2")
-      self._update_image_v2(name, image, container_image, init_container_image, old)
+      self._update_image_v2(name, image, old)
     else:
+      if image:
+        self._verify_main_image(name, response, image)
       if self.duplo.wait:
         self.duplo.logger.debug("Wait enabled, beginning wait process")
-        self._wait(old, {"Name": name, "Image": image or ""})
+        baseline = dataclasses.replace(baseline, started_at=server_time(response))
+        self._wait(old, {"Name": name, "Image": image or ""}, baseline=baseline)
     return {"message": f"Successfully updated image for service '{name}'."}
 
-  def _update_image_v2(self, name, image, container_image, init_container_image, old):
-    """Fallback to V2 endpoint for older Duplo backends."""
-    if container_image or init_container_image:
+  def _backend_message(self, text: str) -> str:
+    """Pull the Message field out of a backend error body if present."""
+    try:
+      return loads(text).get("Message") or text
+    except (ValueError, TypeError, AttributeError):
+      return text
+
+  def _verify_main_image(self, name: str, response, image: str) -> None:
+    """Make sure the V3 response carries the requested main image.
+
+    The V3 endpoint returns 2xx even when it leaves the image unchanged,
+    so the returned service is checked instead of trusting the status.
+    """
+    updated = response.json()
+    actual = self.image_from_body(updated) if updated else None
+    if actual != image:
       raise DuploError(
-        "Sidecar and init container image updates require a newer Duplo backend. "
-        "Please upgrade your Duplo portal or use the main image parameter only."
+        f"Image update for service '{name}' was accepted but the main "
+        f"image is '{actual}', not '{image}'."
       )
+
+  def _update_image_v2(self, name: str, image: str, service: dict) -> None:
+    """Update the main image with the V2 endpoint.
+
+    Used for non-EKS services and for older backends without the V3 route.
+    """
     if not image:
       raise DuploError("No image provided for V2 fallback.")
-    service = old if old else self.find(name)
     data = {
       "Name": name,
       "Image": image,
       "AllocationTags": service["Template"].get("AllocationTags", "")
     }
-    self.client.post(self.endpoint("ReplicationControllerChange"), data)
+    baseline = self._baseline(name) if self.duplo.wait else None
+    response = self.client.post(self.endpoint("ReplicationControllerChange"), data)
     if self.duplo.wait:
       self.duplo.logger.debug("Wait enabled, beginning wait process")
-      self._wait(service, data)
+      baseline = dataclasses.replace(baseline, started_at=server_time(response))
+      self._wait(service, data, baseline=baseline)
 
   @Command()
   def update_env(self,
@@ -490,10 +579,11 @@ class DuploService(DuploResourceV2):
       "OtherDockerConfig": dumps(currentDockerconfig),
       "allocationTags": service["Template"].get("AllocationTags", "")
     }
-    self.client.post(self.endpoint("ReplicationControllerChange"), payload)
+    baseline = self._baseline(name) if self.duplo.wait else None
+    response = self.client.post(self.endpoint("ReplicationControllerChange"), payload)
     if self.duplo.wait:
-      service["Replicaset"] = self.current_replicaset(name)
-      self._wait(service, payload)
+      baseline = dataclasses.replace(baseline, started_at=server_time(response))
+      self._wait(service, payload, baseline=baseline)
     return {"message": f"Successfully updated environment variables for service '{name}'"}
 
   @Command()
@@ -525,7 +615,7 @@ class DuploService(DuploResourceV2):
     service = self.find(name)
     raw_config = service["Template"].get("OtherDockerConfig") or "{}"
     currentDockerconfig = loads(raw_config)
-    currentLabels = currentDockerconfig.get("PodLabels", [])
+    currentLabels = currentDockerconfig.get("PodLabels", {})
     newLabels = []
     if setvar is not None:
       newLabels = [{"Name": i[0], "Value": i[1]} for i in setvar]
@@ -539,16 +629,17 @@ class DuploService(DuploResourceV2):
 
     else:
       # replace values of existing label
-      for label, value in currentDockerconfig['PodLabels'].items():
-        for vars in newLabels:
-          if vars["Name"] not in currentDockerconfig['PodLabels']:
-            label_name = vars["Name"]
-            raise DuploError(f"Service {name} does not have Pod label '{label_name}', enter correct label.", 400)
-          if vars["Name"] == label:
-            currentDockerconfig['PodLabels'][label] = vars["Value"]
+      for vars in newLabels:
+        if vars["Name"] not in currentLabels:
+          label_name = vars["Name"]
+          raise DuploError(f"Service {name} does not have Pod label '{label_name}', enter correct label.", 400)
+        currentLabels[vars["Name"]] = vars["Value"]
+      currentDockerconfig['PodLabels'] = currentLabels
 
     if deletevar is not None:
       for key in deletevar:
+        if key not in currentDockerconfig.get('PodLabels', {}):
+          raise DuploError(f"Service {name} does not have Pod label '{key}', cannot delete it.", 400)
         del currentDockerconfig['PodLabels'][key]
 
     payload = {
@@ -556,10 +647,11 @@ class DuploService(DuploResourceV2):
       "OtherDockerConfig": dumps(currentDockerconfig),
       "allocationTags": service["Template"].get("AllocationTags", "")
     }
-    self.client.post(self.endpoint("ReplicationControllerChange"), payload)
+    baseline = self._baseline(name) if self.duplo.wait else None
+    response = self.client.post(self.endpoint("ReplicationControllerChange"), payload)
     if self.duplo.wait:
-      service["Replicaset"] = self.current_replicaset(name)
-      self._wait(service, payload)
+      baseline = dataclasses.replace(baseline, started_at=server_time(response))
+      self._wait(service, payload, baseline=baseline)
     return {"message": f"Successfully updated pod labels for service '{name}'"}
 
   @Command()
@@ -594,13 +686,16 @@ class DuploService(DuploResourceV2):
       if self.duplo.wait:
         wait_list.append({
           "old": service,
-          "updates": payload_item
+          "updates": payload_item,
+          "baseline": self._baseline(name)
         })
 
-    self.client.post(self.endpoint("ReplicationControllerBulkChangeAll"), payload)
+    response = self.client.post(self.endpoint("ReplicationControllerBulkChangeAll"), payload)
 
     if self.duplo.wait:
+      started_at = server_time(response)
       for update_info in wait_list:
+        update_info["baseline"] = dataclasses.replace(update_info["baseline"], started_at=started_at)
         self._wait(**update_info)
 
     return {"message": "Successfully updated images for services"}
@@ -618,7 +713,7 @@ class DuploService(DuploResourceV2):
       ```
 
     Example: Wait for Restart
-      This command supports the global --wait. Waits for the desired count of pods to become ready.
+      This command supports the global --wait. Waits until the restarted pods replace the old ones.
       ```sh
       duploctl service restart myapp --wait --loglevel INFO
       ```
@@ -632,10 +727,12 @@ class DuploService(DuploResourceV2):
     Raises:
       DuploError: If the service could not be restarted.
     """
-    self.client.post(self.endpoint(f"ReplicationControllerReboot/{name}"))
+    baseline = self._baseline(name) if self.duplo.wait else None
+    response = self.client.post(self.endpoint(f"ReplicationControllerReboot/{name}"))
     if self.duplo.wait:
       service = self.find(name)
-      self._wait(service, service)
+      baseline = dataclasses.replace(baseline, started_at=server_time(response))
+      self._wait(service, service, baseline=baseline, restart=True)
     return {"message": f"Successfully restarted service '{name}'"}
 
   @Command()
@@ -707,6 +804,62 @@ class DuploService(DuploResourceV2):
       DuploError: If the service could not be started.
     """
     return self._perform_action("start", name, all, targets, self.duplo.wait)
+
+  def stop_resources(self, exclude=()):
+    """Stop every service in the tenant (for the tenant sweep).
+
+    Lists all services, skips any excluded by name, and stops each via
+    the native ReplicationController suspend endpoint, which preserves
+    the configured replica count (no snapshot needed). Best-effort:
+    failures are collected and returned rather than aborting the sweep.
+
+    Args:
+      exclude: Service names to leave running.
+
+    Returns:
+      A list of (name, DuploError) for services that failed to stop.
+    """
+    return self._sweep_action("Stop", exclude)
+
+  def start_resources(self, exclude=()):
+    """Start every service in the tenant (for the tenant sweep).
+
+    Mirror of ``stop_resources``; resumes each service to its stored
+    replica count.
+
+    Args:
+      exclude: Service names to leave stopped.
+
+    Returns:
+      A list of (name, DuploError) for services that failed to start.
+    """
+    return self._sweep_action("start", exclude)
+
+  def _sweep_action(self, action, exclude=()):
+    """Run ``action`` ("Stop"/"start") across all services.
+
+    Reuses ``_perform_action`` (per-service endpoint call and optional
+    ``--wait``) and adapts its result into the ``(name, DuploError)``
+    failure list the tenant sweep expects from each service type.
+
+    Args:
+      action: Either "Stop" or "start".
+      exclude: Service names to skip.
+
+    Returns:
+      A list of (name, DuploError) for services that failed.
+    """
+    targets = [s["Name"] for s in self.list() if s["Name"] not in exclude]
+    if not targets:
+      return []
+    # Never health-wait here: the per-service wait faults on any pod
+    # fault, and during a tenant sweep the tenant's own nodes are down,
+    # so its pods are always Unschedulable (an expected condition, not a
+    # failure). Stop is effectively instant server-side, and on start the
+    # scheduler places pods once the ASG nodes return.
+    result = self._perform_action(action, targets=targets, wait=False)
+    return [(e["service"], DuploError(e["error"]))
+            for e in result["details"]["errors"]]
 
   @Command()
   def pods(self,
@@ -878,14 +1031,16 @@ class DuploService(DuploResourceV2):
     self.client.put(api_endpoint)
     return {"message": f"Successfully rolled back service '{name}'"}
 
-  def _wait(self, old: dict, updates: dict):
+  def _wait(self, old: dict, updates: dict, baseline: Optional[RolloutBaseline] = None, restart: bool = False):
     """Wait for a service to update.
 
-    This will wait for the service to update based on the changes made. It will check the image, replicas, and hpa settings.
+    This will wait for the service to update based on the changes made. It will check the image, replicas, and hpa settings. When a rollover is expected and a baseline is given, the wait finishes once pods of a new ReplicaSet are running and no old pod is.
 
     Args:
       old: The old service definition.
       updates: The updated service definition.
+      baseline: The ReplicaSets and start time captured before the change.
+      restart: Whether the change is a restart, which always replaces pods.
 
     Returns:
       None
@@ -913,20 +1068,19 @@ class DuploService(DuploResourceV2):
 
     # Is a rollover needed?
     new_conf = updates.get("OtherDockerConfig", None)
-    conf_changed = (old["Template"].get("OtherDockerConfig", None) != new_conf) if new_conf else False
-    rollover = False
-    if image_changed or conf_changed:
-      rollover = True
+    conf_changed = self._conf_differs(old["Template"].get("OtherDockerConfig", None), new_conf) if new_conf else False
+    rollover = image_changed or conf_changed or restart
     self.duplo.logger.debug(f"""Wait for service {name}:
       The image has {'changed' if image_changed else 'not changed'}.
       The replicas have {'changed' if replicas_changed else 'not changed'}.
       The hpa is {'enabled' if hpa_enabled else 'disabled'}.
       The true count is {'known' if true_count else 'unknown'}.
+      The baseline is {baseline}.
+      The command is {'a restart' if restart else 'not a restart'}.
       A rollover is {'required' if rollover else 'not required'}.
       """)
-    def normalize_image(image):
-      """Normalize image name by removing Docker registry prefixes."""
-      return image.removeprefix("docker.io/library/").removeprefix("docker.io/").removeprefix("library/")
+    # a rollback mid-rollout reuses a baseline ReplicaSet, found by its image
+    pod_baseline = dataclasses.replace(baseline, image=new_img) if baseline is not None and image_changed else baseline
     def get_pod_image(pod):
       """Get the image of a pod."""
       raw_image=pod["Containers"][0]["Image"]
@@ -953,13 +1107,15 @@ class DuploService(DuploResourceV2):
       for f in faults:
         if f["ResourceName"] == name:
           raise DuploFailedResource(f"Service {name} raised a fault.\n{f['Description']}")
+    # the old ReplicaSets come from the baseline, else from the legacy key
+    old_replicasets = baseline.replicasets if baseline is not None else {old.get("Replicaset", None)}
     def running_pod(pod, faults):
       """Check if a pod is running and return 1 if it is, 0 otherwise."""
       # azure doesn't have controlled by, so we skip this check if it's not there
       cb = pod.get("ControlledBy", None)
       # skip if the pod is not controlled by the new replicaset
-      if (cloud != 2 and cb is not None) and (cb["NativeId"] == old.get("Replicaset", None) and rollover):
-        self.duplo.logger.debug(f"pod {pod['InstanceId']} is controlled by {cb['NativeId']}. Ignoring status because it's controlled by the old Replicaset: {old.get('Replicaset', None)}")
+      if (cloud != 2 and cb is not None) and (cb["NativeId"] in old_replicasets and rollover):
+        self.duplo.logger.debug(f"pod {pod['InstanceId']} is controlled by {cb['NativeId']}. Ignoring status because it's controlled by an old Replicaset: {sorted(old_replicasets)}")
         return 0
       # ignore this pod if the image is the old image
       if image_changed:
@@ -993,7 +1149,7 @@ class DuploService(DuploResourceV2):
         raise DuploStillWaiting(f"Service {name} waiting for image update")
       if (replicas_changed and replicas != new_replicas):
         raise DuploStillWaiting(f"Service {name} waiting for replicas update")
-      if (conf_changed and svc["Template"].get("OtherDockerConfig", None) != new_conf):
+      if (conf_changed and self._conf_differs(svc["Template"].get("OtherDockerConfig", None), new_conf)):
         raise DuploStillWaiting(f"Service {name} waiting for pod to update")
 
       # now let's start checking the pods
@@ -1004,6 +1160,19 @@ class DuploService(DuploResourceV2):
       # check for azure faults on service
       if cloud == 2:
         check_service_faults(faults)
+
+      # rollover tracked by ReplicaSet: new pods run and no old pod does
+      if rollover and baseline is not None and tracks_replicasets(pods):
+        if cloud != 2:
+          for p in pods:
+            if is_new_pod(p, pod_baseline):
+              check_pod_faults(p, faults)
+        counts = count_rollout(pods, pod_baseline)
+        needed = replicas if true_count else svc.get("HPASpecs", {}).get("minReplicas", 1)
+        label = "new" if true_count else "minimum new"
+        if counts.new_running < needed or counts.old_remaining > 0:
+          raise DuploStillWaiting(f"Service {name} rollout: {counts.new_running}/{needed} {label} pods running, {counts.old_remaining} old pods still running")
+        return
 
       # make sure all the replicas are up if we know the true replica count
       running = sum(running_pod(p, faults) for p in pods)
@@ -1022,6 +1191,14 @@ class DuploService(DuploResourceV2):
 
     # send to the base class to do the waiting
     super().wait(wait_check, 3600, 11)
+
+  @staticmethod
+  def _conf_differs(old_conf, new_conf) -> bool:
+    """Compare OtherDockerConfig values, as parsed JSON when both parse."""
+    try:
+      return loads(old_conf) != loads(new_conf)
+    except (TypeError, JSONDecodeError):
+      return old_conf != new_conf
 
   def _validate_args(self, name, all, targets):
     if sum(bool(x) for x in [name, all, targets]) > 1:

@@ -5,6 +5,7 @@ from torch import optim
 from torch.utils.data import DataLoader
 
 from tracebloc.upload.torch_handler import TorchUploadHandler
+from tracebloc.upload.torch_smoke_loop import check_class_width
 from tracebloc.utils.device import light_validation_setup
 from tracebloc.validation.pytorch_checks import smoke_batch_size
 from tracebloc.utils.data_probes import (
@@ -169,6 +170,7 @@ class TorchSemanticSegmentation(TorchUploadHandler):
             inputs, masks = data
             inputs, masks = inputs.to(device), masks.to(device)
             outputs = _unwrap_segmentation_output(self.model(inputs))
+            check_class_width(outputs, self.classes)
             masks = _align_mask_to_output(outputs, masks)
 
             # For semantic segmentation, outputs should be [B, C, H, W] and masks [B, H, W]

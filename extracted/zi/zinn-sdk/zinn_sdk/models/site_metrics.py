@@ -12,6 +12,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.site_error_rate import SiteErrorRate
+    from ..models.site_traffic_day import SiteTrafficDay
 
 
 T = TypeVar("T", bound="SiteMetrics")
@@ -73,6 +74,8 @@ class SiteMetrics:
             visits (int | None):
             bandwidth_series (list[int]): Recent daily bandwidth samples (MB), oldest first — for the usage chart. Empty
                 when unavailable.
+            traffic_days (list[SiteTrafficDay]): Visitor figures per measured UTC day, oldest first, up to the last complete
+                day. A day that was not measured is absent, never zero.
             collected_at (datetime.datetime | None): When this sample was collected; null when unavailable.
             error_rate (SiteErrorRate): HTTP and PHP errors for one site over the newest closed collection window.
 
@@ -116,6 +119,7 @@ class SiteMetrics:
     bandwidth_mb: int | None
     visits: int | None
     bandwidth_series: list[int]
+    traffic_days: list[SiteTrafficDay]
     collected_at: datetime.datetime | None
     error_rate: SiteErrorRate
     php_version: str | Unset = UNSET
@@ -142,6 +146,11 @@ class SiteMetrics:
         visits = self.visits
 
         bandwidth_series = self.bandwidth_series
+
+        traffic_days = []
+        for traffic_days_item_data in self.traffic_days:
+            traffic_days_item = traffic_days_item_data.to_dict()
+            traffic_days.append(traffic_days_item)
 
         collected_at: None | str
         if isinstance(self.collected_at, datetime.datetime):
@@ -191,6 +200,7 @@ class SiteMetrics:
                 "bandwidth_mb": bandwidth_mb,
                 "visits": visits,
                 "bandwidth_series": bandwidth_series,
+                "traffic_days": traffic_days,
                 "collected_at": collected_at,
                 "error_rate": error_rate,
             }
@@ -213,6 +223,7 @@ class SiteMetrics:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.site_error_rate import SiteErrorRate  # noqa: PLC0415
+        from ..models.site_traffic_day import SiteTrafficDay  # noqa: PLC0415
 
         d = dict(src_dict)
         available = d.pop("available")
@@ -246,6 +257,13 @@ class SiteMetrics:
         visits = _parse_visits(d.pop("visits"))
 
         bandwidth_series = cast(list[int], d.pop("bandwidth_series"))
+
+        traffic_days = []
+        _traffic_days = d.pop("traffic_days")
+        for traffic_days_item_data in _traffic_days:
+            traffic_days_item = SiteTrafficDay.from_dict(traffic_days_item_data)
+
+            traffic_days.append(traffic_days_item)
 
         def _parse_collected_at(data: object) -> datetime.datetime | None:
             if data is None:
@@ -325,6 +343,7 @@ class SiteMetrics:
             bandwidth_mb=bandwidth_mb,
             visits=visits,
             bandwidth_series=bandwidth_series,
+            traffic_days=traffic_days,
             collected_at=collected_at,
             error_rate=error_rate,
             php_version=php_version,

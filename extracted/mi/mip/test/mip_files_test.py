@@ -10,7 +10,8 @@ import pytest
 
 import mip.gurobi
 import mip.highs
-from mip import Model, OptimizationStatus, CBC, GUROBI, HIGHS
+import mip.scip
+from mip import Model, OptimizationStatus, CBC, GUROBI, HIGHS, SCIP
 from util import skip_on, has_gurobi_license
 
 # for each MIP in test/data, best lower and upper bounds
@@ -77,6 +78,9 @@ BOUNDS = {
     "qnet1_o": (16029.7, 16029.7),
     "rentacar": (3.03568e07, 3.03568e07),
     "rgn": (82.2, 82.2),
+    "rmp05": (11004.3355, 11004.3355),
+    "rmp06": (37607.783, 37607.783),
+    "rmp08": (30151.5533, 30151.5533),
     "rout": (1023.55, 1079.19),
     "set1ch": (54537.8, 54537.8),
     "seymour": (415, 424),
@@ -95,6 +99,8 @@ if has_gurobi_license():
     SOLVERS += [GUROBI]
 if mip.highs.has_highs:
     SOLVERS += [HIGHS]
+if mip.scip.has_scip:
+    SOLVERS += [SCIP]
 
 # check availability of test data
 DATA_DIR = join(join(dirname(mip.__file__)[0:-3], "test"), "data")
@@ -148,6 +154,8 @@ def test_mip_file(solver: str, instance: str):
        m.read(bas_file)
        m.optimize(relax=True)
        print("Basis loaded!!! Obj value: %f" % m.objective_value)
+    if solver == SCIP:
+        m.max_seconds = 30
     m.optimize(max_nodes=MAX_NODES)
     if m.status in [OptimizationStatus.OPTIMAL, OptimizationStatus.FEASIBLE]:
         assert m.num_solutions >= 1

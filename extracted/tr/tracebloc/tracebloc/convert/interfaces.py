@@ -322,8 +322,9 @@ class Family(Protocol):
 
     A family may also define ``build_original(recognition, package)``, the
     model the acceptance check compares the package's output with: the
-    original, or its backbone when ``package.compared_output`` is the
-    backbone's; ``None`` when it cannot be built here. Without it the check is
+    original; when ``package.compared_output`` is the backbone's, its backbone
+    or a model with its head at the same path; ``None`` when it cannot be
+    built here. Without it the check is
     shape-only. ``recognition.state["tokenizer_original"]``, when set, names
     the peer's tokenizer file or folder for the token-id check.
     """

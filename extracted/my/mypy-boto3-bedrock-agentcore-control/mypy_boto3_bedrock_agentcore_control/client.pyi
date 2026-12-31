@@ -1100,7 +1100,7 @@ class BedrockAgentCoreControlClient(BaseClient):
         self, **kwargs: Unpack[GetAgentInsightStoreRequestTypeDef]
     ) -> GetAgentInsightStoreResponseTypeDef:
         """
-        Returns the account's service-defined default Agent Insight Store.
+        Gets the default Agent Insight Store for your account.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore-control/client/get_agent_insight_store.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_bedrock_agentcore_control/client/#get_agent_insight_store)
@@ -1457,7 +1457,7 @@ class BedrockAgentCoreControlClient(BaseClient):
         self, **kwargs: Unpack[ListAgentInsightStoresRequestTypeDef]
     ) -> ListAgentInsightStoresResponseTypeDef:
         """
-        Lists the account's service-defined default Agent Insight Store.
+        Lists the Agent Insight Stores in your account.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore-control/client/list_agent_insight_stores.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_bedrock_agentcore_control/client/#list_agent_insight_stores)

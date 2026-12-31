@@ -11939,6 +11939,11 @@ class KnowledgeGraph:
                 setattr(self, at_attr, time.time())
             return result
 
+    def node_edge_counts(self) -> tuple[int, int]:
+        """Read the map totals without waiting for degree rankings and triple statistics."""
+        graph = self._graph
+        return graph.number_of_nodes(), graph.number_of_edges()
+
     def get_stats(self) -> dict:
         """Graph statistics including SPO triple data.
 

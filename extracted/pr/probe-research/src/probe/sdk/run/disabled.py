@@ -6,7 +6,7 @@ no-op: no :class:`~probe.sdk.client.client.Client` is built, so nothing is sent,
 outbox directory is created, no heartbeat or capture thread starts and no exit
 hook is installed.
 
-The handle answers the calls a training script makes (``log``, ``span``,
+The handle answers the calls a training script makes (``log``, ``timeline_event``,
 ``log_artifact``, ``finish``, ``with ... as run``) and any other public method
 with ``None``, so code written against a real run keeps running. ``probe.init()``
 switches to it on its own only as the guard's last resort, with a warning: a failure
@@ -29,15 +29,15 @@ from .context.context import FailureContext
 from .losses import RunLosses
 
 
-class DisabledSpan(str):
-    """What ``DisabledRun.span()`` returns: a span id usable as a context manager."""
+class DisabledTimelineEvent(str):
+    """What ``DisabledRun.timeline_event()`` returns: an event id usable as a context manager."""
 
-    def __new__(cls) -> "DisabledSpan":
+    def __new__(cls) -> "DisabledTimelineEvent":
         self = super().__new__(cls, "disabled")
-        self.attributes = {}  # what a block sets on its span, kept nowhere (`span.attributes["reward"] = ...`)
+        self.attributes = {}  # what a block sets on its event, kept nowhere (`event.attributes["reward"] = ...`)
         return self
 
-    def __enter__(self) -> "DisabledSpan":
+    def __enter__(self) -> "DisabledTimelineEvent":
         return self
 
     def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
@@ -182,8 +182,8 @@ class DisabledRun:
     def log(self, metrics: Any = None, **kw: Any) -> None:
         return None
 
-    def span(self, span_type: str = "", **kw: Any) -> DisabledSpan:
-        return DisabledSpan()
+    def timeline_event(self, event_type: str = "", **kw: Any) -> DisabledTimelineEvent:
+        return DisabledTimelineEvent()
 
     def context(self, **ids: Any) -> FailureContext:
         return FailureContext(None, ids)

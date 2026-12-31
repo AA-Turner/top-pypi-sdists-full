@@ -4,13 +4,8 @@
 from __future__ import annotations
 
 STABILITY: dict[str, str] = {
-    # The values that keep decode or verify on the SIMT body warn at use and
-    # are refused from the next minor release (#1904).
-    "TKV_DECODE_MMA": "removal-pending",
-    "TKV_DECODE_HPW": "removal-pending",
-    "TKV_DECODE_HEADPACK": "removal-pending",
-    "TKV_VERIFY_MMA": "removal-pending",
     # Ablation seams, A/B arms and rollback valves.
+    "TKV_DECODE_HEADPACK": "experimental",
     "TKV_DISABLE_PRESCALE": "experimental",
     "TKV_DISABLE_HYBRID_REVIEW": "experimental",
     "TKV_FORCED_ALLOCATION": "experimental",

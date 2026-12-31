@@ -9,7 +9,7 @@ use crate::bytes_range::BytesRange;
 use crate::db_cache::CacheTarget;
 use crate::db_state::{SsTableHandle, SsTableId, SsTableView};
 use crate::error::SlateDBError;
-use crate::flatbuffer_types::SsTableIndexOwned;
+use crate::format::sst_index::SsTableIndexOwned;
 use crate::manifest::ManifestCore;
 use crate::partitioned_keyspace::partitions_covering_range;
 use crate::read_trace::ReadTrace;
@@ -163,7 +163,7 @@ async fn warm_data(
     let index = ensure_index(table_store, handle, index_cell, segment).await?;
     for r in &intersections {
         let block_range = partitions_covering_range(
-            &index.borrow(),
+            index.as_ref(),
             r.start_bound().map(|b| b.as_ref()),
             r.end_bound().map(|b| b.as_ref()),
         );
@@ -261,6 +261,7 @@ async fn ensure_index(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db_cache::CacheKind;
     use std::ops::Bound::Unbounded;
 
     use crate::config::{FlushOptions, FlushType, PutOptions, Settings, WriteOptions};
@@ -303,12 +304,12 @@ mod tests {
             .await
             .expect("read_index");
         let cache = table_store.cache().expect("cache configured").clone();
-        let num_blocks = index.borrow().block_meta().len();
+        let num_blocks = index.len();
         let mut mask = Vec::with_capacity(num_blocks);
         for i in 0..num_blocks {
-            let offset = index.borrow().block_meta().get(i).offset();
+            let offset = index.offset(i);
             let key: CachedKey = (sst_id, offset).into();
-            mask.push(cache.get_block(&key).await.unwrap().is_some());
+            mask.push(cache.get(CacheKind::Block, &key).await.unwrap().is_some());
         }
         mask
     }
@@ -323,12 +324,16 @@ mod tests {
             .await
             .expect("read_index");
         let block_idx =
-            partitions_covering_range(&index.borrow(), Bound::Included(key), Bound::Included(key))
+            partitions_covering_range(index.as_ref(), Bound::Included(key), Bound::Included(key))
                 .start;
-        let offset = index.borrow().block_meta().get(block_idx).offset();
+        let offset = index.offset(block_idx);
         let cache = table_store.cache().expect("cache configured").clone();
         let cache_key: CachedKey = (sst_id, offset).into();
-        cache.get_block(&cache_key).await.unwrap().is_some()
+        cache
+            .get(CacheKind::Block, &cache_key)
+            .await
+            .unwrap()
+            .is_some()
     }
 
     async fn flush_to_l0(db: &Db) {
@@ -788,7 +793,11 @@ mod tests {
         let index_key: CachedKey = (sst_id, handle.info.index_offset).into();
         let stats_key: CachedKey = (sst_id, handle.info.stats_offset).into();
         assert!(handle.info.filter_len > 0, "expected SST to carry filters");
-        assert!(cache.get_filter(&filter_key).await.unwrap().is_none());
+        assert!(cache
+            .get(CacheKind::Filter, &filter_key)
+            .await
+            .unwrap()
+            .is_none());
 
         // when
         db.warm_sst(sst_id, &[CacheTarget::Filters])
@@ -796,13 +805,25 @@ mod tests {
             .expect("warm_sst");
 
         // then: only the filter section was fetched
-        assert!(cache.get_filter(&filter_key).await.unwrap().is_some());
+        assert!(cache
+            .get(CacheKind::Filter, &filter_key)
+            .await
+            .unwrap()
+            .is_some());
         assert!(
-            cache.get_index(&index_key).await.unwrap().is_none(),
+            cache
+                .get(CacheKind::Index, &index_key)
+                .await
+                .unwrap()
+                .is_none(),
             "filters target must not fetch the index",
         );
         assert!(
-            cache.get_stats(&stats_key).await.unwrap().is_none(),
+            cache
+                .get(CacheKind::Stats, &stats_key)
+                .await
+                .unwrap()
+                .is_none(),
             "filters target must not fetch stats",
         );
 
@@ -816,7 +837,11 @@ mod tests {
         let filter_key: CachedKey = (sst_id, handle.info.filter_offset).into();
         let index_key: CachedKey = (sst_id, handle.info.index_offset).into();
         let stats_key: CachedKey = (sst_id, handle.info.stats_offset).into();
-        assert!(cache.get_index(&index_key).await.unwrap().is_none());
+        assert!(cache
+            .get(CacheKind::Index, &index_key)
+            .await
+            .unwrap()
+            .is_none());
 
         // when
         db.warm_sst(sst_id, &[CacheTarget::Index])
@@ -824,13 +849,25 @@ mod tests {
             .expect("warm_sst");
 
         // then: only the index section was fetched
-        assert!(cache.get_index(&index_key).await.unwrap().is_some());
+        assert!(cache
+            .get(CacheKind::Index, &index_key)
+            .await
+            .unwrap()
+            .is_some());
         assert!(
-            cache.get_filter(&filter_key).await.unwrap().is_none(),
+            cache
+                .get(CacheKind::Filter, &filter_key)
+                .await
+                .unwrap()
+                .is_none(),
             "index target must not fetch filters",
         );
         assert!(
-            cache.get_stats(&stats_key).await.unwrap().is_none(),
+            cache
+                .get(CacheKind::Stats, &stats_key)
+                .await
+                .unwrap()
+                .is_none(),
             "index target must not fetch stats",
         );
 
@@ -845,7 +882,11 @@ mod tests {
         let index_key: CachedKey = (sst_id, handle.info.index_offset).into();
         let stats_key: CachedKey = (sst_id, handle.info.stats_offset).into();
         assert!(handle.info.stats_len > 0, "expected SST to carry stats");
-        assert!(cache.get_stats(&stats_key).await.unwrap().is_none());
+        assert!(cache
+            .get(CacheKind::Stats, &stats_key)
+            .await
+            .unwrap()
+            .is_none());
 
         // when
         db.warm_sst(sst_id, &[CacheTarget::Stats])
@@ -853,13 +894,25 @@ mod tests {
             .expect("warm_sst");
 
         // then: only the stats section was fetched
-        assert!(cache.get_stats(&stats_key).await.unwrap().is_some());
+        assert!(cache
+            .get(CacheKind::Stats, &stats_key)
+            .await
+            .unwrap()
+            .is_some());
         assert!(
-            cache.get_filter(&filter_key).await.unwrap().is_none(),
+            cache
+                .get(CacheKind::Filter, &filter_key)
+                .await
+                .unwrap()
+                .is_none(),
             "stats target must not fetch filters",
         );
         assert!(
-            cache.get_index(&index_key).await.unwrap().is_none(),
+            cache
+                .get(CacheKind::Index, &index_key)
+                .await
+                .unwrap()
+                .is_none(),
             "stats target must not fetch the index",
         );
 
@@ -888,7 +941,11 @@ mod tests {
         let table_store = db.inner.table_store.clone();
         let cache = table_store.cache().expect("cache configured").clone();
         let index_key: CachedKey = (sst.id, sst.info.index_offset).into();
-        assert!(cache.get_index(&index_key).await.unwrap().is_some());
+        assert!(cache
+            .get(CacheKind::Index, &index_key)
+            .await
+            .unwrap()
+            .is_some());
         assert!(cached_block_mask(&table_store, sst.id, Bytes::new())
             .await
             .iter()
@@ -905,7 +962,11 @@ mod tests {
         .expect("evict");
 
         // then
-        assert!(cache.get_index(&index_key).await.unwrap().is_none());
+        assert!(cache
+            .get(CacheKind::Index, &index_key)
+            .await
+            .unwrap()
+            .is_none());
         assert!(cached_block_mask(&table_store, sst.id, Bytes::new())
             .await
             .iter()
@@ -934,8 +995,16 @@ mod tests {
         let cache = table_store.cache().expect("cache configured").clone();
         let index_key: CachedKey = (sst.id, sst.info.index_offset).into();
         let filter_key: CachedKey = (sst.id, sst.info.filter_offset).into();
-        assert!(cache.get_index(&index_key).await.unwrap().is_some());
-        assert!(cache.get_filter(&filter_key).await.unwrap().is_some());
+        assert!(cache
+            .get(CacheKind::Index, &index_key)
+            .await
+            .unwrap()
+            .is_some());
+        assert!(cache
+            .get(CacheKind::Filter, &filter_key)
+            .await
+            .unwrap()
+            .is_some());
         let blocks_before = cached_block_mask(&table_store, sst.id, Bytes::new()).await;
         assert!(blocks_before.iter().all(|&cached| cached));
 
@@ -945,8 +1014,16 @@ mod tests {
             .expect("evict");
 
         // then: the metadata is gone and the data blocks are left in place
-        assert!(cache.get_index(&index_key).await.unwrap().is_none());
-        assert!(cache.get_filter(&filter_key).await.unwrap().is_none());
+        assert!(cache
+            .get(CacheKind::Index, &index_key)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(cache
+            .get(CacheKind::Filter, &filter_key)
+            .await
+            .unwrap()
+            .is_none());
         let blocks_after = cached_block_mask(&table_store, sst.id, Bytes::new()).await;
         assert_eq!(blocks_after, blocks_before);
 

@@ -11,11 +11,12 @@ from probe.foundation.tls.server_ca import (
     CA_BUNDLE_ENV, INLINE_PREFIX, CaBundleError, SavedServers, ServerCas, choose_server_cas, read_ca_value,
 )
 from probe.foundation.tls.tls import load_servers
+from probe.generated.units import BYTES_PER_KIB
 
 from .background_read import BackgroundRead
 
 #: A response body up to this size rides in the answer (base64 keeps the line under 1 MiB).
-INLINE_BYTES = 512 * 1024
+INLINE_BYTES = 512 * BYTES_PER_KIB
 #: Headers that describe the wire, not the body handed back (it is decoded here).
 DECODED_DROPS = frozenset({"content-encoding", "content-length", "transfer-encoding"})
 

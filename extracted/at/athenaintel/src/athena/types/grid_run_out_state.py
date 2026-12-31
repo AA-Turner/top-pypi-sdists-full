@@ -3,5 +3,5 @@
 import typing
 
 GridRunOutState = typing.Union[
-    typing.Literal["running", "stopping", "completed", "stopped", "limit", "failed"], typing.Any
+    typing.Literal["running", "stopping", "completed", "stopped", "limit", "failed", "undone"], typing.Any
 ]

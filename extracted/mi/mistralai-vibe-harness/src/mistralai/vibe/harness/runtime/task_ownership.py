@@ -9,6 +9,7 @@ async def wait_for_owned_task[ResultT](
     task: asyncio.Task[ResultT],
     *,
     failure_note: str,
+    on_cancel: Callable[[], None] | None = None,
 ) -> tuple[ResultT, asyncio.CancelledError | None]:
     """Wait for an owned task to settle without letting caller cancellation stop it."""
 
@@ -24,6 +25,8 @@ async def wait_for_owned_task[ResultT](
                 raise cancellation from error
             if cancellation is None:
                 cancellation = error
+                if on_cancel is not None:
+                    on_cancel()
         except BaseException as error:
             if cancellation is None:
                 raise

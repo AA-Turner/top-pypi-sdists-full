@@ -18,16 +18,16 @@ from probe.foundation.agent_command import AGENT_COMMAND
 #: schema. Delete it when stale clients stop asking.
 _RETIRED_REF_KIND = "wiki"
 
-#: Probe's per-rollout trial records were removed: a rollout is a span, and a trial id IS its
-#: rollout span id.
+#: Probe's per-rollout trial records were removed: a rollout is an event, and a trial id IS its
+#: rollout event id.
 _RETIRED_TRIAL_KIND = "trial"
 
 _RETIRED_TRIAL_DETAIL = (
-    "trial refs were removed: a run's rollouts are spans, and a trial id is its rollout span id. "
-    'Read the rollout as a span: entity(refs=["run:<run id>"], view="trajectory", '
-    'view_options={"span_type": "rollout"}) lists them, entity(refs=["run:<run id>"], '
-    'view="trajectory", view_options={"rollout": "<rollout span id>"}) reads one rollout\'s whole '
-    "tree, and `probe span get <id>` reads the span itself."
+    "trial refs were removed: a run's rollouts are Timeline events, and a trial id is its rollout event id. "
+    'Read the rollout as an event: entity(refs=["run:<run id>"], view="trajectory", '
+    'view_options={"event_type": "rollout"}) lists them, entity(refs=["run:<run id>"], '
+    'view="trajectory", view_options={"rollout": "<rollout event id>"}) reads one rollout\'s whole '
+    "tree, and `probe timeline get <id>` reads the event itself."
 )
 
 _RETIRED_REF_DETAIL = (

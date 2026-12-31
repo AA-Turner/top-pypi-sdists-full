@@ -36,12 +36,12 @@ AGREE, AGREE_US = 0.05, 0.5
 #: An idle card's clock rises while it works. It has risen once so many bursts in a row were no faster by this share.
 BURST, STEADY, STEADY_SHARE, BURSTS = 32, 5, 0.005, 200
 
+FORMS = ("plain", "in_loop")
 FIELDS = tuple(
-    [f"{form}.{f}" for form in ("plain", "in_loop") for f in ("launch", "alone", "shared", "start", "empty")]
+    [f"{form}.{f}" for form in FORMS for f in ("launch", "alone", "shared", "start", "empty")]
     + ["merge_launch", "merge_row", *(f"merge_live.{i}" for i in range(MERGE_POINTS)), "merge_step"]
     + ["decode_launch", "decode_key"]
 )  # fmt: skip
-SLOTS = {"plain": 2, "in_loop": 1}
 PER_FORM = ("launch", "alone", "shared", "start", "empty")
 
 #: None: this card was measured ATTEMPTS times and gave nothing usable.
@@ -57,11 +57,16 @@ def key_of(
     )  # fmt: skip
 
 
-def solve(us: dict, step: int) -> dict[str, float]:
+def slots_of(head_dim: int) -> dict[str, int]:
+    """Work groups of each form that an SM holds at once."""
+    return {"plain": 1 if head_dim == 512 else 2, "in_loop": 1}
+
+
+def solve(us: dict, step: int, slots_by: dict[str, int]) -> dict[str, float]:
     """The prices, from the times of :func:`cells`, whose merges held ``step`` part rows and multiples of it."""
     lo, hi = WALKS
     out: dict[str, float] = {}
-    for form, slots in SLOTS.items():
+    for form, slots in slots_by.items():
         # By how often every slot is taken once: "alone" leaves an SM's second one empty.
         alone = (us[form, "alone", hi] - us[form, "alone", lo]) / (hi - lo)
         full = "shared" if slots > 1 else "alone"
@@ -101,10 +106,10 @@ def refused(p: dict[str, float]) -> str | None:
     return None
 
 
-def prices_of(p: dict[str, float]) -> choice.StoredPrices:
+def prices_of(p: dict[str, float], head_dim: int) -> choice.StoredPrices:
     forms = [
         choice.StoredPrice(*(p[f"{form}.{f}"] for f in PER_FORM), slots, 1)
-        for form, slots in SLOTS.items()
+        for form, slots in slots_of(head_dim).items()
     ]
     live = tuple(p[f"merge_live.{i}"] for i in range(MERGE_POINTS))
     rest = (p[f] for f in ("merge_step", "decode_launch", "decode_key"))
@@ -112,7 +117,7 @@ def prices_of(p: dict[str, float]) -> choice.StoredPrices:
 
 
 def _fields(p: choice.StoredPrices) -> dict[str, float]:
-    out = {f"{form}.{f}": getattr(getattr(p, form), f) for form in SLOTS for f in PER_FORM}
+    out = {f"{form}.{f}": getattr(getattr(p, form), f) for form in FORMS for f in PER_FORM}
     out |= {f"merge_live.{i}": us for i, us in enumerate(p.merge_live)}
     return {f: out[f] if f in out else getattr(p, f) for f in FIELDS}
 
@@ -187,7 +192,7 @@ def cells(key: tuple, step: int) -> dict:
 
     lo, hi = WALKS
     made = {}
-    for form, slots in SLOTS.items():
+    for form, slots in slots_of(d).items():
         for fill, groups in (("alone", sms), ("shared", 2 * sms), ("twice", 2 * slots * sms)):
             if fill != "shared" or slots > 1:
                 made |= {
@@ -261,8 +266,13 @@ def settle(sample, names) -> tuple[dict, bool]:
     return now, False
 
 
+@torch.inference_mode(False)
+@torch.no_grad()
 def _measure(key: tuple) -> tuple[dict[str, float], str | None]:
-    """One measurement, and why it cannot be used."""
+    """One measurement, and why it cannot be used.
+
+    A server asks under inference mode, whose tensors count no writes: tables would then be built, and read by the host,
+    before every launch, and their time taken for the launch's."""
     from tkv.kernels.cuda.prefill.stored_scratch import limit_rows
 
     device = torch.device(key[0])
@@ -271,7 +281,7 @@ def _measure(key: tuple) -> tuple[dict[str, float], str | None]:
     launches = cells(key, step)
     busy(launches["in_loop", "alone", WALKS[1]], device)
     us, settled = settle(queued(launches, device), list(launches))
-    found = solve(us, step)
+    found = solve(us, step, slots_of(key[3]))
     return found, refused(found) or (None if settled else f"no two of {ROUNDS} rounds agreed")
 
 
@@ -302,7 +312,7 @@ def prices(**geometry) -> choice.StoredPrices | None:
         ms,
         {f: round(v, 4) for f, v in found.items()},
     )
-    _PRICES[key] = prices_of(found)
+    _PRICES[key] = prices_of(found, key[3])
     return _PRICES[key]
 
 
@@ -332,6 +342,6 @@ def import_prices(records) -> int:
             logger.warning("bf16 prefill: refusing a price record of tkv %s: %s", tkv_version(), e)
             continue
         if _PRICES.get(key) is None:
-            _PRICES[key] = prices_of(found)
+            _PRICES[key] = prices_of(found, key[3])
             taken += 1
     return taken

@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "ha-mcp-dev"
-version = "10.0.2.dev4313"
+version = "10.0.2.dev4335"
 description = "Configure and automate Home Assistant with Claude, ChatGPT, and other AI assistants."
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
@@ -114,6 +114,10 @@ module = [
     "voluptuous.*",
 ]
 follow_imports = "skip"
+
+[[tool.mypy.overrides]]
+module = ["homeassistant.*"]
+implicit_reexport = false
 
 [[tool.mypy.overrides]]
 module = ["tests.*"]
@@ -312,6 +316,7 @@ filterwarnings = [
     "ignore::PendingDeprecationWarning",
     "ignore::ResourceWarning",
     "ignore::aiohttp.web_exceptions.NotAppKeyWarning",
+    "ignore:DSA is deprecated:UserWarning",
 ]
 
 [tool.uv]

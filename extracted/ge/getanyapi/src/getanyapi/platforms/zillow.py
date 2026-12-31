@@ -654,7 +654,7 @@ class ZillowSearchItem(BaseModel):
     )
     zipcode: str | None = None
     zpid: str = Field(
-        description="Zillow property id (zpid). Populated whenever the provider has data for the entity."
+        description="Zillow's number for the listing (zpid). For a whole apartment building, which rent searches list, the building's own number; a source that does not have it gives the building's position instead, such as 30.12998--97.85514. The path of the building's url is the same either way, so match buildings by that. Populated whenever the provider has data for the entity."
     )
 
 

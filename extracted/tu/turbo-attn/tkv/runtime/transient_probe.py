@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import gc
 import logging
 from dataclasses import dataclass
 
@@ -210,6 +211,9 @@ def probe_attention_transients(
 ) -> AttentionProbe:
     "Measure worst-case decode and prefill allocation peaks on a throwaway cache."
     device = torch.device(device)
+    # A buffer held only by a reference cycle goes whenever the collector next runs. Inside a measured
+    # launch that would be taken off the launch's own bytes, and the memory plan would come out short.
+    gc.collect()
     entry = torch.cuda.memory_allocated(device)
     batch, splits = decode_partials_worst_cell(max_num_seqs)
     chunk = max(1, min(int(max_num_batched_tokens), int(max_model_len)))
@@ -243,6 +247,7 @@ def probe_attention_transients(
     engine_peak = int(torch.cuda.max_memory_allocated(device))
     decode()
     prefill()
+    gc.collect()  # the first launches build and load kernels
     decode_bytes, decode_peak = _launch_peak(device, decode)
     prefill_bytes, prefill_peak = _launch_peak(device, prefill)
     del resident, decode_keep, prefill_keep

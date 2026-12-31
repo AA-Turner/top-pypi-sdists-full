@@ -1,4 +1,4 @@
-"""Keep identifiers on the exception while unit/span/context blocks unwind.
+"""Keep identifiers on the exception while unit/event/context blocks unwind.
 
 No I/O, frame locals, prompt text, tensors, or global last-sample state. A
 handled exception cannot leave context behind for a later unrelated failure.
@@ -59,7 +59,7 @@ def identifiers(values: dict[str, Any]) -> dict[str, Any]:
 
 
 def remember(exc: BaseException | None, run_id: str | None, values: dict[str, Any]) -> None:
-    """Innermost values win; enclosing spans can add their phase and step."""
+    """Innermost values win; enclosing timeline_events can add their phase and step."""
     if exc is None or not run_id:
         return
     try:

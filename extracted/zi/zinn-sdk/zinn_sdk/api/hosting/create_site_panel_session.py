@@ -102,7 +102,7 @@ def sync_detailed(
     or the File Manager — for the caller to open immediately.
 
     **Why this exists rather than reusing `getSiteDatabase`.** The links that endpoint returns are
-    single-use and expire in **180 seconds**, deliberately: a panel link that still works tomorrow is a
+    single-use and expire in **120 seconds**, deliberately: a panel link that still works tomorrow is a
     credential. Rendering one into an `<a href>` on page load therefore hands the customer something
     that is dead before they have read the card — they click four minutes later and are told the token
     expired, which reads to them as being asked to log in. This endpoint moves the mint to the click, so
@@ -157,7 +157,7 @@ def sync(
     or the File Manager — for the caller to open immediately.
 
     **Why this exists rather than reusing `getSiteDatabase`.** The links that endpoint returns are
-    single-use and expire in **180 seconds**, deliberately: a panel link that still works tomorrow is a
+    single-use and expire in **120 seconds**, deliberately: a panel link that still works tomorrow is a
     credential. Rendering one into an `<a href>` on page load therefore hands the customer something
     that is dead before they have read the card — they click four minutes later and are told the token
     expired, which reads to them as being asked to log in. This endpoint moves the mint to the click, so
@@ -207,7 +207,7 @@ async def asyncio_detailed(
     or the File Manager — for the caller to open immediately.
 
     **Why this exists rather than reusing `getSiteDatabase`.** The links that endpoint returns are
-    single-use and expire in **180 seconds**, deliberately: a panel link that still works tomorrow is a
+    single-use and expire in **120 seconds**, deliberately: a panel link that still works tomorrow is a
     credential. Rendering one into an `<a href>` on page load therefore hands the customer something
     that is dead before they have read the card — they click four minutes later and are told the token
     expired, which reads to them as being asked to log in. This endpoint moves the mint to the click, so
@@ -260,7 +260,7 @@ async def asyncio(
     or the File Manager — for the caller to open immediately.
 
     **Why this exists rather than reusing `getSiteDatabase`.** The links that endpoint returns are
-    single-use and expire in **180 seconds**, deliberately: a panel link that still works tomorrow is a
+    single-use and expire in **120 seconds**, deliberately: a panel link that still works tomorrow is a
     credential. Rendering one into an `<a href>` on page load therefore hands the customer something
     that is dead before they have read the card — they click four minutes later and are told the token
     expired, which reads to them as being asked to log in. This endpoint moves the mint to the click, so

@@ -54,7 +54,7 @@ from typing import Literal, Protocol, Self, assert_never
 from pydantic import ConfigDict, Field, JsonValue, model_validator
 
 from ...app_server.session.models.base import SessionModel
-from ...app_server.session.models.configuration import AgentConfig, PartialAgentConfig
+from ...app_server.session.models.configuration import AgentHarnessState, PartialAgentHarnessState
 from ...app_server.session.models.history import (
     AgentContextMessageHistoryEntry,
     AgentResultContextMessageHistoryEntry,
@@ -598,11 +598,11 @@ def check_fork_source(parent_session_id: str | None, *, backend: str) -> None:
 
 
 async def fork_config(
-    current: AgentConfig,
-    patch: PartialAgentConfig | None,
+    current: AgentHarnessState,
+    patch: PartialAgentHarnessState | None,
     *,
     move: Callable[[str, str], Awaitable[str | None]] | None,
-) -> AgentConfig:
+) -> AgentHarnessState:
     """`current` with the fork's `patch` merged over it, refused as a `config/write` of it is.
 
     `move` is the host's check of a changed `workdir`, as a move checks it: it returns the
@@ -779,7 +779,7 @@ class ForkSource(ForkReceipts, Protocol):
     @property
     def parent_session_id(self) -> str | None: ...
 
-    def agent_config(self) -> AgentConfig:
+    def agent_config(self) -> AgentHarnessState:
         """The source's configuration; raises the host's error when it has none yet."""
         ...
 

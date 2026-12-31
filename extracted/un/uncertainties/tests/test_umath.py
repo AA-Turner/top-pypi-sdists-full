@@ -11,7 +11,7 @@ import uncertainties.core as uncert_core
 import uncertainties.umath_core as umath_core
 from uncertainties.ops import partial_derivative
 
-from helpers import numbers_close
+from helpers import deprecated_ok, nan_close, ufloat_nan_close
 ###############################################################################
 # Unit tests
 
@@ -44,7 +44,8 @@ def test_umath_function_derivatives(func_name, ufloat_tuples):
     result = func(*ufloat_arg_list)
 
     for arg_num, arg in enumerate(ufloat_arg_list):
-        ufloat_deriv_value = result.derivatives[arg]
+        with deprecated_ok():
+            ufloat_deriv_value = result.derivatives[arg]
         numerical_deriv_func = partial_derivative(func, arg_num)
         numerical_deriv_value = numerical_deriv_func(*float_arg_list)
         assert math.isclose(
@@ -61,9 +62,9 @@ def test_compound_expression():
     """
 
     x = ufloat(3, 0.1)
-
-    # Prone to numerical errors (but not much more than floats):
-    assert umath_core.tan(x) == umath_core.sin(x) / umath_core.cos(x)
+    y1 = umath_core.tan(x)
+    y2 = umath_core.sin(x) / umath_core.cos(x)
+    assert ufloat_nan_close(y1, y2)
 
 
 def test_numerical_example():
@@ -122,9 +123,10 @@ def test_monte_carlo_comparison():
     nominal_value_this_module = function_result_this_module.nominal_value
 
     # Covariances "f*f", "f*x", "f*y":
-    covariances_this_module = numpy.array(
-        uncert_core.covariance_matrix((x, y, function_result_this_module))
-    )
+    with deprecated_ok():
+        covariances_this_module = numpy.array(
+            uncert_core.covariance_matrix((x, y, function_result_this_module))
+        )
 
     def monte_carlo_calc(n_samples):
         """
@@ -156,8 +158,11 @@ def test_monte_carlo_comparison():
     # or assert_array_max_ulp. This is relevant for all vectorized
     # occurrences of numbers_close.
 
-    assert numpy.vectorize(numbers_close)(
-        covariances_this_module, covariances_samples, 0.06
+    assert numpy.vectorize(nan_close)(
+        covariances_this_module,
+        covariances_samples,
+        rel_tol=0.06,
+        abs_tol=0.06,
     ).all(), (
         "The covariance matrices do not coincide between"
         " the Monte-Carlo simulation and the direct calculation:\n"
@@ -166,13 +171,13 @@ def test_monte_carlo_comparison():
     )
 
     # The nominal values must be close:
-    assert numbers_close(
+    assert nan_close(
         nominal_value_this_module,
         nominal_value_samples,
         # The scale of the comparison depends on the standard
         # deviation: the nominal values can differ by a fraction of
         # the standard deviation:
-        math.sqrt(covariances_samples[2, 2]) / abs(nominal_value_samples) * 0.5,
+        rel_tol=math.sqrt(covariances_samples[2, 2]) / abs(nominal_value_samples) * 0.5,
     ), (
         "The nominal value (%f) does not coincide with that of"
         " the Monte-Carlo simulation (%f), for a standard deviation of %f."
@@ -202,7 +207,8 @@ def test_math_module():
     # factorial() does not work on numbers with uncertainties
     # because it is restricted to integers, as for
     # math.factorial()):
-    assert umath_core.factorial(4) == 24
+    with deprecated_ok():
+        assert umath_core.factorial(4) == 24
 
     # fsum is special because it does not take a fixed number of
     # variables:
@@ -216,10 +222,11 @@ def test_math_module():
         except AttributeError:
             continue  # Not in the math module, so not in umath_core either
 
-        assert func(x) == func(x.nominal_value)
-        # The type should be left untouched. For example, isnan()
-        # should always give a boolean:
-        assert isinstance(func(x), type(func(x.nominal_value)))
+        with deprecated_ok():
+            assert func(x) == func(x.nominal_value)
+            # The type should be left untouched. For example, isnan()
+            # should always give a boolean:
+            assert isinstance(func(x), type(func(x.nominal_value)))
 
     # The same exceptions should be generated when numbers with uncertainties
     # are used:
@@ -241,6 +248,17 @@ def test_math_module():
         assert err_math_args == err_ufloat.args
     else:
         raise Exception("%s exception expected" % exception_class.__name__)
+
+    # Exception message is different for int and float so create the math
+    # exception for float rather than reusing the int one above
+    try:
+        math.log(0.0)
+    except Exception as err_math:
+        # Python 3 does not make exceptions local variables: they are
+        # restricted to their except block:
+        err_math_args = err_math.args
+        exception_class = err_math.__class__
+
     try:
         umath_core.log(ufloat(0, 0))
     except exception_class as err_ufloat:
@@ -255,6 +273,15 @@ def test_math_module():
         raise Exception("%s exception expected" % exception_class.__name__)
 
 
+def test_hypot_variable_number_of_coordinates():
+    x = ufloat(-3, 0.2)
+    z = ufloat(12, 0.4)
+    assert umath_core.hypot(x).std_dev == pytest.approx(0.2)
+    length = umath_core.hypot(x, 4, z)
+    assert length.nominal_value == 13
+    assert length.std_dev == pytest.approx(math.hypot(3 * 0.2, 12 * 0.4) / 13)
+
+
 def test_hypot():
     """
     Special cases where derivatives cannot be calculated:
@@ -264,8 +291,9 @@ def test_hypot():
     # Derivatives that cannot be calculated simply return NaN, with no
     # exception being raised, normally:
     result = umath_core.hypot(x, y)
-    assert isnan(result.derivatives[x])
-    assert isnan(result.derivatives[y])
+    with deprecated_ok():
+        assert isnan(result.derivatives[x])
+        assert isnan(result.derivatives[y])
 
 
 @pytest.mark.parametrize("function_name", umath_core.deprecated_functions)

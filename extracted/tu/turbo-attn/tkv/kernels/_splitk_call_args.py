@@ -78,6 +78,9 @@ class UnifiedSplitKCompileArgs:
     softcap: float = 0.0
     alibi: bool = False
     relbias: int = 0  # 0 none, 1 factors and a table, 2 per-distance logits
+    # The sliding-window direct walk's build (tkv.kernels._swa_direct_gate); named in the
+    # kwargs only when set, as the score modifiers are.
+    swa_direct: bool = False
 
     def score_mod_kwargs(self) -> dict:
         """The soft-cap / ALiBi kwargs of the module accessors, empty for a plain build."""
@@ -85,6 +88,7 @@ class UnifiedSplitKCompileArgs:
             **({"softcap": float(self.softcap)} if self.softcap else {}),
             **({"alibi": True} if self.alibi else {}),
             **({"relbias": int(self.relbias)} if self.relbias else {}),
+            **({"swa_direct": True} if self.swa_direct else {}),
         }
 
     def positional(self) -> tuple[int, int, int, int]:
@@ -347,6 +351,8 @@ class MtpUnifiedSplitKCompileArgs:
     # The launch card's stream-K choice (turbo_attn_decode.verify_streamk_on);
     # None lets the build ask the current device.
     streamk: bool | None = None
+    # Its arithmetic (turbo_attn_decode.verify_block_int8); None: not a stream-K launch.
+    streamk_int8: bool | None = None
 
     def score_mod_kwargs(self) -> dict:
         """The soft-cap / ALiBi kwargs of the module accessors, empty for a plain build."""
@@ -384,6 +390,7 @@ class MtpUnifiedSplitKCompileArgs:
             "mma_layout_ok": bool(self.mma_layout_ok),
             **self.score_mod_kwargs(),
             **({} if self.streamk is None else {"streamk": bool(self.streamk)}),
+            **({} if self.streamk_int8 is None else {"streamk_int8": bool(self.streamk_int8)}),
         }
 
 

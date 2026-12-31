@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from probe.generated.samples import TurnsSource
+from probe.generated.units import BYTES_PER_KIB
 from probe.sdk.catalog.environments import EnvironmentRef, RunEnvironments
 from probe.sdk.run.samples import to_sampling_settings
 from probe.sdk.run.samples.rollout import Decode, build_decoded_turns
@@ -31,7 +32,7 @@ DATA_SOURCE_COLUMN = "data_source"
 #: The task's grading spec, its reference answer under `ground_truth` (every SkyRL Gym env reads it, e.g.
 #: `skyrl_gym/envs/gsm8k/env.py:15`): the task's `label`.
 LABEL_COLUMN = "reward_spec"
-MAX_LABEL_BYTES = 4 * 1024
+MAX_LABEL_BYTES = 4 * BYTES_PER_KIB
 #: SkyRL stop reasons onto `FinishReason` (`skyrl_gym_generator.py:453`, `:484`); `error` is not a grade.
 FINISH_REASONS = {"stop": "stop", "length": "length", "abort": "abort", "error": "error"}
 #: Chat roles onto `MessageSource`; a Gym observation arrives as `user` (RL plan §3.3).

@@ -200,20 +200,20 @@ class ClosingMixin:
                     # The exit code as the crash email reads it: negative means died on that signal (DESIGN.md).
                     from ... import fluent
 
-                    fluent._write_exit_span(
+                    fluent._write_exit_event(
                         self, -preempted.signum, "signal", status, extra=preempted.facts()
                     )
             elif exit_code:
                 from ... import fluent
 
                 stopped = status == "canceled" and exit_code < 0
-                fluent._write_exit_span(
+                fluent._write_exit_event(
                     self, exit_code, "exit_code", status,
                     extra={"reason": _preempt.STOPPED_REASON} if stopped else None,
                 )
             if getattr(self, "_closed_status", None) is None and preempted is None:
                 # Closed `failed` inside an `except`: what it caught is the crash report, filed BEFORE
-                # the close (a span behind the terminal write races a closed run). A verdict a
+                # the close (an event behind the terminal write races a closed run). A verdict a
                 # `set_status` already sent keeps its own; a signal's close carries the signal, and
                 # `sys.exc_info` there is whatever the interrupted frame was handling.
                 from ... import diagnostics
@@ -469,7 +469,7 @@ class ClosingMixin:
             try:
                 from ... import fluent
 
-                fluent._write_exit_span(self, exit_code, "SystemExit", status)
+                fluent._write_exit_event(self, exit_code, "SystemExit", status)
             except BaseException:  # noqa: BLE001 -- evidence is best effort
                 pass
         if cause is not None:

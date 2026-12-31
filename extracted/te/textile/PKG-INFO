@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: textile
-Version: 4.0.8
+Version: 5.0.0
 Summary: Textile processing for python.
 Author-email: Dennis Burke <ikirudennis@gmail.com>
 Project-URL: Homepage, https://github.com/textile/python-textile
@@ -15,16 +15,13 @@ Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3 :: Only
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
-Requires-Python: >=3.8
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE.txt
 Requires-Dist: nh3
@@ -46,16 +43,16 @@ Dynamic: license-file
 
 <p><code>pip install textile</code></p>
 
-<p>Dependencies:
+Dependencies:
 <ul>
 	<li><a href="https://pypi.org/project/nh3/">nh3</a></li>
 	<li><a href="https://pypi.org/project/regex/">regex</a> (The regex package causes problems with PyPy, and is not installed as a dependency in such environments. If you are upgrading a textile install on PyPy which had regex previously included, you may need to uninstall it.)</li>
-</ul></p>
+</ul>
 
-<p>Optional dependencies include:
+Optional dependencies include:
 <ul>
-	<li><a href="http://python-pillow.github.io/"><span class="caps">PIL</span>/Pillow</a> (for checking image sizes). If needed, install via <code>pip install 'textile[imagesize]'</code></li>
-</ul></p>
+	<li><a href="http://python-pillow.github.io/"><span class="caps">PIL</span>/Pillow</a> (for checking image sizes). If needed, install via <code>pip install &#39;textile[imagesize]&#39;</code></li>
+</ul>
 
 <h2>Usage</h2>
 
@@ -70,7 +67,7 @@ Dynamic: license-file
 ... Link to &quot;Slashdot&quot;:http://slashdot.org/
 ... &quot;&quot;&quot;
 &gt;&gt;&gt; html = textile.textile(s)
-&gt;&gt;&gt; print html
+&gt;&gt;&gt; print(html)
 &lt;p&gt;&lt;em&gt;This&lt;/em&gt; is a &lt;strong&gt;test.&lt;/strong&gt;&lt;/p&gt;
 
 &lt;ul&gt;
@@ -82,15 +79,19 @@ Dynamic: license-file
 &lt;p&gt;Link to &lt;a href=&quot;http://slashdot.org/&quot;&gt;Slashdot&lt;/a&gt;&lt;/p&gt;
 &gt;&gt;&gt;</code></pre>
 
+<h2>Documentation</h2>
+
+<p>Full documentation — including restricted mode for untrusted input, the 5.0 <span class="caps">AST</span> <span class="caps">API</span>, the <code>pytextile</code> <span class="caps">CLI</span>, and the 4.x to 5.0 migration guide — is available in the <a href="https://github.com/textile/python-textile/tree/main/docs">docs</a> directory.</p>
+
 <h3>Notes:</h3>
 
 <ul>
-	<li>Active development supports Python 3.8 or later.</li>
+	<li>Active development supports Python 3.11 or later.</li>
 </ul>
 
 <h3>Running Tests</h3>
 
-<p>To run the test suite, use pytest. `pytest-cov` is required as well.</p>
+<p>To run the test suite, use pytest. <code>pytest-cov</code> is required as well.</p>
 
 <p>When textile is installed locally:</p>
 

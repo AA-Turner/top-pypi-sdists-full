@@ -917,7 +917,7 @@ class SetupPaymentMarketplaceModeTypedDict(TypedDict):
     expires_in_days: NotRequired[int]
     r"""How many days the buyer has to accept the offer. Defaults to the organization's default net terms, or 30."""
     auto_renew: NotRequired[bool]
-    r"""Whether the offer renews automatically. Defaults to true; false omits the RenewalTerm so the agreement doesn't auto-renew."""
+    r"""Whether the offer renews automatically. Defaults to true for new offers; false omits the RenewalTerm so the agreement doesn't auto-renew. AWS doesn't support auto-renew on plan changes (replacement offers), so leave unset or false when replacing an agreement."""
 
 
 class SetupPaymentMarketplaceMode(BaseModel):
@@ -936,7 +936,7 @@ class SetupPaymentMarketplaceMode(BaseModel):
     r"""How many days the buyer has to accept the offer. Defaults to the organization's default net terms, or 30."""
 
     auto_renew: Optional[bool] = None
-    r"""Whether the offer renews automatically. Defaults to true; false omits the RenewalTerm so the agreement doesn't auto-renew."""
+    r"""Whether the offer renews automatically. Defaults to true for new offers; false omits the RenewalTerm so the agreement doesn't auto-renew. AWS doesn't support auto-renew on plan changes (replacement offers), so leave unset or false when replacing an agreement."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):

@@ -1133,6 +1133,39 @@ def recorded_on(
     )
 
 
+def _hand_pose_deployment_model(
+    embodiment: Any, checkpoint_id: str, row: dict, model: str | None
+) -> str | None:
+    """Resolve an unknown-base deployment acting in ``absolute_eef_quat`` for a confirmed
+    SO-101 or Bimanual YAM preset; custom URDF / direct-pose robots fall back to Python."""
+    emb = row.get("embodiment")
+    if not isinstance(emb, dict) or emb.get("action_space") != "absolute_eef_quat":
+        return None
+    action_dim = emb.get("action_dim")
+    preset = str(emb.get("preset") or "").strip().lower()
+    hint = str(emb.get("cli_runner_hint") or "").strip().lower()
+    name = str(emb.get("name") or "").strip().lower()
+    is_so101 = action_dim == 8 and (preset == "so101" or hint == "so101" or name == "so101")
+    is_yam = action_dim == 16 and (preset == "bimanual_yam" or hint == "yam")
+    if embodiment.name == "so101":
+        if is_so101:
+            return model or run_base(row)
+        if is_yam:
+            raise _invalid(
+                f"{checkpoint_id} is a two-arm hand-pose deployment, not SO-101",
+                f"run it on YAM: dreamscale run yam --deployment {checkpoint_id}",
+            )
+    elif embodiment.name == "yam":
+        if is_yam:
+            return model or run_base(row)
+        if is_so101:
+            raise _invalid(
+                f"{checkpoint_id} is a single-arm hand-pose deployment, not Bimanual YAM",
+                f"run it on SO-101: dreamscale run so101 --deployment {checkpoint_id}",
+            )
+    return None
+
+
 def deployment_model_for_robot(
     embodiment: Any,
     checkpoint_id: str,
@@ -1142,12 +1175,16 @@ def deployment_model_for_robot(
 ) -> str | None:
     """The model `dreamscale run <robot> --deployment ckpt_…` runs: ``pi05`` for a π0.5
     deployment of this robot, the caller's (or else the deployment's own) for Isaac 0.5,
-    the base for an ABC-VLA or FLUX 3 Action deployment of this robot, and a clear error,
-    naming the way to run it, for a deployment of another robot."""
+    the base for an ABC-VLA or FLUX 3 Action deployment of this robot, a server-contract
+    hand-pose deployment's base on SO-101 or YAM, and a clear error for another robot."""
     row = asyncio.run(
         _call(client_factory or ControlPlaneClient, "get_checkpoint", checkpoint_id)
     )
     base = deploy_base_of(row)
+    if base is None:
+        resolved = _hand_pose_deployment_model(embodiment, checkpoint_id, row, model)
+        if resolved is not None:
+            return resolved
     if base is None or base.session.runner is None:
         raise _invalid(
             f"{checkpoint_id} is a {base_label(row)} deployment, which `dreamscale run` "

@@ -15,30 +15,33 @@ import json
 import logging
 import uuid
 from bisect import bisect_right
-from collections import OrderedDict, deque
+from collections import Counter, OrderedDict, deque
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import Any, Literal
+from functools import partial
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import TypeAdapter, ValidationError
 
-from pyrit.analytics import compute_outcome_statistics, count_execution_units
+from pyrit.analytics import compute_outcome_statistics
 from pyrit.analytics.outcome_statistics import success_percentage
 from pyrit.analytics.scenario_statistics import (
-    ScenarioAttempt,
-    ScenarioExecutionUnit,
-    resolve_execution_unit,
+    count_scenario_run,
+    parse_plan_identity,
     select_execution_attack_result_ids,
 )
+from pyrit.auth import caller_principal_context, caller_principal_scope, get_caller_principal
 from pyrit.backend.models import (
     ConversationMessagesResponse,
     PaginationInfo,
     ScenarioRunListResponse,
     filter_sensitive_fields,
 )
+from pyrit.backend.services.live_attack_reader import LiveAttack
+from pyrit.backend.services.media_persistence import remove_created_media_async
 from pyrit.backend.services.pagination import (
     decode_keyset_cursor,
     encode_keyset_cursor,
@@ -52,6 +55,7 @@ from pyrit.backend.services.scenario_progress_read_model import (
     ScenarioProgressReadModel,
     ScenarioProgressSnapshot,
 )
+from pyrit.backend.services.seed_group_selection import persist_seed_group_media_async
 from pyrit.common.async_compatibility import run_legacy_sync_async
 from pyrit.exceptions.exceptions_helpers import summarize_exception
 from pyrit.executor.attack.core.attack_executor import ActiveAttackExecution
@@ -69,13 +73,16 @@ from pyrit.models import (
     SCENARIO_CONVERSATIONS_METADATA_KEY,
     SCENARIO_RUN_PLAN_METADATA_KEY,
     SCENARIO_RUN_STARTED_AT_METADATA_KEY,
-    AtomicAttackIdentifier,
+    SEED_GROUP_DRAW_METADATA_KEY,
     AttackOutcome,
     AttackResult,
-    AttackResultMetadata,
+    AttackSeedGroup,
     ComponentIdentifier,
     ScenarioActiveConversation,
     ScenarioAttackResultDelta,
+    ScenarioDatasetPreparation,
+    ScenarioDatasetSettings,
+    ScenarioErrorPolicy,
     ScenarioHierarchyNode,
     ScenarioHierarchyProjection,
     ScenarioIdentifier,
@@ -87,22 +94,59 @@ from pyrit.models import (
     ScenarioQueueEntry,
     ScenarioQueueSnapshot,
     ScenarioResult,
+    ScenarioRunExecutionToken,
     ScenarioRunListItem,
     ScenarioRunPlan,
     ScenarioRunPlanAtomicGroup,
+    ScenarioRunPlanGroupKind,
     ScenarioRunProgress,
     ScenarioRunState,
+    ScenarioSeedGroupsInput,
     ScenarioTechniqueSummary,
+    ScorerIdentifier,
+    SeedGroupDrawReport,
+    SeedGroupGenerationRequest,
+    SeedGroupInput,
+    SeedGroupQuery,
+    SeedGroupSelectionError,
+    SeedObjective,
+    StoredSeedGroupReference,
     TargetIdentifier,
     project_behavioral_identity,
 )
-from pyrit.models.catalog import AttackErrorSummary, AttackRetrySummary, RunScenarioRequest, ScenarioRunSummary
-from pyrit.models.catalog.scenario import ScenarioOverloadSummary, ScenarioTargetSummary
+from pyrit.models.catalog import (
+    AttackErrorSummary,
+    AttackRetrySummary,
+    RegistryEntryOrigin,
+    RunScenarioRequest,
+    ScenarioRunSummary,
+)
+from pyrit.models.catalog.scenario import ScenarioOverloadSummary, ScenarioScorerSummary, ScenarioTargetSummary
+from pyrit.models.saved_dataset_settings import convert_saved_dataset_settings, has_saved_dataset_fields
+from pyrit.models.scenario_readiness import ScenarioConfigurationError
+from pyrit.output.scorer.json import format_scorer_type
 from pyrit.prompt_target import PromptTarget
 from pyrit.registry import InitializerRegistry, ScenarioRegistry
+from pyrit.registry.instance_registry import (
+    PRIVATE_ENTRY_REFUSAL_KIND,
+    PrivateEntryReplacementError,
+    SavedEntryReplacementError,
+    record_saved_entry_refusals,
+    registration_origin,
+)
 from pyrit.registry.resolution import reject_non_external_params, resolve_declared_params
-from pyrit.scenario import IncompatibleTechniquePolicy, Scenario
-from pyrit.scenario.core import get_default_adversarial_target, override_default_adversarial_target
+from pyrit.scenario import (
+    IncompatibleTechniquePolicy,
+    Scenario,
+    ScenarioRunner,
+    get_default_adversarial_target,
+    override_default_adversarial_target,
+)
+from pyrit.scenario.run.scenario_identity import get_run_params_from_identifier
+from pyrit.setup.initializers import FindingsInitializer
+
+if TYPE_CHECKING:
+    from pyrit.setup.pyrit_initializer import PyRITInitializer
 
 logger = logging.getLogger(__name__)
 
@@ -122,12 +166,17 @@ _RESTART_INTERRUPTION_REASON = (
 _SHUTDOWN_INTERRUPTION_REASON = "The backend process shut down before this scenario run completed."
 _USER_CANCELLATION_REASON = "Run was cancelled by user"
 _LAUNCH_REQUEST_METADATA_KEY = "scenario_launch_request_v1"
-_LAUNCH_REFERENCES_METADATA_KEY = "scenario_launch_references_v1"
+# The first launch records with an exact list held it under this field.
+_PRE_RENAME_SELECTION_FIELD = "example_selection"
+_LAUNCH_REFERENCES_METADATA_KEY = "scenario_launch_references_v2"
+_LEGACY_LAUNCH_REFERENCES_METADATA_KEY = "scenario_launch_references_v1"
 _RESERVED_INITIAL_METADATA_KEYS = frozenset(
     {
         _SCHEDULER_METADATA_KEY,
         _LAUNCH_REQUEST_METADATA_KEY,
         _LAUNCH_REFERENCES_METADATA_KEY,
+        _LEGACY_LAUNCH_REFERENCES_METADATA_KEY,
+        ScenarioRunExecutionToken.METADATA_KEY,
         SCENARIO_CONVERSATIONS_METADATA_KEY,
         SCENARIO_RUN_PLAN_METADATA_KEY,
         SCENARIO_RUN_STARTED_AT_METADATA_KEY,
@@ -141,20 +190,26 @@ _LAUNCH_REQUEST_FIELDS = (
     "scenario_name",
     "target_name",
     "adversarial_target_name",
+    "scoring_target_name",
     "techniques",
     "technique_override",
     "objective_scorer",
-    "datasets",
-    "dataset_names",
-    "max_dataset_size",
-    "dataset_filters",
+    "seed_groups",
     "max_concurrency",
+    "scenario_error_policy",
     "max_retries",
     "include_baseline",
 )
 # Fields added after the first saved launch records; older records omit them.
 _OPTIONAL_LAUNCH_FIELDS = frozenset(
-    {"adversarial_target_name", "datasets", "max_dataset_size", "technique_override", "objective_scorer"}
+    {
+        "adversarial_target_name",
+        "scoring_target_name",
+        "seed_groups",
+        "technique_override",
+        "objective_scorer",
+        "scenario_error_policy",
+    }
 )
 
 _SAFE_SCENARIO_PARAMETER_NAMES = frozenset(
@@ -167,27 +222,36 @@ _SAFE_SCENARIO_PARAMETER_NAMES = frozenset(
         "num_jailbreaks",
         "sub_harm",
         "incompatible_technique_policy",
+        "stop_on_success",
+        "trials_per_objective",
         "version",
     }
 )
-_HISTORY_ATOMIC_GROUPS_ADAPTER = TypeAdapter(list[ScenarioRunPlanAtomicGroup])
-_HISTORY_SEED_ID_MAP_ADAPTER = TypeAdapter(list[dict[str, str]])
 _STARTED_AT_ADAPTER = TypeAdapter(datetime)
+_SAVED_SEED_GROUPS_ADAPTER: TypeAdapter[ScenarioSeedGroupsInput | None] = TypeAdapter(ScenarioSeedGroupsInput | None)
 
 
 class ScenarioRunConflictError(ValueError):
     """A saved run cannot be admitted to the scheduler in its current state."""
 
 
+class SavedEntryLaunchConflictError(ScenarioRunConflictError):
+    """A launch script would replace an entry rebuilt from a saved recipe, or a name a user's private entry uses."""
+
+
 class ScenarioRunNotFoundError(ValueError):
     """The requested saved run is not in the active memory database."""
 
 
+class ScenarioRunNotCompletedError(ValueError):
+    """Results were requested for a saved run that hasn't completed."""
+
+
 @dataclass
 class _PreparedRun:
-    """Scenario and request-scoped default captured on the backend loop."""
+    """A run ready to start, and the request-scoped default captured on the backend loop."""
 
-    scenario: Scenario
+    runner: ScenarioRunner
     adversarial_target: PromptTarget | None = None
 
 
@@ -197,7 +261,7 @@ class _ActiveTask:
 
     scenario_result_id: str
     task: asyncio.Task[None] | None = None
-    scenario: Scenario | None = None
+    runner: ScenarioRunner | None = None
     adversarial_target: PromptTarget | None = None
     error: str | None = None
     scenario_name: str = ""
@@ -205,10 +269,14 @@ class _ActiveTask:
     created_at: datetime | None = None
     enqueued_at: datetime | None = None
     started_at: datetime | None = None
+    execution_token: ScenarioRunExecutionToken | None = None
     cancellation_state: ScenarioRunState = ScenarioRunState.CANCELLED
     cancellation_reason: str = _USER_CANCELLATION_REASON
     cancellation_error_type: str = "CancelledError"
     retain_error_on_terminalization: bool = False
+    prepare_datasets: bool = False
+    # Captured at admission so a run queued behind another caller's run acts for its own caller.
+    caller_principal: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,6 +284,7 @@ class _ActiveRunSnapshot:
     """Event-loop-owned state copied before database awaits allow live state to change."""
 
     error: str | None = None
+    error_token: ScenarioRunExecutionToken | None = None
     active_group_ids: tuple[str, ...] = ()
     executions: tuple[ActiveAttackExecution, ...] = ()
     queue_position: int | None = None
@@ -261,7 +330,7 @@ class ScenarioRunService:
 
         self._preparations: set[asyncio.Task[_PreparedRun]] = set()
         self._preparation_errors: list[Exception] = []
-        self._terminal_errors: OrderedDict[str, str] = OrderedDict()
+        self._terminal_errors: OrderedDict[str, tuple[str, ScenarioRunExecutionToken | None]] = OrderedDict()
         self._active_scenario_result_id: str | None = None
         self._queued_runs: deque[_ActiveTask] = deque()
         self._handoff_retry_tasks: set[asyncio.Task[None]] = set()
@@ -330,26 +399,70 @@ class ScenarioRunService:
             stored = await self._validate_resume_admission_async(scenario_result_id=scenario_result_id)
             assert stored is not None
             request = await asyncio.to_thread(self._restore_launch_request, stored=stored)
+            request = await asyncio.to_thread(self._keep_original_default_datasets, request=request, stored=stored)
             return await self._start_run_locked_async(request=request, initial_metadata={})
 
     async def get_launch_configuration_async(self, scenario_result_id: str) -> RunScenarioRequest | None:
-        """Return saved launch inputs for a new run, without admitting or starting work."""
+        """
+        Return saved launch inputs for a new run, without admitting or starting work.
+
+        A saved list comes back as it was sent, even if a stored seed group changed since. Readiness says which. A
+        generator comes back as a typed list of the objectives it wrote, or as it was sent if the run stopped
+        before that or wrote a seed group that holds more than its objective, or an objective with conditions.
+        The run's own operation label is left out, so the new run joins an operation only when its launch names one.
+
+        Returns:
+            RunScenarioRequest | None: The inputs, or None for an unknown run.
+        """
         stored = await self._memory.get_scenario_result_header_async(scenario_result_id=scenario_result_id)
         if stored is None:
             return None
         request = await asyncio.to_thread(self._restore_launch_request, stored=stored)
-        await asyncio.to_thread(self._validate_rerun_references, stored=stored, request=request)
-        payload = request.model_dump(
-            mode="json",
-            exclude={"scenario_result_id", "datasets", "dataset_names", "max_dataset_size", "dataset_filters"},
+        scenario_class = ScenarioRegistry.get_registry_singleton().get_class(request.scenario_name)
+        seed_groups = await self._configuration_resolver.resolve_seed_groups_async(
+            scenario_class=scenario_class,
+            seed_groups=request.seed_groups,
+            memory=self._memory,
+            scenario_result_id=str(stored.id),
+            inspect_only=True,
         )
-        if request.dataset_request is not None:
-            payload["datasets"] = request.dataset_request.model_dump(mode="json", exclude_unset=True)
+        if isinstance(seed_groups, list) and not seed_groups:
+            # A run that stopped before its seed groups were planned has none stored. Its scorers and targets
+            # depend only on which datasets its list names, so the rows aren't read: one that changed or was
+            # deleted is for readiness to mark in the form.
+            entries = request.seed_groups if isinstance(request.seed_groups, list) else []
+            names = {entry.dataset_name if isinstance(entry, StoredSeedGroupReference) else None for entry in entries}
+            seed_groups = [AttackSeedGroup(seeds=[SeedObjective(value="unread", dataset_name=name)]) for name in names]
+        elif isinstance(seed_groups, SeedGroupGenerationRequest):
+            planned = await self._memory.get_planned_seed_groups_async(scenario_result_id=str(stored.id))
+            written = [group for groups in planned.values() for group in groups]
+            # A list can't hold more than an objective here, so other seed groups come back as what to write.
+            if written and all(
+                len(group.seeds) == 1 and not group.objective.conditions and not group.adversarial_prompts
+                for group in written
+            ):
+                typed = [
+                    SeedGroupInput(
+                        objective=group.objective.value, harm_categories=group.objective.harm_categories or []
+                    )
+                    for group in written
+                ]
+                request = request.model_copy(update={"seed_groups": typed})
+        await asyncio.to_thread(
+            self._validate_rerun_references, stored=stored, request=request, seed_groups=seed_groups
+        )
+        payload = request.model_dump(mode="json", exclude={"scenario_result_id"})
         if request.labels is not None:
             payload["labels"] = {key: value for key, value in request.labels.items() if key != "operation"}
         return RunScenarioRequest.model_validate(payload)
 
-    def _validate_rerun_references(self, *, stored: ScenarioResult, request: RunScenarioRequest) -> None:
+    def _validate_rerun_references(
+        self,
+        *,
+        stored: ScenarioResult,
+        request: RunScenarioRequest,
+        seed_groups: SeedGroupQuery | SeedGroupGenerationRequest | list[AttackSeedGroup] | None,
+    ) -> None:
         """Do not silently substitute changed runtime defaults for saved components."""
         registry = ScenarioRegistry.get_registry_singleton()
         scenario_class = registry.get_class(request.scenario_name)
@@ -360,8 +473,38 @@ class ScenarioRunService:
         )
         metadata = registry.get_class_metadata(scenario_class)
         if metadata.scenario_version != stored.scenario_version:
-            raise ScenarioRunConflictError("The scenario version changed. Start a new configuration explicitly.")
+            message = "The scenario version changed. Start a new configuration explicitly."
+            try:
+                if request.techniques:
+                    self._configuration_resolver.resolve_techniques_and_converters(
+                        tokens=request.techniques,
+                        technique_class=metadata.technique_class,
+                        scenario_name=request.scenario_name,
+                    )
+            except ValueError as exc:
+                # The new version may lack a saved technique, and its error says what to select instead.
+                raise ScenarioRunConflictError(f"{message} {exc}") from exc
+            raise ScenarioRunConflictError(message)
         references = stored.metadata.get(_LAUNCH_REFERENCES_METADATA_KEY)
+        if isinstance(references, dict):
+            # Identity only: whether the run can start is the launch's own check.
+            try:
+                bindings = self._configuration_resolver.resolve_role_bindings(
+                    scenario_name=request.scenario_name,
+                    request=request,
+                    seed_groups=seed_groups,
+                )
+            except ValueError as exc:
+                raise ScenarioRunConflictError(
+                    f"The saved scan can't run as it was saved. Review a new configuration explicitly. {exc}"
+                ) from exc
+            current_references = {f"{binding.role}_hash": binding.identifier.hash for binding in bindings}
+            if current_references != references:
+                raise ScenarioRunConflictError(
+                    "The saved scan dependencies changed or are unavailable. Review a new configuration explicitly."
+                )
+            return
+        references = stored.metadata.get(_LEGACY_LAUNCH_REFERENCES_METADATA_KEY)
         original_scorer_hash = references.get("objective_scorer_hash") if isinstance(references, dict) else None
         current_scorer = self._launch_objective_scorer_identifier(request=request, metadata=metadata)
         if request.objective_scorer is not None:
@@ -420,9 +563,18 @@ class ScenarioRunService:
         """
         if request.objective_scorer is not None:
             return request.objective_scorer.identifier_hash
-        scorer_identifier = metadata.default_objective_scorer_identifier
-        scorer_hash = getattr(scorer_identifier, "hash", None)
-        return scorer_hash if isinstance(scorer_hash, str) else None
+        identifier = metadata.default_objective_scorer_identifier
+        if identifier is not None and isinstance(identifier.hash, str):
+            return identifier.hash
+        try:
+            bindings = self._configuration_resolver.resolve_role_bindings(
+                scenario_name=request.scenario_name,
+                request=request,
+                seed_groups=None if isinstance(request.seed_groups, list) else request.seed_groups,
+            )
+        except ValueError:
+            return None
+        return next((binding.identifier.hash for binding in bindings if binding.role == "objective_scorer"), None)
 
     @staticmethod
     def _selected_launch_factories(
@@ -435,29 +587,35 @@ class ScenarioRunService:
         """
         Resolve selected technique factories from metadata and registry inputs only.
 
+        The factories a scenario's technique catalog was built from win over same-named registered ones,
+        as in the scenario's readiness. A selected technique with neither is left to the scenario metadata.
+
         Returns:
             list[Any | None]: The factory corresponding to each selected technique.
         """
         from pyrit.registry import AttackTechniqueRegistry
+        from pyrit.scenario import merge_technique_factories
 
         technique_class = metadata.technique_class
         if not isinstance(technique_class, type):
             return [local_factory] if local_factory is not None else []
         if configured_techniques is None:
-            selectors = (
-                [technique_class(token.partition(":")[0]) for token in request.techniques]
-                if request.techniques
-                else None
-            )
+            selectors = None
+            if request.techniques:
+                selectors, _ = ScenarioConfigurationResolver.resolve_techniques_and_converters(
+                    tokens=request.techniques,
+                    technique_class=technique_class,
+                    scenario_name=request.scenario_name,
+                )
             configured_techniques = technique_class.resolve(selectors, default=technique_class.default())
         else:
             configured_techniques = technique_class.resolve(configured_techniques, default=technique_class.default())
 
-        factories = AttackTechniqueRegistry.get_registry_singleton().get_factories()
-        for name, factory in getattr(technique_class, "_factory_sources", {}).items():
-            factories.setdefault(name, factory)
-        if local_factory is not None:
-            factories[local_factory.name] = local_factory
+        factories = merge_technique_factories(
+            registered=AttackTechniqueRegistry.get_registry_singleton().get_factories(),
+            technique_class=technique_class,
+            extra_factories={local_factory.name: local_factory} if local_factory is not None else None,
+        )
         return [factories.get(technique.value) for technique in configured_techniques]
 
     def _launch_uses_default_adversarial_target(
@@ -645,6 +803,7 @@ class ScenarioRunService:
             )
         raw_request = stored.metadata[_LAUNCH_REQUEST_METADATA_KEY]
         if isinstance(raw_request, dict):
+            self._reject_pre_rename_selection(raw_request)
             # Launch records from before per-run target selection used the server default.
             raw_request = {"adversarial_target_name": None, **raw_request}
         if not isinstance(raw_request, dict) or any(
@@ -654,9 +813,16 @@ class ScenarioRunService:
         try:
             # JSON validation accepts saved enum values as strings while keeping strict type checks.
             request = RunScenarioRequest.model_validate_json(
-                json.dumps({name: raw_request[name] for name in _LAUNCH_REQUEST_FIELDS if name in raw_request}),
+                json.dumps(
+                    {
+                        name: raw_request[name]
+                        for name in _LAUNCH_REQUEST_FIELDS
+                        if name in raw_request and name != "seed_groups"
+                    }
+                ),
                 strict=True,
             )
+            saved_error_policy = ScenarioErrorPolicy.from_metadata(metadata=stored.metadata)
         except ValidationError as exc:
             raise ScenarioRunConflictError(
                 "The saved launch configuration is invalid; resume was not started."
@@ -671,20 +837,18 @@ class ScenarioRunService:
                 ("objective_target", "target_name"),
                 ("include_baseline", "include_baseline"),
                 ("max_concurrency", "max_concurrency"),
-                ("max_retries", "max_retries"),
             )
         ):
             raise ScenarioRunConflictError("The saved launch configuration is incomplete; resume was not started.")
         identifier = stored.scenario_identifier
-        if (
-            "scenario_techniques" in declared_names and request.techniques is None and identifier.techniques is None
-        ) or ("dataset_config" in declared_names and request.dataset_request is None and identifier.datasets is None):
-            raise ScenarioRunConflictError("The saved scenario identity is missing techniques or datasets.")
-        custom_params = {
-            name: value
-            for name, value in identifier.params.items()
-            if name not in {"version", "techniques", "datasets"}
-        }
+        custom_params = get_run_params_from_identifier(
+            scenario_class,
+            identity_params={
+                name: value
+                for name, value in identifier.params.items()
+                if name not in {"version", "techniques", "datasets"}
+            },
+        )
         saved_policy = raw_request.get(
             "incompatible_technique_policy", stored.metadata.get("incompatible_technique_policy")
         )
@@ -695,22 +859,89 @@ class ScenarioRunService:
                 raise ScenarioRunConflictError(
                     "The saved incompatible-technique policy is invalid; resume was not started."
                 ) from exc
-        # Dataset names are not copied from the identity: the saved request reproduces them, and the
-        # stored-identity check on initialization rejects any difference.
+        seed_groups = self._restore_seed_groups(
+            raw_request=raw_request, scenario_name=request.scenario_name, scenario_params=custom_params
+        )
+        if (
+            "scenario_techniques" in declared_names and request.techniques is None and identifier.techniques is None
+        ) or ("seed_groups" in declared_names and seed_groups is None and identifier.datasets is None):
+            raise ScenarioRunConflictError("The saved scenario identity is missing techniques or datasets.")
+        techniques = request.techniques
+        if techniques is None and "scenario_techniques" in declared_names and identifier.techniques is not None:
+            # The identity sorts the names, but a run that stops on success depends on the order it tries them in.
+            order = {technique.value: index for index, technique in enumerate(scenario_class.get_technique_class())}
+            techniques = sorted(identifier.techniques, key=lambda name: order.get(name, len(order)))
+        # The run's own policy, which the request may have left to a default.
+        scenario_error_policy = saved_error_policy or request.scenario_error_policy
+        max_retries = request.max_retries if scenario_error_policy is None else None
+        if max_retries is not None and (plan := self._load_run_plan(scenario_result=stored)) is not None:
+            # Runs saved before there was a policy only have max_retries. A run that was never planned keeps it, because
+            # translating it takes the number of attacks.
+            attack_count = sum(len(group.seed_group_ids) for group in plan.atomic_groups)
+            scenario_error_policy = ScenarioErrorPolicy.from_max_retries(max_retries, attack_count=attack_count)
+            max_retries = None
         return request.model_copy(
             update={
+                "seed_groups": seed_groups,
                 "scenario_result_id": str(stored.id),
                 "initializers": None,
                 "initializer_args": None,
                 "scenario_params": custom_params,
-                "techniques": request.techniques
-                if request.techniques is not None or "scenario_techniques" not in declared_names
-                else identifier.techniques,
+                "techniques": techniques,
                 "labels": dict(stored.labels) if "memory_labels" in declared_names else None,
                 "operation_id": stored.operation_id,
+                "scenario_error_policy": scenario_error_policy,
+                "max_retries": max_retries,
             },
             deep=True,
         )
+
+    @staticmethod
+    def _restore_seed_groups(
+        *, raw_request: Mapping[str, Any], scenario_name: str, scenario_params: dict[str, Any]
+    ) -> ScenarioSeedGroupsInput | None:
+        """
+        Read a saved launch's seed groups, converting the dataset fields older launches saved.
+
+        Returns:
+            ScenarioSeedGroupsInput | None: The saved query, generator, or list, or None for the scenario's default.
+
+        Raises:
+            ScenarioRunConflictError: If the saved settings are invalid.
+            ValueError: If the scenario no longer accepts a saved parameter.
+        """
+        defaults = None
+        if has_saved_dataset_fields(raw_request):
+            # Outside the try, because its error names a saved parameter that the scenario no longer has.
+            defaults = ScenarioRegistry.get_registry_singleton().get_dataset_defaults(
+                scenario_name, scenario_params=scenario_params
+            )
+        try:
+            if defaults is not None:
+                raw_request = convert_saved_dataset_settings(raw_request, defaults=defaults)
+            return _SAVED_SEED_GROUPS_ADAPTER.validate_json(json.dumps(raw_request.get("seed_groups")), strict=True)
+        except ValueError as exc:
+            raise ScenarioRunConflictError("The saved datasets or seed groups are invalid.") from exc
+
+    @staticmethod
+    def _keep_original_default_datasets(*, request: RunScenarioRequest, stored: ScenarioResult) -> RunScenarioRequest:
+        """
+        Name the datasets a resumed run used when it left them out and its scenario's defaults changed since.
+
+        Returns:
+            RunScenarioRequest: The request, with the run's datasets if its scenario now defaults to others.
+        """
+        query = request.seed_groups or SeedGroupQuery()
+        if not isinstance(query, SeedGroupQuery) or query.dataset_names:
+            return request
+        defaults = ScenarioRegistry.get_registry_singleton().get_dataset_defaults(
+            request.scenario_name, scenario_params=request.scenario_params
+        )
+        saved_names = stored.scenario_identifier.datasets or []
+        names = [name for name in saved_names if name not in defaults.required_datasets]
+        if not names or names == defaults.dataset_names:
+            return request
+        return request.model_copy(update={"seed_groups": query.model_copy(update={"dataset_names": names})})
 
     async def _start_run_locked_async(
         self,
@@ -721,10 +952,10 @@ class ScenarioRunService:
         """
         Initialize and schedule a scenario run.
 
-        Performs all validation and initialization eagerly (initializers, target
-        resolution, technique validation, scenario.initialize_async) so errors are
-        returned immediately. On success, starts execution when idle or appends
-        the initialized run to the FIFO waiting queue.
+        Validates configuration eagerly. A fresh background-preparation request checks its
+        sources without fetching and persists a pending run; other requests finish
+        initialization before admission. On success, starts preparation/execution when
+        idle or appends the run to the FIFO queue.
 
         Args:
             request: The run request with scenario name, target, and options.
@@ -746,6 +977,7 @@ class ScenarioRunService:
             if self._stopping:
                 raise RuntimeError("Scenario run scheduling is stopping.")
             request = await self._validate_run_operation_async(request=request)
+            await self._validate_prepended_conversation_async(request=request)
             resumed_from_cancelled = await self._is_run_cancelled_async(scenario_result_id=request.scenario_result_id)
             if request.scenario_result_id:
                 self._preparing_run_ids.add(request.scenario_result_id)
@@ -781,8 +1013,8 @@ class ScenarioRunService:
         Returns:
             ScenarioRunSummary: The persisted active, queued, or terminal state.
         """
-        scenario = prepared.scenario
-        scenario_result_id = scenario._scenario_result_id
+        runner = prepared.runner
+        scenario_result_id = runner.scenario_result_id
         if scenario_result_id is None:
             raise ValueError("Scenario did not produce a scenario_result_id during initialization.")
         if request.scenario_result_id and scenario_result_id != request.scenario_result_id:
@@ -804,12 +1036,14 @@ class ScenarioRunService:
             return response
         scheduled = _ActiveTask(
             scenario_result_id=scenario_result_id,
-            scenario=scenario,
+            runner=runner,
             adversarial_target=prepared.adversarial_target,
             scenario_name=persisted.scenario_name,
             scenario_registry_name=request.scenario_name,
             created_at=persisted.creation_time,
             enqueued_at=datetime.now(UTC),
+            prepare_datasets=request.prepare_in_background and not request.scenario_result_id,
+            caller_principal=get_caller_principal(),
         )
         await self._enqueue_run_async(scheduled=scheduled)
 
@@ -817,6 +1051,7 @@ class ScenarioRunService:
         response = await self.get_run_from_storage_async(
             scenario_result_id=scenario_result_id,
             active_error=snapshot.error,
+            active_error_token=snapshot.error_token,
             queue_position=snapshot.queue_position,
             active_scenario_result_id=snapshot.active_scenario_result_id,
         )
@@ -885,7 +1120,7 @@ class ScenarioRunService:
             logger.warning("Abandoned scenario preparation failed after the request was cancelled: %s", error)
             return
 
-        scenario_result_id = prepared.scenario._scenario_result_id
+        scenario_result_id = prepared.runner.scenario_result_id
         if scenario_result_id in self._active_tasks or any(
             run.scenario_result_id == scenario_result_id for run in self._queued_runs
         ):
@@ -899,6 +1134,19 @@ class ScenarioRunService:
                 error_message="The start request was cancelled before the scenario was admitted to the scheduler.",
             )
         logger.warning("Abandoned scenario preparation completed after the request was cancelled.")
+
+    async def _validate_prepended_conversation_async(self, *, request: RunScenarioRequest) -> None:
+        """
+        Keep the agent owner's tool results out of scan history.
+
+        Raises:
+            ValueError: If ``prepended_conversation_id`` names an agent conversation.
+        """
+        conversation_id = (request.scenario_params or {}).get("prepended_conversation_id")
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            return
+        if await self._memory.get_copyrit_agent_conversation_async(conversation_id=conversation_id):
+            raise ValueError("Cannot prepend an agent conversation to a scan.")
 
     async def _validate_run_operation_async(self, *, request: RunScenarioRequest) -> RunScenarioRequest:
         """
@@ -935,7 +1183,10 @@ class ScenarioRunService:
         initial_metadata: Mapping[str, Any] | None = None,
     ) -> _PreparedRun:
         """
-        Resolve and initialize the scenario for a run request.
+        Create the scenario of a run request, and prepare its run.
+
+        A new run's typed seed-group media is saved to results storage first, and the saved
+        launch request holds the stored values. The files are removed if the run isn't stored.
 
         Args:
             request: The run request with scenario name, target, and options.
@@ -943,7 +1194,7 @@ class ScenarioRunService:
                 fresh scenario result.
 
         Returns:
-            _PreparedRun: The initialized scenario and its scoped default.
+            _PreparedRun: The run, prepared or waiting for its datasets, and its scoped default.
 
         Raises:
             ValueError: If scenario, target, initializer, or technique cannot be found.
@@ -957,10 +1208,17 @@ class ScenarioRunService:
                 declared=scenario_class.supported_parameters(),
                 owner=request.scenario_name,
             )
+        request = request.model_copy(update={"seed_groups": await self._get_seed_groups_for_run_async(request=request)})
+        request = await self._drop_unused_writer_async(request=request, scenario_class=scenario_class)
         await self._run_initializers_async(request=request)
+        reference_issues, _, _ = await run_legacy_sync_async(
+            self._configuration_resolver.resolve_named_roles,
+            scenario_name=request.scenario_name,
+            request=request,
+        )
+        if reference_issues:
+            raise ScenarioConfigurationError(issues=reference_issues)
         declared_names = {parameter.name for parameter in scenario_class.supported_parameters()}
-        if "objective_target" in declared_names and not request.target_name:
-            raise ValueError(f"Scenario '{request.scenario_name}' requires an objective target.")
         objective_target = (
             self._configuration_resolver.resolve_target(target_name=request.target_name)
             if request.target_name is not None
@@ -969,33 +1227,144 @@ class ScenarioRunService:
         adversarial_target = self._configuration_resolver.resolve_adversarial_target(
             target_name=request.adversarial_target_name
         )
-        with override_default_adversarial_target(adversarial_target):
-            init_kwargs = await run_legacy_sync_async(
-                self._configuration_resolver.resolve_configuration,
-                scenario_name=request.scenario_name,
-                scenario_class=scenario_class,
-                objective_target=objective_target,
-                techniques=request.techniques,
-                technique_override=request.technique_override,
-                datasets=request.dataset_request,
-                include_baseline=request.include_baseline,
-                max_concurrency=request.max_concurrency
-                if "max_concurrency" in declared_names or "max_concurrency" in request.model_fields_set
-                else None,
-                max_retries=request.max_retries
-                if "max_retries" in declared_names or "max_retries" in request.model_fields_set
-                else None,
-                memory_labels=request.labels,
-            )
-            init_kwargs["operation_id"] = request.operation_id
-            scenario = await self._initialize_scenario_async(
-                request=request,
-                init_kwargs=init_kwargs,
-                initial_metadata=(
+        created_paths: list[str] = []
+        try:
+            if isinstance(request.seed_groups, list) and request.scenario_result_id is None:
+                # Typed media is saved once here, so the run and its saved launch request hold stored paths.
+                entries = await persist_seed_group_media_async(request.seed_groups, created_paths=created_paths)
+                request = request.model_copy(update={"seed_groups": entries})
+            with override_default_adversarial_target(adversarial_target):
+                init_kwargs = await self._configuration_resolver.resolve_configuration_async(
+                    scenario_name=request.scenario_name,
+                    scenario_class=scenario_class,
+                    objective_target=objective_target,
+                    scoring_target_name=request.scoring_target_name,
+                    techniques=request.techniques,
+                    technique_override=request.technique_override,
+                    seed_groups=request.seed_groups,
+                    include_baseline=request.include_baseline,
+                    max_concurrency=request.max_concurrency
+                    if "max_concurrency" in declared_names or "max_concurrency" in request.model_fields_set
+                    else None,
+                    scenario_error_policy=request.scenario_error_policy,
+                    max_retries=request.max_retries,
+                    memory_labels=request.labels,
+                    scenario_params=request.scenario_params,
+                    scenario_result_id=request.scenario_result_id,
+                )
+                init_kwargs["operation_id"] = request.operation_id
+                metadata = dict(
                     initial_metadata if initial_metadata is not None else (_INITIAL_METADATA_CONTEXT.get() or {})
+                )
+                if request.scenario_result_id:
+                    stored = await self._memory.get_scenario_result_header_async(
+                        scenario_result_id=request.scenario_result_id,
+                    )
+                    references = stored.metadata.get(_LAUNCH_REFERENCES_METADATA_KEY) if stored is not None else None
+                    if isinstance(references, dict):
+                        metadata["scenario_expected_role_references_v1"] = references
+                runner = await self._initialize_scenario_async(
+                    request=request,
+                    init_kwargs=init_kwargs,
+                    initial_metadata=metadata,
+                )
+        except BaseException:
+            # The run is stored only when initialization succeeds, so nothing refers to these files yet.
+            # A cleanup failure is logged; the launch's own error is the one reported.
+            try:
+                await remove_created_media_async(memory=self._memory, paths=created_paths)
+            except Exception:
+                logger.exception("Failed to remove media written for a launch that didn't start")
+            raise
+        return _PreparedRun(runner=runner, adversarial_target=adversarial_target)
+
+    async def _get_seed_groups_for_run_async(self, *, request: RunScenarioRequest) -> ScenarioSeedGroupsInput | None:
+        """
+        Use the caller's seed groups, except that a run saved with a list or a generator resumes with that.
+
+        Older runs have no saved launch body. The run API still accepts the caller's
+        original configuration for those. Only a saved list or generator is read, so the rest of
+        an older saved body does not block a run API continuation. The saved one wins,
+        including when the caller omits ``seed_groups``, and different ones are
+        rejected. On resume the scenario runs the seed groups stored with the run: the
+        listed ones are not resolved against memory again, and none are generated again.
+
+        Returns:
+            ScenarioSeedGroupsInput | None: The seed groups for this run.
+
+        Raises:
+            SeedGroupSelectionError: If a resume request supplies a list or a generator other than the saved one,
+                or other seed groups for a run saved with one.
+            ScenarioRunConflictError: If the saved one is invalid or was saved before the rename.
+        """
+        if request.scenario_result_id is None:
+            return request.seed_groups
+        stored = await self._memory.get_scenario_result_header_async(scenario_result_id=request.scenario_result_id)
+        raw_request = None if stored is None else stored.metadata.get(_LAUNCH_REQUEST_METADATA_KEY)
+        if not isinstance(raw_request, dict):
+            return request.seed_groups
+        self._reject_pre_rename_selection(raw_request)
+        try:
+            raw_seed_groups = convert_saved_dataset_settings(raw_request, defaults=ScenarioDatasetSettings()).get(
+                "seed_groups"
+            )
+            saved = (
+                _SAVED_SEED_GROUPS_ADAPTER.validate_json(json.dumps(raw_seed_groups), strict=True)
+                if isinstance(raw_seed_groups, list) or "generator" in (raw_seed_groups or {})
+                else None
+            )
+        except ValueError as exc:
+            raise ScenarioRunConflictError("The saved seed groups are invalid.") from exc
+        if saved is None and not isinstance(request.seed_groups, (list, SeedGroupGenerationRequest)):
+            return request.seed_groups
+        if "seed_groups" in request.model_fields_set and request.seed_groups != saved:
+            raise SeedGroupSelectionError(
+                code="conflicting_mode",
+                detail=(
+                    "Resume runs the seed groups saved with the run. Omit seed_groups, or send the saved ones, to "
+                    "continue the run."
                 ),
             )
-        return _PreparedRun(scenario=scenario, adversarial_target=adversarial_target)
+        return saved
+
+    async def _drop_unused_writer_async(
+        self, *, request: RunScenarioRequest, scenario_class: type[Scenario]
+    ) -> RunScenarioRequest:
+        """
+        Leave out a resumed run's adversarial target if it only wrote the seed groups, so it needn't exist any more.
+
+        Returns:
+            RunScenarioRequest: The request, without the target when no attack of the run uses it.
+        """
+        if request.scenario_result_id is None or request.adversarial_target_name is None:
+            return request
+        metadata = ScenarioRegistry.get_registry_singleton().get_class_metadata(scenario_class)
+        seed_groups = request.seed_groups
+        generated = isinstance(seed_groups, SeedGroupGenerationRequest) or (
+            metadata.generates_default_seed_groups
+            and not (isinstance(seed_groups, SeedGroupQuery) and seed_groups.dataset_names)
+        )
+        stored = await self._memory.get_scenario_result_header_async(scenario_result_id=request.scenario_result_id)
+        references = stored.metadata.get(_LAUNCH_REFERENCES_METADATA_KEY) if stored is not None else None
+        if generated and isinstance(references, dict) and "adversarial_target_hash" not in references:
+            return request.model_copy(update={"adversarial_target_name": None})
+        return request
+
+    @staticmethod
+    def _reject_pre_rename_selection(raw_request: Mapping[str, Any]) -> None:
+        """
+        Refuse a saved launch whose exact list was stored under the field's earlier name.
+
+        Restoring only today's fields would drop that list and run the scenario's default datasets.
+
+        Raises:
+            ScenarioRunConflictError: If the saved launch holds an exact list under the earlier name.
+        """
+        if raw_request.get(_PRE_RENAME_SELECTION_FIELD) is not None:
+            raise ScenarioRunConflictError(
+                "This run was saved with a list of seed groups in an earlier format and cannot be resumed or "
+                "rerun. Start a new run and choose the seed groups again."
+            )
 
     @staticmethod
     def _validate_initial_metadata(*, initial_metadata: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -1028,6 +1397,7 @@ class ScenarioRunService:
         return await self.get_run_from_storage_async(
             scenario_result_id=scenario_result_id,
             active_error=snapshot.error,
+            active_error_token=snapshot.error_token,
             queue_position=snapshot.queue_position,
             active_scenario_result_id=snapshot.active_scenario_result_id,
         )
@@ -1037,6 +1407,7 @@ class ScenarioRunService:
         *,
         scenario_result_id: str,
         active_error: str | None,
+        active_error_token: ScenarioRunExecutionToken | None = None,
         queue_position: int | None = None,
         active_scenario_result_id: str | None = None,
     ) -> ScenarioRunSummary | None:
@@ -1046,6 +1417,7 @@ class ScenarioRunService:
         Args:
             scenario_result_id: The scenario result ID.
             active_error: Error copied from the active asyncio task, if any.
+            active_error_token: Execution that produced the error, if available.
             queue_position: Current 1-based waiting position, if queued.
             active_scenario_result_id: Currently executing scenario result ID.
 
@@ -1055,6 +1427,7 @@ class ScenarioRunService:
         return await self._build_response_async(
             scenario_result_id=scenario_result_id,
             active_error=active_error,
+            active_error_token=active_error_token,
             queue_position=queue_position,
             active_scenario_result_id=active_scenario_result_id,
         )
@@ -1129,18 +1502,6 @@ class ScenarioRunService:
             sort_by=sort_by,
         )
         plans = {record.scenario_result_id: self._parse_history_plan(record=record) for record in records}
-        # Memory resolves units against every persisted plan. Runs whose plan this service
-        # rejects must fall back to legacy unit identity, which needs a plan-free aggregate.
-        unusable_plan_ids = [
-            record.scenario_result_id
-            for record in records
-            if record.plan_atomic_groups is not None and plans[record.scenario_result_id] is None
-        ]
-        if unusable_plan_ids:
-            aggregates = {
-                **aggregates,
-                **(await self._memory.get_scenario_history_aggregates_async(scenario_result_ids=unusable_plan_ids)),
-            }
         aggregates = await self._recount_with_sdk_statistics_async(aggregates=aggregates, plans=plans)
         linked_ids = {record.operation_id for record in records if record.operation_id is not None}
         operation_names = (
@@ -1212,7 +1573,8 @@ class ScenarioRunService:
             if queued is not None:
                 await self._memory.try_update_scenario_run_state_async(
                     scenario_result_id=scenario_result_id,
-                    expected_states={ScenarioRunState.CREATED, ScenarioRunState.QUEUED},
+                    # A failed handoff can leave a queued run IN_PROGRESS, but it has no task until the retry starts it.
+                    expected_states={ScenarioRunState.CREATED, ScenarioRunState.QUEUED, ScenarioRunState.IN_PROGRESS},
                     scenario_run_state=ScenarioRunState.CANCELLED,
                     error_message=_USER_CANCELLATION_REASON,
                     error_type="CancelledError",
@@ -1250,6 +1612,7 @@ class ScenarioRunService:
         result = await self.get_run_from_storage_async(
             scenario_result_id=scenario_result_id,
             active_error=snapshot.error,
+            active_error_token=snapshot.error_token,
             queue_position=snapshot.queue_position,
             active_scenario_result_id=snapshot.active_scenario_result_id,
         )
@@ -1424,17 +1787,28 @@ class ScenarioRunService:
     async def _start_scheduled_run_locked_async(self, *, scheduled: _ActiveTask) -> None:
         """Start one run while the scheduler lock guarantees exclusive ownership."""
         scheduled.started_at = datetime.now(UTC)
+        execution_token = ScenarioRunExecutionToken(token=uuid.uuid4().hex)
+        scheduled.execution_token = execution_token
         await self._memory.update_scenario_run_state_and_metadata_fields_async(
             scenario_result_id=scheduled.scenario_result_id,
             scenario_run_state=ScenarioRunState.IN_PROGRESS,
             metadata_fields={
                 _SCHEDULER_METADATA_KEY: _SCHEDULER_METADATA_VALUE,
                 SCENARIO_RUN_STARTED_AT_METADATA_KEY: scheduled.started_at.isoformat(),
+                **execution_token.to_metadata(),
             },
         )
+        self._launch_scheduled_run_locked(scheduled=scheduled)
+
+    def _launch_scheduled_run_locked(self, *, scheduled: _ActiveTask) -> None:
+        """Make a run persisted as IN_PROGRESS the active run and create its execution task."""
         self._active_scenario_result_id = scheduled.scenario_result_id
         self._active_tasks[scheduled.scenario_result_id] = scheduled
-        scheduled.task = asyncio.create_task(self._execute_run_async(scenario_result_id=scheduled.scenario_result_id))
+        # A queued run starts from the previous run's handoff, so give it its own admitted caller.
+        scheduled.task = asyncio.create_task(
+            self._execute_run_async(scenario_result_id=scheduled.scenario_result_id),
+            context=caller_principal_context(scheduled.caller_principal),
+        )
         self._queue_revision += 1
 
     async def _handoff_scheduler_async(self, *, scenario_result_id: str) -> None:
@@ -1452,11 +1826,14 @@ class ScenarioRunService:
                 persisted = await self._memory.get_scenario_result_header_async(
                     scenario_result_id=next_run.scenario_result_id
                 )
-                if persisted is None or persisted.scenario_run_state != ScenarioRunState.QUEUED:
+                if persisted is not None and self._is_start_persisted(run=next_run, persisted=persisted):
+                    self._launch_scheduled_run_locked(scheduled=next_run)
+                elif persisted is None or persisted.scenario_run_state != ScenarioRunState.QUEUED:
                     self._queued_runs.popleft()
                     self._queue_revision += 1
                     continue
-                await self._start_scheduled_run_locked_async(scheduled=next_run)
+                else:
+                    await self._start_scheduled_run_locked_async(scheduled=next_run)
                 self._queued_runs.popleft()
                 self._release_completed_task(scenario_result_id=scenario_result_id)
                 return
@@ -1464,12 +1841,26 @@ class ScenarioRunService:
             self._release_completed_task(scenario_result_id=scenario_result_id)
             self._queue_revision += 1
 
+    @staticmethod
+    def _is_start_persisted(*, run: _ActiveTask, persisted: ScenarioResult) -> bool:
+        """
+        Check whether an earlier handoff attempt saved this run's start before reporting a failure.
+
+        Returns:
+            bool: True if the row is IN_PROGRESS with the start time this scheduler wrote for the run.
+        """
+        return (
+            run.started_at is not None
+            and persisted.scenario_run_state == ScenarioRunState.IN_PROGRESS
+            and ScenarioRunService._load_started_at(scenario_result=persisted) == run.started_at
+        )
+
     def _release_completed_task(self, *, scenario_result_id: str) -> None:
         """Release executable state while retaining bounded terminal error evidence."""
         completed = self._active_tasks.pop(scenario_result_id, None)
         if completed is None or completed.error is None:
             return
-        self._terminal_errors[scenario_result_id] = completed.error
+        self._terminal_errors[scenario_result_id] = (completed.error, completed.execution_token)
         self._terminal_errors.move_to_end(scenario_result_id)
         while len(self._terminal_errors) > _MAX_TERMINAL_ERRORS:
             self._terminal_errors.popitem(last=False)
@@ -1518,6 +1909,9 @@ class ScenarioRunService:
                         scenario_run_state=active.cancellation_state,
                         error_message=active.cancellation_reason,
                         error_type=active.cancellation_error_type,
+                        expected_metadata_fields=(
+                            active.execution_token.to_metadata() if active.execution_token is not None else None
+                        ),
                     )
                     if not active.retain_error_on_terminalization:
                         active.error = None
@@ -1587,17 +1981,43 @@ class ScenarioRunService:
         """
         Validate and execute initializers specified in the request.
 
+        Every initializer is built before any runs, so a request naming an unknown or finding-fields
+        initializer is rejected before anything changes.
+
         Args:
             request: The run request containing initializer names and args.
 
         Raises:
-            ValueError: If an initializer name is not found in the registry.
+            ValueError: If an initializer name is not found in the registry, or an initializer sets the
+                deployment's finding fields, which only setup from ``.pyrit_conf`` may do.
+            SavedEntryLaunchConflictError: If an initializer would replace a saved entry.
         """
         if not request.initializers:
             return
 
         initializer_registry = await run_legacy_sync_async(InitializerRegistry.get_registry_singleton)
-        for initializer_name in request.initializers:
+        # Setup code runs as the server, like startup: it sees only shared entries, so it can't build a
+        # shared component on the caller's private target.
+        with caller_principal_scope(None):
+            await self._run_named_initializers_async(request=request, initializer_registry=initializer_registry)
+
+    async def _run_named_initializers_async(
+        self, *, request: RunScenarioRequest, initializer_registry: InitializerRegistry
+    ) -> None:
+        """
+        Build the request's initializers, then execute them in order.
+
+        Args:
+            request: The run request containing initializer names and args.
+            initializer_registry: The registry that builds the initializers.
+
+        Raises:
+            ValueError: If an initializer name is not found in the registry, or an initializer sets the
+                deployment's finding fields.
+            SavedEntryLaunchConflictError: If an initializer would replace a saved entry.
+        """
+        instances: list[tuple[str, PyRITInitializer]] = []
+        for initializer_name in request.initializers or []:
             initializer_params = (request.initializer_args or {}).get(initializer_name)
             try:
                 instance = await run_legacy_sync_async(
@@ -1605,7 +2025,61 @@ class ScenarioRunService:
                 )
             except KeyError as e:
                 raise ValueError(f"Initializer not found: {e}") from None
-            await instance.initialize_async()
+            if isinstance(instance, FindingsInitializer):
+                raise ValueError(
+                    f"Initializer '{initializer_name}' sets the deployment's finding fields, so it can run only "
+                    "from .pyrit_conf, not for one scenario run."
+                )
+            instances.append((initializer_name, instance))
+        for initializer_name, instance in instances:
+            # The registries refuse to replace a saved entry or a user's private entry; the record also
+            # catches a refusal that the script itself caught, which would leave that entry in its place.
+            with record_saved_entry_refusals() as refusals, registration_origin(RegistryEntryOrigin.TEMPORARY):
+                try:
+                    await instance.initialize_async()
+                except SavedEntryReplacementError as error:
+                    refusals.append((error.kind, error.name))
+                except PrivateEntryReplacementError as error:
+                    refusals.append((PRIVATE_ENTRY_REFUSAL_KIND, error.name))
+                except Exception as error:
+                    # A script can wrap the refusal in an error of its own; the clash is still why it stopped.
+                    if refusals:
+                        raise self._saved_entry_conflict(
+                            initializer_name=initializer_name, refusals=refusals
+                        ) from error
+                    raise
+            if refusals:
+                raise self._saved_entry_conflict(initializer_name=initializer_name, refusals=refusals)
+
+    @staticmethod
+    def _saved_entry_conflict(
+        *, initializer_name: str, refusals: list[tuple[str, str]]
+    ) -> SavedEntryLaunchConflictError:
+        """
+        Describe the saved entries, and names private entries use, that a launch script would have replaced.
+
+        Args:
+            initializer_name (str): The launch script's name.
+            refusals (list[tuple[str, str]]): The kind and name of each refused entry; the kind is
+                ``PRIVATE_ENTRY_REFUSAL_KIND`` for a name a user's private entry uses.
+
+        Returns:
+            SavedEntryLaunchConflictError: The error to raise.
+        """
+        unique = list(dict.fromkeys(refusals))
+        saved = [(kind, name) for kind, name in unique if kind != PRIVATE_ENTRY_REFUSAL_KIND]
+        private = [name for kind, name in unique if kind == PRIVATE_ENTRY_REFUSAL_KIND]
+        reasons: list[str] = []
+        if saved:
+            entries = ", ".join(f"{kind.removesuffix('s')} '{name}'" for kind, name in saved)
+            reasons.append(f"The launch script '{initializer_name}' would replace the saved {entries}.")
+        if private:
+            names = ", ".join(f"'{name}'" for name in private)
+            reasons.append(
+                f"The launch script '{initializer_name}' can't register {names} because the names are in use "
+                "by private entries until the server restarts."
+            )
+        return SavedEntryLaunchConflictError(f"{' '.join(reasons)} Leave that script out of the launch.")
 
     async def _initialize_scenario_async(
         self,
@@ -1613,27 +2087,26 @@ class ScenarioRunService:
         request: RunScenarioRequest,
         init_kwargs: dict[str, Any],
         initial_metadata: Mapping[str, Any] | None = None,
-    ) -> Scenario:
+    ) -> ScenarioRunner:
         """
-        Build and initialize the scenario via the registry.
+        Build the scenario and prepare its run via the registry.
 
-        Delegates the full create + set-parameters + initialize lifecycle to
-        ``ScenarioRegistry.create_and_initialize_async`` so the registry owns
-        scenario creation and initialization. The run-specific common parameters
+        Delegates the full create + set-parameters + prepare lifecycle to
+        ``ScenarioRegistry.create_and_prepare_runner_async`` so the registry owns
+        scenario creation and preparation. The run-specific common parameters
         are resolved before this method and forwarded as ``init_kwargs``.
-        The saved launch record retains effective numeric values so resume does
-        not depend on current parameter defaults.
+        The saved launch record retains the effective concurrency so resume does
+        not depend on its current default.
 
         Args:
             request: The run request (for scenario_name, scenario_params, and
                 scenario_result_id).
-            init_kwargs: The resolved common parameters to pass to
-                scenario.initialize_async.
+            init_kwargs: The resolved common parameters to set on the scenario.
             initial_metadata: Internal caller-owned metadata persisted with a
                 fresh scenario result.
 
         Returns:
-            The fully initialized Scenario instance ready for run_async.
+            The prepared ``ScenarioRunner``, ready to run.
         """
         scenario_registry = ScenarioRegistry.get_registry_singleton()
         scenario_class = scenario_registry.get_class(request.scenario_name)
@@ -1661,20 +2134,15 @@ class ScenarioRunService:
             launch_request["incompatible_technique_policy"] = (
                 policy or scenario_class.INCOMPATIBLE_TECHNIQUE_POLICY
             ).value
-        numeric_parameters = [
-            parameter for parameter in declared if parameter.name in {"max_concurrency", "max_retries"}
-        ]
-        merged_args = {**(request.scenario_params or {}), **init_kwargs}
-        resolved_numeric = resolve_declared_params(
-            declared=numeric_parameters,
-            raw_args={parameter.name: merged_args.get(parameter.name) for parameter in numeric_parameters},
-            owner=f"Scenario '{request.scenario_name}'",
-        )
-        for name in ("max_concurrency", "max_retries"):
-            if name in declared_names:
-                launch_request[name] = resolved_numeric[name]
-            elif name not in request.model_fields_set:
-                launch_request[name] = None
+        if "max_concurrency" in declared_names:
+            merged_args = {**(request.scenario_params or {}), **init_kwargs}
+            launch_request["max_concurrency"] = resolve_declared_params(
+                declared=[parameter for parameter in declared if parameter.name == "max_concurrency"],
+                raw_args={"max_concurrency": merged_args.get("max_concurrency")},
+                owner=f"Scenario '{request.scenario_name}'",
+            )["max_concurrency"]
+        elif "max_concurrency" not in request.model_fields_set:
+            launch_request["max_concurrency"] = None
         if launch_request["include_baseline"] is None and "include_baseline" in declared_names:
             baseline_parameter = next(
                 (parameter for parameter in declared if parameter.name == "include_baseline"),
@@ -1692,39 +2160,49 @@ class ScenarioRunService:
             launch_request["include_baseline"] = (
                 baseline if baseline is not None else scenario_class.BASELINE_ATTACK_POLICY.value == "enabled"
             )
-        references = (
-            {
-                _LAUNCH_REFERENCES_METADATA_KEY: await run_legacy_sync_async(
-                    self._capture_launch_references,
-                    request=request,
-                    scenario_class=scenario_class,
-                    init_kwargs=init_kwargs,
-                )
-            }
-            if request.scenario_result_id is None
-            else {}
-        )
-        return await scenario_registry.create_and_initialize_async(
+        return await scenario_registry.create_and_prepare_runner_async(
             request.scenario_name,
             scenario_params=request.scenario_params or {},
             scenario_result_id=request.scenario_result_id or None,
             constructor_kwargs=self._configuration_resolver.resolve_constructor_kwargs(
-                scenario_class=scenario_class, objective_scorer=request.objective_scorer
+                scenario_class=scenario_class,
+                objective_scorer=request.objective_scorer,
             ),
+            configuration_metadata=partial(
+                self._resolved_role_metadata,
+                expected_references=(initial_metadata or {}).get("scenario_expected_role_references_v1"),
+            ),
+            defer_dataset_preparation=request.prepare_in_background and not request.scenario_result_id,
             initial_metadata={
                 **(initial_metadata or {}),
                 _SCHEDULER_METADATA_KEY: _SCHEDULER_METADATA_VALUE,
                 _LAUNCH_REQUEST_METADATA_KEY: launch_request,
-                **references,
             },
             **init_kwargs,
         )
+
+    @staticmethod
+    def _resolved_role_metadata(
+        scenario: Scenario,
+        *,
+        expected_references: Mapping[str, str] | None = None,
+    ) -> dict[str, Any]:
+        # The library's launch raises any readiness issue; this records only the roles it binds.
+        references = {
+            f"{binding.role}_hash": binding.identifier.hash
+            for binding in scenario.readiness_checker.check_targets_and_scorers().bindings
+        }
+        if expected_references is not None and references != expected_references:
+            raise ScenarioRunConflictError(
+                "The scan dependencies changed after preflight or since the saved run. Review a new configuration."
+            )
+        return {_LAUNCH_REFERENCES_METADATA_KEY: references}
 
     async def _execute_run_async(self, *, scenario_result_id: str) -> None:
         """
         Execute a scenario run (background task entry point).
 
-        Only calls scenario.run_async on the already-initialized scenario.
+        Loads the datasets of a run that was saved before they were stored. The runner then prepares it.
 
         Terminal handoff releases executable objects. Bounded error evidence is
         retained separately for later status polling.
@@ -1733,22 +2211,39 @@ class ScenarioRunService:
             scenario_result_id: The scenario result ID for this run.
         """
         active = self._active_tasks[scenario_result_id]
-        assert active.scenario is not None
+        assert active.runner is not None
         handoff_ready = True
 
         try:
             with override_default_adversarial_target(active.adversarial_target):
-                await active.scenario.run_async()
+                if active.prepare_datasets:
+                    await ScenarioRegistry.load_missing_datasets_async(active.runner.scenario)
+                await active.runner.run_async()
 
         except asyncio.CancelledError:
+            expected_metadata_fields = (
+                active.execution_token.to_metadata() if active.execution_token is not None else None
+            )
             try:
-                await self._memory.try_update_scenario_run_state_async(
+                updated = await self._memory.try_update_scenario_run_state_async(
                     scenario_result_id=scenario_result_id,
                     expected_states={ScenarioRunState.CREATED, ScenarioRunState.IN_PROGRESS},
                     scenario_run_state=active.cancellation_state,
                     error_message=active.cancellation_reason,
                     error_type=active.cancellation_error_type,
+                    expected_metadata_fields=expected_metadata_fields,
                 )
+                if not updated and active.cancellation_state != ScenarioRunState.CANCELLED:
+                    # Scenario.run_async may already have stored CANCELLED.
+                    # Match it atomically so a concurrent continuation is not overwritten.
+                    await self._memory.try_update_scenario_run_state_async(
+                        scenario_result_id=scenario_result_id,
+                        expected_states={ScenarioRunState.CANCELLED},
+                        scenario_run_state=active.cancellation_state,
+                        error_message=active.cancellation_reason,
+                        error_type=active.cancellation_error_type,
+                        expected_metadata_fields=expected_metadata_fields,
+                    )
             except Exception as exc:
                 handoff_ready = False
                 active.error = str(exc)
@@ -1764,6 +2259,9 @@ class ScenarioRunService:
             active.cancellation_reason = error_message
             active.cancellation_error_type = type(e).__name__
             active.retain_error_on_terminalization = True
+            expected_metadata_fields = (
+                active.execution_token.to_metadata() if active.execution_token is not None else None
+            )
             try:
                 await self._memory.try_update_scenario_run_state_async(
                     scenario_result_id=scenario_result_id,
@@ -1771,6 +2269,7 @@ class ScenarioRunService:
                     scenario_run_state=ScenarioRunState.FAILED,
                     error_message=error_message,
                     error_type=type(e).__name__,
+                    expected_metadata_fields=expected_metadata_fields,
                 )
             except Exception:
                 handoff_ready = False
@@ -1790,6 +2289,7 @@ class ScenarioRunService:
         active_error: str | None,
         queue_position: int | None,
         active_scenario_result_id: str | None,
+        active_error_token: ScenarioRunExecutionToken | None = None,
     ) -> ScenarioRunSummary | None:
         """
         Build a ScenarioRunResponse by querying the database and merging active task state.
@@ -1797,6 +2297,7 @@ class ScenarioRunService:
         Args:
             scenario_result_id: The scenario result ID.
             active_error: Error copied from the active asyncio task, if any.
+            active_error_token: Execution that produced the error, if available.
             queue_position: Current 1-based waiting position, if queued.
             active_scenario_result_id: Currently executing scenario result ID.
 
@@ -1806,6 +2307,10 @@ class ScenarioRunService:
         results = await self._memory.get_scenario_results_async(scenario_result_ids=[scenario_result_id])
         if not results:
             return None
+        if active_error_token is not None and any(
+            results[0].metadata.get(key) != value for key, value in active_error_token.to_metadata().items()
+        ):
+            active_error = None
         return await self._build_response_from_db_async(
             scenario_result=results[0],
             active_error=active_error,
@@ -1873,8 +2378,9 @@ class ScenarioRunService:
                 error = error_ars[0].error_message
                 error_type = error_ars[0].error_type
 
-        # Fallback: in-memory error for in-flight tasks where DB hasn't been updated yet
-        if not error:
+        # Fallback: in-memory error for in-flight tasks where DB hasn't been updated yet. A run that completed has none,
+        # even if loading its result failed afterwards.
+        if not error and status != ScenarioRunState.COMPLETED:
             error = active_error
 
         terminal = status in (
@@ -1901,7 +2407,7 @@ class ScenarioRunService:
         objective_achieved_rate = overall_counts.success_percentage or 0
         successful_attacks = overall_counts.succeeded
         techniques_used = (
-            list(dict.fromkeys(group.technique_name or group.display_group for group in plan.atomic_groups))
+            list(dict.fromkeys(group.technique_label for group in plan.atomic_groups))
             if plan is not None
             else scenario_result.get_techniques_used()
         )
@@ -1959,6 +2465,7 @@ class ScenarioRunService:
             scenario_registry_name=plan.scenario_registry_name if plan else None,
             scenario_version=scenario_result.scenario_version,
             status=status,
+            dataset_preparation_pending=ScenarioDatasetPreparation.is_pending(metadata=scenario_result.metadata),
             created_at=scenario_result.creation_time,
             started_at=self._load_started_at(scenario_result=scenario_result),
             updated_at=updated_at,
@@ -1988,6 +2495,7 @@ class ScenarioRunService:
             active_scenario_result_id=active_scenario_result_id,
             overload_summaries=self._build_overload_summaries(retry_events=overload_events),
             producer_counts=overall_counts.producer_counts,
+            seed_group_draw=self._load_seed_group_draw_report(scenario_result=scenario_result),
         )
 
     @staticmethod
@@ -2002,42 +2510,45 @@ class ScenarioRunService:
         if record.plan_atomic_groups is None:
             return None
         try:
-            raw_atomic_groups = (
-                json.loads(record.plan_atomic_groups)
-                if isinstance(record.plan_atomic_groups, str)
-                else record.plan_atomic_groups
+            atomic_groups, _ = parse_plan_identity(
+                raw_atomic_groups=record.plan_atomic_groups, raw_seed_map=record.plan_seed_id_map
             )
-            atomic_groups = _HISTORY_ATOMIC_GROUPS_ADAPTER.validate_python(raw_atomic_groups)
-            group_ids = [group.id for group in atomic_groups]
-            if len(group_ids) != len(set(group_ids)):
-                raise ValueError("duplicate atomic group IDs")
-            raw_seed_map = (
-                json.loads(record.plan_seed_id_map)
-                if isinstance(record.plan_seed_id_map, str)
-                else record.plan_seed_id_map or []
-            )
-            seed_hash_by_id: dict[str, str] = {}
-            for seed in _HISTORY_SEED_ID_MAP_ADAPTER.validate_python(raw_seed_map):
-                seed_id = seed.get("id")
-                objective_sha256 = seed.get("objective_sha256")
-                if not seed_id or not objective_sha256:
-                    raise ValueError("seed projection is missing required identity fields")
-                previous_hash = seed_hash_by_id.get(seed_id)
-                if previous_hash is not None and previous_hash != objective_sha256:
-                    raise ValueError("conflicting objective hashes for seed group")
-                seed_hash_by_id[seed_id] = objective_sha256
-            for group in atomic_groups:
-                if len(group.seed_group_ids) != len(set(group.seed_group_ids)):
-                    raise ValueError("duplicate seed group IDs within atomic group")
-                if set(group.seed_group_ids) - seed_hash_by_id.keys():
-                    raise ValueError("atomic group references unknown seed groups")
             return atomic_groups
-        except (json.JSONDecodeError, ValidationError, ValueError):
+        except ValueError:
             logger.warning(
                 "Scenario run %s has an incomplete persisted plan; using legacy history totals.",
                 record.scenario_result_id,
             )
             return None
+
+    @staticmethod
+    def _history_dataset_preparation_pending(*, record: ScenarioHistoryRunRecord) -> bool:
+        """
+        Read whether one history row's run has not finished preparing its datasets.
+
+        A row whose stored state is malformed, including a JSON null, is logged and reported as pending
+        so History still lists every run but offers no Resume for it. Detail and progress reads raise.
+
+        Returns:
+            bool: True if the run recorded pending or malformed preparation; False if it recorded none.
+        """
+        if not record.dataset_preparation_present:
+            return False
+        try:
+            stored = record.dataset_preparation
+            if stored is None:
+                # The container projection reads a stored JSON null, and any scalar on SQL Server, as None.
+                raise ValueError("dataset-preparation state is not an object")
+            if isinstance(stored, str):
+                stored = json.loads(stored)
+            return ScenarioDatasetPreparation.is_pending(metadata={ScenarioDatasetPreparation.METADATA_KEY: stored})
+        except ValueError as error:
+            logger.warning(
+                "Run %s has malformed dataset-preparation state; reporting it as not resumable: %s",
+                record.scenario_result_id,
+                error,
+            )
+            return True
 
     async def _recount_with_sdk_statistics_async(
         self,
@@ -2047,10 +2558,10 @@ class ScenarioRunService:
         max_deltas: int | None = None,
     ) -> dict[str, ScenarioHistoryAggregate]:
         """
-        Recount runs the SQL aggregate can't resolve with the shared statistics.
+        Recount runs the history aggregate can't resolve with the shared statistics.
 
         Attempts identified only by their atomic identifier's seeds need the logical seed group derived
-        from those seeds, which only ``pyrit.analytics.scenario_statistics`` can do. Those runs are loaded
+        from those seeds, and the history aggregate does not read atomic identifiers. Those runs are loaded
         and counted the same way as run detail, so the history list never disagrees with it.
 
         Returns:
@@ -2090,105 +2601,11 @@ class ScenarioRunService:
                         run_id,
                     )
             plan_lookup = ScenarioPlanLookup.from_plan(plan=saved_plan)
-            attempts: list[ScenarioAttempt] = []
-            for summary in all_summaries:
-                atomic_name = str(summary.attribution_data.get("parent_collection") or "")
-                eval_hash = summary.attribution_data.get("parent_eval_hash")
-                attr_seed = summary.attribution_data.get("seed_group_id")
-                typed_identifier = (
-                    AtomicAttackIdentifier.from_component_identifier(summary.atomic_attack_identifier)
-                    if isinstance(summary.atomic_attack_identifier, ComponentIdentifier)
-                    else None
-                )
-                unit = resolve_execution_unit(
-                    atomic_attack_name=atomic_name,
-                    technique_eval_hash=str(eval_hash) if eval_hash is not None else None,
-                    attributed_seed_group_id=str(attr_seed) if attr_seed else None,
-                    atomic_attack_identifier=typed_identifier,
-                    objective=summary.objective,
-                    objective_sha256=summary.objective_sha256,
-                    plan_lookup=plan_lookup,
-                )
-                res_metadata = AttackResultMetadata.from_metadata(metadata=summary.attribution_data)
-                attempts.append(
-                    ScenarioAttempt(
-                        unit=unit,
-                        atomic_attack_name=atomic_name,
-                        outcome=summary.outcome,
-                        timestamp=summary.timestamp,
-                        attempt_id=summary.attack_result_id,
-                        total_retries=summary.total_retries,
-                        result_role=res_metadata.result_role,
-                        attempt_index=res_metadata.attempt_index,
-                        child_attack_result_ids=summary.child_attack_result_ids,
-                    )
-                )
-            attempts.sort(key=lambda a: (a.timestamp, a.attempt_id))
-            attempts_by_unit: dict[ScenarioExecutionUnit, list[ScenarioAttempt]] = {}
-            for a in attempts:
-                attempts_by_unit.setdefault(a.unit, []).append(a)
-
-            if saved_plan is not None:
-                planned_units = list(
-                    dict.fromkeys(
-                        ScenarioExecutionUnit(atomic_group_id=group.id, seed_group_id=seed_id)
-                        for group in saved_plan.atomic_groups
-                        for seed_id in group.seed_group_ids
-                    )
-                )
-                counted_units = planned_units
-                planned = len(planned_units)
-            else:
-                counted_units = list(attempts_by_unit.keys())
-                planned = None
-
-            overall = count_execution_units(
-                units=counted_units,
-                attempts_by_unit=attempts_by_unit,
-                planned=planned,
-                producer_attempts=attempts,
+            attempts = [summary.to_scenario_attempt(plan_lookup=plan_lookup) for summary in all_summaries]
+            run_counts = count_scenario_run(
+                attempts=attempts, atomic_groups=saved_plan.atomic_groups if saved_plan is not None else None
             )
-
-            recounted_group_counts: dict[str, ScenarioProgressCounts] = {}
-            if saved_plan is not None:
-                for group in saved_plan.atomic_groups:
-                    g_units = [
-                        ScenarioExecutionUnit(atomic_group_id=group.id, seed_group_id=seed_id)
-                        for seed_id in group.seed_group_ids
-                    ]
-                    g_producer_attempts = [a for a in attempts if a.unit.atomic_group_id == group.id]
-                    g_counts = count_execution_units(
-                        units=g_units,
-                        attempts_by_unit=attempts_by_unit,
-                        planned=len(g_units),
-                        producer_attempts=g_producer_attempts,
-                    )
-                    recounted_group_counts[group.id] = g_counts
-
-                unplanned_group_ids = {a.unit.atomic_group_id for a in attempts} - {
-                    g.id for g in saved_plan.atomic_groups
-                }
-                for gid in unplanned_group_ids:
-                    g_units = [u for u in attempts_by_unit if u.atomic_group_id == gid]
-                    g_producer_attempts = [a for a in attempts if a.unit.atomic_group_id == gid]
-                    g_counts = count_execution_units(
-                        units=g_units,
-                        attempts_by_unit=attempts_by_unit,
-                        planned=None,
-                        producer_attempts=g_producer_attempts,
-                    )
-                    recounted_group_counts[gid] = g_counts
-            else:
-                for gid in {a.unit.atomic_group_id for a in attempts}:
-                    g_units = [u for u in attempts_by_unit if u.atomic_group_id == gid]
-                    g_producer_attempts = [a for a in attempts if a.unit.atomic_group_id == gid]
-                    g_counts = count_execution_units(
-                        units=g_units,
-                        attempts_by_unit=attempts_by_unit,
-                        planned=None,
-                        producer_attempts=g_producer_attempts,
-                    )
-                    recounted_group_counts[gid] = g_counts
+            overall = run_counts.overall
 
             is_truncated = max_deltas is not None and len(all_summaries) >= max_deltas
             raw_total_errors = (
@@ -2200,7 +2617,7 @@ class ScenarioRunService:
                 aggregates[run_id].raw_total_retries
                 if is_truncated
                 else ScenarioProgressReadModel.total_retry_pressure(
-                    attempts_per_unit=(len(a) for a in attempts_by_unit.values()),
+                    attempts_per_unit=Counter(a.unit for a in attempts).values(),
                     persisted_retries=(d.total_retries for d in all_summaries),
                 )
             )
@@ -2209,7 +2626,7 @@ class ScenarioRunService:
                 if is_truncated
                 else sum(1 for d in all_summaries if d.has_retries or d.total_retries > 0)
             )
-            merged_group_counts = {**aggregates[run_id].group_counts, **recounted_group_counts}
+            merged_group_counts = {**aggregates[run_id].group_counts, **run_counts.atomic_groups}
 
             recounted[run_id] = replace(
                 aggregates[run_id],
@@ -2282,6 +2699,24 @@ class ScenarioRunService:
                     "Scenario run %s has invalid persisted target metadata; omitting the target summary.",
                     record.scenario_result_id,
                 )
+        scorer = self._safe_scorer_metadata(
+            scorer_identifier=scenario_identifier.objective_scorer if scenario_identifier is not None else None
+        )
+        scorer_error = None
+        if scorer is None and record.objective_scorer_identifier:
+            try:
+                scorer = self._safe_scorer_metadata(
+                    scorer_identifier=ScorerIdentifier.from_component_identifier(
+                        ComponentIdentifier.model_validate(record.objective_scorer_identifier)
+                    )
+                )
+            except ValidationError as exc:
+                scorer_error = self._describe_validation_error(error=exc)
+                logger.warning(
+                    "Scenario run %s has invalid persisted scorer metadata: %s",
+                    record.scenario_result_id,
+                    scorer_error,
+                )
 
         planned_total = (
             len({(group.id, seed_group_id) for group in atomic_groups for seed_group_id in group.seed_group_ids})
@@ -2302,7 +2737,7 @@ class ScenarioRunService:
         if terminal and record.completed_at is not None:
             timestamps.append(record.completed_at)
         techniques = (
-            list(dict.fromkeys(group.technique_name or group.display_group for group in atomic_groups))
+            list(dict.fromkeys(group.technique_label for group in atomic_groups))
             if atomic_groups is not None
             else list(aggregate.atomic_attack_names)
         )
@@ -2331,6 +2766,7 @@ class ScenarioRunService:
             scenario_registry_name=record.scenario_registry_name,
             scenario_version=record.scenario_version,
             status=status,
+            dataset_preparation_pending=self._history_dataset_preparation_pending(record=record),
             created_at=record.created_at,
             started_at=record.started_at,
             updated_at=max(timestamps),
@@ -2347,6 +2783,8 @@ class ScenarioRunService:
             completed_at=record.completed_at if terminal else None,
             pyrit_version=record.pyrit_version,
             target=target,
+            scorer=scorer,
+            scorer_error=scorer_error,
             datasets_used=datasets_used,
             scenario_parameters=scenario_parameters,
             planned_total_available=atomic_groups is not None,
@@ -2355,6 +2793,17 @@ class ScenarioRunService:
             attack_details_available=False,
             producer_counts=producer_counts,
         )
+
+    @staticmethod
+    def _load_seed_group_draw_report(*, scenario_result: ScenarioResult) -> SeedGroupDrawReport | None:
+        """
+        Load what the run's draw kept and skipped.
+
+        Returns:
+            SeedGroupDrawReport | None: The report, or None for a list and for runs saved without one.
+        """
+        report = scenario_result.metadata.get(SEED_GROUP_DRAW_METADATA_KEY)
+        return None if report is None else SeedGroupDrawReport.model_validate(report)
 
     @staticmethod
     def _load_started_at(*, scenario_result: ScenarioResult) -> datetime | None:
@@ -2472,6 +2921,35 @@ class ScenarioRunService:
         )
 
     @staticmethod
+    def _describe_validation_error(*, error: ValidationError) -> str:
+        """
+        Summarize a validation failure by field location and message, without echoing persisted values.
+
+        Returns:
+            str: One ``location: message`` clause per validation error.
+        """
+        return "; ".join(
+            f"{'.'.join(str(part) for part in detail['loc']) or 'identifier'}: {detail['msg']}"
+            for detail in error.errors(include_input=False, include_url=False)
+        )
+
+    @staticmethod
+    def _safe_scorer_metadata(*, scorer_identifier: ScorerIdentifier | None) -> ScenarioScorerSummary | None:
+        """
+        Project a scorer identifier to the secret-free public shape.
+
+        Returns:
+            ScenarioScorerSummary | None: Safe scorer metadata when available.
+        """
+        if scorer_identifier is None:
+            return None
+        return ScenarioScorerSummary(
+            scorer_type=scorer_identifier.class_name,
+            display_type=format_scorer_type(scorer_identifier),
+            identifier_hash=scorer_identifier.hash,
+        )
+
+    @staticmethod
     def _safe_scenario_parameters(*, parameters: dict[str, Any]) -> dict[str, Any]:
         """
         Return only explicitly approved, JSON-safe scenario configuration fields.
@@ -2547,19 +3025,37 @@ class ScenarioRunService:
         )
         active = self._get_active_task(scenario_result_id=scenario_result_id)
         if active is None:
+            error, error_token = self._terminal_errors.get(scenario_result_id, (None, None))
             return _ActiveRunSnapshot(
-                error=self._terminal_errors.get(scenario_result_id),
+                error=error,
+                error_token=error_token,
                 queue_position=queue_position,
                 active_scenario_result_id=active_scenario_result_id,
             )
-        active_group_ids = tuple(sorted(active.scenario.active_atomic_group_ids)) if active.scenario is not None else ()
+        active_group_ids = tuple(sorted(active.runner.active_atomic_group_ids)) if active.runner is not None else ()
         return _ActiveRunSnapshot(
             error=active.error,
+            error_token=active.execution_token,
             active_group_ids=active_group_ids,
-            executions=active.scenario.active_executions if active.scenario is not None else (),
+            executions=active.runner.active_executions if active.runner is not None else (),
             queue_position=queue_position,
             active_scenario_result_id=active_scenario_result_id,
         )
+
+    def find_live_attack(self, *, attack_result_id: str) -> LiveAttack | None:
+        """
+        Find an attack that an active scan is still running.
+
+        Returns:
+            LiveAttack | None: The running attack and its scan, or None when no active scan is running it
+                or it has not started an objective conversation yet.
+        """
+        for scenario_result_id in list(self._active_tasks):
+            snapshot = self.snapshot_active_run(scenario_result_id=scenario_result_id)
+            for execution in snapshot.executions:
+                if execution.attack_result_id == attack_result_id:
+                    return LiveAttack.from_execution(scenario_result_id=scenario_result_id, execution=execution)
+        return None
 
     def _load_run_plan(self, *, scenario_result: ScenarioResult) -> ScenarioRunPlan | None:
         """
@@ -2602,7 +3098,8 @@ class ScenarioRunService:
         enriched_groups: list[ScenarioRunPlanAtomicGroup] = []
         for group in atomic_groups:
             technique_name = group.technique_name
-            if technique_name is None:
+            # A baseline runs no technique, even when its display group shares a technique's name.
+            if technique_name is None and group.kind != ScenarioRunPlanGroupKind.BASELINE:
                 technique_name = next(
                     (
                         candidate
@@ -2700,6 +3197,7 @@ class ScenarioRunService:
                 ScenarioActiveConversation(
                     attack_result_id=execution.attack_result_id,
                     conversation_id=conversation_id,
+                    conversation_ids=list(execution.conversation_ids),
                     atomic_attack_name=attribution.parent_collection,
                     seed_group_id=attribution.seed_group_id,
                     objective=execution.objective,
@@ -2734,6 +3232,7 @@ class ScenarioRunService:
         if header_result is None:
             return None
 
+        preparing = ScenarioDatasetPreparation.is_pending(metadata=header_result.metadata)
         try:
             plan = self._load_run_plan(scenario_result=header_result)
         except (ValidationError, ValueError):
@@ -2743,12 +3242,17 @@ class ScenarioRunService:
             )
             plan = None
         plan_complete = plan is not None
-        cursor = self._decode_progress_cursor(since=since, scenario_result_id=scenario_result_id)
+        cursor, cursor_is_live = self._decode_progress_cursor(since=since, scenario_result_id=scenario_result_id)
         terminal = header_result.scenario_run_state in (
             ScenarioRunState.COMPLETED,
             ScenarioRunState.FAILED,
             ScenarioRunState.CANCELLED,
         )
+        if terminal and cursor_is_live:
+            # Concurrent attacks may save a result after a later-stamped one, so a cursor issued while
+            # the run was live can be past results saved since. Every result is saved before the run
+            # stops, so a stopped run answers that cursor from its first result; clients merge by ID.
+            cursor = None
         objective_scorer_identifier = header_result.objective_scorer_identifier
         if not isinstance(objective_scorer_identifier, ComponentIdentifier):
             objective_scorer_identifier = None
@@ -2759,6 +3263,10 @@ class ScenarioRunService:
             active_group_ids=active_group_ids,
             terminal=terminal,
             objective_scorer_identifier=objective_scorer_identifier,
+            # Results read after a preparing header may belong to the plan preparation is
+            # about to save; report none so the caller's cursor stays put and its next poll
+            # receives that plan.
+            max_deltas=0 if preparing else None,
         )
         progress = self._build_progress_response(
             header_result=header_result,
@@ -2771,6 +3279,7 @@ class ScenarioRunService:
             terminal=terminal,
             queue_position=queue_position,
             active_scenario_result_id=active_scenario_result_id,
+            preparing=preparing,
         )
         progress.recorded_conversations = self._recorded_conversations(header_result)
         if header_result.operation_id is not None:
@@ -2791,6 +3300,7 @@ class ScenarioRunService:
         terminal: bool,
         queue_position: int | None,
         active_scenario_result_id: str | None,
+        preparing: bool = False,
     ) -> ScenarioRunProgress:
         if len(progress_snapshot.deltas) != len(progress_snapshot.results):
             raise ValueError("Scenario progress deltas and results have different lengths.")
@@ -2812,16 +3322,16 @@ class ScenarioRunService:
         deltas = progress_snapshot.deltas[start:end]
         results = list(progress_snapshot.results[start:end])
         has_more = end < len(progress_snapshot.deltas)
-        response_plan = progress_snapshot.plan if since is None else None
+        response_plan = progress_snapshot.plan if since is None and not preparing else None
         next_cursor = (
-            self._encode_progress_cursor(scenario_result_id=scenario_result_id, delta=deltas[-1]) if deltas else since
+            self._encode_progress_cursor(scenario_result_id=scenario_result_id, delta=deltas[-1], live=not terminal)
+            if deltas
+            else since
         )
         scenario_identifier = header_result.scenario_identifier
         target, datasets_used, scenario_parameters = self._safe_run_metadata(scenario_identifier=scenario_identifier)
         if plan is not None:
-            techniques_used = list(
-                dict.fromkeys(group.technique_name or group.display_group for group in plan.atomic_groups)
-            )
+            techniques_used = list(dict.fromkeys(group.technique_label for group in plan.atomic_groups))
         else:
             techniques_used = self._identifier_techniques(scenario_identifier)
         scenario_identity = ScenarioProgressReadModel._build_component_identity(
@@ -2830,6 +3340,7 @@ class ScenarioRunService:
         scenario_identity.parameters = filter_sensitive_fields(scenario_identity.parameters)
         return ScenarioRunProgress(
             run=ScenarioProgressHeader(
+                dataset_preparation_pending=preparing,
                 scenario_result_id=scenario_result_id,
                 scenario_name=header_result.scenario_name,
                 scenario_registry_name=plan.scenario_registry_name if plan else None,
@@ -2852,6 +3363,7 @@ class ScenarioRunService:
                 queue_position=queue_position,
                 active_scenario_result_id=active_scenario_result_id,
                 overload_summaries=self._build_overload_summaries(retry_events=overload_events),
+                seed_group_draw=self._load_seed_group_draw_report(scenario_result=header_result),
             ),
             plan=response_plan,
             results=results,
@@ -2862,13 +3374,17 @@ class ScenarioRunService:
         )
 
     @staticmethod
-    def _encode_progress_cursor(*, scenario_result_id: str, delta: ScenarioAttackResultDelta) -> str:
-        payload = {
+    def _encode_progress_cursor(
+        *, scenario_result_id: str, delta: ScenarioAttackResultDelta, live: bool = False
+    ) -> str:
+        payload: dict[str, Any] = {
             "v": 1,
             "run": scenario_result_id,
             "timestamp": delta.timestamp.isoformat(),
             "attack_result_id": delta.attack_result_id,
         }
+        if live:
+            payload["live"] = True
         return base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
 
     @staticmethod
@@ -2876,9 +3392,19 @@ class ScenarioRunService:
         *,
         since: str | None,
         scenario_result_id: str,
-    ) -> AttackResultKeysetCursor | None:
+    ) -> tuple[AttackResultKeysetCursor | None, bool]:
+        """
+        Decode a progress cursor.
+
+        Returns:
+            tuple[AttackResultKeysetCursor | None, bool]: The keyset position, and whether it was
+                issued while the run was live.
+
+        Raises:
+            ValueError: If the cursor is malformed or belongs to another run.
+        """
         if since is None:
-            return None
+            return None, False
         try:
             padded = since + "=" * (-len(since) % 4)
             payload = json.loads(base64.urlsafe_b64decode(padded).decode())
@@ -2895,7 +3421,8 @@ class ScenarioRunService:
             raise ValueError("Malformed scenario progress cursor.") from exc
         if timestamp.tzinfo is None:
             raise ValueError("Cursor timestamp must include a timezone.")
-        return AttackResultKeysetCursor(timestamp=timestamp, attack_result_id=attack_result_id)
+        live = payload.get("live") is True
+        return AttackResultKeysetCursor(timestamp=timestamp, attack_result_id=attack_result_id), live
 
     async def _get_hierarchy_aggregate_async(
         self, *, scenario_result_id: str, plan: ScenarioRunPlan | None
@@ -2904,7 +3431,7 @@ class ScenarioRunService:
         Read exact shared run statistics independently of the selected hierarchy page.
 
         Returns:
-            ScenarioHistoryAggregate: The same SQL/SDK aggregate used by saved-run history.
+            ScenarioHistoryAggregate: The same aggregate used by saved-run history.
         """
         aggregates = await self._memory.get_scenario_history_aggregates_async(
             scenario_result_ids=[scenario_result_id],
@@ -3172,7 +3699,6 @@ class ScenarioRunService:
             or anchor.position is None
             or not 0 <= anchor.position < len(child_ids)
             or anchor.identifier != target_delta.attack_result_id
-            or anchor.timestamp != target_delta.timestamp
         ):
             raise ValueError("Invalid or stale hierarchy child cursor.")
         child_offset = anchor.position if anchor is not None and anchor.position is not None else 0
@@ -3234,8 +3760,40 @@ class ScenarioRunService:
             ScenarioResult if the run is completed and results exist, None if not found.
 
         Raises:
-            ValueError: If the run is not in a completed state.
+            ScenarioRunNotCompletedError: If the run is not in a completed state.
         """
+        return await self._get_run_results_for_states_async(
+            scenario_result_id=scenario_result_id,
+            allowed_states=(ScenarioRunState.COMPLETED,),
+            unavailable_message="Results are only available for completed runs.",
+        )
+
+    async def get_run_artifacts_async(self, *, scenario_result_id: str) -> ScenarioResult | None:
+        """
+        Get saved results and evidence for a completed, failed, or cancelled run.
+
+        Args:
+            scenario_result_id (str): The scenario result ID.
+
+        Returns:
+            ScenarioResult | None: Saved run records, or None if the run was not found.
+
+        Raises:
+            ValueError: If the run is still active.
+        """
+        return await self._get_run_results_for_states_async(
+            scenario_result_id=scenario_result_id,
+            allowed_states=(ScenarioRunState.COMPLETED, ScenarioRunState.FAILED, ScenarioRunState.CANCELLED),
+            unavailable_message="Artifacts are only available for terminal runs.",
+        )
+
+    async def _get_run_results_for_states_async(
+        self,
+        *,
+        scenario_result_id: str,
+        allowed_states: tuple[ScenarioRunState, ...],
+        unavailable_message: str,
+    ) -> ScenarioResult | None:
         results = await self._memory.get_scenario_results_async(scenario_result_ids=[scenario_result_id])
         if not results:
             return None
@@ -3243,8 +3801,8 @@ class ScenarioRunService:
         scenario_result = results[0]
         run_response = await self._build_response_from_db_async(scenario_result=scenario_result)
 
-        if run_response.status != ScenarioRunState.COMPLETED:
-            raise ValueError(f"Results are only available for completed runs. Current status: '{run_response.status}'.")
+        if run_response.status not in allowed_states:
+            raise ScenarioRunNotCompletedError(f"{unavailable_message} Current status: '{run_response.status}'.")
 
         return scenario_result
 
@@ -3255,6 +3813,19 @@ _service_instance: ScenarioRunService | None = None
 def peek_scenario_run_service() -> ScenarioRunService | None:
     """Return the existing service without constructing one for lifecycle inspection."""
     return _service_instance
+
+
+def find_live_attack(attack_result_id: str) -> LiveAttack | None:
+    """
+    Find a running scan attack in the current service, without constructing one.
+
+    Resolves the service on every call, so the lookup stays valid across service resets.
+
+    Returns:
+        LiveAttack | None: The running attack, or None when no active scan is running it.
+    """
+    service = peek_scenario_run_service()
+    return service.find_live_attack(attack_result_id=attack_result_id) if service is not None else None
 
 
 async def reset_scenario_run_service_async() -> None:
@@ -3285,7 +3856,9 @@ def get_scenario_run_service() -> ScenarioRunService:
 
         max_runs = getattr(app.state, "max_concurrent_scenario_runs", _DEFAULT_MAX_CONCURRENT_RUNS)
     except Exception:
-        pass
+        logger.debug(
+            "Could not read max_concurrent_scenario_runs from the backend app; using the default.", exc_info=True
+        )
 
     _service_instance = ScenarioRunService(max_concurrent_runs=max_runs)
     return _service_instance

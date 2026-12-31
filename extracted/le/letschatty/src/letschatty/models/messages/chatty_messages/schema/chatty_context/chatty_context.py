@@ -5,7 +5,6 @@ from typing import Optional
 
 from ....meta_message_model.schema.values.value_messages import MetaContext
 from .template_rendering import TemplateRendering
-from .instagram_context import InstagramCommentContext, InstagramStoryContext
 
 class ChattyContext(BaseModel):
     message_id: Optional[str] = Field(default="")
@@ -26,9 +25,6 @@ class ChattyContext(BaseModel):
 
     handled_by_action: Optional[str] = Field(default=None, description="Id of the button_action that handled this button tap (api-chatty stamps it before the chat entry). cintia-creator reads it to not answer. Contract across repos: do not rename.")
     ai_policy: Optional[str] = Field(default=None, description="ButtonAiPolicy of the action that handled this tap (skip | continue | skip_unless_failed). Stamped together with handled_by_action; `skip_unless_failed` is resolved to `skip` or `continue` by api-chatty once the actions ran, so consumers only ever see skip or continue.")
-
-    instagram_comment: Optional[InstagramCommentContext] = Field(default=None, description="The Instagram comment this message is about: the public reply under it, the private message it started, or a reaction to it.")
-    instagram_story: Optional[InstagramStoryContext] = Field(default=None, description="The Instagram story the person replied to or mentioned the business in.")
 
     def model_dump(self, *args, **kwargs):
         kwargs['exclude_unset'] = True

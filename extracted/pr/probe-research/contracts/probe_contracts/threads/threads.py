@@ -1,16 +1,10 @@
-"""A research thread's words and limits. A thread is one open question, problem or idea of a project."""
+"""A research thread's words and limits. A thread is a title and messages."""
 
 from __future__ import annotations
 
 from ..compat import StrEnum
 
 MAX_TITLE_CHARS = 160
-MAX_DESCRIPTION_CHARS = 1_600
-#: What was tried.
-MAX_CONTEXT_CHARS = 1_600
-MAX_RESULT_CHARS = 500
-MAX_COMMENT_CHARS = 1_000
-MAX_ATTEMPT_CHARS = 1_600
 MAX_KEY_CHARS = 200
 #: One link as text: its text form or a pasted Probe address (a comparison of 50 runs is ~2,400).
 MAX_LINK_CHARS = 4_000
@@ -21,12 +15,6 @@ MAX_ASSIGNEES = 20
 #: Cards per column in one answer.
 PAGE_SIZE = 30
 MAX_PAGE_SIZE = 100
-
-
-class ThreadKind(StrEnum):
-    QUESTION = "question"
-    PROBLEM = "problem"
-    IDEA = "idea"
 
 
 class ThreadStatus(StrEnum):
@@ -71,7 +59,6 @@ class ThreadEventType(StrEnum):
     CHANGED = "changed"
     RESOLVED = "resolved"
     REOPENED = "reopened"
-    ATTEMPT = "attempt"
     COMMENT = "comment"
 
 
@@ -83,7 +70,6 @@ class ThreadErrorCode(StrEnum):
     DELETED = "thread_deleted"
     VERSION_CONFLICT = "thread_version_conflict"
     KEY_REUSED = "thread_key_reused"
-    INCOMPLETE = "thread_incomplete"
     ORDER = "thread_order"
     ASSIGNEE = "thread_assignee"
     LINK = "thread_link"

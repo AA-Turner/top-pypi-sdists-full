@@ -40,10 +40,10 @@ def _yaml(folder: str, name: str) -> dict:
     return yaml.safe_load((ROOT / folder / f"{name}.yaml").read_text())
 
 
-def test_the_renderers_are_a2ui_mcp_apps_and_mcp_ui_and_nothing_else():
+def test_the_renderers_are_a2ui_and_mcp_apps_and_nothing_else():
     catalogue = ui_renderers.UI_RENDERER_CATALOGUE
-    assert set(catalogue) == {"a2ui", "mcp-apps", "mcp-ui"}
-    assert {r for r, spec in catalogue.items() if spec.enabled} == {"a2ui"}
+    assert set(catalogue) == {"a2ui", "mcp-apps"}
+    assert {r for r, spec in catalogue.items() if spec.enabled} == {"a2ui", "mcp-apps"}
     for spec in catalogue.values():
         assert spec.name and spec.description.strip() and spec.docs_url.startswith("https://")
 
@@ -264,35 +264,33 @@ def test_an_application_names_its_ui_plugins_and_a_renderer_for_each():
         ([{"plugin": "chat"}, {"plugin": "chat"}], "twice"),
         ([{"plugin": "chat", "renderer": "a2ui"}], "is not exposed through A2UI"),
         ([{"plugin": "a2ui-surface", "renderer": "nope"}], "There is no UI renderer named 'nope'"),
-        ([{"plugin": "app-page", "renderer": "mcp-apps"}], "not enabled"),
     ):
         with pytest.raises(ValidationError, match=why):
             AgentSpec.model_validate({**base, "ui": choices})
-    off = {
-        **base,
-        "ui": [{"plugin": "app-page", "renderer": "mcp-apps"}],
-        "enabled": False,
-        "unavailable_because": "Later.",
-    }
-    assert AgentSpec.model_validate(off).ui[0].renderer == "mcp-apps"
+    # MCP Apps is enabled: an agent that is offered names it for a plugin that allows it.
+    apps = {**base, "ui": [{"plugin": "app-page", "renderer": "mcp-apps"}]}
+    assert AgentSpec.model_validate(apps).ui[0].renderer == "mcp-apps"
 
 
 def test_every_application_of_the_catalogue_names_ui_plugins_its_renderers_allow():
-    """Each catalogue agent lists its UI plugins (R8): each a plugin of `ui`, each renderer one it allows.
+    """Each catalogue agent with an interface lists its UI plugins (R8): each a plugin of `ui`, each renderer one it allows.
 
-    The loader refuses any other (`AgentSpec`'s check runs `ui_choices_problems`); this reads the files as written.
+    The agents are read as loaded, so a UI an agent takes from the one it extends is checked too.
     """
-    for path in sorted((ROOT / "apps").glob("*.yaml")):
-        spec = yaml.safe_load(path.read_text()) or {}
-        assert spec.get("ui"), f"{path.name} lists no UI plugin"
-        assert ui.ui_choices_problems(spec["ui"], to_ship=spec.get("enabled", True)) == [], (
-            path.name
-        )
-        for choice in spec["ui"]:
+    from agentspecs.agents import load_agents
+
+    apps = {i: a for i, a in load_agents().items() if i in WITH_INTERFACE}
+    # Every agent said to have an interface is in the catalogue: none checked would be none refused.
+    assert set(apps) == WITH_INTERFACE
+    for identity, agent in apps.items():
+        choices = [c.model_dump(exclude_none=True) for c in agent.ui]
+        assert choices, f"{identity} lists no UI plugin"
+        assert ui.ui_choices_problems(choices, to_ship=agent.enabled) == [], identity
+        for choice in choices:
             plugin = ui.get_ui(choice["plugin"])
-            assert plugin is not None, path.name
+            assert plugin is not None, identity
             if "renderer" in choice:
-                assert choice["renderer"] in plugin.renderers, path.name
+                assert choice["renderer"] in plugin.renderers, identity
 
 
 def test_an_application_of_the_catalogue_lists_the_ui_plugins_it_is_drawn_with():

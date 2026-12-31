@@ -367,8 +367,9 @@ class BashSettings(ProtocolModel):
     """How the bash tool is offered beyond its command environment."""
 
     descriptions: RuntimeToolFeature = Field(default_factory=DisabledRuntimeToolFeature)
-    """`enabled` offers the model an optional `description` on the bash input,
-    a short line a Host may show the user in place of the command."""
+    """`enabled` offers the model an optional `description` on the bash and
+    `process.start` inputs, a short line a Host may show the user in place of the
+    command."""
 
 
 class BashTimeoutSettings(ProtocolModel):
@@ -590,7 +591,17 @@ class ContextSettings(ProtocolModel):
         default=None, exclude_if=lambda value: value is None
     )
     # Omitted means the system prompt, Core's default.
-    catalogs: CatalogPlacement | None = Field(default=None, exclude_if=lambda value: value is None)
+    catalogs: CatalogPlacement | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None or value.mode == "system_prompt",
+    )
+
+    @field_validator("catalogs", mode="after")
+    @classmethod
+    def normalize_default_catalogs(cls, value: CatalogPlacement | None) -> CatalogPlacement | None:
+        if value is not None and value.mode == "system_prompt":
+            return None
+        return value
 
     @model_validator(mode="after")
     def validate_compaction_model_input_modalities(self) -> Self:

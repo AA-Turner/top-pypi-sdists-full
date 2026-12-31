@@ -72,13 +72,12 @@ class KaldiPreprocessorNumpy(_NumpyPreprocessor):
     _float_eps = float(np.finfo(np.float32).eps)
 
     def __init__(self, name: str):  # noqa: D107
-        assert name in ("kaldi", "wespeaker", "firered")
-        super().__init__("wespeaker" if name == "firered" else name)
-        self._scale = 32768 if name == "firered" else 1
-        self._snip_edges = name != "kaldi"
+        assert name in ("kaldi_vosk", "kaldi_hamming", "kaldi_povey")
+        super().__init__("kaldi_vosk" if name == "kaldi_vosk" else "kaldi_full_band")
+        self._snip_edges = name != "kaldi_vosk"
         self._window = (
             np.hamming(self._win_length).astype(np.float32)
-            if name == "wespeaker"
+            if name == "kaldi_hamming"
             else np.hanning(self._win_length).astype(np.float32) ** 0.85
         )
 
@@ -101,8 +100,6 @@ class KaldiPreprocessorNumpy(_NumpyPreprocessor):
         self, waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]
     ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
         """Convert waveforms to model features."""
-        if self._scale != 1:
-            waveforms = waveforms * self._scale
         if not self._snip_edges:
             waveforms = self._symmetric_pad(waveforms, waveforms_lens)
             features_lens = (waveforms_lens + self._hop_length // 2) // self._hop_length
@@ -239,6 +236,11 @@ class WhisperPreprocessorNumpy(_NumpyPreprocessor):
         """Convert waveforms to model features."""
         waveforms = waveforms[:, : self._chunk_length * self._sample_rate]
         waveforms = np.pad(waveforms, ((0, 0), (0, self._chunk_length * self._sample_rate - waveforms.shape[-1])))
+        return self._log_mel(waveforms), np.full_like(
+            waveforms_lens, self._chunk_length * self._sample_rate // self._hop_length
+        )
+
+    def _log_mel(self, waveforms: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
         waveforms = np.pad(waveforms, ((0, 0), (self._n_fft // 2, self._n_fft // 2)), mode="reflect")
 
         strided_input = np.lib.stride_tricks.sliding_window_view(waveforms, self._win_length, axis=1)[
@@ -249,10 +251,34 @@ class WhisperPreprocessorNumpy(_NumpyPreprocessor):
 
         mel_spectrogram = np.matmul(spectrum, self._melscale_fbanks)
         log_mel_spectrogram = np.log10(np.maximum(mel_spectrogram, self._clamp_min))
-        features = (np.maximum(log_mel_spectrogram, log_mel_spectrogram.max() - 8.0) + 4.0) / 4.0
-        return features.transpose(0, 2, 1), np.full_like(
-            waveforms_lens, self._chunk_length * self._sample_rate // self._hop_length
-        )
+        peak = log_mel_spectrogram.max(axis=(1, 2), keepdims=True)
+        features: npt.NDArray[np.float32] = (np.maximum(log_mel_spectrogram, peak - 8.0) + 4.0) / 4.0
+        return features.transpose(0, 2, 1)
+
+
+class QwenPreprocessorNumpy(WhisperPreprocessorNumpy):
+    """Qwen3-ASR log-Mel features with independent recording boundaries."""
+
+    _min_samples = 8_000
+    _window_frames = 100
+
+    def __init__(self) -> None:  # noqa: D107
+        super().__init__("whisper128")
+
+    def __call__(
+        self, waveforms: npt.NDArray[np.float32], waveforms_lens: npt.NDArray[np.int64]
+    ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.int64]]:
+        """Reflect each recording before padding its features to full CNN windows."""
+        lengths = np.maximum(waveforms_lens, self._min_samples) // self._hop_length
+        frames = max(waveforms.shape[1], self._min_samples) // self._hop_length
+        width = frames + (-frames % self._window_frames)
+        features = np.zeros((len(waveforms), 128, width), dtype=np.float32)
+        for i, length in enumerate(waveforms_lens):
+            audio = waveforms[i, :length]
+            if length < self._min_samples:
+                audio = np.pad(audio, (0, self._min_samples - length))
+            features[i, :, : lengths[i]] = self._log_mel(audio[None])[0]
+        return features, lengths
 
 
 def create_numpy_preprocessor(name: str) -> Preprocessor:
@@ -260,10 +286,12 @@ def create_numpy_preprocessor(name: str) -> Preprocessor:
     match name:
         case _ if name.startswith("gigaam"):
             return GigaamPreprocessorNumpy(name)
-        case "kaldi" | "wespeaker" | "firered":
+        case _ if name.startswith("kaldi"):
             return KaldiPreprocessorNumpy(name)
         case _ if name.startswith("nemo"):
             return NemoPreprocessorNumpy(name)
+        case "qwen":
+            return QwenPreprocessorNumpy()
         case "ten":
             return TenPreprocessorNumpy(name)
         case _ if name.startswith("whisper"):

@@ -9,6 +9,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.campaign_site_source_mapping_at import CampaignSiteSourceMappingAt
     from ..models.campaign_site_source_mapping_eav import CampaignSiteSourceMappingEav
 
 
@@ -30,6 +31,8 @@ class CampaignSiteSourceMapping:
             name (str | Unset):
             consent (str | Unset):
             consent_yes (list[str] | Unset):
+            submitted (str | Unset): A Google sheet's column with the time of the answer.
+            at (CampaignSiteSourceMappingAt | Unset): Where each chosen column of a Google sheet was when it was connected.
             json (str | Unset):
             json_email (str | Unset):
             json_first_name (str | Unset):
@@ -51,6 +54,8 @@ class CampaignSiteSourceMapping:
     name: str | Unset = UNSET
     consent: str | Unset = UNSET
     consent_yes: list[str] | Unset = UNSET
+    submitted: str | Unset = UNSET
+    at: CampaignSiteSourceMappingAt | Unset = UNSET
     json: str | Unset = UNSET
     json_email: str | Unset = UNSET
     json_first_name: str | Unset = UNSET
@@ -81,6 +86,12 @@ class CampaignSiteSourceMapping:
         consent_yes: list[str] | Unset = UNSET
         if not isinstance(self.consent_yes, Unset):
             consent_yes = self.consent_yes
+
+        submitted = self.submitted
+
+        at: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.at, Unset):
+            at = self.at.to_dict()
 
         json = self.json
 
@@ -127,6 +138,10 @@ class CampaignSiteSourceMapping:
             field_dict["consent"] = consent
         if consent_yes is not UNSET:
             field_dict["consent_yes"] = consent_yes
+        if submitted is not UNSET:
+            field_dict["submitted"] = submitted
+        if at is not UNSET:
+            field_dict["at"] = at
         if json is not UNSET:
             field_dict["json"] = json
         if json_email is not UNSET:
@@ -152,6 +167,7 @@ class CampaignSiteSourceMapping:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.campaign_site_source_mapping_at import CampaignSiteSourceMappingAt  # noqa: PLC0415
         from ..models.campaign_site_source_mapping_eav import CampaignSiteSourceMappingEav  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -170,6 +186,15 @@ class CampaignSiteSourceMapping:
         consent = d.pop("consent", UNSET)
 
         consent_yes = cast(list[str], d.pop("consent_yes", UNSET))
+
+        submitted = d.pop("submitted", UNSET)
+
+        _at = d.pop("at", UNSET)
+        at: CampaignSiteSourceMappingAt | Unset
+        if isinstance(_at, Unset):
+            at = UNSET
+        else:
+            at = CampaignSiteSourceMappingAt.from_dict(_at)
 
         json = d.pop("json", UNSET)
 
@@ -205,6 +230,8 @@ class CampaignSiteSourceMapping:
             name=name,
             consent=consent,
             consent_yes=consent_yes,
+            submitted=submitted,
+            at=at,
             json=json,
             json_email=json_email,
             json_first_name=json_first_name,

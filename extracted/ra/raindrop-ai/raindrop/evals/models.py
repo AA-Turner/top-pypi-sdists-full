@@ -460,9 +460,9 @@ def suite_verdict_config(
         return None
     return {
         "baseline": baseline,
-        "evaluators": [
+        "graders": [
             {
-                "evaluator": evaluator_name(entry),
+                "grader": evaluator_name(entry),
                 **({"criteria": entry.criteria.wire()} if entry.criteria else {}),
             }
             for entry in suite.evaluators

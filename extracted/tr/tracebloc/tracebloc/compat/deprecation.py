@@ -15,13 +15,17 @@ deprecated aliases for the new snake-case or Pascal-cleaned versions::
     })
 
 Old-name imports still work but emit ``DeprecationWarning`` on access.
-Removed in 1.0.0 per the v2 migration plan.
+Removed in :data:`REMOVED_IN`.
 """
 
 from __future__ import annotations
 
 import warnings
 from typing import Callable, Dict, Tuple
+
+#: The major that removes every deprecated name, which each warning names.
+#: tests/test_deprecated_names_removal.py goes red once the SDK reaches it.
+REMOVED_IN = "8.0.0"
 
 
 def deprecated_aliases(
@@ -53,7 +57,7 @@ def deprecated_aliases(
         attr = getattr(module, target)
         warnings.warn(
             f"{name!r} is deprecated; use {target!r} instead. "
-            f"The old name will be removed in 1.0.0.",
+            f"The old name will be removed in {REMOVED_IN}.",
             DeprecationWarning,
             stacklevel=2,
         )
@@ -117,7 +121,7 @@ def resolve_renamed_kwarg(
     old_name: str,
     old_value: object,
     default: object,
-    remove_in: str = "1.0.0",
+    remove_in: str = REMOVED_IN,
 ) -> object:
     """Resolve a keyword argument that was renamed, keeping the old name working.
 

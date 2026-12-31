@@ -206,7 +206,7 @@ _HOMES = {
     "sys": "probe.foundation.service_api.start",
     "uninstall_barrier": "probe.foundation.service_api.start",
     "is_retired": "probe.foundation.service_api.start",
-    "write_runtime": "probe.foundation.service_api.start",
+    "write_runtime": "probe.foundation.service_api.cli_runtime",
     # probe.foundation.service_api.calls
     "CHECK_NOW_WAIT_S": "probe.foundation.service_api.calls",
     "WAIT_FOR_PID_S": "probe.foundation.service_api.calls",

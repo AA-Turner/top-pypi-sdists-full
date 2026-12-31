@@ -8,6 +8,8 @@ import os
 import tempfile
 from typing import Any
 
+from probe.generated.api_paths import RUN_ARTIFACTS
+
 from ......foundation.service_api.env import CALLER_FENCED_ENV
 from ......generated.code_state import (
     CHANGES_NOT_SAVED,
@@ -15,17 +17,18 @@ from ......generated.code_state import (
     CODE_STATE_KEY,
     DIFF_PATH_KEY,
     LISTED_AS_KEY,
-    NEW_FILE_OVER_1_MB,
+    NEW_FILE_OVER_1_MIB,
     SNAPSHOT_ID_KEY,
     SUBMODULES_KEY,
     TRACKED,
     build_code_diff_name,
     clean_repo_path,
     get_listed_path,
+    update_stored_reason,
 )
 from ..... import errors
 from .....capture import code as _snapshot
-from .....capture.code.diff import OVER_1_MB, ChangedFile, HeldFilePatch, build_held_file_patch, describe_missing
+from .....capture.code.diff import OVER_1_MIB, ChangedFile, HeldFilePatch, build_held_file_patch, describe_missing
 from .....capture.owndirs import CODE_PREFIX
 from .....secret_gate import check_upload
 from .hold_source import LocalFile
@@ -82,13 +85,13 @@ def clear_warning(client: Any, run_id: str, row: dict, path: str) -> None:
     missing = [file for file in files if file.not_saved and not file.is_optional]  # an older client counted data too
     rebuilt = describe_missing([file for file in missing if file.path == path or file.path not in allowed])
     # 0.970.0 said `over 1 MB` of a new file too.
-    if str(state.get("reason")).replace(NEW_FILE_OVER_1_MB, OVER_1_MB) != rebuilt.replace(NEW_FILE_OVER_1_MB, OVER_1_MB):
+    if update_stored_reason(str(state.get("reason"))).replace(NEW_FILE_OVER_1_MIB, OVER_1_MIB) != rebuilt.replace(NEW_FILE_OVER_1_MIB, OVER_1_MIB):
         return
     left = [file for file in missing if file.is_missing and file.path not in allowed]
     new = {**state, "state": CHANGES_NOT_SAVED if left else TRACKED, "reason": describe_missing(left) if left else None}
     body = {"kind": "code_snapshot", "name": row.get("name") or "code-snapshot", "uri": row.get("uri"),
             "is_reference": True, "meta": {**meta, CODE_STATE_KEY: new}}  # fmt: skip
-    client.write("POST", f"/v1/runs/{run_id}/artifacts", body)
+    client.write("POST", RUN_ARTIFACTS.format(run_ref=run_id), body)
 
 
 def load_allowed_paths(client: Any, run_id: str, snapshot_id: str) -> set[str]:

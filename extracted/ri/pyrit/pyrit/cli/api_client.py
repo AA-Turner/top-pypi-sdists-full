@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 from urllib.parse import urlparse
 
 if TYPE_CHECKING:
@@ -80,9 +80,11 @@ class PyRITApiClient:
             base_url (str): Base URL of the PyRIT backend (e.g., ``"http://localhost:8000"``).
             request_timeout (float | None): Read timeout in seconds applied to every
                 non-polling request (catalog, results, cancel, start, etc.). Polling
-                the live scenario-run endpoint always uses ``read=None`` regardless
-                of this value, because the server may legitimately take many seconds
-                to respond while a scenario is executing. Defaults to ``60.0``.
+                the live scenario-run endpoint and checking a target's health always
+                use ``read=None`` regardless of this value, because the server may
+                legitimately take many seconds to respond while a scenario is
+                executing or a test request waits out the target's request pacing.
+                Defaults to ``60.0``.
             auth_mode: Authentication behavior for protected remote backends.
             interactive: Optional terminal-interactivity override.
         """
@@ -95,7 +97,7 @@ class PyRITApiClient:
         self._compatibility_id: str | None = None
         self._compatibility_error: CompatibilityError | None = None
 
-    async def __aenter__(self) -> PyRITApiClient:
+    async def __aenter__(self) -> Self:
         """
         Open the underlying ``httpx.AsyncClient``.
 
@@ -174,17 +176,20 @@ class PyRITApiClient:
     # Scenarios
     # ------------------------------------------------------------------
 
-    async def list_scenarios_async(self, *, limit: int = 200) -> list[RegisteredScenario]:
+    async def list_scenarios_async(self, *, limit: int | None = None) -> list[RegisteredScenario]:
         """
         List all available scenarios.
 
+        Args:
+            limit (int | None): Maximum number of scenarios to return. None returns all scenarios.
+
         Returns:
-            list[RegisteredScenario]: All scenarios in the catalog.
+            list[RegisteredScenario]: Scenarios in catalog order.
         """
         from pyrit.models.catalog import RegisteredScenario
 
-        payload = await self._get_json_async(path="/api/scenarios/catalog", params={"limit": limit})
-        return [RegisteredScenario.model_validate(item) for item in payload.get("items", [])]
+        items = await self._get_catalog_items_async(path="/api/scenarios/catalog", limit=limit)
+        return [RegisteredScenario.model_validate(item) for item in items]
 
     async def get_scenario_async(self, *, scenario_name: str) -> RegisteredScenario | None:
         """
@@ -212,17 +217,20 @@ class PyRITApiClient:
     # Initializers
     # ------------------------------------------------------------------
 
-    async def list_initializers_async(self, *, limit: int = 200) -> list[RegisteredInitializer]:
+    async def list_initializers_async(self, *, limit: int | None = None) -> list[RegisteredInitializer]:
         """
         List all available initializers.
 
+        Args:
+            limit (int | None): Maximum number of initializers to return. None returns all initializers.
+
         Returns:
-            list[RegisteredInitializer]: All initializers in the catalog.
+            list[RegisteredInitializer]: Initializers in catalog order.
         """
         from pyrit.models.catalog import RegisteredInitializer
 
-        payload = await self._get_json_async(path="/api/initializers", params={"limit": limit})
-        return [RegisteredInitializer.model_validate(item) for item in payload.get("items", [])]
+        items = await self._get_catalog_items_async(path="/api/initializers", limit=limit)
+        return [RegisteredInitializer.model_validate(item) for item in items]
 
     async def register_initializer_async(self, *, name: str, script_content: str) -> RegisteredInitializer:
         """
@@ -255,17 +263,100 @@ class PyRITApiClient:
     # Targets
     # ------------------------------------------------------------------
 
-    async def list_targets_async(self, *, limit: int = 200) -> list[TargetInstance]:
+    async def list_targets_async(self, *, limit: int | None = None) -> list[TargetInstance]:
         """
         List all available targets.
 
+        Args:
+            limit (int | None): Maximum number of targets to return. None returns all targets.
+
         Returns:
-            list[TargetInstance]: All targets registered on the server.
+            list[TargetInstance]: Registered targets in catalog order.
         """
         from pyrit.models.catalog import TargetInstance
 
-        payload = await self._get_json_async(path="/api/targets", params={"limit": limit})
-        return [TargetInstance.model_validate(item) for item in payload.get("items", [])]
+        items = await self._get_catalog_items_async(path="/api/targets", limit=limit)
+        return [TargetInstance.model_validate(item) for item in items]
+
+    async def get_target_async(self, *, target_registry_name: str) -> TargetInstance | None:
+        """
+        Get one registered target.
+
+        Returns:
+            TargetInstance | None: The target as seen by this caller, or ``None`` if it is not registered.
+
+        Raises:
+            httpx.HTTPStatusError: For non-404 HTTP error responses.
+        """
+        from pyrit.models.catalog import TargetInstance
+
+        resp = await self._send_async(method="GET", path=self._target_path(target_registry_name))
+        if resp.status_code == 404:
+            return None
+        self._raise_for_status(resp)
+        return TargetInstance.model_validate(resp.json())
+
+    async def check_target_health_async(self, *, target_registry_name: str) -> TargetInstance | None:
+        """
+        Check now whether a registered target can be used.
+
+        When the check sends a test request, the server first waits out the target's request pacing, a minute for a
+        target paced to one request a minute, and gives up on the answer after its own deadline. So, like polling a
+        scenario run, this uses ``read=None`` rather than the configured read timeout.
+
+        Returns:
+            TargetInstance | None: The target with the check's result in ``health``, or ``None`` if it is not
+                registered.
+
+        Raises:
+            httpx.HTTPStatusError: For non-404 HTTP error responses.
+        """
+        from pyrit.models.catalog import TargetInstance
+
+        resp = await self._send_async(
+            method="POST",
+            path=f"{self._target_path(target_registry_name)}/check-health",
+            timeout=self._without_read_timeout(),
+        )
+        if resp.status_code == 404:
+            return None
+        self._raise_for_status(resp)
+        return TargetInstance.model_validate(resp.json())
+
+    async def set_target_credential_async(
+        self,
+        *,
+        target_registry_name: str,
+        credential: str,
+        header: str | None = None,
+        expected_private: bool | None = None,
+    ) -> TargetInstance:
+        """
+        Replace the API key, or one request header, of a target that allows credential updates.
+
+        Args:
+            target_registry_name: The registry name of the target.
+            credential: The new API key, access token, or header value. It is sent only in the request body.
+            header: The request header to set, or None to set the API key. Defaults to None.
+            expected_private: Whether the target is expected to be private; the server refuses the update
+                with 409 when it isn't. None skips the check. Defaults to None.
+
+        Returns:
+            TargetInstance: The updated target.
+        """
+        from pyrit.models.catalog import TargetInstance
+
+        self._require_secure_credential_transport()
+        body: dict[str, Any] = {"headers": {header: credential}} if header else {"api_key": credential}
+        if expected_private is not None:
+            body["private"] = expected_private
+        resp = await self._send_async(
+            method="PUT",
+            path=f"{self._target_path(target_registry_name)}/credentials",
+            json=body,
+        )
+        self._raise_for_status(resp)
+        return TargetInstance.model_validate(resp.json())
 
     # ------------------------------------------------------------------
     # Datasets
@@ -326,10 +417,14 @@ class PyRITApiClient:
         from pyrit.models.catalog import ScenarioRunSummary
 
         client = self._get_client()
-        resp = await client.post(
-            "/api/scenarios/runs",
-            json=request.model_dump(mode="json", exclude_none=True),
-        )
+        payload = request.model_dump(mode="json", exclude_none=True)
+        if isinstance(request.seed_groups, list):
+            # Sent whole: a seed group stored without a dataset name needs its explicit null dataset_name.
+            payload["seed_groups"] = [entry.model_dump(mode="json") for entry in request.seed_groups]
+        if request.scenario_error_policy is not None:
+            # Sent whole: a null setting turns its limit off, and leaving it out would restore the default.
+            payload["scenario_error_policy"] = request.scenario_error_policy.model_dump(mode="json")
+        resp = await client.post("/api/scenarios/runs", json=payload)
         self._raise_for_status(resp)
         return ScenarioRunSummary.model_validate(resp.json())
 
@@ -340,7 +435,8 @@ class PyRITApiClient:
         This is the endpoint the CLI polls while waiting for a run to finish.
         It uses ``read=None`` (wait indefinitely for a response) so a server
         busy executing a long-running scenario doesn't trip the client's
-        default read timeout. The other endpoints keep the configured timeout.
+        default read timeout. Other endpoints, except checking a target's
+        health, keep the configured timeout.
 
         Returns:
             ScenarioRunSummary: The current state of the scenario run.
@@ -348,23 +444,11 @@ class PyRITApiClient:
         Raises:
             ServerNotAvailableError: If the server cannot be reached.
         """
-        import httpx
-
         from pyrit.models.catalog import ScenarioRunSummary
 
-        client = self._get_client()
-        try:
-            resp = await client.get(
-                f"/api/scenarios/runs/{scenario_result_id}",
-                params=None,
-                timeout=httpx.Timeout(connect=10.0, read=None, write=30.0, pool=10.0),
-            )
-        except httpx.ConnectError as exc:
-            raise ServerNotAvailableError(
-                f"Cannot connect to PyRIT server at {self._base_url}.\n"
-                "Hint: Use '--start-server' to launch a local backend, "
-                "or pass '--server-url <url>'."
-            ) from exc
+        resp = await self._send_async(
+            method="GET", path=f"/api/scenarios/runs/{scenario_result_id}", timeout=self._without_read_timeout()
+        )
         self._raise_for_status(resp)
         return ScenarioRunSummary.model_validate(resp.json())
 
@@ -429,6 +513,28 @@ class PyRITApiClient:
     # ------------------------------------------------------------------
     # Attacks / conversations
     # ------------------------------------------------------------------
+
+    async def get_attack_async(self, *, attack_result_id: str) -> dict[str, Any] | None:
+        """
+        Get one attack result's summary, including its metadata and step links.
+
+        Returns the raw ``AttackSummary`` payload so the thin client stays decoupled from
+        ``pyrit.backend.models``; ``pyrit.cli._sources`` hydrates the domain fields it needs.
+
+        Args:
+            attack_result_id (str): The attack result to read.
+
+        Returns:
+            dict[str, Any] | None: The ``AttackSummary`` payload, or ``None`` if the attack isn't stored.
+
+        Raises:
+            httpx.HTTPStatusError: For non-404 HTTP error responses.
+        """
+        resp = await self._send_async(method="GET", path=f"/api/attacks/{attack_result_id}")
+        if resp.status_code == 404:
+            return None
+        self._raise_for_status(resp)
+        return resp.json()
 
     async def get_conversation_messages_async(
         self,
@@ -567,6 +673,76 @@ class PyRITApiClient:
             return True
         return parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
 
+    def _require_secure_credential_transport(self) -> None:
+        """
+        Refuse to send a target credential where it is not protected in transit.
+
+        Raises:
+            CliAuthenticationError: If the backend is neither HTTPS nor on this machine.
+        """
+        from pyrit.cli._auth import CliAuthenticationError
+
+        if not self._uses_secure_auth_transport():
+            raise CliAuthenticationError(
+                "Refusing to send a target credential over a non-HTTPS connection. Use HTTPS for remote backends."
+            )
+
+    @staticmethod
+    def _target_path(target_registry_name: str) -> str:
+        """
+        Build the URL path of one target.
+
+        Returns:
+            str: The target path with its name URL-encoded.
+        """
+        from urllib.parse import quote
+
+        return f"/api/targets/{quote(target_registry_name, safe='')}"
+
+    @staticmethod
+    def _without_read_timeout() -> Any:
+        """
+        Build the timeout for a request whose answer can legitimately take minutes, which waits for it.
+
+        Returns:
+            Any: An ``httpx.Timeout`` without a read timeout.
+        """
+        import httpx
+
+        return httpx.Timeout(connect=10.0, read=None, write=30.0, pool=10.0)
+
+    async def _send_async(
+        self, *, method: str, path: str, json: dict[str, Any] | None = None, timeout: Any = None
+    ) -> Any:
+        """
+        Send a request, mapping connection failures to ``ServerNotAvailableError``.
+
+        Args:
+            method (str): The HTTP method.
+            path (str): The request path.
+            json (dict[str, Any] | None): The JSON body, if any.
+            timeout (Any): An ``httpx.Timeout`` for this request, such as ``_without_read_timeout()``, or None for
+                the client's configured timeout.
+
+        Returns:
+            Any: The ``httpx.Response``.
+
+        Raises:
+            ServerNotAvailableError: On connection failure.
+        """
+        import httpx
+
+        try:
+            return await self._get_client().request(
+                method, path, json=json, timeout=httpx.USE_CLIENT_DEFAULT if timeout is None else timeout
+            )
+        except httpx.ConnectError as exc:
+            raise ServerNotAvailableError(
+                f"Cannot connect to PyRIT server at {self._base_url}.\n"
+                "Hint: Use '--start-server' to launch a local backend, "
+                "or pass '--server-url <url>'."
+            ) from exc
+
     async def _add_authorization_header_async(self, request: Any) -> None:
         """Attach a current bearer token to protected backend requests."""
         if self._token_provider is None or request.url.path in {"/api/auth/config", "/api/health"}:
@@ -593,6 +769,44 @@ class PyRITApiClient:
                 "Use 'async with PyRITApiClient(...)' or call __aenter__ first."
             )
         return self._client
+
+    async def _get_catalog_items_async(self, *, path: str, limit: int | None) -> list[dict[str, Any]]:
+        """
+        Read a cursor-paginated catalog up to the optional total limit.
+
+        Args:
+            path (str): Catalog endpoint.
+            limit (int | None): Maximum number of items, or None to fetch all pages.
+
+        Returns:
+            list[dict[str, Any]]: Catalog items in page order.
+
+        Raises:
+            ValueError: If the limit is nonpositive or a required cursor is missing or repeated.
+        """
+        if limit is not None and limit < 1:
+            raise ValueError("Catalog limit must be positive.")
+
+        items: list[dict[str, Any]] = []
+        seen_cursors: set[str] = set()
+        cursor: str | None = None
+        while True:
+            page_size = 200 if limit is None else min(200, limit - len(items))
+            params: dict[str, int | str] = {"limit": page_size}
+            if cursor is not None:
+                params["cursor"] = cursor
+            payload = await self._get_json_async(path=path, params=params)
+            items.extend(payload.get("items", []))
+            if limit is not None and len(items) >= limit:
+                return items[:limit]
+            pagination = payload.get("pagination", {})
+            if not pagination.get("has_more"):
+                return items
+            next_cursor = pagination.get("next_cursor")
+            if not isinstance(next_cursor, str) or not next_cursor or next_cursor in seen_cursors:
+                raise ValueError(f"Catalog response from {path} has a missing or repeated next-page cursor.")
+            seen_cursors.add(next_cursor)
+            cursor = next_cursor
 
     async def _get_json_async(self, *, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         """
@@ -642,7 +856,7 @@ class PyRITApiClient:
             if detail_value is not None:
                 return str(detail_value)
 
-        text = getattr(resp, "text", "")
+        text: object = getattr(resp, "text", "")
         if isinstance(text, bytes):
             text = text.decode(errors="replace")
         if isinstance(text, str):

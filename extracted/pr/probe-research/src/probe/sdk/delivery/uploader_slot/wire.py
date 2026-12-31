@@ -7,6 +7,8 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+from probe.generated.api_paths import RUN, RUN_TOKENS_END, RUN_WRITER_BEAT, RUN_WRITER_RELEASE
+
 from ....foundation.compat.compat import StrEnum
 from ... import errors
 
@@ -52,7 +54,7 @@ def send_beat(
             epoch = slot.write_epoch or _fetch_write_epoch(transport, slot.run_id)
             body = {"role": "uploader", "write_epoch": epoch, "interval_seconds": INTERVAL_SECONDS,
                     "host": slot.host, "pid": slot.pid}
-            answer = transport.post(f"/v1/runs/{slot.run_id}/writers/{slot.session_id}/beat", body,
+            answer = transport.post(RUN_WRITER_BEAT.format(run_ref=slot.run_id, session_id=slot.session_id), body,
                                     idempotent=True) or {}
     except errors.RosError as exc:
         return _to_answer(exc, is_open=is_open), slot.write_epoch
@@ -71,13 +73,13 @@ def send_release_and_end(transport: Any, slot: SlotIdentity) -> str | None:
         with deadline_scope(time.monotonic() + REQUEST_BUDGET_SECONDS), disable_retries():
             epoch = slot.write_epoch or _fetch_write_epoch(transport, slot.run_id)
             try:
-                transport.post(f"/v1/runs/{slot.run_id}/writers/{slot.session_id}/release",
+                transport.post(RUN_WRITER_RELEASE.format(run_ref=slot.run_id, session_id=slot.session_id),
                                {"write_epoch": epoch, "exit_status": "completed"}, idempotent=True)
             except errors.RosError as exc:
                 if _is_unanswered(exc):
                     return None
             for attempt in range(2):
-                answer = transport.post(f"/v1/runs/{slot.run_id}/tokens/end",
+                answer = transport.post(RUN_TOKENS_END.format(run_ref=slot.run_id),
                                         {"session_id": slot.session_id, "write_epoch": epoch}) or {}
                 result = answer.get("result")
                 if result != "busy":
@@ -96,7 +98,7 @@ def make_identity(run_id: str, session_id: str, write_epoch: int | None) -> Slot
 
 
 def _fetch_write_epoch(transport: Any, run_id: str) -> int:
-    row = transport.get(f"/v1/runs/{run_id}") or {}
+    row = transport.get(RUN.format(run_ref=run_id)) or {}
     return int(row.get("write_epoch") or 1)
 
 

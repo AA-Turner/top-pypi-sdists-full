@@ -4,6 +4,7 @@ from .deployment import (
     SUPPORT_CONTACT,
     Deployment,
     DeploymentUnreachable,
+    PluginSource,
     get_deployment,
     get_docs_prefix,
     get_support_contact,
@@ -13,5 +14,5 @@ from .deployment import (
     load_deployment,
 )
 
-__all__ = ["SUPPORT_CONTACT", "Deployment", "DeploymentUnreachable", "get_deployment", "get_docs_prefix", "get_support_contact",
+__all__ = ["SUPPORT_CONTACT", "Deployment", "DeploymentUnreachable", "PluginSource", "get_deployment", "get_docs_prefix", "get_support_contact",
            "has_learned_server", "is_learned_mcp_url", "update_deployment", "load_deployment"]

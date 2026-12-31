@@ -18,14 +18,15 @@ from typing import Any, ClassVar, get_args
 
 from pydantic import AliasChoices, AliasPath, BaseModel, JsonValue, PrivateAttr, TypeAdapter
 
+from .. import completion
 from .model_facts import ModelFactSettings
 from .profile import TEXT_AND_IMAGE, AdapterCapabilities, WireFormat
 from .provider import CompletionProvider
 
 # Discriminators owned by the closed built-in union, which an extension must not shadow.
 # `config.py` derives the set from its canonical class tuple and reserves it here while
-# being imported, which always precedes any subclass definition: `CompletionConfigBase`
-# is only reachable through the package `__init__`, and that imports `config` first.
+# being imported; `_register_completion_extension` imports `config` on first registration
+# if it has not been imported yet.
 _RESERVED_TYPES: frozenset[str] = frozenset()
 
 
@@ -230,6 +231,10 @@ def _register_completion_extension(config_cls: type[CompletionConfigBase]) -> No
             "Literal[str] discriminator"
         )
     type_value = literal_args[0]
+    if not _RESERVED_TYPES:
+        # Read through the lazy `completion` package so any workflow sandbox passes the
+        # import through instead of loading a sandbox-local copy of `config`.
+        _ = completion.parse_completion_config
     if type_value in _RESERVED_TYPES:
         raise ValueError(
             f"{type_value!r} is a built-in completion provider type and cannot be overridden"

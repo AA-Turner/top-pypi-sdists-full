@@ -113,6 +113,7 @@ from .paginator import (
     SearchRoutingProfilesPaginator,
     SearchRulesPaginator,
     SearchSecurityProfilesPaginator,
+    SearchTaskTemplatesPaginator,
     SearchTestCasesPaginator,
     SearchUserHierarchyGroupsPaginator,
     SearchUsersPaginator,
@@ -648,6 +649,8 @@ from .type_defs import (
     SearchRulesResponseTypeDef,
     SearchSecurityProfilesRequestTypeDef,
     SearchSecurityProfilesResponseTypeDef,
+    SearchTaskTemplatesRequestTypeDef,
+    SearchTaskTemplatesResponseTypeDef,
     SearchTestCasesRequestTypeDef,
     SearchTestCasesResponseTypeDef,
     SearchUserHierarchyGroupsRequestTypeDef,
@@ -3994,6 +3997,17 @@ class ConnectClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#search_security_profiles)
         """
 
+    def search_task_templates(
+        self, **kwargs: Unpack[SearchTaskTemplatesRequestTypeDef]
+    ) -> SearchTaskTemplatesResponseTypeDef:
+        """
+        Searches task templates in an Connect Customer instance, with optional
+        filtering.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/search_task_templates.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#search_task_templates)
+        """
+
     def search_test_cases(
         self, **kwargs: Unpack[SearchTestCasesRequestTypeDef]
     ) -> SearchTestCasesResponseTypeDef:
@@ -6105,6 +6119,17 @@ class ConnectClient(BaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["search_security_profiles"]
     ) -> SearchSecurityProfilesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["search_task_templates"]
+    ) -> SearchTaskTemplatesPaginator:
         """
         Create a paginator for an operation.
 

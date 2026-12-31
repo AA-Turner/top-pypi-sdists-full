@@ -9,7 +9,6 @@ names the package writer puts at the top of this file.
 
 from __future__ import annotations
 
-import ast
 import pprint
 from typing import Any, Mapping
 
@@ -19,7 +18,9 @@ from tracebloc.convert.interfaces import (
     UseCaseTask,
     ValueSource,
 )
+from tracebloc.convert.literals import as_source
 from tracebloc.convert.outputs import OUTPUT_ADAPTER
+from tracebloc.convert.owncode.returns import returns_structure as returns_structure
 from tracebloc.utils.constants import Framework, TaskCategory
 from tracebloc.validation.header_rules import NO_OUTPUT_CLASSES, SELF_SUPERVISED_NLP
 from tracebloc.validation.header_rules import SHAPE_VALUES
@@ -98,30 +99,9 @@ def forward_inputs(category: TaskCategory) -> int:
     return 2 if category in TWO_INPUT_TASKS else 1
 
 
-def returns_structure(forward: ast.FunctionDef | None) -> bool:
-    """Whether ``forward`` may return a tuple, a dict or an output object."""
-    if forward is None:
-        return True
-    for node in ast.walk(forward):
-        if isinstance(node, ast.Return) and node.value is not None:
-            value = node.value
-            if isinstance(value, (ast.Tuple, ast.List, ast.Dict)):
-                return True
-            if isinstance(value, ast.Call):
-                func = value.func
-                name = (
-                    func.attr
-                    if isinstance(func, ast.Attribute)
-                    else getattr(func, "id", "")
-                )
-                if name.endswith("Output") or name == "dict":
-                    return True
-    return False
-
-
 def call_text(arguments: Mapping[str, Any], class_count: str | None) -> str:
     parts = [
-        f"{name}={value!r}" for name, value in arguments.items() if name != class_count
+        f"{name}={as_source(value)!r}" for name, value in arguments.items() if name != class_count
     ]
     if class_count:
         parts.append(f"{class_count}=output_classes")
@@ -175,7 +155,7 @@ def entry_source(
 
 
 def config_literal(config: Mapping[str, Any]) -> str:
-    return "CONFIG = " + pprint.pformat(dict(config), sort_dicts=False, width=88)
+    return "CONFIG = " + pprint.pformat(as_source(dict(config)), sort_dicts=False, width=88)
 
 
 def header(

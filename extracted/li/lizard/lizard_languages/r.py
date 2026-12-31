@@ -2,8 +2,10 @@
 Language parser for R
 '''
 
+from collections import deque
+
 from .code_reader import CodeReader, CodeStateMachine
-from .r_declaration import RDeclarationMixin, is_r_identifier_token
+from .r_declaration import MAX_RECENT_TOKENS, RDeclarationMixin, is_r_identifier_token
 from .script_language import ScriptLanguageMixIn
 
 
@@ -12,6 +14,7 @@ class RReader(CodeReader, ScriptLanguageMixIn):
 
     ext = ['r', 'R']
     language_names = ['r', 'R']
+    keeps_spaces = True
 
     # Separated condition categories
     _control_flow_keywords = {'if', 'else if', 'for', 'while', 'repeat', 'switch',
@@ -19,13 +22,31 @@ class RReader(CodeReader, ScriptLanguageMixIn):
     # R has both short-circuit (&&, ||) and element-wise (&, |) operators
     # Both types count toward CCN as they represent conditional logic (vectorized or not)
     # Users can use -Enonstrict to exclude logical operators if desired
-    _logical_operators = {'&&', '||', '&', '|'}
+    # `x %||% y` is null coalescing: `if (is.null(x)) y else x`
+    _logical_operators = {'&&', '||', '&', '|', '%||%'}
     _case_keywords = set()
     _ternary_operators = set()
+
+    branch_headers = ('if', 'while', 'for')
+
+    @staticmethod
+    def ends_branch(previous, token):
+        return (token != 'else' and previous not in ('if', 'while', 'for', 'else', 'repeat')
+                and RReader.ends_operand(previous))
+
+    @staticmethod
+    def ends_operand(token):
+        return (is_r_identifier_token(token) or token in (')', ']', '}')
+                or token[-1] in '"\'`')
 
     def __init__(self, context):
         super(RReader, self).__init__(context)
         self.parallel_states = [RStates(context)]
+
+    @property
+    def previous_code_token(self):
+        tokens = self.parallel_states[0].recent_tokens
+        return next((token for token, _ in reversed(tokens) if not token.isspace()), None)
 
     def preprocess(self, tokens):
         """Preprocess tokens - for now just pass them through."""
@@ -42,7 +63,8 @@ class RReader(CodeReader, ScriptLanguageMixIn):
             r"|`(?:\\.|[^`\\])*`"  # Backtick-quoted identifiers
             r"|<-"          # Assignment operator <-
             r"|->"          # Assignment operator ->
-            r"|%[a-zA-Z_*/>]+%"  # Special operators like %in%, %*%, %>%, %/%, etc.
+            r"|%[^%\n]*%"  # Special operators: %%, %in%, %>%, %||% and any other %text%
+            r"|\|>"        # Pipe
             r"|\.\.\."      # Ellipsis for variable arguments
             r"|:::"         # Internal namespace operator (must come before ::)
             r"|::"          # Namespace operator
@@ -60,7 +82,7 @@ class RStates(RDeclarationMixin, CodeStateMachine):
 
     def __init__(self, context):
         super(RStates, self).__init__(context)
-        self.recent_tokens = []  # Track recent tokens to find function names
+        self.recent_tokens = deque(maxlen=MAX_RECENT_TOKENS)  # With their lines, to find function names
         self.brace_count = 0  # Track brace nesting for function bodies
         self.in_braced_function = False  # Track if current function uses braces
         self.additional_function_names = []  # Store additional names for multiple assignment

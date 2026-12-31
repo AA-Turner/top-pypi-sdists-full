@@ -26,7 +26,6 @@ namespace codec {
 constexpr int GROUPS = D / 32;          // a thread reads 32 codes of a row: 4 * width bytes, four 16-byte chunks
 constexpr int ROWS = NTHREADS / GROUPS; // of a pass
 constexpr int TILE_PASSES = TN / ROWS;
-static_assert(D <= 256, "stored keys are served up to head dim 256");
 static_assert(ROWS * TILE_PASSES == TN && ROWS % 8 == 0, "a tile is a whole number of passes");
 static_assert(BF16_BW_K >= 2 && BF16_BW_K <= 8 && BF16_BW_V >= 2 && BF16_BW_V <= 8, "codec widths 2..8");
 static_assert((!BF16_PAIR_K || BF16_BW_K <= 4) && (!BF16_PAIR_V || BF16_BW_V <= 4), "pairs are served up to width 4");
@@ -215,16 +214,10 @@ __device__ __forceinline__ void copy_own(const Bf16Params& p, const Side& s, int
   }
 }
 
-// The tile's bf16 rows into ``buf``. The caller's group of asynchronous copies is closed, an empty one too.
+// A tile that holds stored rows, as bf16 rows into ``buf``.
 template <int BW, bool PAIR>
-__device__ __forceinline__ void place(const Bf16Params& p, const Side& s, int b, const Tile& t, int tid,
-                                      const Codes<BW>& c, uint32_t buf) {
-  if (t.all_own()) {
-    copy_own(p, s, b, t, tid, buf);
-    cp_async_commit();
-    return;
-  }
-  cp_async_commit();
+__device__ __forceinline__ void decode_tile(const Bf16Params& p, const Side& s, int b, const Tile& t, int tid,
+                                       const Codes<BW>& c, uint32_t buf) {
   if constexpr (TAKES_TURNS) {
     meet();  // the other side's tile is decoded
     stage_side(s.levels, s.lut_bytes, s.lut, tid);
@@ -249,6 +242,16 @@ __device__ __forceinline__ void place(const Bf16Params& p, const Side& s, int b,
       store16(dst + (((4 * part + i) ^ (row & 7)) << 4), make_uint4(x[0], x[1], y[0], y[1]));
     }
   }
+}
+
+// The tile's bf16 rows into ``buf``. The caller's group of asynchronous copies is closed, an empty one too.
+template <int BW, bool PAIR>
+__device__ __forceinline__ void place(const Bf16Params& p, const Side& s, int b, const Tile& t, int tid,
+                                      const Codes<BW>& c, uint32_t buf) {
+  const bool own = t.all_own();
+  if (own) copy_own(p, s, b, t, tid, buf);
+  cp_async_commit();
+  if (!own) decode_tile<BW, PAIR>(p, s, b, t, tid, c, buf);
 }
 
 template <int BW, bool PAIR, bool PAGED>

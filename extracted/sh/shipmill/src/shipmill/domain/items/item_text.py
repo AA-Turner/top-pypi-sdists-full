@@ -9,7 +9,6 @@ from typing import Any
 from shipmill.domain import author as authors
 from shipmill.domain.author import Association, Author, app_of
 from shipmill.domain.errors import ShipmillError
-from shipmill.domain.grammar import LOGIN
 from shipmill.domain.items import answers, command_marks, item_marks, readings
 from shipmill.domain.items.item import (
     ItemFacts,
@@ -17,6 +16,7 @@ from shipmill.domain.items.item import (
     opening,
 )
 from shipmill.domain.items.label import HUMAN, ROLE, LabelName, Labels
+from shipmill.domain.items.state import relays_done
 from shipmill.domain.marks import question_family, thread_marks
 from shipmill.domain.marks import verdicts as verdict_marks
 from shipmill.domain.marks.codec import AGENT_LINE, Malformed, Marker, parse
@@ -461,14 +461,6 @@ def without_refused_ids(node: dict[str, Any]) -> dict[str, Any]:
     return {**node, "comments": {**comments, "nodes": nodes}}
 
 
-def accepted_logins(issue: Mapping[str, Any]) -> tuple[str, ...]:
-    """S-165-5: the logins of the `+1` reactions on an issue's body, each once, in GitHub's order;
-    a reaction whose user GitHub gives none (a deleted account) names nobody. None asked, none"""
-    nodes = (issue.get("reactions") or {}).get("nodes") or []
-    found = (dig(n, "user", "login") for n in nodes if isinstance(n, dict))
-    return tuple(dict.fromkeys(str(login) for login in found if isinstance(login, str) and LOGIN.fullmatch(login)))
-
-
 def edited_at(node: Mapping[str, Any]) -> dt.datetime | None:
     """A text's lastEditedAt in UTC; None when never edited or not read"""
     found = node.get("lastEditedAt")
@@ -551,8 +543,14 @@ def person_facts(facts: ItemFacts, bot_login: str | None, parent: Parent | None)
 
     read = readings.remark_readings(facts.comments, bot_login)
 
-    def done(r: Remark) -> bool:  # done_report over a remark: its reading's done=yes
-        return r.id is not None and readings.says(read.get(r.id), "done")
+    def done(r: Remark) -> str | None:
+        """done_report over a remark: the login of who reported it done, by its reading's done=yes or
+        the App's relayed `done` pair (#3876); None for no done report"""
+        relayed = thread_marks.done_of(r.opening)
+        if relayed is not None:
+            return relayed if relays_done(r.author, bot_login) else None
+        said = r.id is not None and readings.says(read.get(r.id), "done")
+        return r.author.login if said and (any(same_login(r.author.login, p) for p in people) or counts(r)) else None
 
     return Person(
         tuple(roles),
@@ -561,11 +559,7 @@ def person_facts(facts: ItemFacts, bot_login: str | None, parent: Parent | None)
         missed,
         stale,
         tuple((i, r.at) for i, r in enumerate(facts.comments) if opens_as(r, thread_marks.HANDOFF) and counts(r)),
-        tuple(
-            (i, r.author.login)
-            for i, r in enumerate(facts.comments)
-            if done(r) and (any(same_login(r.author.login, p) for p in people) or counts(r))
-        ),
+        tuple((i, by) for i, r in enumerate(facts.comments) if (by := done(r)) is not None),
         still,
     )
 

@@ -14,6 +14,9 @@ Reglas que no se rompen:
 - Prórrogas («gracias»): cada empresa tiene `gracias_maximas` (2) de 24 h; `gracias_usadas_efectivas` cuenta también
   las empresas de antes, que sólo guardaban `motivo=gracia_vencida` (= 1 usada).
 - Recibir mensajes de los clientes finales NO es una acción de este catálogo: nunca se corta.
+- La prueba gratis bloqueada (`motivo=prueba`) deja USAR la app (ver chats, configurar, pagar) y frena todo lo que
+  envía o gasta: responder, plantillas, IA, campañas, automatizaciones. Quien envía como persona pregunta por
+  `ENVIAR_COMO_PERSONA` / `ENVIAR_PLANTILLA`, no por `USAR_LA_APP`.
 """
 from __future__ import annotations
 
@@ -106,7 +109,9 @@ class CorteDeServicio(BaseModel):
             return True
         estado = self.estado_efectivo(ahora)
         if estado == EstadoDeCorte.BLOQUEADA:
-            return False
+            # La prueba gratis que terminó no es una deuda: entra a la app y ve todo, pero no responde ni envía nada
+            # hasta que elija un plan (self-onboarding, 2026-12-11).
+            return self.motivo == MotivoDeCorte.PRUEBA and accion == AccionCortable.USAR_LA_APP
         if estado == EstadoDeCorte.RESTRINGIDA:
             return accion not in _LO_QUE_GASTA_SOLO
         return True

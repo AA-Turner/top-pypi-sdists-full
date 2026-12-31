@@ -165,8 +165,9 @@ def timeline_event(item: Dict[str, Any], status: str, actor: Optional[str] = Non
     with approve and reject while it is pending, then who decided."""
     status = str(status or "PENDING").upper()
     ev = item.get("evidence") or {}
-    what = _TITLES.get(str(item.get("gateway") or RISK_GATE).upper(), "review")
-    title = {"PENDING": f"Held for {what}",
+    name = str(item.get("gateway") or RISK_GATE).upper()
+    what = name.replace("_", " ").lower() if item.get("approval_id") else _TITLES.get(name, "review")
+    title = {"PENDING": (item.get("title") or f"{what.capitalize()} waits for approval") if item.get("approval_id") else f"Held for {what}",
              "APPROVED": f"{what.capitalize()} approved{f' by {actor}' if actor else ''}",
              "COMPLETED": f"{what.capitalize()} approved{f' by {actor}' if actor else ''}",
              "REJECTED": f"{what.capitalize()} rejected{f' by {actor}' if actor else ''}"}.get(status, what.capitalize())
@@ -176,7 +177,8 @@ def timeline_event(item: Dict[str, Any], status: str, actor: Optional[str] = Non
         "source": "gate",
         "title": title,
         "detail": reason or item.get("message") or "",
-        "data": {"type": "risk_review", "gate": item.get("gateway") or RISK_GATE, "gate_status": status,
+        "data": {"type": "change_approval" if item.get("approval_id") else "risk_review",
+                 **({"node": item["node"]} if item.get("node") else {}), "gate": item.get("gateway") or RISK_GATE, "gate_status": status,
                  "decided_by": actor, "reason": reason, **ev},
     }
 
@@ -219,7 +221,7 @@ def decision_score(status: str, actor: Optional[str] = None, reason: Optional[st
 # consent-management's clearance, a timeline card per state, a rejection when nobody decides in time.
 BUDGET_GATE = "RUNTIME_BUDGET"
 PLAN_GATE = "RUNTIME_PLAN"
-RUNTIME_GATES = (RISK_GATE, BUDGET_GATE, PLAN_GATE)
+RUNTIME_GATES = (RISK_GATE, BUDGET_GATE, PLAN_GATE)      # the platform's; an agent's own gates: agents/agent_gates.py
 _TITLES = {RISK_GATE: "risk review", BUDGET_GATE: "budget review", PLAN_GATE: "plan review"}
 
 

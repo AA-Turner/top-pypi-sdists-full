@@ -123,19 +123,28 @@ pub(crate) enum TurnEvent {
 /// catalog notes before such an event so they come first; on a first Turn
 /// this runs before a pre-agent Hook marks the Turn running.
 fn reads_catalogs_from_idle(state: &HarnessState, event: &TurnEvent) -> bool {
-    matches!(
+    if !matches!(
         state.turn,
         TurnState::Idle { .. } | TurnState::Terminal { .. }
-    ) && matches!(
-        event,
+    ) {
+        return false;
+    }
+    match event {
         TurnEvent::UserMessage {
             mode: UserMessageMode::Queue,
             ..
-        } | TurnEvent::ContextMessage { .. }
-            | TurnEvent::InstructionsUpsert { .. }
-            | TurnEvent::InstructionsDelete { .. }
-            | TurnEvent::ManualCompaction { .. }
-    )
+        }
+        | TurnEvent::ContextMessage { .. }
+        | TurnEvent::InstructionsUpsert { .. }
+        | TurnEvent::InstructionsDelete { .. }
+        | TurnEvent::ManualCompaction { .. } => true,
+        TurnEvent::ContextInput {
+            mode: UserMessageMode::Queue,
+            content,
+            ..
+        } => !content.is_empty() || has_input_waiting_for_next_turn(state),
+        _ => false,
+    }
 }
 
 pub(crate) enum ReportedToolResult {

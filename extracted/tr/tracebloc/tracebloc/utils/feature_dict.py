@@ -161,6 +161,10 @@ METHOD_LIST = [
     "exclude",
 ]
 
+#: The methods that combine two features, so need ``feature2``. The other
+#: ``feature1`` methods work on one, and take ``feature2`` as ``None`` or not at all.
+TWO_FEATURE_METHODS = frozenset({"product", "ratio", "sum", "polynomial"})
+
 # Example usage format for each method
 METHOD_EXAMPLES = {
     "product": "{'feature1': feature1, 'feature2': feature2, 'method': 'product'}",

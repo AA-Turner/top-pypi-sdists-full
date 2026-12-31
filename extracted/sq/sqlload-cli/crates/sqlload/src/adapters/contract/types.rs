@@ -38,7 +38,7 @@ use crate::adapters::contract::models::{
 use crate::column_types::models::{ColumnType, LiveColumnType, TypeFit, Warehouse, WarehouseType};
 use crate::loader::errors::LoaderError;
 use crate::loader::models::{TableLayout, TableSpec};
-use crate::schema_plan::models::{ColumnChange, DesiredColumn, LiveColumn};
+use crate::schema_plan::models::{ColumnChange, DesiredColumn, LiveColumn, Removal};
 
 /// What a warehouse's SQL looks like. Pure rendering, with no I/O; names follow sqlbuild's adapter contract.
 pub trait SqlAdapter: Sync + std::fmt::Debug {
@@ -121,6 +121,21 @@ pub trait SqlAdapter: Sync + std::fmt::Debug {
         self.type_fit(desired, live) == TypeFit::Fits
     }
 
+    /// Whether `desired` values load into an existing column of type `live` that holds fewer of them (a narrower range of dates, or fewer digits after the second), SQLLoad checking each value against it before any is written; `false` where the warehouse has no such column.
+    fn checks_values_into(&self, _desired: &ColumnType, _live: &ColumnType) -> bool {
+        false
+    }
+
+    /// The statements leaving `removals` out of `target`, the table a full `replace` builds as a copy of the live one; none where the warehouse plans no removal.
+    fn render_removals(&self, _target: &str, _removals: &[&Removal]) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// `definition`, a table's `CREATE TABLE`, with the keys `changes` give a full `replace`'s build table ([`ColumnChange::Rekey`]); as it is where the warehouse plans none.
+    fn render_rekeyed_definition(&self, definition: &str, _changes: &[ColumnChange]) -> String {
+        definition.to_owned()
+    }
+
     /// Whether a `--reload` build table starts `LIKE` the table to keep its grants, and so keeps the live columns.
     fn builds_like_target(&self) -> bool {
         false
@@ -152,6 +167,11 @@ pub trait SqlAdapter: Sync + std::fmt::Debug {
     /// The portable type of a live column the information schema reports; `native(...)` when it has none.
     fn live_type(&self, live: &LiveColumnType) -> ColumnType {
         ColumnType::Native(live.data_type.clone())
+    }
+
+    /// Whether the warehouse's `json` holds NaN and infinities as doubles, written as `NaN`, `Infinity` and `-Infinity` (Snowflake's `VARIANT`, `ARRAY` and `OBJECT`), so a nested value keeps them rather than failing the load.
+    fn json_keeps_nonfinite(&self) -> bool {
+        false
     }
 
     /// Whether a column pinned `native("VARIANT")` reads as `json` and loads its values parsed into the warehouse's `VARIANT` (DuckDB), rather than passing the type through.

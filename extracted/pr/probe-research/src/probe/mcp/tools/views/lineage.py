@@ -11,6 +11,7 @@ from probe.mcp.tools.shaping.cards import _card_text
 from probe.mcp.tools.shaping.session_work import _names_session_work
 from probe.mcp.tools.shaping.shaping import _budget_cost
 from probe.mcp.tools.view import _Req, _ViewData
+from probe.shared.reads.search_contract import EntityType
 
 #: The run -> run family, spelled literally rather than imported.
 #: (Mirrors `app.lineage.schemas.GENEALOGY_RELATIONS`, a module the MCP cannot
@@ -242,7 +243,7 @@ class LineageViewsMixin:
         newest runs -- is flagged (`*_truncated`) with `lineage_beyond_window`.
         """
         ident = str(entity["id"])
-        has_run_edges = entity.get("kind") == "experiment"
+        has_run_edges = entity.get("kind") == EntityType.EXPERIMENT
         experiment_home = entity.get("project_id") if has_run_edges else None
         # Checked before any read: a refused option costs no lineage read.
         side = self._lineage_side(request.filters.get("links"), has_run_edges=has_run_edges)

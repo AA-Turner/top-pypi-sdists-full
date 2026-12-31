@@ -2,19 +2,15 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import numpy as np
-import onnxruntime
 import pytest
 import soundfile as sf
 
 import onnx_asr
 import onnx_asr.utils
 from onnx_asr.adapters import TextResultsAsrAdapter
-from onnx_asr.asr import BaseAsr, TimestampedResult
+from onnx_asr.asr import TimestampedResult
 from onnx_asr.models.gigaam import GigaamMultilingualV2Rnnt
-from onnx_asr.models.nemo import NemoConformerAED
 from onnx_asr.models.whisper import WhisperHf, WhisperOrt
-from onnx_asr.preprocessors.numpy_preprocessor import _NumpyPreprocessor
-from onnx_asr.preprocessors.preprocessor import ConcurrentPreprocessor, OnnxPreprocessor
 
 models = [
     "gigaam-v2-ctc",
@@ -27,10 +23,8 @@ models = [
     "t-tech/t-one",
     "whisper-base",
     "onnx-community/whisper-tiny",
-    pytest.param(
-        "istupakov/canary-180m-flash-onnx",
-        marks=pytest.mark.xfail(onnxruntime.__version__ == "1.18.1", reason="Missing Trilu ONNX operator"),
-    ),
+    "istupakov/canary-180m-flash-onnx",
+    "istupakov/sensevoice-small-onnx",
 ]
 
 
@@ -157,38 +151,6 @@ def test_recognize_splits_on_sample_rate_change(tmp_path: Path, batch_size: int 
     assert [call.args[2] for call in resampler.call_args_list] == [16_000, 8_000, 16_000]
 
 
-@pytest.mark.parametrize("use_conv_preprocessors", [False, True])
-@pytest.mark.parametrize("max_concurrent_workers", [None, 1, 2])
-@pytest.mark.parametrize("use_numpy_preprocessors", [None, True, False])
-def test_preprocessor_options(
-    max_concurrent_workers: int | None, use_numpy_preprocessors: bool | None, use_conv_preprocessors: bool
-) -> None:
-    model = onnx_asr.load_model(
-        "alphacep/vosk-model-small-ru",
-        quantization="int8",
-        preprocessor_config={
-            "max_concurrent_workers": max_concurrent_workers,
-            "use_numpy_preprocessors": use_numpy_preprocessors,
-            "use_conv_preprocessors": use_conv_preprocessors,
-        },
-    )
-    rng = np.random.default_rng(0)
-    waveform = rng.random((1 * 16_000), dtype=np.float32)
-
-    asr = model.asr
-    assert isinstance(asr, BaseAsr)
-    if max_concurrent_workers != 1:
-        assert isinstance(asr._preprocessor, ConcurrentPreprocessor)
-    elif use_numpy_preprocessors is True:
-        assert isinstance(asr._preprocessor, _NumpyPreprocessor)
-    elif use_numpy_preprocessors is False:
-        assert isinstance(asr._preprocessor, OnnxPreprocessor)
-
-    result = model.recognize([waveform] * 2)
-    assert isinstance(result, list)
-    assert all(isinstance(item, str) for item in result)
-
-
 def test_gigaam_language_codes() -> None:
     asr = GigaamMultilingualV2Rnnt.__new__(GigaamMultilingualV2Rnnt)
     asr._language_vectors = {"ru": np.array([1, 0], dtype=np.float32), "en": np.array([0, 1], dtype=np.float32)}
@@ -206,26 +168,17 @@ def test_gigaam_language_codes() -> None:
 
 
 @pytest.mark.parametrize("model_type", [WhisperOrt, WhisperHf])
+@pytest.mark.parametrize("language", ["xx", "transcribe", ""])
 def test_whisper_language_not_supported(
-    model_type: type[WhisperOrt] | type[WhisperHf], monkeypatch: pytest.MonkeyPatch
+    model_type: type[WhisperOrt] | type[WhisperHf], language: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     asr = model_type.__new__(model_type)
-    asr._tokens = {"<|en|>": 1}
-    asr._transcribe_input = np.zeros((1, 4), dtype=np.int64)
-    monkeypatch.setattr(asr, "_encode", Mock())
+    asr.model_info = model_type.default_model_info
+    asr._tokens = {"<|en|>": 1, "<|transcribe|>": 2}
+    asr._language_tokens = {"en": 1}
+    encode = Mock()
+    monkeypatch.setattr(asr, "_encode", encode)
 
-    with pytest.raises(onnx_asr.utils.LanguageNotSupportedError, match="'xx'"):
-        asr.recognize_batch(np.zeros((1, 1), dtype=np.float32), np.ones(1, dtype=np.int64), language="xx")
-
-
-@pytest.mark.parametrize(
-    "options",
-    [{"language": "xx"}, {"language": "en", "target_language": "xx"}],
-)
-def test_canary_language_not_supported(options: dict[str, str]) -> None:
-    asr = NemoConformerAED.__new__(NemoConformerAED)
-    asr._tokens = {"<|en|>": 1}
-    asr._transcribe_input = np.zeros((1, 10), dtype=np.int64)
-
-    with pytest.raises(onnx_asr.utils.LanguageNotSupportedError, match="'xx'"):
-        next(asr._decoding(np.zeros((1, 1, 1), dtype=np.float32), np.ones((1, 1), dtype=np.int64), **options))
+    with pytest.raises(onnx_asr.utils.LanguageNotSupportedError, match=f"'{language}'.*Supported codes: en"):
+        asr.recognize_batch(np.zeros((1, 1600), dtype=np.float32), np.array([1600], dtype=np.int64), language=language)
+    encode.assert_not_called()

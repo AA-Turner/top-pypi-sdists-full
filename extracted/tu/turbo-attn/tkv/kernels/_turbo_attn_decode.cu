@@ -35,11 +35,11 @@
 // Bodies. The default
 // per-split body is the tensor-core mma.sync one (TQ_DECODE_MMA=1:
 // _turbo_attn_decode_mma*.cuh, _turbo_attn_mma_latent.cuh). The SIMT
-// (CUDA-core, one warp per query head) body in this file is the legacy
-// alternative that is being retired; it is built only when a flag forces it
-// (TKV_DECODE_MMA=0, TKV_VERIFY_MMA=0, or the head-pack flags
-// TKV_DECODE_HPW / TKV_DECODE_HEADPACK, which exist only on that body)
-// and the launcher warns.
+// (CUDA-core, one warp per query head) body in this file serves the
+// shapes where the autotune times it faster and those the tensor-core body
+// declines. TKV_DECODE_MMA=0, TKV_VERIFY_MMA=0 and the head-pack flags
+// TKV_DECODE_HPW / TKV_DECODE_HEADPACK, which exist only on that body, force
+// it, and the launcher warns.
 
 // tkv/kernels/_devmod.py also builds this file device-only (TQ_DEVICE_ONLY:
 // the kernels with no torch and no host wrappers). The single-token codec
@@ -243,6 +243,10 @@
 // TQ_RING: the build that reads the s8 ring (a TkvDecodeLoader with ring
 // tensors). Every other build compiles no ring code at all, so a
 // deployment without a ring runs exactly the kernel it ran before.
+// 1 serves either placement of the ring rows; 2 serves the window ring only
+// (ring_w > 0), whose zone the tensor-core body then specializes for
+// (_turbo_attn_decode_mma.cuh, kWindowRing). The host resolves which
+// (window_ring_build in turbo_attn_decode.py).
 #ifndef TQ_RING
 #define TQ_RING 0
 #endif
@@ -1253,7 +1257,7 @@ tq_decode_unified_splitk_kernel(
             partial_lse,
             slot_b * lse_stride_batch + slot_s * lse_stride_split
                 + head0 * lse_stride_head,
-            lse_stride_head, q_stride_h, score_mod);
+            lse_stride_head, q_stride_h, q_prescale, score_mod);
         finish();
         return;
     }
@@ -1272,6 +1276,8 @@ tq_decode_unified_splitk_kernel(
         if constexpr (kEarly && TqMmaEarly<Loader>::kCent)
             tq_store_vq_centroid_pair_smem<TqMmaEarly<Loader>::kNK, TqMmaEarly<Loader>::kNV>(
                 codec_smem, early.cent, tid, kBlock);
+        else if constexpr (kEarly && (TqMmaEarly<Loader>::kTabK || TqMmaEarly<Loader>::kTabV))
+            tq_decode_mma_store_tables<Loader>(codec_smem, early, loader_tensors, tid, kBlock);
         else
             Loader::template load_codec_smem<K_BIT_WIDTH, V_BIT_WIDTH>(
                 codec_smem, loader_tensors, tid, kBlock);

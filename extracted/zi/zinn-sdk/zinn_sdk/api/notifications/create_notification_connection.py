@@ -7,6 +7,7 @@ import httpx
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.create_notification_connection_body import CreateNotificationConnectionBody
+from ...models.error import Error
 from ...models.notification_connection import NotificationConnection
 from ...types import UNSET, Response, Unset
 
@@ -41,11 +42,18 @@ def _get_kwargs(
     return _kwargs
 
 
-def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Response) -> NotificationConnection | None:
+def _parse_response(
+    *, client: AuthenticatedClient | Client, response: httpx.Response
+) -> Error | NotificationConnection | None:
     if response.status_code == 201:
         response_201 = NotificationConnection.from_dict(response.json())
 
         return response_201
+
+    if response.status_code == 403:
+        response_403 = Error.from_dict(response.json())
+
+        return response_403
 
     if client.raise_on_unexpected_status:
         raise errors.UnexpectedStatus(response.status_code, response.content)
@@ -55,7 +63,7 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
 
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> Response[NotificationConnection]:
+) -> Response[Error | NotificationConnection]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -69,7 +77,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: CreateNotificationConnectionBody,
     org_id: UUID | Unset = UNSET,
-) -> Response[NotificationConnection]:
+) -> Response[Error | NotificationConnection]:
     """Connect a destination.
 
      Adds a destination. Many of the same kind are supported and expected - two Telegram chats, three
@@ -78,6 +86,9 @@ def sync_detailed(
     A new connection is NOT usable until it has been verified: it must send a real test message first. A
     destination that has only been typed correctly has not been shown to work, and this whole surface
     exists because two channels sat configured and silent.
+
+    A destination for the whole organisation needs `org.update`. A member without it can add a personal
+    one. An API key belongs to nobody, so it cannot add a personal one.
 
     Args:
         org_id (UUID | Unset):
@@ -88,7 +99,7 @@ def sync_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[NotificationConnection]
+        Response[Error | NotificationConnection]
     """
 
     kwargs = _get_kwargs(
@@ -108,7 +119,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: CreateNotificationConnectionBody,
     org_id: UUID | Unset = UNSET,
-) -> NotificationConnection | None:
+) -> Error | NotificationConnection | None:
     """Connect a destination.
 
      Adds a destination. Many of the same kind are supported and expected - two Telegram chats, three
@@ -117,6 +128,9 @@ def sync(
     A new connection is NOT usable until it has been verified: it must send a real test message first. A
     destination that has only been typed correctly has not been shown to work, and this whole surface
     exists because two channels sat configured and silent.
+
+    A destination for the whole organisation needs `org.update`. A member without it can add a personal
+    one. An API key belongs to nobody, so it cannot add a personal one.
 
     Args:
         org_id (UUID | Unset):
@@ -127,7 +141,7 @@ def sync(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        NotificationConnection
+        Error | NotificationConnection
     """
 
     return sync_detailed(
@@ -142,7 +156,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: CreateNotificationConnectionBody,
     org_id: UUID | Unset = UNSET,
-) -> Response[NotificationConnection]:
+) -> Response[Error | NotificationConnection]:
     """Connect a destination.
 
      Adds a destination. Many of the same kind are supported and expected - two Telegram chats, three
@@ -151,6 +165,9 @@ async def asyncio_detailed(
     A new connection is NOT usable until it has been verified: it must send a real test message first. A
     destination that has only been typed correctly has not been shown to work, and this whole surface
     exists because two channels sat configured and silent.
+
+    A destination for the whole organisation needs `org.update`. A member without it can add a personal
+    one. An API key belongs to nobody, so it cannot add a personal one.
 
     Args:
         org_id (UUID | Unset):
@@ -161,7 +178,7 @@ async def asyncio_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[NotificationConnection]
+        Response[Error | NotificationConnection]
     """
 
     kwargs = _get_kwargs(
@@ -179,7 +196,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: CreateNotificationConnectionBody,
     org_id: UUID | Unset = UNSET,
-) -> NotificationConnection | None:
+) -> Error | NotificationConnection | None:
     """Connect a destination.
 
      Adds a destination. Many of the same kind are supported and expected - two Telegram chats, three
@@ -188,6 +205,9 @@ async def asyncio(
     A new connection is NOT usable until it has been verified: it must send a real test message first. A
     destination that has only been typed correctly has not been shown to work, and this whole surface
     exists because two channels sat configured and silent.
+
+    A destination for the whole organisation needs `org.update`. A member without it can add a personal
+    one. An API key belongs to nobody, so it cannot add a personal one.
 
     Args:
         org_id (UUID | Unset):
@@ -198,7 +218,7 @@ async def asyncio(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        NotificationConnection
+        Error | NotificationConnection
     """
 
     return (

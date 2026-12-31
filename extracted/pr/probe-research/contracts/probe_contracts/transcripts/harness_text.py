@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import re
+
 #: What Claude Code writes when the person breaks into a running turn.
 INTERRUPT_PREFIX = "[Request interrupted by user"
 #: A `!command` turn: the person ran a shell command, they did not ask for work.
 SHELL_INPUT_PREFIX = "<bash-input>"
+#: The agent's own summary of the chat it goes on from.
+CONTINUATION_PREFIX = "This session is being continued from a previous conversation"
 #: Every opening: none of these turns is a prompt.
 HARNESS_TEXT_PREFIXES = (
     INTERRUPT_PREFIX,
@@ -14,11 +18,63 @@ HARNESS_TEXT_PREFIXES = (
     "Goal check-in:",
     "(Re-invocation of /",
     "Caveat: The messages below were generated",
-    "This session is being continued from a previous conversation",
+    CONTINUATION_PREFIX,
     "# AGENTS.md instructions",
     SHELL_INPUT_PREFIX,
     "<bash-stdout>",
     "<bash-stderr>",
     "<local-command-stdout>",
     "<local-command-stderr>",
+    "Another Claude session sent a message:",
+    "Another Claude session sent a message while you were working:",
+    "[Image: original ",
+    "[Image: source: ",
+    "[Your previous response had no visible output.",
 )
+
+#: Tags an agent's app puts around its own notes in the person's turn or prompt queue. By name: a person's text can open
+#: with a tag too (`<pasted_content>`, `<image>`, a piece of HTML).
+MACHINE_NOTE_TAGS = (
+    "agent-message",
+    "artifact-content-authored-by-others",
+    "codex_internal_context",
+    "cross-session-message",
+    "environment_context",
+    "external_codex_apps_open_page",
+    "hook_prompt",
+    "hook_result",
+    "in-app-browser-context",
+    "plugins_instructions",
+    "recommended_plugins",
+    "skills_instructions",
+    "subagent_notification",
+    "system-reminder",
+    "task-notification",
+    "turn_aborted",
+    "user_action",
+    "user_instructions",
+    "user_shell_command",
+)
+#: The same, but words a person opens a message with too (`<skill> tag is broken`): the app's stands alone on its line.
+MACHINE_NOTE_LINE_TAGS = ("heartbeat", "permissions", "skill")
+#: A text that opens with one of them.
+MACHINE_NOTE = re.compile(
+    rf"</?(?:{'|'.join(MACHINE_NOTE_TAGS)})(?=[\s/>])"
+    rf"|<(?:{'|'.join(MACHINE_NOTE_LINE_TAGS)})(?: [^>\n]*)?>[ \t]*(?:\n|\Z)"
+)
+#: The part of a machine note that another agent wrote: a message from another session, a sub-agent's report. It opens a
+#: line, and its closing tag ends one. `<result>` is a report in Claude Code's note about a finished task alone: Codex
+#: puts the output of a command the person ran in one too.
+AGENT_WORDS = re.compile(r"<(result|subagent_notification|agent-message|cross-session-message)(?=[\s>])[^>\n]*>")
+REPORT_TAG = "result"
+REPORT_NOTE_PREFIX = "<task-notification>"
+#: Codex puts what it attaches (the browser's page, files) above what the person typed, and this heading between.
+REQUEST_HEADING = "## My request"
+
+#: Codex writes the commands of a chat it imported from another agent into that chat's messages, each between two tags on
+#: lines of their own (openai/codex codex-rs/external-agent-migration, records_common.rs). Group 1 closes it.
+IMPORTED_COMMAND = re.compile(r"\[(external_agent_tool_(?:call|result))(?:: [^\]]*)?\]")
+#: A call goes on with one of these, or closes at once. A result can go on with anything.
+IMPORTED_CALL_FIELDS = ("description: ", "command: ", "file: ", "input: ")
+#: What it writes for anything else it could not import, a picture for one.
+IMPORTED_UNKNOWN = re.compile(r"\[external unsupported block: [^\]]*\]")

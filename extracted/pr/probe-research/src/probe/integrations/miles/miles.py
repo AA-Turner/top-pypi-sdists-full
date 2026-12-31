@@ -8,6 +8,8 @@ import logging
 import os
 from typing import Any
 
+from probe.generated.metric_names import EVAL_STEP, ROLLOUT_STEP, TRAIN_STEP
+
 from probe.sdk.run import trainer_facts
 from probe.integrations.miles.scrub import _capture_config, _to_scalar
 from probe.integrations.miles.spec import set_arg
@@ -17,7 +19,7 @@ logger = logging.getLogger(__name__)
 #: `PROBE_MILES=off` keeps a registered backend from starting (upstream's `is_supported`).
 DISABLE_ENV = "PROBE_MILES"
 #: Miles' step counters (`metric_utils.py:23-30`); a row's own namespace prefixes them.
-_STEP_AXES = ("train/step", "rollout/step", "eval/step")
+_STEP_AXES = (TRAIN_STEP, ROLLOUT_STEP, EVAL_STEP)
 
 
 def _list_axis_keys(step_key: str | None) -> frozenset[str]:
@@ -169,7 +171,7 @@ class ProbeTracker:
             self._run.log(
                 scalars,
                 step=int(step) if step is not None else None,
-                kind="validation" if step_key == "eval/step" else "model",
+                kind="validation" if step_key == EVAL_STEP else "model",
                 dimensions=dimensions if isinstance(dimensions, dict) else None,
             )
         except Exception as exc:  # noqa: BLE001

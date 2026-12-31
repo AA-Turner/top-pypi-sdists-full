@@ -12,12 +12,15 @@ from ...session_values import EXPERIMENTAL
 from ..model import RuntimeModel
 from .checkpoint_bookkeeping import RestoredInPlaceNotices
 from .files import (
-    PREVIOUS_SANDBOX_FILES_ROOT,
-    SANDBOX_FILES_ROOT,
     SandboxWriteFilesRequest,
     SandboxWriteFilesResult,
     is_normalized_absolute_posix_path,
     sandbox_paths_overlap,
+)
+from .layout import (
+    DEFAULT_WORKSPACE,
+    PREVIOUS_SANDBOX_FILES_ROOT,
+    SANDBOX_FILES_ROOT,
 )
 from .port import (
     SandboxCalls,
@@ -28,7 +31,6 @@ from .provisioning import (
     SandboxProvisioningStage,
 )
 
-DEFAULT_WORKSPACE = "/workspace"
 JsonObject = dict[str, JsonValue]
 
 
@@ -470,6 +472,21 @@ class SandboxUnnamedSignalExit(Protocol):
     reports_unnamed_signals: Literal[True]
 
 
+@runtime_checkable
+class SandboxRuntimeFolders(Protocol):
+    """Experimental: a sandbox that runs code, reads settings or stages the files it writes in
+    folders the file tools could reach, as a proxy that its commands go through does.
+
+    The file tools never reach these folders, as they never reach the helper's own. Each folder
+    is an absolute POSIX path in the sandbox, other than `/`; it need not exist yet.
+
+    The Session reads them once, when it sets up its sandbox tools: every sandbox it builds from
+    the same definition, a replacement included, runs from the same folders.
+    """
+
+    runtime_folders: tuple[str, ...]
+
+
 type SandboxReplacementReason = Literal["lease_expired", "lost", "idle_release", "unhealthy"]
 """``lease_expired``: the Session replaced a sandbox whose lease ran out before new work.
 ``lost``: a sandbox operation confirmed the provider lost it. ``idle_release``: the Session
@@ -801,6 +818,7 @@ class SandboxHostPort(Protocol):
 
 
 __all__ = [
+    "DEFAULT_WORKSPACE",
     "BashkitNetworkDefinition",
     "BashkitSandboxDefinition",
     "BuiltinSandboxDefinition",
@@ -830,6 +848,7 @@ __all__ = [
     "SandboxRestoreAbandonedError",
     "SandboxRestoreOutcome",
     "SandboxRestoreRequest",
+    "SandboxRuntimeFolders",
     "SandboxHookDefinition",
     "SandboxProvisioningError",
     "SandboxProvisioningIdentity",

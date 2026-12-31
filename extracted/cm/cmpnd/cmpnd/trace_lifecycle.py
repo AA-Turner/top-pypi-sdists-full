@@ -106,7 +106,9 @@ class OpenSpan:
     """A span that is running.
 
     Its identity (``span_id``, ``trace_id``, ``parent_span_id``, ``name``, ``span_type``,
-    ``start_time``), its ``context`` and its ``export_context`` are fixed when it opens.
+    ``start_time``), its ``context`` and its ``export_context`` are fixed when it opens. Only the
+    callback that opens a trace at a bare LM call may still name its program, before any record
+    holds them.
     What it captures changes while it runs. ``close`` ends it and returns the immutable
     ``ClosedSpan`` a sink takes. A span closes once.
     """

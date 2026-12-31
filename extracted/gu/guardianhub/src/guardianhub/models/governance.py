@@ -67,6 +67,23 @@ class RuntimePolicy(_Strict):
     review: Optional[ReviewPolicy] = None
 
 
+Allowance = Literal["allow", "ask", "never"]
+
+
+@register_model
+class AbilitiesPolicy(_Strict):
+    """What a mission may do, in words that hold for every agent (guardianhub.agents.abilities). ask: a person approves."""
+    mode: Optional[Literal["shadow", "enforce"]] = Field(None, description="shadow: only record what would be refused")
+    read_client_data: Optional[Allowance] = Field(None, description="A client's files, forms, mail")
+    read_systems: Optional[Allowance] = Field(None, description="Logs, metrics, database reads")
+    search_library: Optional[Allowance] = Field(None, description="The law and document libraries")
+    search_web: Optional[Allowance] = Field(None, description="Web search, opening public pages")
+    change_data: Optional[Allowance] = Field(None, description="Writes to a database, a ticket, a running system")
+    delete_data: Optional[Allowance] = Field(None, description="Removing records or files")
+    send_outside: Optional[Allowance] = Field(None, description="Mail, messages, pull requests, posts")
+    run_commands: Optional[Allowance] = Field(None, description="Shell, code")
+
+
 @register_model
 class DNAGovernance(_Strict):
     profile: Optional[str] = Field(None, description="The gateway profile that governs missions of this DNA")

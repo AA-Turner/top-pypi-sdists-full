@@ -7,6 +7,8 @@ import json
 import time
 from pathlib import Path
 from typing import Callable
+
+from probe.generated.units import BYTES_PER_MIB
 from .... import errors
 # At module load, not in the drain: a module first imported while a script exits clears
 # its pending KeyboardInterrupt (tests/test_ctrlc_exit_code.py).
@@ -20,12 +22,12 @@ from ....routes import WriteOp
 #: One merged POST carries at most this many points and bytes (the server takes 50,000
 #: points; a smaller request fails and retries cheaper and keeps one server transaction short).
 MERGE_MAX_POINTS = 5_000
-MERGE_MAX_BYTES = 2 * 1024 * 1024
+MERGE_MAX_BYTES = 2 * BYTES_PER_MIB
 #: Step records per `POST /v1/runs/{id}/steps/batch`: the server's cap (`StepBatch`).
 STEPS_MAX = 1_000
 #: Items (samples, seals, ...) and bytes per `POST /v1/runs/{id}/samples/batch` (RL plan §4).
 SAMPLES_MAX = 1_000
-SAMPLES_MAX_BYTES = 4 * 1024 * 1024
+SAMPLES_MAX_BYTES = 4 * BYTES_PER_MIB
 
 
 def _delivery_headers(op: dict) -> list:
@@ -468,7 +470,8 @@ def _send_samples(client, items) -> None:
             unstorable.has_nul(value)
         unstorable.validate_nuls(op.get("body"), path=op.get("path", ""), method="POST")
     head = items[0][1]
-    body = gate_samples_body(client, "POST", head["path"], merge_sample_bodies([op["body"] for _, op in items]))
+    merged = merge_sample_bodies([op["body"] for _, op in items])
+    body = gate_samples_body(client, "POST", head["path"], upgrade_queued_links(merged, "samples"))
     attempts = max(_attempts(op) for _, op in items)  # one past its resends goes without the ask, so all of them do
     kwargs = build_samples_kwargs(client, "POST", head["path"], attempts, build_async_ack_kwargs(client))
     client.transport.request("POST", head["path"], json_body=body, **kwargs)
@@ -485,7 +488,7 @@ def _send_merged(client, items):
         # scanning disabled: op.update(scrub_op(op))
         points.extend(op["body"]["points"])
     head = items[0][1]
-    body = {**head["body"], "points": points}
+    body = upgrade_queued_links({**head["body"], "points": points}, "points")
     return client.transport.request("POST", head["path"], json_body=body, **build_async_ack_kwargs(client))
 from probe.sdk.delivery.journal.row_log.row_ops import HAS_ROWS_BEHIND, deliver_op  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.classify import classify  # noqa: E402 -- pieces need each other; the front door loads this one first
@@ -493,5 +496,5 @@ from probe.sdk.delivery.ops.ignored_points import record_ignored  # noqa: E402 -
 from probe.sdk.delivery.ops.ingest_queue import build_async_ack_kwargs  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.op_handler import _execute  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.op_handler import _delivery_scope  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.ops.op_handler import build_samples_kwargs, gate_samples_body  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.op_handler import build_samples_kwargs, gate_samples_body, upgrade_queued_links  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import _attempts, _is_uuid, _queued_bucket  # noqa: E402 -- pieces need each other; the front door loads this one first

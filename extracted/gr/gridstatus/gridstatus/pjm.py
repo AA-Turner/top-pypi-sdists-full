@@ -1,6 +1,7 @@
 import io
 import os
 import random
+import re
 import time
 import warnings
 import xml.etree.ElementTree as ET
@@ -9,10 +10,16 @@ from typing import BinaryIO
 import pandas as pd
 import requests
 import tqdm
-from bs4 import BeautifulSoup
 
 from gridstatus import utils
-from gridstatus.base import ISOBase, Markets, NoDataFoundException, NotSupported
+from gridstatus.base import (
+    LATEST_NOT_SUPPORTED,
+    ISOBase,
+    Markets,
+    NoDataFoundException,
+    NotSupported,
+    loggable_request_kwargs,
+)
 from gridstatus.decorators import (
     _get_pjm_archive_date,
     pjm_update_dates,
@@ -22,7 +29,6 @@ from gridstatus.gs_logging import logger
 from gridstatus.lmp_config import lmp_config
 from gridstatus.pjm_constants import (
     DEFAULT_RETRIES,
-    EMERGENCY_POSTINGS_GUEST_DASHBOARD_URL,
     EMERGENCY_POSTINGS_PUBLIC_REST_URL,
     HUB_NODE_IDS,
     LOCATION_TYPES,
@@ -37,6 +43,23 @@ DATA_MINER_MAX_ROW_COUNT = 50000
 # maximum keeps a pull within twice the request count while giving 25,001
 # distinct sizes, so consecutive pulls do not repeat a page URL.
 DATA_MINER_MIN_RANDOM_ROW_COUNT = 25000
+# Data Miner answers an identical query from its cache for 20 seconds, which hides
+# rows posted since. A window ending after this long ago can still gain rows, so it
+# draws a random page size to make each pull a new query. The sizes stay near the
+# maximum so a pull that fits in one page is not split across two, where a posting
+# between the pages would make them disagree.
+DATA_MINER_LIVE_WINDOW = pd.Timedelta(minutes=1)
+DATA_MINER_MIN_LIVE_ROW_COUNT = 49000
+# Date filter fields that Data Miner only offers in EPT. Every other filter
+# field has a UTC counterpart.
+DATA_MINER_EPT_ONLY_FILTER_FIELDS = {"forecast_execution_date", "generated_at"}
+# Width of the short name and of the voltage in a full pnode name.
+PNODE_NAME_FIELD_WIDTH = 8
+# A full pnode name with equipment: the short name padded to 8 characters,
+# the voltage padded to 8, then the equipment, as in "SUSQUEHA230 KV  L2".
+FULL_PNODE_NAME_WITH_EQUIPMENT = re.compile(
+    r"^(?P<short_name>.{8})\d+(?:\.\d+)? KV\s*\S",
+)
 
 
 class DataMinerSnapshotMismatch(RuntimeError):
@@ -83,6 +106,8 @@ class PJM(ISOBase):
         "30MIN": "Thirty Minutes Reserve",
         "PR": "Primary Reserve",
         "REG": "Regulation",
+        "REGUP": "Regulation Up",
+        "REGDN": "Regulation Down",
         "SR": "Synchronized Reserve",
     }
 
@@ -90,6 +115,7 @@ class PJM(ISOBase):
     AS_MARKET_RESULTS_GRANULARITY_CHANGE_DATE = "2022-09-01"
     # First date AS market results data is available
     AS_MARKET_RESULTS_START_DATE = "2013-06-14"
+    REGULATION_PRICES_CUTOVER = pd.Timestamp("2026-12-01", tz=default_timezone)
 
     load_forecast_endpoint_name = "load_frcstd_7_day"
     load_forecast_historical_endpoint_name = "load_frcstd_hist"
@@ -168,7 +194,7 @@ class PJM(ISOBase):
         """
         # more hourly historical load here: https://dataminer2.pjm.com/feed/hrl_load_metered/definition
         if date == "latest":
-            raise NotSupported(f"{self.name} does not support 'latest'")
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         # todo can support a load area
         data = {
@@ -727,23 +753,49 @@ class PJM(ISOBase):
         )
 
     def _add_pnode_info_to_lmp_data(self, data: pd.DataFrame) -> pd.DataFrame:
-        # the pnode_name in the lmp data isn't always full name
-        # so, let drop it for now
-        # will get full name by merge with pnode data later
-        data = data.drop(columns=["pnode_name"])
+        """Sets each row's full ``pnode_name`` and its ``pnode_short_name`` from
+        the LMP feed's own fields.
 
-        # Terminated pnodes are included because historical LMPs contain nodes
-        # PJM has since retired. An inner merge against the active-only list
-        # dropped their rows outright, so a backfill run after a node was
-        # retired silently lost its whole history.
-        p_nodes = self.get_pnode_ids(include_terminated=True)[
-            ["pnode_id", "pnode_name", "voltage_level", "pnode_short_name"]
-        ]
+        The names used to come from the pnode directory, which lags PJM's
+        model: on December 16, 2026 PJM priced 118 new nodes, 116 of which the
+        directory didn't list. The feeds give the same names:
 
-        # Left so an id missing from the directory keeps its prices rather
-        # than vanishing; the name columns are simply null for it.
-        data = data.merge(p_nodes, on="pnode_id", how="left")
+        * The day-ahead and verified real-time feeds send the short name in
+          ``pnode_name``, plus ``voltage`` and ``equipment``. The full name is
+          the short name and the voltage, each padded to 8 characters, then
+          the equipment. A node without equipment (hubs, zones, aggregates,
+          interfaces and EHV buses) is named by its short name alone. So is
+          a node whose ``pnode_name`` is longer than 8 characters: on some
+          older days the feed repeats the end of such a name in
+          ``equipment``, as in "WILLIAMSPORT - AP" with equipment "P".
+        * The unverified real-time and IT SCED feeds send the full name. The
+          short name is the full name's first 8 characters when the name has
+          a voltage and equipment, and the whole name otherwise.
 
+        Both rules reproduce the directory's full names for all 14,505 nodes
+        PJM priced on December 15, 2026.
+        """
+        names = data["pnode_name"].astype("string")
+        if "equipment" in data.columns and "voltage" in data.columns:
+            equipment = data["equipment"].astype("string").fillna("")
+            voltage = data["voltage"].astype("string").fillna("")
+            with_equipment = (equipment != "") & (
+                names.str.len() <= PNODE_NAME_FIELD_WIDTH
+            )
+            data["pnode_short_name"] = names
+            data["pnode_name"] = names.where(
+                ~with_equipment,
+                names.str.ljust(PNODE_NAME_FIELD_WIDTH)
+                + voltage.str.ljust(PNODE_NAME_FIELD_WIDTH)
+                + equipment,
+            )
+        else:
+            parts = names.str.extract(FULL_PNODE_NAME_WITH_EQUIPMENT)
+            data["pnode_short_name"] = parts["short_name"].str.rstrip().fillna(names)
+            data["pnode_name"] = names
+
+        data["pnode_name"] = data["pnode_name"].astype(object)
+        data["pnode_short_name"] = data["pnode_short_name"].astype(object)
         return data
 
     @support_date_range(frequency="365D")
@@ -1096,7 +1148,7 @@ class PJM(ISOBase):
         reason = ""
         while retries <= self.retries:
             try:
-                logger.info(f"Requesting {url} with {kwargs}")
+                logger.info(f"Requesting {url} with {loggable_request_kwargs(kwargs)}")
                 if method == "POST":
                     response = requests.post(url, timeout=REQUEST_TIMEOUT, **kwargs)
                 else:
@@ -1166,6 +1218,7 @@ class PJM(ISOBase):
 
         Every page must report the same ``totalRows`` and the pages together
         must hold that many rows; otherwise raises DataMinerSnapshotMismatch.
+        The exception is a single page with room to spare that holds more rows.
         A varied-size pull that fits in one page has no second page to check
         it against, so it is fetched again with a different size and the two
         copies must match. Each page becomes a DataFrame as it arrives so the
@@ -1208,7 +1261,12 @@ class PJM(ISOBase):
             progress.close()
 
         expected_rows = total_rows - start_row + 1
-        if rows_fetched != expected_rows:
+        # Just after a load, totalRows can lag behind the rows. A single page that is
+        # not full still holds every row.
+        is_whole_page = len(pages) == 1 and rows_fetched < page_params["rowCount"]
+        if rows_fetched < expected_rows or (
+            rows_fetched > expected_rows and not is_whole_page
+        ):
             raise DataMinerSnapshotMismatch(
                 f"{endpoint}: pages returned {rows_fetched} rows, "
                 f"totalRows says {expected_rows}",
@@ -1258,35 +1316,79 @@ class PJM(ISOBase):
         rather than the API's ``next`` links, a query without a date filter
         (whose parameters would otherwise be identical on every run) draws a
         random page size, and a pull whose pages disagree on ``totalRows`` is
-        retried once with new page sizes and then rejected.
+        retried once with new page sizes and then rejected. A window that ends
+        about now also draws a random page size, since Data Miner would answer a
+        repeat of it from its short-lived query cache.
+
+        ``end`` is exclusive and may fall within a minute, even though Data Miner
+        filters to the minute: rows filtered on ``datetime_beginning`` are returned
+        up to, and not including, that exact time.
         """
         if start == "latest":
-            raise NotSupported(f"{self.name} does not support 'latest'")
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         final_params = params.copy()
 
         if start is not None:
-            start = utils._handle_date(start)
+            start = utils._handle_date(start, tz=self.default_timezone)
 
             if end:
-                end = utils._handle_date(end)
+                end = utils._handle_date(end, tz=self.default_timezone)
+                # Data Miner reads an end of 12:00 as 12:00:00, so an end within a
+                # minute must be rounded up to reach the rows earlier in that minute.
+                # Round in UTC, since a local time in the repeated hour is ambiguous.
+                last_filter_time = (
+                    end.tz_convert("UTC").ceil("min")
+                    if filter_timestamp_name == "datetime_beginning"
+                    else end
+                )
             else:
                 end = start + pd.DateOffset(days=1)
                 # the end is inclusive, pulls records
                 # for next day without below adjustment
                 end = end - pd.DateOffset(seconds=1)
+                last_filter_time = end
 
-            final_params[f"{filter_timestamp_name}_ept"] = (
-                start.strftime("%m/%d/%Y %H:%M") + "to" + end.strftime("%m/%d/%Y %H:%M")
+            # Data Miner reads an EPT wall time in the repeated fall-back hour
+            # as standard time, so an EPT filter cannot select the daylight
+            # copy of that hour. Filter in UTC wherever the feed allows it.
+            if filter_timestamp_name in DATA_MINER_EPT_ONLY_FILTER_FIELDS:
+                filter_suffix, filter_start, filter_end = "ept", start, last_filter_time
+            else:
+                filter_suffix = "utc"
+                filter_start = start.tz_convert("UTC")
+                filter_end = last_filter_time.tz_convert("UTC")
+                # Archived feeds reject a range that spans two calendar years,
+                # which a UTC range ending on December 31 Eastern would. Neither
+                # end is then near the repeated hour, so filter on Eastern time.
+                local_end = last_filter_time.tz_convert(self.default_timezone)
+                if (
+                    filter_start.year != filter_end.year
+                    and start.year == local_end.year
+                ):
+                    filter_suffix, filter_start, filter_end = "ept", start, local_end
+            final_params[f"{filter_timestamp_name}_{filter_suffix}"] = (
+                filter_start.strftime("%m/%d/%Y %H:%M")
+                + "to"
+                + filter_end.strftime("%m/%d/%Y %H:%M")
             )
 
+        window_is_live = (
+            start is not None
+            and end >= pd.Timestamp.now(tz="UTC") - DATA_MINER_LIVE_WINDOW
+        )
         for attempt in range(2):
             try:
                 df = self._fetch_data_miner_pages(
                     endpoint,
                     final_params,
                     start_row,
-                    row_count,
+                    random.randint(
+                        DATA_MINER_MIN_LIVE_ROW_COUNT,
+                        DATA_MINER_MAX_ROW_COUNT,
+                    )
+                    if window_is_live and row_count is None
+                    else row_count,
                     vary_page_size=start is None,
                 )
                 break
@@ -1310,14 +1412,15 @@ class PJM(ISOBase):
             df = df.drop(columns=["datetime_beginning_utc"])
 
             # PJM API is inclusive of end,
-            # so we need to drop where end timestamp is included
+            # so we need to drop where end timestamp is included.
+            # Compare in UTC so the other copy of a repeated hour is kept.
             if end is not None:
-                df = df[
-                    df["Interval Start"].dt.strftime(
-                        "%Y-%m-%d %H:%M",
-                    )
-                    != end.strftime("%Y-%m-%d %H:%M")
-                ]
+                interval_start_utc = df["Interval Start"].dt.tz_convert("UTC")
+                end_utc = end.tz_convert("UTC")
+                if filter_timestamp_name == "datetime_beginning":
+                    df = df[interval_start_utc < end_utc]
+                else:
+                    df = df[interval_start_utc.dt.floor("min") != end_utc.floor("min")]
 
             if "datetime_ending_utc" in df.columns:
                 df["Interval End"] = (
@@ -2325,16 +2428,19 @@ class PJM(ISOBase):
 
         return df.sort_values("Interval Start").reset_index(drop=True)
 
-    @support_date_range(frequency=None)
+    @support_date_range(frequency=None, default_error="raise")
     def get_real_time_as_market_results(
-        self,
+        self: "PJM",
         date: str | pd.Timestamp,
         end: str | pd.Timestamp | None = None,
         verbose: bool = False,
-    ):
+    ) -> pd.DataFrame:
         """
         Retrieves the real-time ancillary service market results from :
         https://dataminer2.pjm.com/feed/reserve_market_results/definition
+        This feed ends November 30, 2026. Use get_as_market_results_real_time_5_min()
+        for the redesigned market from December 1, 2026.
+
         Data for the previous day is published daily on business days,
         typically between 11am and 12pm market time.
 
@@ -2351,6 +2457,18 @@ class PJM(ISOBase):
             pandas.DataFrame: A DataFrame with real-time ancillary service
             market results.
         """
+
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
+        if date >= self.REGULATION_PRICES_CUTOVER or (
+            end is not None and end > self.REGULATION_PRICES_CUTOVER
+        ):
+            raise ValueError(
+                "Legacy real-time ancillary service market results end at "
+                "2026-12-01 00:00 ET (exclusive). "
+                "Use get_as_market_results_real_time_5_min() for later intervals.",
+            )
 
         # Make sure start and end are both before or both after Sep 1, 2022
         # when data granularity changes
@@ -2382,7 +2500,60 @@ class PJM(ISOBase):
 
         return self._parse_real_time_as_market_results(df)
 
-    def _parse_real_time_as_market_results(self, df: pd.DataFrame) -> pd.DataFrame:
+    @support_date_range(frequency=None)
+    def get_as_market_results_real_time_5_min(
+        self: "PJM",
+        date: str | pd.Timestamp,
+        end: str | pd.Timestamp | None = None,
+        verbose: bool = False,
+    ) -> pd.DataFrame:
+        """Five-minute PJM real-time ancillary service market results from Dec 1, 2026.
+
+        PJM posts results daily on business days, with separate Regulation Up
+        and Regulation Down products. For earlier results use
+        get_real_time_as_market_results().
+        """
+        columns = {
+            "locale": "Locale",
+            "service": "Service Type",
+            "mcp": "Market Clearing Price",
+            "mcp_capped": "Market Clearing Price Capped",
+            "reg_ccp": "Regulation Capability Clearing Price",
+            "reg_mileagecp": "Regulation Mileage Clearing Price",
+            "as_req_mw": "Ancillary Service Required",
+            "total_mw": "Total MW",
+            "as_mw": "Assigned MW",
+            "ss_mw": "Self-Scheduled MW",
+            "irc_mw": "Interface Reserve Capability MW",
+            "dsr_as_mw": "Demand Response MW Assigned",
+            "nsr_mw": "Non-Synchronized Reserve MW Assigned",
+        }
+        df = self._get_pjm_json(
+            "ancillary_service_market_results",
+            start=date,
+            end=end,
+            params={"fields": ",".join(["datetime_beginning_utc", *columns])},
+            interval_duration_min=5,
+            verbose=verbose,
+        ).rename(columns=columns)
+        df = self._label_as_market_results(df)
+        return df[
+            ["Interval Start", "Interval End", "Ancillary Service", *columns.values()]
+        ].sort_values(["Interval Start", "Ancillary Service"], ignore_index=True)
+
+    def _label_as_market_results(self: "PJM", df: pd.DataFrame) -> pd.DataFrame:
+        """Build series labels from the source locale code and the service name."""
+        df["Service Type"] = df["Service Type"].replace(
+            self.service_type_abbreviated_to_full,
+        )
+        df["Ancillary Service"] = df["Locale"] + "-" + df["Service Type"]
+        df["Locale"] = df["Locale"].replace(self.locale_abbreviated_to_full)
+        return df
+
+    def _parse_real_time_as_market_results(
+        self: "PJM",
+        df: pd.DataFrame,
+    ) -> pd.DataFrame:
         df = df.rename(
             columns={
                 "locale": "Locale",
@@ -2402,21 +2573,7 @@ class PJM(ISOBase):
                 "regd_mw": "REGD MW",
             },
         )
-        # Replace abbreviated locale values will full values
-        df = df.replace({"Locale": self.locale_abbreviated_to_full})
-
-        # Replace abbreviated service type values with full values
-        df = df.replace({"Service Type": self.service_type_abbreviated_to_full})
-
-        # Add new Ancillary Service column
-        locale_full_name_to_abbreviation = {
-            v: k for k, v in self.locale_abbreviated_to_full.items()
-        }
-        df["Ancillary Service"] = (
-            df["Locale"].replace(locale_full_name_to_abbreviation)
-            + "-"
-            + df["Service Type"]
-        )
+        df = self._label_as_market_results(df)
 
         df = df[
             [
@@ -3001,17 +3158,29 @@ class PJM(ISOBase):
             ]
         ]
 
-    @support_date_range(frequency=None)
+    @support_date_range(frequency=None, default_error="raise")
     def get_regulation_prices_5_min(
-        self,
+        self: "PJM",
         date: str | pd.Timestamp,
         end: str | pd.Timestamp | None = None,
         verbose: bool = False,
     ) -> pd.DataFrame:
         """
-        Retrieves 5-minute regulation pricing data from:
+        Retrieve five-minute regulation prices before December 1, 2026 (PJM time).
+        For later intervals use get_regulation_prices_real_time_5_min().
+
         https://api.pjm.com/api/v1/reg_prices
         """
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
+        if date >= self.REGULATION_PRICES_CUTOVER or (
+            end is not None and end > self.REGULATION_PRICES_CUTOVER
+        ):
+            raise ValueError(
+                "Legacy regulation prices end at 2026-12-01 00:00 ET (exclusive). "
+                "Use get_regulation_prices_real_time_5_min() for later intervals.",
+            )
 
         params = {
             "fields": (
@@ -3053,6 +3222,40 @@ class PJM(ISOBase):
                 "Performance Clearing Price",
             ]
         ]
+
+    @support_date_range(frequency=None)
+    def get_regulation_prices_real_time_5_min(
+        self,
+        date: str | pd.Timestamp | tuple[pd.Timestamp, pd.Timestamp],
+        end: str | pd.Timestamp | None = None,
+        verbose: bool = False,
+    ) -> pd.DataFrame:
+        """Get preliminary five-minute Regulation Up and Down prices and quantities.
+
+        PJM began publishing this feed on December 1, 2026 and retains 30 days.
+        Source: https://dataminer2.pjm.com/feed/regulation_prices/definition
+        """
+        columns = {
+            "area": "Area",
+            "regulation_type": "Regulation Type",
+            "reg_totalmw": "Total Regulation MW",
+            "reg_requirement": "Regulation Requirement",
+            "reg_mcp": "Regulation Market Clearing Price",
+            "reg_mcp_capped": "Regulation Market Capped Clearing Price",
+            "reg_ccp": "Regulation Capability Clearing Price",
+            "reg_mileagecp": "Regulation Mileage Clearing Price",
+        }
+        df = self._get_pjm_json(
+            "regulation_prices",
+            start=date,
+            end=end,
+            params={"fields": ",".join(["datetime_beginning_utc", *columns])},
+            interval_duration_min=5,
+            verbose=verbose,
+        )
+        return df.rename(columns=columns)[
+            ["Interval Start", "Interval End", *columns.values()]
+        ].sort_values(["Interval Start", "Area", "Regulation Type"], ignore_index=True)
 
     @support_date_range(frequency=None)
     def get_tie_flows_5_min(
@@ -3932,19 +4135,14 @@ class PJM(ISOBase):
         """
         Retrieves PJM emergency procedure postings.
 
-        When ``date`` is ``"latest"``, triggers the public "Export To XML" button
-        on the guest dashboard (current ~3-day window). Otherwise, uses the
-        public REST endpoint documented in the PJM CLI user guide.
+        Uses the public REST endpoint documented in the PJM CLI user guide.
 
         The XML contains Publish Time, Canceled Time, proper UTC start/end
         timestamps, and individual Region elements (one DataFrame row per
         message-region pair).
         """
         if date == "latest":
-            xml_bytes = self._fetch_emergency_xml(
-                EMERGENCY_POSTINGS_GUEST_DASHBOARD_URL,
-            )
-            return self._parse_emergency_xml(xml_bytes)
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         if end is None:
             end = date
@@ -3965,47 +4163,6 @@ class PJM(ISOBase):
         )
         response.raise_for_status()
         return self._parse_emergency_xml(response.content)
-
-    def _fetch_emergency_xml(self, url: str) -> bytes:
-        session = requests.Session()
-        session.headers["User-Agent"] = "Mozilla/5.0 (compatible; gridstatus)"
-
-        logger.info(f"GET emergency postings dashboard from {url}...")
-        page = session.get(url, timeout=REQUEST_TIMEOUT, allow_redirects=True)
-        page.raise_for_status()
-
-        soup = BeautifulSoup(page.content, "lxml")
-        vs_input = soup.select_one('input[name="javax.faces.ViewState"]')
-        if vs_input is None:
-            raise NoDataFoundException(
-                "Could not find javax.faces.ViewState in dashboard HTML.",
-            )
-        view_state: str = vs_input["value"]
-
-        logger.info("POST XML export (frmButtons:lnkDownload)...")
-        xml_resp = session.post(
-            url,
-            data={
-                "frmButtons": "frmButtons",
-                "frmButtons:lnkDownload": "frmButtons:lnkDownload",
-                "javax.faces.ViewState": view_state,
-            },
-            headers={
-                "Referer": url,
-                "Origin": "https://emergencyprocedures.pjm.com",
-            },
-            timeout=REQUEST_TIMEOUT,
-            allow_redirects=True,
-        )
-        xml_resp.raise_for_status()
-
-        content_type = xml_resp.headers.get("Content-Type", "")
-        if "xml" not in content_type:
-            raise NoDataFoundException(
-                f"Expected XML response but got Content-Type: {content_type}",
-            )
-
-        return xml_resp.content
 
     def _parse_emergency_xml(self, xml_bytes: bytes) -> pd.DataFrame:
         root = ET.fromstring(xml_bytes)

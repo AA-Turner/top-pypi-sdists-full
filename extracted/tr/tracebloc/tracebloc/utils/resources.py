@@ -113,7 +113,9 @@ def get_cpu_gpu_estimate(
     else:
         estimated_gpu_memory = 0
 
-    if check_limit(total_bytes_count):
+    # The limit refuses the upload, and it was set on a total without Adam's
+    # state: that state moves the category, never what uploads.
+    if check_limit(total_bytes_count - get_adam_state_size(model)):
         return categorize_utilization(
             total_bytes_count, estimated_cpu_memory, estimated_gpu_memory
         )
@@ -123,7 +125,7 @@ def get_cpu_gpu_estimate(
 
 def categorize_utilization(total_memory: float, cpu_memory: float, gpu_memory: float) -> str:
     """
-    Categorizes memory utilization as 'High' or 'Low' based on predefined thresholds.
+    Categorizes memory utilization as "high" or "low" based on predefined thresholds.
 
     Parameters:
         total_memory (float): The total memory usage in bytes.
@@ -131,11 +133,11 @@ def categorize_utilization(total_memory: float, cpu_memory: float, gpu_memory: f
         gpu_memory (float): The estimated GPU memory usage in bytes.
 
     Returns:
-        dict: A dictionary with categories for 'total', 'cpu', and 'gpu'.
+        str: "high" when any one of the three is above its threshold, else "low".
     """
     thresholds = {
-        "total": 603590000,  # 773.59 million bytes for total memory
-        "cpu": 90637600000,  # 110.64 billion bytes for CPU memory
+        "total": 603590000,  # 603.59 million bytes for total memory
+        "cpu": 90637600000,  # 90.64 billion bytes for CPU memory
         "gpu": 165956400000,  # 165.96 billion bytes for GPU memory
     }
     categories = {
@@ -147,7 +149,7 @@ def categorize_utilization(total_memory: float, cpu_memory: float, gpu_memory: f
     # Count how many are 'High'
     high_count = sum(category for category in categories.values())
 
-    # Determine overall category based on the majority
+    # Any one of the three above its threshold makes the model "high"
     overall_util_category = "high" if high_count >= 1 else "low"
     return overall_util_category
 
@@ -187,26 +189,22 @@ def get_output_size(outputs: Any, batchsize: int) -> int:
     return total_size
 
 
+def get_adam_state_size(model: UserModel) -> int:
+    """Bytes Adam keeps for ``model`` once it steps: two moments the size of each
+    trainable parameter. Computed, because the optimizer holds none before a step."""
+    return 2 * sum(p.numel() * p.element_size() for p in model.parameters() if p.requires_grad)
+
+
 def get_model_memory_usage(model: UserModel, loss: UserLoss) -> int:
-    import torch
-    from torch import optim
-
-    optimizer = optim.Adam(model.parameters(), lr=0.001)
+    """Bytes of the model's parameters, Adam's state and the loss's parameters."""
     total_param_size = sum(p.numel() * p.element_size() for p in model.parameters())
-
-    total_optim_size = 0
-    for state in optimizer.state.values():
-        for v in state.values():
-            if torch.is_tensor(v):
-                total_optim_size += v.numel() * v.element_size()
 
     # Additional memory used by custom loss function (if applicable)
     total_loss_size = 0
     if loss is not None and hasattr(loss, "parameters"):
         total_loss_size = sum(p.numel() * p.element_size() for p in loss.parameters())
 
-    total_memory_bytes = total_param_size + total_optim_size + total_loss_size
-    return total_memory_bytes
+    return total_param_size + get_adam_state_size(model) + total_loss_size
 
 
 def estimate_cpu_memory(batchsize: int) -> int:

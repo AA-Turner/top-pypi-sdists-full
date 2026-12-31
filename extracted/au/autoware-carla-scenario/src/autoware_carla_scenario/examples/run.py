@@ -1265,9 +1265,13 @@ def _hils_config(cfg: DictConfig) -> "HilsEgoConfig":
     )
 
     hils_cfg = cfg.get("hils")
-    return HilsEgoConfig.from_mapping(
+    config = HilsEgoConfig.from_mapping(
         _to_dict(hils_cfg) if hils_cfg is not None else {}
     )
+    if config.config is None:
+        return config
+    path = Path(config.config).expanduser().resolve()
+    return dataclasses.replace(config, config=str(path))
 
 
 def _check_autoware_liveness(
@@ -1955,6 +1959,15 @@ def server_extra_args(cfg: DictConfig) -> list[str]:
             ``quality_level`` that is out of range.
     """
     args: list[str] = []
+    slot = _HELD_SLOTS.get((cfg.get("server") or {}).get("port"))  # type: ignore[arg-type]
+    if slot is not None:
+        # CARLA's other ports, the slot's too (take_local_ports).
+        args.extend(
+            [
+                f"-carla-streaming-port={slot.streaming}",
+                f"-carla-secondary-port={slot.secondary}",
+            ]
+        )
     scale = _fog_density_scale(cfg)
     if scale is not None:
         args.extend(fog_density_scale_args(scale))
@@ -2208,6 +2221,8 @@ def build_rerun_converter(*cfgs: DictConfig) -> RerunConverter | None:
     those asking, 0 being all), and with ``rerun.cameras`` its camera frames.
     ``rerun.draw_radius_m`` is the largest of those asking for recordings; one
     of them without it means no limit, since one converter serves the batch.
+    The traffic lights' labels are shown when any of those sets
+    ``rerun.traffic_light_labels``, and start hidden otherwise.
 
     Called before anything runs, so a run asking for recordings without the
     ``rerun`` extra installed, or with a ``rerun.lidar_max_points`` that is not
@@ -2244,6 +2259,11 @@ def build_rerun_converter(*cfgs: DictConfig) -> RerunConverter | None:
         sensors["lidar_max_points"] = 0 if 0 in lidar else max(lidar)
     if cameras:
         sensors["cameras"] = True
+    if any(
+        enabled and _switch(cfg, "rerun", "traffic_light_labels")
+        for cfg, (enabled, _) in zip(cfgs, settings)
+    ):
+        sensors["traffic_light_labels"] = True
     radii = [
         _rerun_draw_radius(cfg) for cfg, (enabled, _) in zip(cfgs, settings) if enabled
     ]
@@ -3162,7 +3182,56 @@ def _check_port_setting(
     port: Any = node.get("port")
     if port is None and null_is_default:
         return
+    if section == "server" and port == AUTO_PORT:
+        return  # a slot of this run's own (take_local_ports)
     check_port(f"{section}.port", port)
+
+
+#: ``server.port: auto``: the run takes ports of its own (:func:`take_local_ports`).
+AUTO_PORT = "auto"
+
+#: The port slots this process holds, by their CARLA RPC port: held (their
+#: locks) until the process ends, and read by :func:`server_extra_args`.
+_HELD_SLOTS: dict[int, Any] = {}
+
+
+def take_local_ports(*configs: DictConfig) -> None:
+    """Give the configs whose ``server.port`` is ``auto`` ports of this run's
+    own, as a SLURM task's are (:mod:`..slurm.ports`): a slot of consecutive
+    ports from ``launcher.port_base`` (20000) that no other run of this user
+    holds -- an exclusive lock, released when this process ends -- and none
+    of whose ports is bound.  The CARLA server (``server.port`` and its
+    streaming and secondary ports), the TrafficManager (``traffic_manager.port``
+    and the traffic backend's) and the bridges the run hosts move there
+    (:func:`~..slurm.worker.worker_overrides`).
+
+    A run on a fixed port starts a server there only when none answers, and
+    otherwise runs on the one that does: two runs at once on the defaults
+    share one simulator and one TrafficManager port, and both fail.  With
+    ``auto`` nothing answers on a slot's port, so the run starts a server of
+    its own.  All of the configs get the same slot: a batch runs on one
+    server.
+    """
+    wanted = [
+        cfg for cfg in configs if (cfg.get("server") or {}).get("port") == AUTO_PORT
+    ]
+    if not wanted:
+        return
+    from ..slurm.ports import acquire_slot  # noqa: PLC0415
+    from ..slurm.settings import SlurmSettings  # noqa: PLC0415
+    from ..slurm.worker import worker_overrides  # noqa: PLC0415
+
+    settings = SlurmSettings()
+    # Started from the process id: runs started together try different slots.
+    slot = acquire_slot(
+        settings.port_base,
+        settings.port_slots,
+        start=os.getpid() % settings.port_slots,
+    )
+    _HELD_SLOTS[slot.rpc] = slot
+    for cfg in wanted:
+        worker_overrides(cfg, slot)
+    logger.info("server.port=auto: this run's ports are %s", slot.to_dict())
 
 
 def _traffic_manager_port(cfg: DictConfig) -> int:
@@ -3254,7 +3323,8 @@ def _check_batch_writer_settings(configs: list[DictConfig]) -> None:
     are ignored, :func:`warn_if_later_writers`, #2791) -- without the extras
     those need, which
     :func:`check_run_extras` asks for.  And every case's switches
-    (``rerun.enabled``, ``.strict``, ``.lidar`` and ``.cameras``,
+    (``rerun.enabled``, ``.strict``, ``.lidar``, ``.cameras`` and
+    ``.traffic_light_labels``,
     ``t4.enabled``, ``t4scene.enabled``): true or false, or a spelling of
     either (:func:`_switch`), so that ``rerun.enabled=ture`` is refused in
     one line before anything runs, whichever case of the batch sets it
@@ -3269,6 +3339,7 @@ def _check_batch_writer_settings(configs: list[DictConfig]) -> None:
             _rerun_draw_radius(cfg)
         _switch(cfg, "rerun", "lidar")
         _switch(cfg, "rerun", "cameras")
+        _switch(cfg, "rerun", "traffic_light_labels")
         _switch(cfg, "t4", "enabled")
         for key in ("enabled", "lidar", "cameras"):
             _switch(cfg, "t4scene", key)
@@ -4622,6 +4693,9 @@ def run_batch(
     # crash report goes to the batch's directory, and runs that case again
     # (_CaseCrashReports).
     crash_report.set_output_dir(output_dir)
+    # A local batch's ports, once it is not submitted: a SLURM task takes
+    # its own (worker_overrides).
+    take_local_ports(*configs)
     case_reports = _CaseCrashReports(
         output_dir,
         [[f"scenario={name}", *case] for name, case in cases],
@@ -5141,7 +5215,17 @@ def _check_hils_settings(cfg: DictConfig) -> None:
         ValueError: naming the key.
     """
     if _ego_entity_setting(cfg) == "hils":
-        _hils_config(cfg)
+        config = _hils_config(cfg).config
+        if config is not None:
+            # The devices the run serves itself: read, none opened.
+            from autoware_carla_scenario.hils.embedded import (  # noqa: PLC0415
+                load_embedded_config,
+            )
+
+            try:
+                load_embedded_config(config)
+            except ValueError as exc:
+                raise ValueError(f"hils.config: {exc}") from None
 
 
 def _check_backend_settings(cfg: DictConfig) -> None:
@@ -5211,7 +5295,15 @@ CONFIG_BLOCK_KEYS: dict[str, frozenset[str]] = {
     ),
     "background_traffic.sink": frozenset({"constraints", "stop_after_seconds"}),
     "rerun": frozenset(
-        {"enabled", "strict", "draw_radius_m", "lidar", "lidar_max_points", "cameras"}
+        {
+            "enabled",
+            "strict",
+            "draw_radius_m",
+            "traffic_light_labels",
+            "lidar",
+            "lidar_max_points",
+            "cameras",
+        }
     ),
     "t4": frozenset({"enabled", "max_distance_m", "workers", "mcap"}),
     "t4scene": frozenset(
@@ -6055,6 +6147,8 @@ def run_scenario(
     (e.g. ``outputs/YYYY-MM-DD/HH-MM-SS/``) before this function is
     called, so all relative paths resolve inside that directory.
     """
+    # Ports first: every check and every part below reads the run's own.
+    take_local_ports(cfg)
     logger.info("Resolved config:\n%s", OmegaConf.to_yaml(cfg))
     warn_if_video_set(cfg)
     # Before anything is built: a config value the run would refuse later

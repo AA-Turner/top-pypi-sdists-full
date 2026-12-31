@@ -64,7 +64,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Callable, Collection, Iterable, Mapping, Sequence
 
-from coord import board_doctor_followthrough, queue_diagnose
+from coord import board_doctor_autofile, board_doctor_followthrough, queue_diagnose
 from coord.dao import TERMINAL_STATUSES as _ASSIGNMENT_TERMINAL_STATUSES
 from coord.models import Assignment, Board, coordinator_owned_docs
 
@@ -2687,6 +2687,566 @@ def run_pending_refile_close_sweep(
     return results
 
 
+# ── #4507: clear a premise-refusal park that predates its issue's re-scope ──
+#
+# A #3164 premise refusal is a worker's correct, investigated finding for
+# the ask it was shown at dispatch time — it says nothing about a LATER,
+# different ask on the same issue number. When the issue's own title/body is
+# edited AFTER the refusal (a coordinator's #3339-shaped re-scope), the
+# refusal no longer describes what the row would dispatch against, but
+# nothing mechanical ever told `coord drive`'s pre-dispatch check that: the
+# row stays parked, `_alert_resolution` pages it every sweep forever, and an
+# operator has to notice the re-scope, run `clear-refusal` by hand, then
+# `remove`+`add`. This sweep does that itself, for every candidate whose OWN
+# refusal timestamp is older than the issue's own last edit — never on a
+# refusal that still postdates the issue as it stands.
+ACTION_RESCOPE_REQUEUED = "rescope-requeued"
+
+#: `coord.commands.drive_queue._CLEARABLE_REFUSAL_STATUSES` — the two
+#: terminal work statuses `clear-refusal` (#3339/#3996) accepts. Duplicated
+#: here rather than imported (that name is private to its module) — #2096's
+#: "one question, one answer" still holds for the *meaning* of "a cleared
+#: refusal", which both modules reach via the identical `coord.state.
+#: mark_premise_rechecked` write; only the literal frozenset of status
+#: strings is copied.
+_RESCOPE_CLEARABLE_STATUSES = frozenset({"refused_premise", "needs_decomposition"})
+
+
+def _latest_rescope_clearable_assignment(
+    board: Board, repo_name: str, issue_number: int,
+) -> Assignment | None:
+    """*repo_name*#*issue_number*'s newest :data:`coord.models.
+    WORK_LIKE_TYPES` assignment on *board*, or ``None`` when it has none.
+
+    Mirrors :func:`coord.commands.drive_queue._latest_work_assignment`'s own
+    "latest by ``dispatched_at``, restricted to WORK_LIKE" rule (#2096) —
+    over the SAME typed :class:`Board` this sweep already has on hand
+    (``board.active``/``board.completed``), rather than a second
+    ``BoardFetcher`` round-trip for a value this module already paid to
+    read. The caller checks :attr:`Assignment.status` against
+    :data:`_RESCOPE_CLEARABLE_STATUSES` itself — same "latest work-like row,
+    then inspect its status" shape `clear-refusal` itself uses, so a NEWER
+    non-refusal assignment (should not exist for a still-parked row, but
+    kept honest) is never shadowed by an older refusal.
+    """
+    from coord.models import WORK_LIKE_TYPES  # noqa: PLC0415
+
+    candidates = [
+        a for a in (*board.active, *board.completed)
+        if a.repo_name == repo_name
+        and a.issue_number == issue_number
+        and a.type in WORK_LIKE_TYPES
+    ]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda a: a.dispatched_at or 0.0)
+
+
+def _issue_edited_at(repo_name: str, issue_number: int, *, config: Any) -> float | None:
+    """*repo_name*#*issue_number*'s own latest title/body edit, epoch
+    seconds, or ``None`` when unreadable (no `gh` answer, neither
+    timestamp present, or an unparseable timestamp) — never raises, same
+    "unreachable reads as no evidence" posture :func:`_premise_refusal_
+    worker_note` already uses for this same issue.
+
+    Deliberately NOT GitHub's ``updatedAt`` (#4507): that field also bumps
+    on a comment or a label, so it reads "edited" on every sweep after the
+    coordinator's own `dispatch.post_refused_premise`/
+    `post_needs_decomposition` comment lands on a genuine refusal — which
+    would requeue it forever. Reads :func:`coord.github_ops.
+    get_issue_edit_timestamps`'s GraphQL ``lastEditedAt`` (body edits) and
+    ``RenamedTitleEvent`` (title edits) instead, and returns the later of
+    the two.
+    """
+    from coord import github_ops  # noqa: PLC0415
+
+    try:
+        timestamps = github_ops.get_issue_edit_timestamps(
+            _github_slug(repo_name, config), issue_number)
+    except Exception:  # noqa: BLE001 — unreachable reads as "no evidence"
+        return None
+    if not isinstance(timestamps, dict):
+        return None
+    resolved: list[float] = []
+    for raw in (timestamps.get("bodyEditedAt"), timestamps.get("titleEditedAt")):
+        if not raw:
+            continue
+        try:
+            resolved.append(datetime.fromisoformat(str(raw).replace("Z", "+00:00")).timestamp())
+        except (TypeError, ValueError):
+            continue
+    return max(resolved) if resolved else None
+
+
+def _format_utc_minute(ts: float) -> str:
+    """*ts* (epoch seconds) -> ``"2026-07-02T16:11Z"`` — same format
+    :func:`coord.board_doctor_policy._format_delivered_at` already uses for
+    a human-facing escalation timestamp, reused here for the `clear-refusal`
+    reason text this sweep records."""
+    try:
+        return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+    except (OverflowError, OSError, ValueError):
+        return "(unknown time)"
+
+
+@dataclass(frozen=True)
+class RescopeClearEvidence:
+    """One #4507 timestamp comparison for a #3164 premise-refusal park:
+    does the refusal assignment itself predate the issue's own latest edit?
+
+    ``stale=True`` only when BOTH timestamps resolved AND the refusal's own
+    :attr:`~coord.models.Assignment.finished_at` reads strictly earlier than
+    the issue's own latest title/body edit (:func:`_issue_edited_at`) — an
+    unresolved assignment, an unreadable GitHub answer, or a refusal that
+    still postdates the issue (never acted on by design: a worker refused
+    the issue exactly as it reads today) all read ``stale=False``. This
+    must never requeue fresh, paid work off a comparison it could not
+    actually make — and, since #4507's review, must never key off GitHub's
+    ``updatedAt``: that field also bumps on a comment or label change
+    (including the coordinator's own post-refusal comment), which would
+    make nearly every refusal read ``stale=True`` on the very next sweep.
+    """
+
+    stale: bool
+    detail: str
+    assignment_id: str | None = None
+    reason: str = ""
+
+
+def rescope_clear_evidence(
+    repo_name: str, issue_number: int, *, config: Any, board: Board,
+) -> RescopeClearEvidence:
+    """#4507: is *repo_name*#*issue_number*'s latest #3164/#3931 refusal
+    older than the issue's own latest edit?
+
+    Reads the refusal's own :attr:`~coord.models.Assignment.finished_at`
+    (set the instant `coord.drive`'s ``_die()`` flips the row to
+    ``refused_premise``/``needs_decomposition`` — see
+    :func:`coord.state.mark_refused_premise_settled`'s own sibling write)
+    against the issue's own latest title/body edit (:func:`_issue_edited_at`)
+    — never the issue's recorded title alone (:func:`coord.drive.
+    _refused_policy_staleness` already covers a TITLE rewrite; this is the
+    broader "title OR body" signal #4507 asks for, from the issue's own
+    metadata rather than a branch-name diff).
+    """
+    assignment = _latest_rescope_clearable_assignment(board, repo_name, issue_number)
+    if assignment is None or assignment.status not in _RESCOPE_CLEARABLE_STATUSES:
+        return RescopeClearEvidence(
+            False,
+            f"{repo_name}#{issue_number}: no refused_premise/needs_decomposition "
+            "assignment found on this board",
+        )
+    refused_at = assignment.finished_at
+    if refused_at is None:
+        return RescopeClearEvidence(
+            False,
+            f"{repo_name}#{issue_number}: the refusal assignment carries no "
+            "finished_at — cannot compare against the issue's own edit time",
+        )
+    edited_at = _issue_edited_at(repo_name, issue_number, config=config)
+    if edited_at is None:
+        return RescopeClearEvidence(
+            False,
+            f"{repo_name}#{issue_number}: could not read the issue's own "
+            "last title/body edit time — cannot confirm a re-scope",
+        )
+    if edited_at <= refused_at:
+        return RescopeClearEvidence(
+            False,
+            f"{repo_name}#{issue_number}: refusal at {_format_utc_minute(refused_at)} "
+            f"still postdates the issue's last edit at {_format_utc_minute(edited_at)} "
+            "— not a re-scope",
+        )
+    reason = (
+        f"#4507 auto-clear: refusal recorded {_format_utc_minute(refused_at)} predates "
+        f"the issue's own last edit at {_format_utc_minute(edited_at)} — treated as a "
+        "#3164 re-scope"
+    )
+    return RescopeClearEvidence(
+        True,
+        f"{repo_name}#{issue_number}: {reason}",
+        assignment_id=assignment.assignment_id,
+        reason=reason,
+    )
+
+
+def _premise_refusal_rescope_candidates(rows: Sequence[StuckRow]) -> list[tuple[str, int]]:
+    """``(repo_name, issue_number)`` for every drive-queue row in *rows*
+    parked by :data:`queue_diagnose.CAUSE_PREMISE_REFUSAL` (#4507) —
+    deduplicated, same shape as :func:`_already_done_premise_candidates`
+    but with no per-repo opt-in: unlike that sweep's "was this actually
+    already done" judgement call, a timestamp comparison between the
+    refusal's own assignment and the issue's own GitHub metadata carries no
+    judgement to opt into — it is either true or it is not, and a false
+    reading already fails closed (``stale=False``) in
+    :func:`rescope_clear_evidence`.
+    """
+    from coord.drive_queue import parse_key as _parse_row_key  # noqa: PLC0415
+
+    seen: set[tuple[str, int]] = set()
+    candidates: list[tuple[str, int]] = []
+    for row in rows:
+        if row.queue != "drive-queue" or row.cause != queue_diagnose.CAUSE_PREMISE_REFUSAL:
+            continue
+        parsed = _parse_row_key(row.key)
+        if parsed is None or parsed in seen:
+            continue
+        seen.add(parsed)
+        candidates.append(parsed)
+    return candidates
+
+
+def run_rescope_clear_sweep(
+    rows: Sequence[StuckRow],
+    *,
+    config: Any,
+    board: Board | None = None,
+    dry_run: bool = False,
+    exclude: Collection[tuple[str, int]] = (),
+    evidence_fetcher: Callable[[str, int], RescopeClearEvidence] | None = None,
+    clearer: Callable[[str, str], None] | None = None,
+    requeuer: Callable[[str, int], Mapping[str, Any]] | None = None,
+    record: Callable[[dict], None] | None = None,
+    block_log_record: Callable[[list[dict]], int] | None = None,
+) -> list[dict]:
+    """#4507: for every :data:`queue_diagnose.CAUSE_PREMISE_REFUSAL`
+    candidate (:func:`_premise_refusal_rescope_candidates`) not in
+    *exclude*, clear a refusal :func:`rescope_clear_evidence` confirms
+    predates the issue's own latest edit — recording the operator-shaped
+    assertion `coord drive-queue clear-refusal` would, then requeuing the
+    row exactly as the `remove`+`add` it would otherwise take by hand.
+
+    *exclude* is ``(repo_name, issue_number)`` pairs this round's
+    already-done/duplicate-citation sweeps (#4261/#4482) already closed —
+    computed by the caller BEFORE this sweep runs, so this never spends a
+    `clear-refusal`+requeue write on an issue that round just closed out
+    from under it.
+
+    *dry_run* is never a hard skip (:func:`rescope_clear_evidence` is
+    read-only) — mirrors :func:`run_already_done_verify_sweep`'s own
+    posture: a dry-run call still runs the comparison and reports
+    ``"would-requeue"`` instead of mutating anything.
+
+    Returns one dict per candidate whose evidence reads stale —
+    ``{"repo", "issue", "action", "detail"}``, *action* one of
+    ``"requeued"``, ``"would-requeue"``, ``"clear-failed"``,
+    ``"requeue-failed"``, ``"requeue-noop"``. Reported onto
+    :attr:`SweepReport.rescope_clear` by :func:`run_sweep`, which withdraws
+    only the ``"requeued"`` keys from the ordinary tier/alert path — the
+    same "withdraw only what this round confirmed" rule every other
+    pre-pass in :func:`run_sweep` follows. A candidate whose evidence never
+    confirms a re-scope is left in the ordinary row walk so the #3164 alert
+    keeps firing exactly as it did before this sweep existed.
+
+    On a CONFIRMED requeue, also appends `coord.block_log.
+    rescope_clear_resolution_event` — closing the episode `block_log`
+    opened when this row first parked, so a LATER read of that log (``coord
+    drive-queue block-log``, #2235's own corpus) sees this stall as
+    resolved rather than open forever. Best-effort, same posture as every
+    other `block_log` write in this codebase (the module's own docstring:
+    "recording must never change a decision") — a failure here is logged,
+    never raised, and never undoes the requeue this round already
+    confirmed.
+
+    *evidence_fetcher*/*clearer*/*requeuer*/*record*/*block_log_record*
+    default to :func:`rescope_clear_evidence`/`coord.state.
+    mark_premise_rechecked`/`coord.board_doctor_permissions.
+    sweep_drive_queue_requeue`/`coord.state.record_board_doctor_decision`/
+    `coord.block_log.record`; all five are injectable so a test never needs
+    a live `gh` call, a real board, a real drive-queue write, or a real
+    block-log append.
+    """
+    fetch_evidence = evidence_fetcher or (
+        lambda repo_name, issue_number: rescope_clear_evidence(
+            repo_name, issue_number, config=config,
+            board=board if board is not None else _build_board_once(),
+        )
+    )
+
+    def _default_clear(assignment_id: str, reason: str) -> None:
+        from coord.state import mark_premise_rechecked  # noqa: PLC0415
+
+        mark_premise_rechecked(assignment_id, reason)
+
+    def _default_requeue(repo_name: str, issue_number: int) -> Mapping[str, Any]:
+        from coord.board_doctor_permissions import sweep_drive_queue_requeue  # noqa: PLC0415
+
+        return sweep_drive_queue_requeue(repo_name, issue_number)
+
+    clear = clearer or _default_clear
+    requeue = requeuer or _default_requeue
+
+    from coord.state import record_board_doctor_decision  # noqa: PLC0415
+
+    do_record = record or record_board_doctor_decision
+
+    def _default_block_log_record(events: list[dict]) -> int:
+        from coord import block_log  # noqa: PLC0415
+
+        return block_log.record(events)
+
+    log_block = block_log_record or _default_block_log_record
+
+    results: list[dict] = []
+    for repo_name, issue_number in _premise_refusal_rescope_candidates(rows):
+        if (repo_name, issue_number) in exclude:
+            continue
+        evidence = fetch_evidence(repo_name, issue_number)
+        if not evidence.stale:
+            continue
+
+        key = f"{repo_name}#{issue_number}"
+        if dry_run:
+            results.append({
+                "repo": repo_name, "issue": issue_number,
+                "action": "would-requeue", "detail": evidence.detail,
+            })
+            continue
+
+        try:
+            clear(evidence.assignment_id or "", evidence.reason)
+        except Exception as exc:  # noqa: BLE001 — recorded, never raised; the row stays for a human
+            results.append({
+                "repo": repo_name, "issue": issue_number,
+                "action": "clear-failed", "detail": str(exc),
+            })
+            continue
+
+        try:
+            requeue_result = requeue(repo_name, issue_number)
+        except Exception as exc:  # noqa: BLE001 — recorded, never raised; the refusal is
+            # already cleared above, so the next sweep's own attempt (or an
+            # operator's `remove`+`add`) picks up right where this one left
+            # off rather than re-asserting a claim that already landed.
+            results.append({
+                "repo": repo_name, "issue": issue_number,
+                "action": "requeue-failed", "detail": str(exc),
+            })
+            continue
+
+        if not requeue_result.get("requeued"):
+            results.append({
+                "repo": repo_name, "issue": issue_number,
+                "action": "requeue-noop",
+                "detail": str(requeue_result.get("detail") or ""),
+            })
+            continue
+
+        do_record({
+            "queue": "drive-queue",
+            "key": key,
+            "cause": queue_diagnose.CAUSE_PREMISE_REFUSAL,
+            "tier": TIER_AUTO,
+            "action": ACTION_RESCOPE_REQUEUED,
+            "count": 0,
+            "escalated": False,
+            "confidence": queue_diagnose.CONFIDENCE_HIGH,
+            "evidence": [evidence.detail],
+            "dry_run": False,
+        })
+        try:
+            from coord.block_log import rescope_clear_resolution_event  # noqa: PLC0415
+            from coord.commands.drive_queue import _local_host_id  # noqa: PLC0415
+
+            log_block([rescope_clear_resolution_event(key, host=_local_host_id())])
+        except Exception:  # noqa: BLE001 — observability only, never undoes the requeue above
+            _log.warning(
+                "board-doctor: rescope-clear block-log append failed for %s", key,
+                exc_info=True,
+            )
+        results.append({
+            "repo": repo_name, "issue": issue_number,
+            "action": "requeued", "detail": evidence.detail,
+        })
+    return results
+
+
+def _build_board_once() -> Board:
+    from coord.state import build_board  # noqa: PLC0415
+
+    return build_board()
+
+
+# ── #4512: auto-file a code-coordinator issue for a recurring cause ────────
+#
+# `coord.board_doctor_autofile` owns the generic mechanism (fingerprint,
+# dedup, cap, file/comment/queue); this section owns the ONE thing that
+# module deliberately knows nothing about — which already-recorded decision
+# (cause, action) pairs correspond to one of its allowlisted coordinator-side
+# causes. The mapping below is a starting point, not exhaustive: a decision
+# shape this build has not yet learned to recognise simply never becomes a
+# candidate, the same closed-allowlist posture the sweep itself follows.
+
+#: A short, stable "where to look" location per recognised cause — the
+#: issue body's own `## Where to look` section, and the text
+#: :func:`board_doctor_autofile.fingerprint` hashes (never the raw decision,
+#: which carries a per-row key/timestamp that would fragment one recurring
+#: bug into many fingerprints).
+_COORD_BUG_LOCATION: dict[str, str] = {
+    board_doctor_autofile.CAUSE_STALE_VERDICT: (
+        "coord/board_doctor.py: a row reclassified queue_diagnose."
+        "CAUSE_TEST_STALE keeps re-alerting — the Test verdict the board "
+        "holds disagrees with live state and nothing resolves it"
+    ),
+    board_doctor_autofile.CAUSE_PREMISE_REFUSAL_CONVERGED_NOOP: (
+        "coord/board_doctor.py: sweep()'s auto-tier `converged-noop` "
+        "fallback for a queue_diagnose.CAUSE_PREMISE_REFUSAL row — the "
+        "convergence counter keeps exhausting with no dispatcher ever "
+        "clearing it"
+    ),
+    board_doctor_autofile.CAUSE_CEILING_SPENT_BY_INFRA_DEATH: (
+        "coord/board_doctor.py: _reclassify_ceiling_blocked's "
+        "CAUSE_CEILING_BLOCKED_MERGEABLE — live evidence reads completely "
+        "clear but the row already gave up on the #2972 fix-round ceiling"
+    ),
+    board_doctor_autofile.CAUSE_REFUSAL_PREDATES_RESCOPE: (
+        "coord/board_doctor.py: run_rescope_clear_sweep / "
+        "rescope_clear_evidence — the same key keeps being cleared and "
+        "requeued under ACTION_RESCOPE_REQUEUED"
+    ),
+}
+
+
+def _coord_bug_cause_for_decision(item: Mapping[str, Any]) -> str | None:
+    """The :data:`board_doctor_autofile.AUTO_FILE_ALLOWLIST` member *item*
+    (one row from ``coord.state.board_doctor_decisions``) is evidence of,
+    or ``None`` when this build recognises no such mapping for it."""
+    cause = str(item.get("cause") or "")
+    action = str(item.get("action") or "")
+    if cause == queue_diagnose.CAUSE_TEST_STALE:
+        return board_doctor_autofile.CAUSE_STALE_VERDICT
+    if cause == queue_diagnose.CAUSE_PREMISE_REFUSAL and action == "converged-noop":
+        return board_doctor_autofile.CAUSE_PREMISE_REFUSAL_CONVERGED_NOOP
+    if cause == CAUSE_CEILING_BLOCKED_MERGEABLE:
+        return board_doctor_autofile.CAUSE_CEILING_SPENT_BY_INFRA_DEATH
+    if cause == queue_diagnose.CAUSE_PREMISE_REFUSAL and action == ACTION_RESCOPE_REQUEUED:
+        return board_doctor_autofile.CAUSE_REFUSAL_PREDATES_RESCOPE
+    return None
+
+
+def coord_bug_autofile_candidates(
+    decisions: Sequence[Mapping[str, Any]],
+) -> list[board_doctor_autofile.CoordBugIncident]:
+    """*decisions* (``coord.state.board_doctor_decisions``' own shape),
+    filtered down to :class:`~coord.board_doctor_autofile.CoordBugIncident`
+    objects for every row :func:`_coord_bug_cause_for_decision` recognises.
+
+    A decision whose ``key`` does not parse as ``repo#issue`` is dropped —
+    a merge-queue row keyed some other way is not a shape this sweep's
+    detail-location mapping was built against.
+
+    One incident per ``(repo, issue, cause)`` — the LATEST decision for
+    that combination wins (#4512 review: a stuck row's own `count=37`
+    escalation streak used to add one near-identical incident line per
+    decision in the 24h window, not one per genuinely distinct row).
+    """
+    from coord.state import board_doctor_decision_ts  # noqa: PLC0415
+
+    latest: dict[tuple[str, int, str], tuple[float, Mapping[str, Any]]] = {}
+    for item in decisions:
+        bug_cause = _coord_bug_cause_for_decision(item)
+        if bug_cause is None:
+            continue
+        key = str(item.get("key") or "")
+        repo_name, sep, issue_str = key.partition("#")
+        if not sep:
+            continue
+        try:
+            issue_number = int(issue_str)
+        except ValueError:
+            continue
+        ts = board_doctor_decision_ts(dict(item)) or 0.0
+        dedup_key = (repo_name, issue_number, bug_cause)
+        prior = latest.get(dedup_key)
+        if prior is None or ts >= prior[0]:
+            latest[dedup_key] = (ts, item)
+
+    out: list[board_doctor_autofile.CoordBugIncident] = []
+    for (repo_name, issue_number, bug_cause), (ts, item) in latest.items():
+        out.append(
+            board_doctor_autofile.CoordBugIncident(
+                repo=repo_name,
+                issue=issue_number,
+                queue=str(item.get("queue") or "drive-queue"),
+                cause=bug_cause,
+                detail=_COORD_BUG_LOCATION.get(bug_cause, bug_cause),
+                journal_line=(
+                    f"cause={item.get('cause')} action={item.get('action')} "
+                    f"count={item.get('count')}"
+                ),
+                ts=ts,
+                streak=int(item.get("count") or 0),
+            )
+        )
+    return out
+
+
+def _coordinator_repo_name(config: Any) -> str | None:
+    """The local ``coordinator.yml`` repo name whose GitHub slug ends in
+    ``code-coordinator`` — i.e. this very codebase, never a downstream repo
+    the sweep happens to be investigating. ``None`` when no configured
+    repo matches (the auto-file sweep stays disarmed against a config that
+    never declares this repo at all, e.g. a minimal test fixture)."""
+    for repo_cfg in getattr(config, "repos", None) or ():
+        github = str(getattr(repo_cfg, "github", "") or "")
+        if github.rsplit("/", 1)[-1] == "code-coordinator":
+            return repo_cfg.name
+    return None
+
+
+def run_coord_bug_autofile_sweep(
+    *,
+    config: Any,
+    window_hours: float = 24.0,
+    now: datetime | None = None,
+    decisions: Sequence[Mapping[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Production wiring for :func:`board_doctor_autofile.run_autofile_sweep`
+    (#4512): read the recent decision log, map it onto the auto-file
+    module's own cause vocabulary, and dispatch.
+
+    *decisions* is injectable for a test; a real call reads
+    ``coord.state.board_doctor_decisions(since=...)`` over the last
+    *window_hours*. Returns ``[]`` with no read or write at all when this
+    config has no :func:`_coordinator_repo_name` match, or when
+    ``board_doctor.auto_file.enabled`` is off.
+
+    Wires ``resolve_row_github_repo`` to :func:`_github_slug` against this
+    SAME *config* — a triggering incident's own ``repo`` is the local
+    ``coordinator.yml`` name (e.g. ``quadraui``), and the "tracked as #N"
+    comment :mod:`coord.board_doctor_autofile` posts back on that row's
+    issue needs ITS GitHub slug, never the coordinator repo's own.
+    """
+    board_doctor_cfg = getattr(config, "board_doctor", None)
+    auto_file_cfg = getattr(board_doctor_cfg, "auto_file", None)
+    if auto_file_cfg is not None and not getattr(auto_file_cfg, "enabled", True):
+        return []
+    coordinator_repo = _coordinator_repo_name(config)
+    if coordinator_repo is None:
+        return []
+
+    moment = now or _utcnow()
+    if decisions is None:
+        from coord.state import board_doctor_decisions  # noqa: PLC0415
+
+        since = moment.timestamp() - window_hours * 3600.0
+        decisions = board_doctor_decisions(since=since)
+
+    incidents = coord_bug_autofile_candidates(decisions)
+    if not incidents:
+        return []
+
+    max_per_day = int(getattr(auto_file_cfg, "max_per_day", 2) if auto_file_cfg else 2)
+    return board_doctor_autofile.run_autofile_sweep(
+        incidents,
+        coordinator_repo=coordinator_repo,
+        coordinator_github_repo=_github_slug(coordinator_repo, config),
+        max_per_day=max_per_day,
+        now=moment.timestamp(),
+        resolve_row_github_repo=lambda repo_name: _github_slug(repo_name, config),
+    )
+
+
 # ── #4261: verify-and-close an already-done premise refusal ────────────────
 #
 # A #3164 premise refusal is parked terminal — `_alert_resolution` pages it
@@ -3650,6 +4210,259 @@ def run_followthrough_sweep(
     return dispositions
 
 
+# ── #4513: remove a `merged-partial` row whose own issue is ALREADY
+# closed and whose remainder(s) are too ───────────────────────────────────
+#
+# quadraui#3669: resurfaced `merged-partial` — its remainder had been
+# refiled as #3720 on an earlier sweep and closed days before, and #3669
+# itself was closed too, but board-doctor logged nothing for it.
+# :func:`run_followthrough_sweep`'s own `is_open` gate only ever looks at a
+# row whose issue is STILL open (see :func:`merged_partial_rows`'s
+# docstring) — once the issue closes, by follow-through or by hand, nothing
+# upstream of this sweep ever revisits the row again, so the stale
+# `merged-partial` drive-queue entry (:data:`coord.drive_queue.
+# STATE_MERGED_PARTIAL` never self-clears) just sits there forever.
+
+#: The one action :func:`run_merged_partial_remainder_done_sweep` records
+#: when `remove()` actually confirmed the row gone. Nothing is written to
+#: GitHub — the issue is already closed — only the stale drive-queue row
+#: is cleared, so this is its own action rather than a reuse of
+#: :data:`ACTION_ALREADY_DONE_VERIFIED_CLOSED` (which always implies a
+#: fresh `close_issue` call) or :data:`board_doctor_followthrough.
+#: ACTION_REFILE_SUPERSEDED` (which is the `branch-merged-guard` refile's
+#: own, differently-sourced remainder).
+ACTION_MERGED_PARTIAL_REMAINDER_DONE = "merged-partial-remainder-done"
+
+#: Recorded instead of :data:`ACTION_MERGED_PARTIAL_REMAINDER_DONE` when
+#: `remove()` ran with no exception but reported `removed=False` (#4513
+#: review) — the row was already gone by the time this call reached it
+#: (e.g. a concurrent `coord drive-queue remove`), so nothing this round
+#: actually did should read as a confirmed success, and the row must not
+#: be withdrawn from `followthrough_rows` on the strength of it.
+ACTION_MERGED_PARTIAL_REMAINDER_NOOP = "merged-partial-remainder-noop"
+
+#: A `## Remainder` heading (any level, case-insensitive) in an issue body
+#: — the hand-written convention this sweep reads when no automated
+#: follow-through disposition named a successor (the exact #3669 shape:
+#: an operator refiled the remainder and closed the original by hand,
+#: with nothing in the decision log to show for it). Captures everything
+#: up to the next heading of any level, or the end of the body.
+_REMAINDER_SECTION_RE = re.compile(
+    r"^#{1,6}[ \t]*remainder\b[^\n]*\n(?P<body>.*?)(?=^#{1,6}[ \t]|\Z)",
+    re.IGNORECASE | re.MULTILINE | re.DOTALL,
+)
+#: An issue reference inside a `## Remainder` section: bare ``#123``
+#: (same repo as the row being swept) or ``repo#123``/``owner/repo#123``
+#: (an explicit other repo) — the same ``N`` / ``REPO#N`` shapes
+#: :func:`coord.drive_queue.parse_key` already accepts for `--after`.
+_REMAINDER_REF_RE = re.compile(r"([A-Za-z][\w./-]*)?#(\d+)\b")
+
+
+def _merged_partial_remainder_refs(
+    key: str,
+    issue_body: str | None,
+    *,
+    decisions: Sequence[Mapping[str, Any]],
+) -> list[tuple[str, int]]:
+    """Every remainder *key*'s `merged-partial` row names (#4513), as
+    ``(repo_name, issue_number)`` pairs, deduplicated and never including
+    *key* itself.
+
+    Two independent sources, either of which is enough to name one:
+
+    1. **The decision log's own record of what follow-through filed** —
+       *key*'s LATEST :data:`CAUSE_MERGED_PARTIAL` entry in *decisions*
+       (oldest-first, same order :func:`coord.state.board_doctor_decisions`
+       returns — "latest entry overall for this key", mirroring
+       :func:`~coord.board_doctor_followthrough.pending_refiles`'s own
+       rule for exactly the same reason: a key can only ever be
+       re-recorded forward in time), when its own ``action`` is
+       :data:`~coord.board_doctor_followthrough.ACTION_FILED` or
+       :data:`~coord.board_doctor_followthrough.ACTION_ALL_LANDED`, read
+       off ITS ``follow_ups`` — never an earlier entry's, which could be a
+       superseded/rejected attempt.
+    2. **A `## Remainder` section an operator wrote by hand** in
+       *issue_body* — the shape nothing automated ever touched.
+    """
+    from coord.drive_queue import parse_key as _parse_row_key  # noqa: PLC0415
+
+    parsed = _parse_row_key(key)
+    repo_name = parsed[0] if parsed is not None else ""
+    refs: list[tuple[str, int]] = []
+    seen: set[tuple[str, int]] = set()
+
+    def _add(ref_repo: str, ref_issue: int) -> None:
+        pair = (ref_repo, ref_issue)
+        if pair in seen or pair == parsed:
+            return
+        seen.add(pair)
+        refs.append(pair)
+
+    latest_entry: Mapping[str, Any] | None = None
+    for entry in decisions:
+        if entry.get("key") == key and entry.get("cause") == CAUSE_MERGED_PARTIAL:
+            latest_entry = entry
+    if latest_entry is not None and latest_entry.get("action") in (
+        board_doctor_followthrough.ACTION_FILED,
+        board_doctor_followthrough.ACTION_ALL_LANDED,
+    ):
+        for number in latest_entry.get("follow_ups") or ():
+            if isinstance(number, int):
+                _add(repo_name, number)
+
+    if issue_body:
+        section = _REMAINDER_SECTION_RE.search(issue_body)
+        if section is not None:
+            for ref in _REMAINDER_REF_RE.finditer(section.group("body")):
+                ref_repo = ref.group(1) or repo_name
+                _add(ref_repo, int(ref.group(2)))
+
+    return refs
+
+
+def run_merged_partial_remainder_done_sweep(
+    rows: Sequence[StuckRow],
+    *,
+    config: Any,
+    dry_run: bool = False,
+    issue_closed: Callable[[str, int], bool] | None = None,
+    issue_body_fetcher: Callable[[str, int], str | None] | None = None,
+    decisions: Sequence[Mapping[str, Any]] | None = None,
+    remover: Callable[[str, int], bool] | None = None,
+    record: Callable[[dict], None] | None = None,
+) -> list[dict]:
+    """#4513: remove a :data:`CAUSE_MERGED_PARTIAL` drive-queue row whose
+    own issue is ALREADY CLOSED and whose remainder(s)
+    (:func:`_merged_partial_remainder_refs`) are ALL closed too.
+
+    Never acts on a row whose issue still reads OPEN (that row is
+    :func:`run_followthrough_sweep`'s to resolve), or on one that names NO
+    remainder at all — a closed `merged-partial` issue with nothing to
+    point at is a different, rarer shape this narrow fix does not cover;
+    it is left exactly where it is for an operator or the ordinary alert
+    tier, same "do not act past what was actually asked" posture
+    :func:`run_already_done_verify_sweep` follows for its own evidence
+    shape.
+
+    *issue_closed*/*issue_body_fetcher*/*decisions*/*remover*/*record* are
+    each injectable so a test never needs a live `gh` call or a real
+    drive-queue write; defaults are :func:`_issue_closed_default`, a live
+    `github_ops.get_issue` body read, :func:`coord.state.
+    board_doctor_decisions`, `coord.state.dequeue_drive_queue`, and
+    :func:`coord.state.record_board_doctor_decision`.
+    """
+    from coord.drive_queue import parse_key as _parse_row_key  # noqa: PLC0415
+    from coord.state import board_doctor_decisions, record_board_doctor_decision  # noqa: PLC0415
+
+    is_closed = issue_closed or _issue_closed_default
+    all_decisions = decisions if decisions is not None else board_doctor_decisions()
+    do_record = record or record_board_doctor_decision
+
+    def _default_body_fetcher(github_repo: str, issue_number: int) -> str | None:
+        from coord import github_ops  # noqa: PLC0415
+
+        issue = github_ops.get_issue(github_repo, issue_number)
+        return issue.get("body") if isinstance(issue, dict) else None
+
+    fetch_body = issue_body_fetcher or _default_body_fetcher
+
+    def _default_remove(repo_name: str, issue_number: int) -> bool:
+        from coord.state import dequeue_drive_queue  # noqa: PLC0415
+
+        # operator=False: this is an automated sweep's own self-heal, not a
+        # human's decision — the stranded-prereq guard reads this record to
+        # tell the two apart.
+        result = dequeue_drive_queue(repo_name, issue_number, operator=False)
+        return bool(result.get("removed"))
+
+    remove = remover or _default_remove
+
+    results: list[dict] = []
+    for row in rows:
+        if row.cause != CAUSE_MERGED_PARTIAL or row.suppressed:
+            continue
+        parsed = _parse_row_key(row.key)
+        if parsed is None:
+            continue
+        repo_name, issue_number = parsed
+        github_repo = _github_slug(repo_name, config)
+        try:
+            if not is_closed(github_repo, issue_number):
+                continue
+        except Exception:  # noqa: BLE001 — a flaky read must not sink this pass
+            continue
+        try:
+            body = fetch_body(github_repo, issue_number)
+        except Exception:  # noqa: BLE001 — best-effort body fetch only
+            body = None
+        remainders = _merged_partial_remainder_refs(
+            row.key, body, decisions=all_decisions,
+        )
+        if not remainders:
+            continue
+        all_remainders_closed = True
+        for ref_repo, ref_issue in remainders:
+            ref_github = _github_slug(ref_repo, config)
+            try:
+                if not is_closed(ref_github, ref_issue):
+                    all_remainders_closed = False
+                    break
+            except Exception:  # noqa: BLE001 — a flaky read must not sink this pass
+                all_remainders_closed = False
+                break
+        if not all_remainders_closed:
+            continue
+
+        remainder_text = ", ".join(f"{r}#{n}" for r, n in remainders)
+        detail = (
+            f"{row.key}: issue closed, remainder(s) {remainder_text} also "
+            "closed — removing the stale merged-partial row"
+        )
+        if dry_run:
+            results.append({
+                "repo": repo_name, "issue": issue_number,
+                "action": "would-remove", "detail": detail,
+            })
+            continue
+        try:
+            removed = remove(repo_name, issue_number)
+        except Exception as exc:  # noqa: BLE001 — recorded, never raised; the row stays for a human
+            results.append({
+                "repo": repo_name, "issue": issue_number,
+                "action": "remove-failed", "detail": str(exc),
+            })
+            continue
+        # #4513 review: `remove()` returning without raising is NOT the
+        # same as it having actually removed the row — only `removed is
+        # True` is a confirmed success; a distinct action records the
+        # no-op so the decision log never claims a clearance this call
+        # never achieved, and `run_sweep`'s withdrawal (which also gates
+        # on this exact action) never drops a row that is still there.
+        action = (
+            ACTION_MERGED_PARTIAL_REMAINDER_DONE if removed
+            else ACTION_MERGED_PARTIAL_REMAINDER_NOOP
+        )
+        do_record({
+            "queue": "drive-queue",
+            "key": row.key,
+            "cause": CAUSE_MERGED_PARTIAL,
+            "tier": TIER_AUTO,
+            "action": action,
+            "count": 0,
+            "escalated": False,
+            "confidence": queue_diagnose.CONFIDENCE_HIGH,
+            "evidence": [detail],
+            "dry_run": False,
+            "removed": removed,
+        })
+        results.append({
+            "repo": repo_name, "issue": issue_number,
+            "action": action,
+            "detail": detail, "removed": removed,
+        })
+    return results
+
+
 def default_tier_of(cause: str) -> str:
     """Default `tier_of`: delegates to the real C2 policy.
 
@@ -3859,6 +4672,30 @@ class SweepReport:
     #: `StuckRow`/cause/convergence counter of its own to thread through
     #: :func:`sweep` — this is the sweep that actually does the confirming.
     pending_upstream_gap_verify: list[dict] = field(default_factory=list)
+    #: #4507: one dict per :data:`queue_diagnose.CAUSE_PREMISE_REFUSAL`
+    #: candidate :func:`run_rescope_clear_sweep` evaluated this round —
+    #: ``{"repo", "issue", "action", "detail"}``. Same "not a tier/
+    #: auto_dispatchers/convergence decision" shape as *already_done_verify*
+    #: above: a stale refusal is cleared and the row requeued outright,
+    #: never handed to the generic tier/alert path.
+    rescope_clear: list[dict] = field(default_factory=list)
+    #: #4512: one dict per triggering fingerprint group
+    #: :func:`run_coord_bug_autofile_sweep` evaluated this round —
+    #: ``{"cause", "fingerprint", "issue_numbers", "action", "detail",
+    #: "coordinator_issue"}``. Same "not a tier/auto_dispatchers/
+    #: convergence decision" shape as *rescope_clear* above: the cause is
+    #: filed (or linked) to a code-coordinator issue outright, never
+    #: handed to the generic tier/alert path.
+    coord_bug_autofile: list[dict] = field(default_factory=list)
+    #: #4513: one dict per `merged-partial` row
+    #: :func:`run_merged_partial_remainder_done_sweep` removed this round —
+    #: ``{"repo", "issue", "action", "detail", "removed"}``. Same "not a
+    #: tier/auto_dispatchers/convergence decision" shape as
+    #: *already_done_verify* above: the issue is already closed, so there
+    #: is nothing left to close here, only a stale drive-queue row the
+    #: ordinary `merged-partial` follow-through path never revisits once
+    #: its own issue closes.
+    merged_partial_remainder_done: list[dict] = field(default_factory=list)
 
 
 def merge_queue_rows(
@@ -4292,6 +5129,56 @@ def host_env_baseline_red_host(board: Board, repo_name: str) -> str | None:
     if red_base_shas:
         return red_host if other_pass_hosts_same_base else None
     return red_host if other_pass_hosts_any else None
+
+
+def baseline_red_window_base_shas(board: Board, repo_name: str) -> frozenset[str]:
+    """The ``test_base_sha`` values actually behind *repo_name*'s CURRENT
+    baseline-red streak (#4510) — the same consecutive window
+    :func:`host_env_baseline_red_host` reconstructs (see its own
+    docstring for the exact extend/close rules), narrowed to just the
+    SHAs the window's own ``skipped``/``baseline_red``-confirmed verdicts
+    carry.
+
+    ``coord.state.baseline_red_streaks`` only counts occurrences — it has
+    no SHA of its own — so a caller that wants to check LIVE evidence
+    (e.g. a GitHub Actions run) against the SAME commit the streak is
+    actually about, rather than whatever the base branch's tip happens to
+    be right now, needs this reconstruction
+    (:func:`coord.board_doctor_policy.base_workflow_cancelled_only_rerun`
+    is the one caller). Returns an empty set when nothing in the window
+    recorded a ``test_base_sha`` at all — callers must treat that as
+    "cannot tie this to a commit", never as "any commit matches".
+    """
+    from coord.state import is_genuine_test_pass  # noqa: PLC0415
+
+    assignments = [a for a in (*board.active, *board.completed) if a.repo_name == repo_name]
+    # #3182: exclude a fan-out parent whose own child `type="smoke"` legs
+    # already self-recorded this round's verdict — same exclusion
+    # `host_env_baseline_red_host` applies, for the same reason: counting
+    # the parent's folded aggregate on top of each leg's own would double
+    # up a single round.
+    fanned_out_parents = {
+        a.review_of_assignment_id
+        for a in assignments
+        if a.type == "smoke" and a.test_state is not None and a.review_of_assignment_id
+    }
+    verdicts = [
+        a for a in assignments
+        if a.test_state is not None and a.assignment_id not in fanned_out_parents
+    ]
+    verdicts.sort(key=lambda a: a.finished_at or a.dispatched_at or 0.0, reverse=True)
+
+    red_base_shas: set[str] = set()
+    for a in verdicts:
+        if a.test_state == "skipped" and a.test_confirmation == "baseline_red":
+            if a.test_base_sha:
+                red_base_shas.add(a.test_base_sha)
+            continue
+        if is_genuine_test_pass(a.test_state, a.test_confirmation):
+            break
+        # Neither extends nor closes the window — skip over it, same as
+        # `host_env_baseline_red_host`'s identical branch.
+    return frozenset(red_base_shas)
 
 
 #: Synthetic queue for the one-row-per-root alert a repo idling entirely
@@ -5217,8 +6104,10 @@ def _episode_stuck_row(
 
     Also returns ``None`` when *entries_by_key* names a LIVE drive-queue
     row for this episode's key whose :attr:`QueueEntry.state` already
-    reads :data:`coord.drive_queue.STATE_DONE` or
-    :data:`coord.drive_queue.STATE_MERGED_PARTIAL`. `block_log`'s stored
+    reads :data:`coord.drive_queue.STATE_DONE`,
+    :data:`coord.drive_queue.STATE_MERGED_PARTIAL`,
+    :data:`coord.drive_queue.STATE_WAITING` or
+    :data:`coord.drive_queue.STATE_RUNNING`. `block_log`'s stored
     diagnosis is a point-in-time snapshot from whenever the episode
     settled, which can predate the row finishing — or merging, partially
     — by any amount: rebuilding a stuck row from it after the live row
@@ -5229,9 +6118,18 @@ def _episode_stuck_row(
     row for the same key in :func:`_collect_rows_with_board`'s
     ``covered_keys`` fold, so `run_followthrough_sweep` would never see it
     either. The live row always wins; the stored episode never overrides
-    it. ``None`` (the default) skips this check entirely — a caller with
-    no live rows on hand never crashes, it just never gets this
-    protection.
+    it.
+
+    #4507: `STATE_WAITING`/`STATE_RUNNING` close the same gap for a
+    terminal `premise-refusal`/`needs-decomposition` park specifically —
+    an operator (or :func:`run_rescope_clear_sweep`) clearing the refusal
+    and running `coord drive-queue remove`+`add` puts the row back at
+    exactly one of those two states, never `STATE_DONE`/`STATE_MERGED_
+    PARTIAL`, so without this the row's stale, settled episode would keep
+    rebuilding `CAUSE_PREMISE_REFUSAL` forever even though the queue
+    itself is dispatching fresh work again. ``None`` (the default) skips
+    this check entirely — a caller with no live rows on hand never
+    crashes, it just never gets this protection.
 
     Leaves :attr:`StuckRow.fresh` at its default ``False`` for every
     other case: the cause/confidence here are whatever `block_log`
@@ -5249,10 +6147,14 @@ def _episode_stuck_row(
         from coord.drive_queue import (  # noqa: PLC0415
             STATE_DONE,
             STATE_MERGED_PARTIAL,
+            STATE_RUNNING,
+            STATE_WAITING,
         )
 
         live_entry = entries_by_key.get(str(key))
-        if live_entry is not None and live_entry.state in (STATE_DONE, STATE_MERGED_PARTIAL):
+        if live_entry is not None and live_entry.state in (
+            STATE_DONE, STATE_MERGED_PARTIAL, STATE_WAITING, STATE_RUNNING,
+        ):
             return None
     return StuckRow(
         queue="drive-queue",
@@ -6436,6 +7338,101 @@ def _reclassify_blocked_on_prereq(
                         f"is itself {dep_state} — fixing this row means "
                         f"fixing {dep}, not dispatching another leg here "
                         "(#4003)",
+                    ),
+                )
+        reclassified.append(row)
+    return reclassified
+
+
+#: #4509: a `parked` drive-queue row still carrying `coord.dispatch.
+#: enforce_preflight_guard`'s size-triage-pending refusal
+#: (`coord.decomposition_chat.SIZE_TRIAGE_PENDING_MARKER`,
+#: `coord.drive_queue.is_size_triage_pending_reason`) whose matching
+#: size-triage review leg has since gone TERMINAL — not only a `proceed`
+#: verdict; `failed`/`cancelled`/`lost`/a verified `split` all count too,
+#: since every one of those lets the next real `enforce_preflight_guard`
+#: call consume whatever actually happened and decide for itself. The
+#: same "external verdict posted" shape `coord.drive_queue.plan_tick`'s
+#: own size-triage branch resumes on every ordinary tick (#3971) — this
+#: is the backstop for a row that ordinary tick is not still reaching.
+#: Always relabels off *entry*'s own `last_reason`, never off *row*'s
+#: already-computed cause (unlike :data:`_AFTER_PREREQS_LANDED_SAFE_
+#: CAUSES`'s incoming-cause gate): whichever generic cause this row most
+#: recently drifted into must never block the reclassification back to
+#: the one cause that is actually true of it.
+CAUSE_SIZE_TRIAGE_PROCEEDED = "size-triage-proceeded"
+
+
+def size_triage_proceeded_for_entry(entry: Any) -> bool:
+    """Has *entry*'s size-triage-pending park (#3971) already been posted a
+    verdict — "proceeded" here means the matching triage leg went
+    TERMINAL, not specifically that it said ``proceed``: `failed`/
+    `cancelled`/`lost`/a verified `split` all answer ``True`` too, since
+    each lets the next real `enforce_preflight_guard` call consume
+    whatever actually happened. The ONE predicate both
+    :func:`_reclassify_size_triage_proceeded` (classification) and
+    `coord.board_doctor_policy._requeue_size_triage_proceeded`'s
+    pre-dispatch live re-check call, rather than two independently-
+    maintained copies of the same question (#2096).
+
+    Delegates to :func:`coord.commands.drive_queue._fetch_size_triage_
+    pending` — the SAME board read `coord.drive_queue.plan_tick`'s own
+    size-triage branch consults every ordinary tick (#3971) — rather than
+    a second, independent notion of "has the triage leg finished". That
+    function fails CLOSED (an unreadable board, or a matching
+    `review_target` row whose status it cannot confirm terminal, both read
+    "still pending"), so this does too: ``True`` only on a CONFIRMED
+    terminal reading, never on "could not tell".
+    """
+    from coord.drive_queue import (  # noqa: PLC0415
+        STATE_PARKED,
+        is_size_triage_pending_reason,
+    )
+
+    if entry.state != STATE_PARKED:
+        return False
+    if not is_size_triage_pending_reason(entry.last_reason):
+        return False
+
+    from coord.commands.drive_queue import (  # noqa: PLC0415
+        _fetch_size_triage_pending,
+    )
+
+    pending = _fetch_size_triage_pending([entry])
+    return not pending.get(entry.key, True)
+
+
+def _reclassify_size_triage_proceeded(
+    rows: list[StuckRow], entries_by_key: Mapping[str, Any],
+) -> list[StuckRow]:
+    """Relabel a `parked` drive-queue row whose size-triage-pending park
+    (#3971) has already been posted a verdict (#4509).
+
+    Runs BEFORE :func:`_reclassify_after_prereqs_landed`/:func:`_reclassify_
+    blocked_on_prereq` in :func:`collect_rows`'s pipeline, same "classify
+    first, reclassify a narrow confirmed subset second" shape every other
+    reclassifier in this module uses — but, unlike those two, matches
+    EVERY incoming `row.cause` rather than a narrow safe set
+    (:data:`_AFTER_PREREQS_LANDED_SAFE_CAUSES`): the quadraui#4026 incident
+    this closes saw the row drift through three DIFFERENT generic causes
+    across successive sweeps, and gating on any one of them would have
+    missed the other two. Relabelling first here also means those two
+    reclassifiers, which DO gate on incoming cause, never see a row this
+    one has already claimed.
+    """
+    reclassified: list[StuckRow] = []
+    for row in rows:
+        if row.queue == "drive-queue" and row.fresh:
+            entry = entries_by_key.get(row.key)
+            if entry is not None and size_triage_proceeded_for_entry(entry):
+                row = replace(
+                    row,
+                    cause=CAUSE_SIZE_TRIAGE_PROCEEDED,
+                    evidence=row.evidence
+                    + (
+                        "drive_queue: this row's size-triage-pending park's "
+                        "matching review leg has gone terminal — resuming, "
+                        "not blocked on a prereq (#4509)",
                     ),
                 )
         reclassified.append(row)
@@ -7777,6 +8774,7 @@ def collect_rows(
     work_test_reason_for_smoke_timeout: Mapping[str, str | None] | None = None,
     pr_ci_green_for_smoke_timeout: Mapping[str, bool] | None = None,
     resolve_smoke_timeout_green_evidence: bool = False,
+    dry_run: bool = False,
 ) -> list[StuckRow]:
     """The impure production walk over both queues (#3758). Thin wrapper
     over :func:`_collect_rows_with_board` for every caller that only wants
@@ -7799,6 +8797,12 @@ def collect_rows(
     *pr_ci_green_for_smoke_timeout*/*resolve_smoke_timeout_green_evidence*
     (#4301) are the identical shape for :func:`_reclassify_smoke_timeout_
     green` — see :func:`_resolve_smoke_timeout_green_evidence`.
+
+    *dry_run* (#4510) forwards to :func:`coord.board_doctor_policy.
+    base_workflow_cancelled_only_rerun`, the one live-mutating step this
+    otherwise read-only walk takes — every other classification here is a
+    board/`gh`-read, never a write, so this is the only knob the walk
+    itself needs to stay a true no-op under ``--dry-run``.
     """
     rows, _board = _collect_rows_with_board(
         config=config,
@@ -7812,6 +8816,7 @@ def collect_rows(
         work_test_reason_for_smoke_timeout=work_test_reason_for_smoke_timeout,
         pr_ci_green_for_smoke_timeout=pr_ci_green_for_smoke_timeout,
         resolve_smoke_timeout_green_evidence=resolve_smoke_timeout_green_evidence,
+        dry_run=dry_run,
     )
     return rows
 
@@ -7829,6 +8834,7 @@ def _collect_rows_with_board(
     work_test_reason_for_smoke_timeout: Mapping[str, str | None] | None = None,
     pr_ci_green_for_smoke_timeout: Mapping[str, bool] | None = None,
     resolve_smoke_timeout_green_evidence: bool = False,
+    dry_run: bool = False,
 ) -> tuple[list[StuckRow], Board]:
     """The impure production walk over both queues (#3758).
 
@@ -8087,6 +9093,7 @@ def _collect_rows_with_board(
     rows = _reclassify_merge_attempts_exhausted(rows, config=config)
     rows = _reclassify_merge_gate_disagreement(rows, entries_by_key)
     rows = _reclassify_stale_latch(rows, merge_entries, board=board, config=config)
+    rows = _reclassify_size_triage_proceeded(rows, entries_by_key)
     rows = _reclassify_after_prereqs_landed(
         rows, entries_by_key, board=board, board_view=board_view,
     )
@@ -8248,6 +9255,25 @@ def _collect_rows_with_board(
         for repo_name, streak in baseline_red_streaks().items()
         if baseline_red_merge_blocked(repo_name)
     }
+    if blocked_streaks:
+        # #4510 (quadraui#4026): a cancelled-only base-branch workflow run
+        # is not a red base — see `base_workflow_cancelled_only_rerun`'s
+        # own docstring for the full rule (tied to the streak's own
+        # evidence, every workflow checked, bounded+escalating rerun
+        # budget). `True` drops the repo from `blocked_streaks` for THIS
+        # sweep; *dry_run* forwards unchanged, since firing the rerun is
+        # this otherwise read-only walk's one live mutation.
+        from coord.board_doctor_policy import (  # noqa: PLC0415
+            base_workflow_cancelled_only_rerun,
+        )
+
+        blocked_streaks = {
+            repo_name: streak
+            for repo_name, streak in blocked_streaks.items()
+            if not base_workflow_cancelled_only_rerun(
+                repo_name, config, board, dry_run=dry_run,
+            )
+        }
     if blocked_streaks:
         # A red base poisons every row for that repo in both queues — they
         # are not individually stuck, so this withdraws them from this
@@ -9928,11 +10954,18 @@ def run_sweep(
         run_already_done_verify_sweep
     ),
     duplicate_verify_sweep: Callable[..., list[dict]] = run_duplicate_verify_sweep,
+    rescope_clear_dispatch: bool = True,
+    rescope_clear_sweep: Callable[..., list[dict]] = run_rescope_clear_sweep,
     discover_relatedness_clusters_sweep: bool | None = None,
     relatedness_cluster_sweep: Callable[..., list[dict]] = run_relatedness_cluster_sweep,
     verify_pending_upstream_gaps: bool = True,
     pending_upstream_gap_verify_sweep: Callable[..., list[dict]] = (
         run_pending_upstream_gap_verify_sweep
+    ),
+    auto_file_coord_bugs: bool = True,
+    coord_bug_autofile_sweep: Callable[..., list[dict]] = run_coord_bug_autofile_sweep,
+    merged_partial_remainder_done_sweep: Callable[..., list[dict]] = (
+        run_merged_partial_remainder_done_sweep
     ),
 ) -> SweepReport:
     """Production entry point: :func:`collect_rows` then :func:`sweep` (#3758).
@@ -10168,6 +11201,22 @@ def run_sweep(
     label and queues it (confirmed real) or closes it and releases the
     dependent's `after=` edge (refuted) — the confirmation #3977 left for a
     coordinator to do by hand, done here instead.
+
+    #4507: *rescope_clear_sweep* (default :func:`run_rescope_clear_sweep`)
+    runs right after *duplicate_verify_sweep* above, over the SAME
+    :data:`queue_diagnose.CAUSE_PREMISE_REFUSAL` candidates minus whatever
+    those two passes just closed this round (*exclude=premise_refusal_
+    closed_keys*) — gated by *rescope_clear_dispatch*, a fleet-wide kill
+    switch with no per-repo opt-in (unlike *auto_close_already_done*: this
+    is a timestamp comparison, not a judgement call about already-done
+    work). For every candidate whose refusal predates the issue's own
+    latest edit, it clears the refusal (`coord.state.
+    mark_premise_rechecked`) and requeues the row — never a hard `dry_run`
+    skip, same read-only-comparison posture as *already_done_verify_sweep*.
+    Only the keys it actually confirmed ``action="requeued"`` are withdrawn
+    from the tier/alert path below, via *rescope_cleared_keys* — same
+    "withdraw only what this round confirmed" rule *already_done_closed_
+    keys* above follows.
     """
     board_doctor_cfg = getattr(config, "board_doctor", None)
     if discover_relatedness_clusters_sweep is None:
@@ -10190,8 +11239,53 @@ def run_sweep(
         # #4301: same gate, same reused board walk — see
         # `_resolve_smoke_timeout_green_evidence`.
         resolve_smoke_timeout_green_evidence=mechanical_causes is None,
+        # #4510: this call's own `dry_run` — the walk's one live mutation
+        # (a bounded base-workflow rerun) must never fire under
+        # `--dry-run`.
+        dry_run=dry_run,
     )
     followthrough_rows = [r for r in rows if r.cause == CAUSE_MERGED_PARTIAL]
+    # #4513: a `merged-partial` row whose own issue is ALREADY closed (and
+    # whose remainder is too) is removed outright, BEFORE
+    # *followthrough_sweep* below ever sees it — that sweep's own `is_open`
+    # gate would otherwise just skip it silently every single round
+    # (see `run_followthrough_sweep`'s own docstring), exactly what left
+    # quadraui#3669 sitting stale with nothing logged for it. Gated the
+    # SAME fleet-wide switch as *followthrough_sweep* itself — this is its
+    # cleanup companion, not a separate feature to toggle on its own — and
+    # by *mechanical_causes is None* like every other pre-`sweep()` pass in
+    # this function (the tight-cadence call restricts itself to the named
+    # mechanical causes only).
+    merged_partial_remainder_done_results: list[dict] = []
+    if followthrough and mechanical_causes is None and followthrough_rows:
+        try:
+            merged_partial_remainder_done_results = merged_partial_remainder_done_sweep(
+                followthrough_rows, config=config, dry_run=dry_run,
+            )
+        except Exception:  # noqa: BLE001 — advisory, same posture as every
+            # other best-effort pass in this function: a failed attempt
+            # this round never takes the rest of this report down, and the
+            # row stays exactly as `collect_rows` found it for the next
+            # sweep (or an operator) to act on.
+            _log.warning(
+                "board-doctor: merged-partial remainder-done sweep failed "
+                "this round",
+                exc_info=True,
+            )
+    # Only a key THIS round's attempt actually removed is withdrawn from
+    # *followthrough_rows* below — never a merely-attempted or dry-run
+    # "would-remove" outcome, same "withdraw only what this round
+    # confirmed" rule *already_done_closed_keys* follows further down.
+    merged_partial_remainder_done_keys = frozenset(
+        f"{outcome['repo']}#{outcome['issue']}"
+        for outcome in merged_partial_remainder_done_results
+        if outcome.get("action") == ACTION_MERGED_PARTIAL_REMAINDER_DONE
+    )
+    if merged_partial_remainder_done_keys:
+        followthrough_rows = [
+            r for r in followthrough_rows
+            if r.key not in merged_partial_remainder_done_keys
+        ]
     # A `branch-merged-guard` row is pulled out of *other_rows* ONLY when
     # it is actually going to be refiled this call (the fleet-wide
     # *auto_refile* switch AND the row's own repo opted in via
@@ -10326,6 +11420,39 @@ def run_sweep(
         if outcome.get("action") == "closed"
     )
     premise_refusal_closed_keys = already_done_closed_keys | duplicate_closed_keys
+    # #4507: the timestamp-comparison sibling of *already_done_results*/
+    # *duplicate_results* above — same "run before `sweep()` sees *rows*,
+    # dry_run is read-only not a hard skip" posture, gated by its OWN
+    # fleet-wide switch (*rescope_clear_dispatch*, no per-repo opt-in: see
+    # this function's own docstring for why). *exclude=premise_refusal_
+    # closed_keys* so this never clears+requeues an issue either pass above
+    # just closed this round.
+    rescope_clear_results: list[dict] = []
+    if rescope_clear_dispatch and mechanical_causes is None:
+        try:
+            rescope_clear_results = rescope_clear_sweep(
+                rows, config=config, board=board, dry_run=dry_run,
+                exclude=premise_refusal_closed_keys,
+            )
+        except Exception:  # noqa: BLE001 — advisory, same posture as every
+            # other best-effort pass in this function: a failed attempt
+            # this round never takes the rest of this report down, and the
+            # row stays exactly as `drive_queue_rows` found it for the next
+            # sweep (or an operator) to act on.
+            _log.warning(
+                "board-doctor: rescope clear sweep failed this round",
+                exc_info=True,
+            )
+    # Same "withdraw only what this round confirmed" rule as
+    # *already_done_closed_keys*/*duplicate_closed_keys* above — but this
+    # row is not gone (the issue is not closed, it is requeued), so it is
+    # tracked SEPARATELY from *premise_refusal_closed_keys* even though the
+    # row walk below drops both the same way (see that walk's own comment).
+    rescope_cleared_keys = frozenset(
+        (outcome["repo"], outcome["issue"])
+        for outcome in rescope_clear_results
+        if outcome.get("action") == "requeued"
+    )
     # #4048: run the Apply+Refund+requeue attempt BEFORE `sweep()` sees
     # *rows* at all — never after, unlike *conflict_fix_ceiling_sweep*
     # (which only ever waits on live CI, never mutates a second git
@@ -10395,7 +11522,9 @@ def run_sweep(
             from coord.drive_queue import parse_key as _parse_row_key  # noqa: PLC0415
 
             parsed = _parse_row_key(r.key)
-            if parsed is not None and parsed in premise_refusal_closed_keys:
+            if parsed is not None and (
+                parsed in premise_refusal_closed_keys or parsed in rescope_cleared_keys
+            ):
                 # #4261/#4482: the issue is closed and the drive-queue row
                 # is gone — dropped entirely, same as `CAUSE_MERGED_PARTIAL`/
                 # `CAUSE_BRANCH_MERGED_GUARD` above, never `suppressed=True`
@@ -10405,6 +11534,15 @@ def run_sweep(
                 # duplicate-citation evidence, #4482) — one row can only
                 # ever be closed by one of the two, but the row walk here
                 # does not need to know which.
+                #
+                # #4507: `rescope_cleared_keys` drops the SAME way even
+                # though the issue is not closed — `run_rescope_clear_sweep`
+                # already removed+re-added this exact row this round, so
+                # the `StuckRow` *rows* carries for it here is already
+                # stale (a brand-new, `waiting` queue entry now sits at
+                # this key, with no stuck history of its own yet); nothing
+                # is left here for the alert tier to page on, or for a
+                # later sweep to un-suppress.
                 continue
         other_rows.append(r)
     if mechanical_causes is not None:
@@ -10475,6 +11613,8 @@ def run_sweep(
     report.base_sync_fix_ceiling_dispatch = base_sync_fix_results
     report.already_done_verify = already_done_results
     report.duplicate_verify = duplicate_results
+    report.rescope_clear = rescope_clear_results
+    report.merged_partial_remainder_done = merged_partial_remainder_done_results
     if followthrough and followthrough_rows:
         try:
             report.followthrough = followthrough_sweep(
@@ -10568,6 +11708,14 @@ def run_sweep(
                 "board-doctor: pending upstream-gap verification sweep failed this round",
                 exc_info=True,
             )
+    if auto_file_coord_bugs and mechanical_causes is None and not dry_run:
+        try:
+            report.coord_bug_autofile = coord_bug_autofile_sweep(config=config)
+        except Exception:  # noqa: BLE001 — advisory, see docstring
+            _log.warning(
+                "board-doctor: coordinator-bug auto-file sweep failed this round",
+                exc_info=True,
+            )
     return report
 
 
@@ -10659,6 +11807,7 @@ def run_test_failure_edge_sweep(
         config=config,
         trigger="board-doctor-test-failure-edge",
         resolve_test_failure_evidence=True,
+        dry_run=dry_run,
     )
     edge_rows = [
         row
@@ -11049,6 +12198,58 @@ def _open_pr_stall_unresolved_work(
     if latest.status != "done" or latest.review_verdict is not None:
         return None
     return latest
+
+
+#: The exact literal `AgentServer._load_state` stamps onto `AgentAssignment
+#: .error` (and from there, `coord.notify`'s fallback, onto a board
+#: assignment's own `failure_reason`) when an agent restart force-fails a
+#: `PENDING`/`RUNNING` assignment it finds in its own persisted state on
+#: load — the owning subprocess is provably gone, but the ASSIGNMENT itself
+#: may have been mid-run with a worker already dispatched. #4508: that is a
+#: statement about the agent's own process management, never a verdict
+#: about the work — no worker ever reported a result — so a leg that ended
+#: this way must not count against the #2972/#3454 fix-round ceiling or the
+#: #3847 lifetime fix-it rebudget the same way a plain failed work leg
+#: would.
+AGENT_RESTARTED_SUBPROCESS_LOST = "agent restarted; subprocess lost"
+
+
+def leg_died_of_agent_restart(assignment: Assignment | None) -> bool:
+    """True iff *assignment* ended because the agent that was running it
+    restarted mid-flight and lost the subprocess (#4508) —
+    :data:`AGENT_RESTARTED_SUBPROCESS_LOST` appearing in its own
+    ``failure_reason``. ``False`` for ``None`` (no assignment at all) and
+    for anything that did not finish ``status="failed"`` with that exact
+    reason — including an ordinary work failure, which carries a real
+    verdict about the code this function must never suppress.
+    """
+    if assignment is None or assignment.status != "failed":
+        return False
+    return AGENT_RESTARTED_SUBPROCESS_LOST in (assignment.failure_reason or "")
+
+
+def latest_work_like_assignment_any_status(
+    repo_name: str, issue_number: int, board: Board,
+) -> Assignment | None:
+    """The MOST RECENTLY dispatched `~coord.models.WORK_LIKE_TYPES`
+    assignment for (*repo_name*, *issue_number*), in ANY status (#4508) —
+    the row's own current head position, the same most-recent-by-
+    ``dispatched_at`` rule :func:`_open_pr_stall_unresolved_work` already
+    uses for the narrower ``status == "done"`` question above. ``None``
+    for an issue with no work-like assignment at all.
+    """
+    from coord.models import WORK_LIKE_TYPES  # noqa: PLC0415
+
+    candidates = [
+        a
+        for a in (*board.active, *board.completed)
+        if a.repo_name == repo_name
+        and a.issue_number == issue_number
+        and (a.type or "work") in WORK_LIKE_TYPES
+    ]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda a: a.dispatched_at or 0.0)
 
 
 def _open_pr_stall_review_infra_failure(reason: str | None) -> FailureClassification | None:

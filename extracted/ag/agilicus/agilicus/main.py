@@ -5366,7 +5366,7 @@ def list_authentication_documents(ctx, **kwargs):
 @click.option("--org-id", default=None)
 @click.option("--user-id", required=True)
 @click.option("--auth-issuer-url", required=True)
-@click.option("--expiry", default=None)
+@click.option("--expiry", type=custom_types.DateTime(), default=None)
 @click.option("--outfile", default=None)
 @click.pass_context
 def add_authentication_document(ctx, outfile, **kwargs):

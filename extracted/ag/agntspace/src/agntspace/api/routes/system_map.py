@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -184,8 +185,8 @@ async def _memory_block(request: Request) -> dict:
 
     def _counts() -> tuple[list[dict], dict]:
         layers = [{"id": layer, "count": len(graph.triples_by_layer(layer))} for layer in _CLS_LAYERS]
-        stats = graph.get_stats()
-        return layers, {"nodes": stats.get("total_nodes"), "edges": stats.get("total_edges")}
+        nodes, edges = graph.node_edge_counts()
+        return layers, {"nodes": nodes, "edges": edges}
 
     layers, totals = await asyncio.to_thread(_counts)
 
@@ -206,6 +207,29 @@ async def _memory_block(request: Request) -> dict:
     return {"available": True, "layers": layers, "summaries": summaries, "graph": totals, "items": items, "total": len(items)}
 
 
+async def _read_block(read: Awaitable[dict], **missing: Any) -> dict:
+    try:
+        return await read
+    except Exception as exc:  # noqa: BLE001 — isolate one unavailable service, propagate cancellation
+        return {**_unavailable(exc), **missing}
+
+
+def _roster_and_skills(state: Any, orchestrator: Any) -> tuple[dict, dict[str, set[str]], dict]:
+    try:
+        agents_block, allowed = _agents_block(orchestrator)
+    except Exception as exc:  # noqa: BLE001
+        agents_block, allowed = _unavailable(exc), {}
+
+    try:
+        skills = _skills_block(
+            getattr(state, "skills", None), getattr(state, "skill_usage_recorder", None),
+            agents_block["items"],
+        )
+    except Exception as exc:  # noqa: BLE001
+        skills = _unavailable(exc)
+    return agents_block, allowed, skills
+
+
 @router.get("")
 async def get_system_map(request: Request) -> dict:
     """Core, agents, skills, routines, memory and connected apps in one read.
@@ -215,33 +239,16 @@ async def get_system_map(request: Request) -> dict:
     state = request.app.state
     orchestrator = getattr(state, "orchestrator", None)
 
-    try:
-        core = _core_block(getattr(state, "vault_reader", None))
-    except Exception as exc:  # noqa: BLE001 — each block reports its own failure (module docstring)
-        core = _unavailable(exc)
-
-    try:
-        agents_block, allowed = _agents_block(orchestrator)
-    except Exception as exc:  # noqa: BLE001
-        agents_block, allowed = _unavailable(exc), {}
-
-    try:
-        skills = await asyncio.to_thread(
-            _skills_block, getattr(state, "skills", None), getattr(state, "skill_usage_recorder", None),
-            agents_block["items"],
-        )
-    except Exception as exc:  # noqa: BLE001
-        skills = _unavailable(exc)
-
-    try:
-        routines = await _routines_block(getattr(state, "cron", None), orchestrator)
-    except Exception as exc:  # noqa: BLE001
-        routines = _unavailable(exc)
-
-    try:
-        memory = await _memory_block(request)
-    except Exception as exc:  # noqa: BLE001
-        memory = {**_unavailable(exc), "layers": [], "summaries": [], "graph": None}
+    # File mtimes, skill usage sidecars and graph counts can each be slow.
+    # Only skill ownership depends on the roster. Run independent reads
+    # together and preserve each block's failure boundary.
+    core, roster, routines, memory = await asyncio.gather(
+        _read_block(asyncio.to_thread(_core_block, getattr(state, "vault_reader", None))),
+        asyncio.to_thread(_roster_and_skills, state, orchestrator),
+        _read_block(_routines_block(getattr(state, "cron", None), orchestrator)),
+        _read_block(_memory_block(request), layers=[], summaries=[], graph=None),
+    )
+    agents_block, allowed, skills = roster
 
     try:
         connections = _connections_block(

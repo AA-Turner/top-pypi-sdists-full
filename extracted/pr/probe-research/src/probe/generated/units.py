@@ -31,3 +31,11 @@ def format_file_size(size_bytes: int | float) -> str:
         unit, name = unit * BYTES_PER_KIB, larger
     whole, tenths = divmod((size * 20 + unit) // (unit * 2), 10)
     return f"{whole}.{tenths} {name}" if tenths else f"{whole} {name}"
+
+
+def format_byte_rate(bytes_per_second: float) -> str:
+    """`410 MB/s`, `1.4 GB/s`: counted in 1,000s, as networks and disks are sold; three digits are enough."""
+    rates = ((1_000_000_000, "GB/s"), (1_000_000, "MB/s"), (1_000, "kB/s"))
+    size, name = next((pair for pair in rates if bytes_per_second >= pair[0]), rates[-1])
+    value = bytes_per_second / size
+    return f"{f'{value:.1f}'.removesuffix('.0') if value < 9.95 else f'{value:.0f}'} {name}"

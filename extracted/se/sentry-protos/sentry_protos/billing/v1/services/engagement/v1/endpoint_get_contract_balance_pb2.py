@@ -25,7 +25,7 @@ _sym_db = _symbol_database.Default()
 from sentry_protos.billing.v1 import date_pb2 as sentry__protos_dot_billing_dot_v1_dot_date__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\nSsentry_protos/billing/v1/services/engagement/v1/endpoint_get_contract_balance.proto\x12/sentry_protos.billing.v1.services.engagement.v1\x1a#sentry_protos/billing/v1/date.proto\"h\n\x19GetContractBalanceRequest\x12\x13\n\x0b\x63ontract_id\x18\x01 \x01(\x04\x12\x36\n\x0e\x65\x66\x66\x65\x63tive_date\x18\x02 \x01(\x0b\x32\x1e.sentry_protos.billing.v1.Date\"3\n\x1aGetContractBalanceResponse\x12\x15\n\rbalance_cents\x18\x01 \x01(\x04\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\nSsentry_protos/billing/v1/services/engagement/v1/endpoint_get_contract_balance.proto\x12/sentry_protos.billing.v1.services.engagement.v1\x1a#sentry_protos/billing/v1/date.proto\"h\n\x19GetContractBalanceRequest\x12\x13\n\x0b\x63ontract_id\x18\x01 \x01(\x04\x12\x36\n\x0e\x65\x66\x66\x65\x63tive_date\x18\x02 \x01(\x0b\x32\x1e.sentry_protos.billing.v1.Date\"\\\n\x0f\x42\x61lanceByExpiry\x12\x15\n\rbalance_cents\x18\x01 \x01(\x04\x12\x32\n\nexpires_at\x18\x02 \x01(\x0b\x32\x1e.sentry_protos.billing.v1.Date\"\x87\x01\n\x1aGetContractBalanceResponse\x12\x15\n\rbalance_cents\x18\x01 \x01(\x04\x12R\n\x08\x62\x61lances\x18\x02 \x03(\x0b\x32@.sentry_protos.billing.v1.services.engagement.v1.BalanceByExpiryb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -34,6 +34,8 @@ if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_GETCONTRACTBALANCEREQUEST']._serialized_start=173
   _globals['_GETCONTRACTBALANCEREQUEST']._serialized_end=277
-  _globals['_GETCONTRACTBALANCERESPONSE']._serialized_start=279
-  _globals['_GETCONTRACTBALANCERESPONSE']._serialized_end=330
+  _globals['_BALANCEBYEXPIRY']._serialized_start=279
+  _globals['_BALANCEBYEXPIRY']._serialized_end=371
+  _globals['_GETCONTRACTBALANCERESPONSE']._serialized_start=374
+  _globals['_GETCONTRACTBALANCERESPONSE']._serialized_end=509
 # @@protoc_insertion_point(module_scope)

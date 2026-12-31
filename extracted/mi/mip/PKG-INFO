@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: mip
-Version: 2.0.2
+Version: 3.0.0
 Summary: Python tools for Modeling and Solving Mixed-Integer Linear Programs (MIPs)
 Author-email: "Tulio A.M. Toffolo" <tulio@toffolo.com.br>, "Haroldo G. Santos" <haroldo.santos@gmail.com>
 License: Eclipse Public License - v 2.0
@@ -293,6 +293,7 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Classifier: Topic :: Scientific/Engineering :: Mathematics
@@ -300,18 +301,20 @@ Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: cffi>=1.15
-Requires-Dist: cbcbox>=2.937
+Requires-Dist: cbcbox>=2.939
 Provides-Extra: numpy
 Requires-Dist: numpy<3,>=1.25; extra == "numpy"
 Provides-Extra: gurobi
 Requires-Dist: gurobipy>=10; extra == "gurobi"
 Provides-Extra: highs
-Requires-Dist: highspy>=1.9.0; extra == "highs"
-Requires-Dist: highsbox>=1.9.0; sys_platform == "win32" and extra == "highs"
+Requires-Dist: highspy>=1.9.0; implementation_name != "pypy" and extra == "highs"
+Requires-Dist: highsbox>=1.9.0; extra == "highs"
+Provides-Extra: scip
+Requires-Dist: pyscipopt>=6.3; extra == "scip"
 Provides-Extra: test
 Requires-Dist: pytest<9,>=7.4; extra == "test"
 Requires-Dist: networkx<4,>=2.8.8; extra == "test"
-Requires-Dist: matplotlib<4,>=3.7; (platform_system != "Windows" or implementation_name != "pypy") and extra == "test"
+Requires-Dist: matplotlib<4,>=3.7; ((platform_system != "Windows" or implementation_name != "pypy") and (implementation_name != "pypy" or python_version < "3.12")) and extra == "test"
 Dynamic: license-file
 
 # Python MIP (Mixed-Integer Linear Programming) Tools
@@ -357,7 +360,7 @@ Some of the main features of MIP are:
   different solvers are handled by Python-MIP and you write only one
   solver independent code;
 
-* written in modern [typed](https://docs.python.org/3/library/typing.html) Python 3 (requires Python 3.8 or newer).
+* written in modern [typed](https://docs.python.org/3/library/typing.html) Python 3 (requires Python 3.11 or newer).
 
 ## Examples
 

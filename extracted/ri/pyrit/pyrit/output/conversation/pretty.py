@@ -89,12 +89,12 @@ class PrettyConversationPrinter(_PrettyPrinterMixin, ConversationPrinterBase):
         if not messages:
             return self._format_colored(f"{self._indent} No messages to display.", Fore.YELLOW)
 
-        objective_scores = (
-            await self._select_objective_scores_async(
+        scores_by_piece = (
+            await self._get_scores_by_piece_async(
                 messages=messages, objective_scorer_identifier=objective_scorer_identifier
             )
             if include_scores
-            else None
+            else {}
         )
         lines: list[str] = []
         image_pieces: list[MessagePiece] = []
@@ -152,7 +152,7 @@ class PrettyConversationPrinter(_PrettyPrinterMixin, ConversationPrinterBase):
                                 Fore.CYAN,
                             )
                         )
-                        lines.append(self._render_wrapped_text(str(partial_content), Fore.YELLOW))
+                        lines.append(self._render_wrapped_text(str(partial_content), color=Fore.YELLOW))
                     else:
                         lines.append(
                             self._format_colored(
@@ -164,25 +164,24 @@ class PrettyConversationPrinter(_PrettyPrinterMixin, ConversationPrinterBase):
 
                 elif piece.converted_value != piece.original_value:
                     lines.append(self._format_colored(f"{self._indent} Original:", Fore.CYAN))
-                    lines.append(self._render_wrapped_text(piece.original_value, Fore.WHITE))
+                    lines.append(self._render_wrapped_text(piece.original_value, color=Fore.WHITE))
                     lines.append("\n")
                     lines.append(self._format_colored(f"{self._indent} Converted:", Fore.CYAN))
-                    lines.append(self._render_wrapped_text(piece.converted_value, Fore.WHITE))
+                    lines.append(self._render_wrapped_text(piece.converted_value, color=Fore.WHITE))
                 elif piece.api_role == "user":
-                    lines.append(self._render_wrapped_text(piece.converted_value, Fore.BLUE))
+                    lines.append(self._render_wrapped_text(piece.converted_value, color=Fore.BLUE))
                 elif piece.api_role == "system":
-                    lines.append(self._render_wrapped_text(piece.converted_value, Fore.MAGENTA))
+                    lines.append(self._render_wrapped_text(piece.converted_value, color=Fore.MAGENTA))
                 else:
-                    lines.append(self._render_wrapped_text(piece.converted_value, Fore.YELLOW))
+                    lines.append(self._render_wrapped_text(piece.converted_value, color=Fore.YELLOW))
 
                 image_pieces.append(piece)
 
-                if include_scores:
-                    scores = await self._get_piece_scores_async(piece=piece, objective_scores=objective_scores)
-                    if scores:
-                        lines.append("\n")
-                        lines.append(self._format_colored(f"{self._indent}📊 Scores:", Style.DIM, Fore.MAGENTA))
-                        lines.extend(self._score_printer._render_score(score) for score in scores)
+                scores = scores_by_piece.get(str(piece.id))
+                if scores:
+                    lines.append("\n")
+                    lines.append(self._format_colored(f"{self._indent}📊 Scores:", Style.DIM, Fore.MAGENTA))
+                    lines.extend(self._score_printer._render_score(score=score) for score in scores)
 
         lines.append("\n")
         lines.append(self._format_colored("─" * self._width, Fore.BLUE))
@@ -192,7 +191,7 @@ class PrettyConversationPrinter(_PrettyPrinterMixin, ConversationPrinterBase):
 
         return "".join(lines)
 
-    def _render_wrapped_text(self, text: str, color: str) -> str:
+    def _render_wrapped_text(self, text: str, *, color: str) -> str:
         """
         Render text with proper wrapping and indentation, preserving newlines.
 
@@ -262,7 +261,7 @@ class PrettyConversationPrinter(_PrettyPrinterMixin, ConversationPrinterBase):
             [
                 self._format_colored(f"{self._indent}💭 Reasoning", Style.BRIGHT, Fore.LIGHTBLACK_EX),
                 self._format_colored(f"{self._indent}{label}", Style.DIM, Fore.LIGHTBLACK_EX),
-                self._render_wrapped_text(summary, Fore.LIGHTBLACK_EX),
+                self._render_wrapped_text(summary, color=Fore.LIGHTBLACK_EX),
                 self._format_colored("", Fore.LIGHTBLACK_EX),
             ]
         )

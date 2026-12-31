@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from ..models.public_own_cloud_compute_tier_alternative_type_1 import PublicOwnCloudComputeTierAlternativeType1
     from ..models.public_own_cloud_included import PublicOwnCloudIncluded
     from ..models.public_own_cloud_overage import PublicOwnCloudOverage
+    from ..models.public_own_cloud_setup_fee import PublicOwnCloudSetupFee
 
 
 T = TypeVar("T", bound="PublicOwnCloudComputeTier")
@@ -57,6 +58,10 @@ class PublicOwnCloudComputeTier:
                 machine type there (gap 13), the line the machine is powered off at unless a traffic pack is added (e.g. 19.79
                 TB in Europe and 0.98 TB in Singapore for the same VPS size). Empty when the provider's rate card cannot be read
                 — never a guessed figure. `bandwidth_tb` is the single legacy figure and is not the allowance per city.
+            setup_fee_by_location (list[PublicOwnCloudSetupFee]): The one-off setup fee this size carries in each city, in
+                USD minor units, charged once with the order and never part of `from_prices`. The same figure the basket adds as
+                its own line. Only cities with a known fee are listed: an empty list means there is none or it could not be
+                read, so a client must not print "no setup fee" from it.
             alternative (None | PublicOwnCloudComputeTierAlternativeType1): On a `sold_out` size, the plan a visitor can
                 order now instead (same product line, GPU only for GPU, closest size, matched by the stock watch). `null` on a
                 size that is on sale, or when nothing comparable is available.
@@ -80,6 +85,7 @@ class PublicOwnCloudComputeTier:
     locations: list[str]
     overage_per_tb: list[PublicOwnCloudOverage]
     bandwidth_tb_by_location: list[PublicOwnCloudIncluded]
+    setup_fee_by_location: list[PublicOwnCloudSetupFee]
     alternative: None | PublicOwnCloudComputeTierAlternativeType1
     unmetered_bandwidth: bool | Unset = UNSET
     sold_out: bool | Unset = UNSET
@@ -121,6 +127,11 @@ class PublicOwnCloudComputeTier:
             bandwidth_tb_by_location_item = bandwidth_tb_by_location_item_data.to_dict()
             bandwidth_tb_by_location.append(bandwidth_tb_by_location_item)
 
+        setup_fee_by_location = []
+        for setup_fee_by_location_item_data in self.setup_fee_by_location:
+            setup_fee_by_location_item = setup_fee_by_location_item_data.to_dict()
+            setup_fee_by_location.append(setup_fee_by_location_item)
+
         alternative: dict[str, Any] | None
         if isinstance(self.alternative, PublicOwnCloudComputeTierAlternativeType1):
             alternative = self.alternative.to_dict()
@@ -145,6 +156,7 @@ class PublicOwnCloudComputeTier:
                 "locations": locations,
                 "overage_per_tb": overage_per_tb,
                 "bandwidth_tb_by_location": bandwidth_tb_by_location,
+                "setup_fee_by_location": setup_fee_by_location,
                 "alternative": alternative,
             }
         )
@@ -161,6 +173,7 @@ class PublicOwnCloudComputeTier:
         from ..models.public_own_cloud_compute_tier_alternative_type_1 import PublicOwnCloudComputeTierAlternativeType1  # noqa: PLC0415
         from ..models.public_own_cloud_included import PublicOwnCloudIncluded  # noqa: PLC0415
         from ..models.public_own_cloud_overage import PublicOwnCloudOverage  # noqa: PLC0415
+        from ..models.public_own_cloud_setup_fee import PublicOwnCloudSetupFee  # noqa: PLC0415
 
         d = dict(src_dict)
         plan_code = d.pop("plan_code")
@@ -218,6 +231,13 @@ class PublicOwnCloudComputeTier:
 
             bandwidth_tb_by_location.append(bandwidth_tb_by_location_item)
 
+        setup_fee_by_location = []
+        _setup_fee_by_location = d.pop("setup_fee_by_location")
+        for setup_fee_by_location_item_data in _setup_fee_by_location:
+            setup_fee_by_location_item = PublicOwnCloudSetupFee.from_dict(setup_fee_by_location_item_data)
+
+            setup_fee_by_location.append(setup_fee_by_location_item)
+
         def _parse_alternative(data: object) -> None | PublicOwnCloudComputeTierAlternativeType1:
             if data is None:
                 return data
@@ -248,6 +268,7 @@ class PublicOwnCloudComputeTier:
             locations=locations,
             overage_per_tb=overage_per_tb,
             bandwidth_tb_by_location=bandwidth_tb_by_location,
+            setup_fee_by_location=setup_fee_by_location,
             alternative=alternative,
             unmetered_bandwidth=unmetered_bandwidth,
             sold_out=sold_out,

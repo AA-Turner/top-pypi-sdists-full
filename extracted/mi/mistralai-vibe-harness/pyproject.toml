@@ -1,6 +1,6 @@
 [project]
 name = "mistralai-vibe-harness"
-version = "0.1.55"
+version = "0.1.56"
 description = "Mistral Vibe Harness runtime & bindings"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

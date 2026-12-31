@@ -57,7 +57,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from agent_runtimes.agents.record import session_kind
+from agent_runtimes.agents.session_kinds import session_kind
 
 #: How many are read to say how many more there are.
 READ = 50
@@ -106,6 +106,9 @@ class Paused:
     locality: str = ""
     """What the session says it is, ``local`` or ``cloud``: a cloud session
     transferred to a local agent stays ``cloud``."""
+    mode: str = ""
+    """The session's mode, ``team`` or ``session``, as its session says it;
+    ``""`` for a row that is no session of an agent (a team run)."""
 
     @property
     def session_address(self) -> str:
@@ -366,6 +369,7 @@ def paused_of(
                 deployment_paused=bool(deployment)
                 and str(deployment.get("state") or "live") == "paused",
                 locality=str(session.get("locality") or where),
+                mode=str(session.get("mode") or ""),
             )
         )
     return rows
@@ -415,7 +419,7 @@ async def _local_described(root: Optional[Path]) -> List[Dict[str, Any]]:
     """
     from agent_runtimes.sessions import SessionsCapability, local_store
     from agent_runtimes.sessions.agents import local_agent_uids
-    from agent_runtimes.sessions.stores import sessions_root
+    from agent_runtimes.sessions.roots import sessions_root
 
     folder = root or sessions_root()
     by_spec = local_agent_uids(folder)
@@ -454,6 +458,7 @@ async def _local_described(root: Optional[Path]) -> List[Dict[str, Any]]:
                     "agent": str(kept.get("agent") or info.agent_spec_id or spec_id),
                     "opened_at": info.opened_at,
                     "locality": info.locality,
+                    "mode": info.mode,
                 }
             )
     return described

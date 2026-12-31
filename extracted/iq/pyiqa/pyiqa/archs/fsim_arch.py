@@ -1,4 +1,4 @@
-r"""FSIM Metric
+r"""Feature Similarity Index Measure (FSIM) metric.
 
 @article{zhang2011fsim,
   title={FSIM: A feature similarity index for image quality assessment},
@@ -20,15 +20,16 @@ Refer to:
 
 """
 
-import math
 import functools
+import math
 from typing import Tuple
-import torch.nn as nn
-import torch
 
-from pyiqa.utils.registry import ARCH_REGISTRY
+import torch
+import torch.nn as nn
+
+from pyiqa.matlab_utils.statistics import get_meshgrid, gradient_magnitude, similarity
 from pyiqa.utils.color_util import rgb2yiq
-from .func_util import gradient_map, similarity_map, ifftshift, get_meshgrid
+from pyiqa.utils.registry import ARCH_REGISTRY
 
 
 def fsim(
@@ -44,31 +45,33 @@ def fsim(
     k: float = 2.0,
 ) -> torch.Tensor:
     r"""Compute Feature Similarity Index Measure for a batch of images.
+
     Args:
-        - x: An input tensor. Shape :math:`(N, C, H, W)`.
-        - y: A target tensor. Shape :math:`(N, C, H, W)`.
-        - chromatic: Flag to compute FSIMc, which also takes into account chromatic components
-        - scales: Number of wavelets used for computation of phase congruensy maps
-        - orientations: Number of filter orientations used for computation of phase congruensy maps
-        - min_length: Wavelength of smallest scale filter
-        - mult: Scaling factor between successive filters
-        - sigma_f: Ratio of the standard deviation of the Gaussian describing the log Gabor filter's
-        transfer function in the frequency domain to the filter center frequency.
-        - delta_theta: Ratio of angular interval between filter orientations and the standard deviation
-        of the angular Gaussian function used to construct filters in the frequency plane.
-        - k: No of standard deviations of the noise energy beyond the mean at which we set the noise
-            threshold  point, below which phase congruency values get penalized.
+        x (torch.Tensor): An input tensor. Shape :math:`(N, C, H, W)`.
+        y (torch.Tensor): A target tensor. Shape :math:`(N, C, H, W)`.
+        chromatic (bool): Flag to compute FSIMc, which also takes into account chromatic components.
+        scales (int): Number of wavelets used for computation of phase congruency maps.
+        orientations (int): Number of filter orientations used for computation of phase congruency maps.
+        min_length (int): Wavelength of smallest scale filter.
+        mult (int): Scaling factor between successive filters.
+        sigma_f (float): Ratio of the standard deviation of the Gaussian describing the log Gabor
+            filter's transfer function in the frequency domain to the filter center frequency.
+        delta_theta (float): Ratio of angular interval between filter orientations and the standard
+            deviation of the angular Gaussian function used to construct filters in the frequency plane.
+        k (float): Number of standard deviations of the noise energy beyond the mean at which we set
+            the noise threshold point, below which phase congruency values get penalized.
 
     Returns:
-        - Index of similarity between two images. Usually in [0, 1] interval.
-        Can be bigger than 1 for predicted :math:`x` images with higher contrast than the original ones.
+        torch.Tensor: Index of similarity between two images, usually in the [0, 1] interval.
+        It can be bigger than 1 for predicted :math:`x` images with higher contrast than the
+        original ones.
+
     References:
         L. Zhang, L. Zhang, X. Mou and D. Zhang, "FSIM: A Feature Similarity Index for Image Quality Assessment,"
         IEEE Transactions on Image Processing, vol. 20, no. 8, pp. 2378-2386, Aug. 2011, doi: 10.1109/TIP.2011.2109730.
         https://ieeexplore.ieee.org/document/5705575
 
     """
-
     # Rescale to [0, 255] range, because all constant are calculated for this factor
     x = x / float(1.0) * 255
     y = y / float(1.0) * 255
@@ -120,20 +123,16 @@ def fsim(
     )
 
     # Gradient maps
-    scharr_filter = (
-        torch.tensor([[[-3.0, 0.0, 3.0], [-10.0, 0.0, 10.0], [-3.0, 0.0, 3.0]]]) / 16
-    )
-
-    kernels = torch.stack([scharr_filter, scharr_filter.transpose(-1, -2)])
-    grad_map_x = gradient_map(x_lum, kernels)
-    grad_map_y = gradient_map(y_lum, kernels)
+    grad_map_x = gradient_magnitude(x_lum, eps=torch.finfo(x_lum.dtype).eps)
+    grad_map_y = gradient_magnitude(y_lum, eps=torch.finfo(y_lum.dtype).eps)
 
     # Constants from the paper
     T1, T2, T3, T4, lmbda = 0.85, 160, 200, 200, 0.03
 
     # Compute FSIM
-    PC = similarity_map(pc_x, pc_y, T1)
-    GM = similarity_map(grad_map_x, grad_map_y, T2)
+    similarity_eps = torch.finfo(torch.float32).eps
+    PC = similarity(pc_x, pc_y, T1, eps=similarity_eps)
+    GM = similarity(grad_map_x, grad_map_y, T2, eps=similarity_eps)
     pc_max = torch.where(pc_x > pc_y, pc_x, pc_y)
     score = GM * PC * pc_max  # torch.sum(score)/torch.sum(pc_max)
 
@@ -141,8 +140,8 @@ def fsim(
         assert num_channels == 3, (
             'Chromatic component can be computed only for RGB images!'
         )
-        S_I = similarity_map(x_i, y_i, T3)
-        S_Q = similarity_map(x_q, y_q, T4)
+        S_I = similarity(x_i, y_i, T3, eps=similarity_eps)
+        S_Q = similarity(x_q, y_q, T4, eps=similarity_eps)
         score = score * torch.abs(S_I * S_Q) ** lmbda
         # Complex gradients will work in PyTorch 1.6.0
         # score = score * torch.real((S_I * S_Q).to(torch.complex64) ** lmbda)
@@ -163,23 +162,25 @@ def _construct_filters(
     k: float = 2.0,
     use_lowpass_filter=True,
 ):
-    """Creates a stack of filters used for computation of phase congruensy maps
+    """Create a stack of filters used to compute phase congruency maps.
 
     Args:
-        - x: Tensor. Shape :math:`(N, 1, H, W)`.
-        - scales: Number of wavelets
-        - orientations: Number of filter orientations
-        - min_length: Wavelength of smallest scale filter
-        - mult: Scaling factor between successive filters
-        - sigma_f: Ratio of the standard deviation of the Gaussian
-        describing the log Gabor filter's transfer function
-        in the frequency domain to the filter center frequency.
-        - delta_theta: Ratio of angular interval between filter orientations
-        and the standard deviation of the angular Gaussian function
-        used to construct filters in the freq. plane.
-        - k: No of standard deviations of the noise energy beyond the mean
-            at which we set the noise threshold point, below which phase
-            congruency values get penalized.
+        x (torch.Tensor): Tensor. Shape :math:`(N, 1, H, W)`.
+        scales (int): Number of wavelets.
+        orientations (int): Number of filter orientations.
+        min_length (int): Wavelength of smallest scale filter.
+        mult (int): Scaling factor between successive filters.
+        sigma_f (float): Ratio of the standard deviation of the Gaussian describing the log Gabor
+            filter's transfer function in the frequency domain to the filter center frequency.
+        delta_theta (float): Ratio of angular interval between filter orientations and the standard
+            deviation of the angular Gaussian function used to construct filters in the freq. plane.
+        k (float): Number of standard deviations of the noise energy beyond the mean at which we set
+            the noise threshold point, below which phase congruency values get penalized.
+        use_lowpass_filter (bool): Multiply each radial filter by a low-pass Butterworth filter
+            when True.
+
+    Returns:
+        torch.Tensor: Filter bank with shape :math:`(1, scales * orientations, H, W)`.
     """
     N, _, H, W = x.shape
 
@@ -195,8 +196,8 @@ def _construct_filters(
     # Quadrant shift radius and theta so that filters are constructed with 0 frequency at the corners.
     # Get rid of the 0 radius value at the 0 frequency point (now at top-left corner)
     # so that taking the log of the radius will not cause trouble.
-    radius = ifftshift(radius)
-    theta = ifftshift(theta)
+    radius = torch.fft.ifftshift(radius)
+    theta = torch.fft.ifftshift(theta)
     radius[0, 0] = 1
 
     sintheta = torch.sin(theta)
@@ -266,7 +267,8 @@ def _phase_congruency(
     delta_theta: float = 1.2,
     k: float = 2.0,
 ) -> torch.Tensor:
-    r"""Compute Phase Congruence for a batch of greyscale images
+    r"""Compute Phase Congruence for a batch of greyscale images.
+
     Args:
         x: Tensor. Shape :math:`(N, 1, H, W)`.
         scales: Number of wavelet scales
@@ -282,6 +284,7 @@ def _phase_congruency(
         k: No of standard deviations of the noise energy beyond the mean
             at which we set the noise threshold point, below which phase
             congruency values get penalized.
+
     Returns:
         Phase Congruency map with shape :math:`(N, H, W)`
     """
@@ -401,8 +404,8 @@ def _phase_congruency(
 
 
 def _lowpassfilter(size: Tuple[int, int], cutoff: float, n: int) -> torch.Tensor:
-    r"""
-    Constructs a low-pass Butterworth filter.
+    r"""Construct a low-pass Butterworth filter.
+
     Args:
         size: Tuple with height and width of filter to construct
         cutoff: Cutoff frequency of the filter in (0, 0.5()
@@ -421,23 +424,26 @@ def _lowpassfilter(size: Tuple[int, int], cutoff: float, n: int) -> torch.Tensor
     # A matrix with every pixel = radius relative to centre.
     radius = torch.sqrt(grid_x**2 + grid_y**2)
 
-    return ifftshift(1.0 / (1.0 + (radius / cutoff) ** (2 * n)))
+    return torch.fft.ifftshift(1.0 / (1.0 + (radius / cutoff) ** (2 * n)))
 
 
 @ARCH_REGISTRY.register()
 class FSIM(nn.Module):
-    r"""Args:
-        - chromatic: Flag to compute FSIMc, which also takes into account chromatic components
-        - scales: Number of wavelets used for computation of phase congruensy maps
-        - orientations: Number of filter orientations used for computation of phase congruensy maps
-        - min_length: Wavelength of smallest scale filter
-        - mult: Scaling factor between successive filters
-        - sigma_f: Ratio of the standard deviation of the Gaussian describing the log Gabor filter's
-        transfer function in the frequency domain to the filter center frequency.
-        - delta_theta: Ratio of angular interval between filter orientations and the standard deviation
-        of the angular Gaussian function used to construct filters in the frequency plane.
-        - k: No of standard deviations of the noise energy beyond the mean at which we set the noise
-            threshold  point, below which phase congruency values get penalized.
+    r"""Compute the Feature Similarity Index Measure as a module.
+
+    Args:
+        chromatic (bool): Flag to compute FSIMc, which also takes into account chromatic components.
+        scales (int): Number of wavelets used for computation of phase congruency maps.
+        orientations (int): Number of filter orientations used for computation of phase congruency maps.
+        min_length (int): Wavelength of smallest scale filter.
+        mult (int): Scaling factor between successive filters.
+        sigma_f (float): Ratio of the standard deviation of the Gaussian describing the log Gabor
+            filter's transfer function in the frequency domain to the filter center frequency.
+        delta_theta (float): Ratio of angular interval between filter orientations and the standard
+            deviation of the angular Gaussian function used to construct filters in the frequency plane.
+        k (float): Number of standard deviations of the noise energy beyond the mean at which we set
+            the noise threshold point, below which phase congruency values get penalized.
+
     References:
         L. Zhang, L. Zhang, X. Mou and D. Zhang, "FSIM: A Feature Similarity Index for Image Quality Assessment,"
         IEEE Transactions on Image Processing, vol. 20, no. 8, pp. 2378-2386, Aug. 2011, doi: 10.1109/TIP.2011.2109730.
@@ -487,14 +493,15 @@ class FSIM(nn.Module):
         X: torch.Tensor,
         Y: torch.Tensor,
     ) -> torch.Tensor:
-        r"""Computation of FSIM as a loss function.
-        Args:
-            - x: An input tensor. Shape :math:`(N, C, H, W)`.
-            - y: A target tensor. Shape :math:`(N, C, H, W)`.
-        Returns:
-            - Value of FSIM loss to be minimized in [0, 1] range.
-        """
+        r"""Compute the FSIM score for a pair of input tensors.
 
+        Args:
+            X (torch.Tensor): An input tensor. Shape :math:`(N, C, H, W)`.
+            Y (torch.Tensor): A target tensor. Shape :math:`(N, C, H, W)`.
+
+        Returns:
+            torch.Tensor: FSIM score for each image pair in the batch.
+        """
         assert X.shape == Y.shape, (
             f'Input and reference images should have the same shape, but got {X.shape} and {Y.shape}'
         )

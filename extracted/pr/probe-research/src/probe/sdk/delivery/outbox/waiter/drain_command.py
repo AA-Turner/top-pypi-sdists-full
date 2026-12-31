@@ -11,9 +11,9 @@ from probe.sdk.delivery.outbox.waiter.incomplete import get_recovery_server
 
 def render_drain_command(client: Any, run_ref: str) -> str:
     """`probe outbox drain --run RUN` for ``client``'s run, with what a fresh shell needs before it: the outbox a
-    variable moved, a server that is not the default one, and `PROBE_TOKEN` unless the login stored here made the
-    writes. Never the key itself."""
-    from probe.sdk.delivery.outbox.drain.credentials import CredentialSource
+    variable moved, a server that is not the default one, and the variables of the keys it had for itself (none when the
+    login stored here made the writes). Never a key itself."""
+    from probe.sdk.delivery.outbox.drain.credentials import get_own_key_variables, render_job_key
 
     journal = client.journal
     words = []
@@ -22,7 +22,6 @@ def render_drain_command(client: Any, run_ref: str) -> str:
     server = get_recovery_server(client.settings.base_url)
     if server is not None:
         words.append(f"PROBE_BASE_URL={server}")
-    stamp = (journal.context or {}).get("principal") or {}
-    if stamp.get("source") != CredentialSource.CONFIG:
-        words.append("PROBE_TOKEN=<its key>")
+    if own := get_own_key_variables((journal.context or {}).get("principal")):
+        words.append(render_job_key(own))
     return " ".join([*words, "probe outbox drain --run", str(run_ref)])

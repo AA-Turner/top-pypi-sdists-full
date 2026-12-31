@@ -16,8 +16,6 @@ SOURCE_CHECKER_MAPPING = {
     SourceType.META_AD_INFERRED: [SourceCheckerType.REFERRAL_CONVERSION],
     SourceType.INSTAGRAM_ORGANIC: [SourceCheckerType.FIRST_CONTACT],
     SourceType.INSTAGRAM_BUSINESS_ECHO: [SourceCheckerType.COEXISTENCE_ECHO],
-    SourceType.INSTAGRAM_COMMENT_SOURCE: [SourceCheckerType.INSTAGRAM_COMMENT],
-    SourceType.INSTAGRAM_STORY_SOURCE: [SourceCheckerType.INSTAGRAM_STORY],
 }
 
 class SourceHelpers:

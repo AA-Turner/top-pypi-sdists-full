@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import itertools
 import logging
 import math
 import os
@@ -19,6 +20,7 @@ from tkv.kernels.cuda.prefill.block_sparse import (
     BlockSparseKV,
     block_sparse_unsupported_reason,
     sparse_tile,
+    walk_tiles,
 )
 from tkv.kernels.cuda.prefill.predec_scratch import (
     acquire_predec_scratch,
@@ -57,6 +59,10 @@ VERIFY_TILE = {**DEFAULT_TILE, "tile_n": 32, "vref": 1, "codec_only": 1}
 #: Longest per-sequence KV extent (tokens) at which the verify build still
 #: wins: its in-loop cost is ~5% of the walk, the side kernels ~2.6 us.
 VERIFY_TILE_MAX_K = 2048
+#: The verify build over a chunk that is attended from its own bf16 rows: a draft block
+#: (:func:`tkv.runtime.bound_block.bind_block`), whose rows are never stored, so the phase that
+#: reads them stays in. It attaches no recent ring.
+BLOCK_TILE = {k: v for k, v in VERIFY_TILE.items() if k != "codec_only"}
 #: A single-sequence prefill decodes its codec keys in a side kernel
 #: (``NI8_PREDEC``) and feeds the mainloop decoded s8 rows through a three-stage
 #: cp.async ring, instead of the mainloop decoding each tile through the
@@ -66,7 +72,8 @@ VERIFY_TILE_MAX_K = 2048
 #: the in-loop decode. With ``codec_only: 1`` (``NI8_CODEC_ONLY=1``), the dead
 #: bf16 fresh phase is compiled out (hybrid prefill uses ``fresh_s8`` in the
 #: pre-decode kernel, so the mainloop runs with ``has_fresh=0``), cutting
-#: D=256 register spills by ~90%. Selected per launch by :func:`served_tile`.
+#: D=256 register spills by ~90%. Selected per launch by :func:`served_tile`. Beside
+#: a recent ring :func:`_ring_layout` may keep the phase.
 PREDEC_TILE = {**DEFAULT_TILE, "stages": 3, "predec": 1, "codec_only": 1}
 #: The build axes the pre-decoded build's WIDE layout takes at head_dim 128
 #: (tile axis ``wide``: 1, :func:`_predec_layout`). Two 16-row m-tiles per warp
@@ -97,6 +104,7 @@ SERVED_TILES = (
     {**DEFAULT_TILE, "ring": 1},
     VERIFY_TILE,
     {**VERIFY_TILE, "ring": 1},
+    BLOCK_TILE,
     PREDEC_TILE,
     {**PREDEC_TILE, "ring": 1},
     PREDEC_WIDE_TILE,
@@ -162,11 +170,13 @@ def launch_flags():
 refresh_env_cache()
 
 
-_SCALE_DEFAULTS = {"jbound": 2, "pdown": 1}
+_SCALE_DEFAULTS = {"jbound": 2, "pdown": 1, "vfold": 1}
 #: The values the kernel's ``static_assert`` admits for ``NI8_JBOUND``.
 _JBOUND_ARMS = (0, 2)
 #: The values the kernel's ``static_assert`` admits for ``NI8_PDOWN``.
 _PDOWN_ARMS = (0, 1, 2)
+#: The values the kernel's ``static_assert`` admits for ``NI8_VFOLD``.
+_VFOLD_ARMS = (0, 1)
 #: Tile keys that selected a removed lever, with where the measurement that
 #: removed it lives. Refused by :func:`scale_policy` so no caller -- served,
 #: parity or bench -- can reach a build that silently ignores them.
@@ -200,6 +210,11 @@ def scale_policy(tile: dict | None = None) -> dict[str, int]:
             f"jbound must be one of {_JBOUND_ARMS} (0 = integer-grid lift, 2 = exact "
             f"row max); the joint bound (1) was removed as dominated (#1113)"
         )
+    if policy["vfold"] not in _VFOLD_ARMS:
+        raise ValueError(
+            f"vfold must be one of {_VFOLD_ARMS} (0 = vnorm in P, 1 = log2(vnorm/vref) in score), "
+            f"got {policy['vfold']}"
+        )
     return policy
 
 
@@ -212,6 +227,8 @@ def p_scale_overrides(flags=None) -> dict:
         over["jbound"] = int(flags.prefill_int8_jbound)
     if flags.prefill_int8_pdown != "auto":
         over["pdown"] = int(flags.prefill_int8_pdown)
+    if flags.prefill_int8_vfold != "auto":
+        over["vfold"] = int(flags.prefill_int8_vfold)
     return over
 
 
@@ -765,18 +782,36 @@ def report_split(what: str) -> None:
     logger.debug("[tkv turbo_attn_int8] prefill split-KV %s", what)
 
 
-#: Grid shapes a served call can select, per tile. Both are baked
-#: (``tkv/kernels/precompile.py``) because the launcher picks between them per
-#: call and an unbaked one is a cold nvcc on the first prefill.
-# Single unified flat-grid build serves both B == 1 (via the uniform num_seqs == 1
-# fast path in _turbo_attn_int8.cu) and B > 1, halving the int8 prefill bake grid.
+#: The flat grid serves every batch on the default scale policy.
 SERVED_GRIDS = (0,)
 
 
-def served_grid(num_seqs: int) -> int:
-    "Return the sequence-grid setting for a launch."
-    del num_seqs
-    return 0
+def _served_grids(head_dim: int | None, tile: dict) -> tuple[int, ...]:
+    """Add a single-sequence grid only where it recovers a measured loss.
+
+    The dense 256-wide ring walk with the V scale in P loses up to 4% on a
+    4090 in the flat build, even on its num_seqs == 1 branch. With the scale
+    folded into the score the extra build gave no consistent benefit.
+    """
+    if (
+        head_dim == 256
+        and tile.get("ring")
+        and tile.get("predec")
+        and not tile.get("sparse")
+        and not tile.get("fresh")
+        and not int(tile.get("vfold", _SCALE_DEFAULTS["vfold"]))
+    ):
+        from tkv.kernels.turbo_attn_decode import build_capabilities
+
+        archs = build_capabilities()
+        if archs and _RING_KEEPS_FRESH_ON.issuperset(archs):
+            return (0, 1)
+    return SERVED_GRIDS
+
+
+def served_grid(num_seqs: int, head_dim: int | None = None, tile: dict | None = None) -> int:
+    """Return the grid a call of this size can launch."""
+    return int(num_seqs == 1 and 1 in _served_grids(head_dim, tile or {}))
 
 
 HEAD_DIMS = (128, 256)
@@ -859,6 +894,7 @@ def launch_tile(
     *,
     batch: int,
     ring: bool,
+    head_dim: int | None = None,
     softcap: bool = False,
     alibi: bool = False,
     relbias: int = 0,
@@ -871,16 +907,18 @@ def launch_tile(
         t["alibi"] = 1
     if relbias:
         t["relbias"] = int(relbias)
-    if "seqgrid" not in t:
-        t["seqgrid"] = served_grid(batch)
     if ring:
         t["ring"] = 1
+    if "seqgrid" not in t:
+        t["seqgrid"] = served_grid(batch, head_dim, t)
     return t
 
 
 def predec_fallback_tile(tile: dict) -> dict:
     "Convert a predecode tile to its in-loop fallback."
     t = {k: v for k, v in tile.items() if k not in ("warp_mt", "wide", "codec_only")}
+    if "seqgrid" in t:
+        t["seqgrid"] = 0
     return {**t, "predec": 0, "stages": DEFAULT_TILE["stages"]}
 
 
@@ -896,6 +934,37 @@ def _predec_layout(head_dim: int, tile: dict) -> dict:
     ):
         return {**t, **PREDEC_D128_LAYOUT}
     return t
+
+
+#: Architectures on which the 256-wide pre-decoded build beside a recent ring was timed with and
+#: without the bf16 fresh phase (``tests/kernels/test_int8_prefill_ring_form.py`` holds the table).
+_RING_KEEPS_FRESH_ON = frozenset({(8, 6), (8, 9)})
+
+
+def _ring_layout(head_dim: int, tile: dict) -> dict:
+    """Keep the unused fresh phase on measured 256-wide pre-decoded builds.
+
+    The phase never runs there, and the output is the same either way, but these walks are slower in the
+    build without it. Resolved where the module is named, so a launch, a recorded step and the bake agree. An
+    untimed architecture keeps the codec-only build, including when bundled with a timed one.
+    """
+    if not (int(head_dim) == 256 and int(tile.get("predec", 0)) and int(tile.get("codec_only", 0))):
+        return tile
+    from tkv.kernels.turbo_attn_decode import build_capabilities
+
+    archs = build_capabilities()
+    if not archs or not _RING_KEEPS_FRESH_ON.issuperset(archs):
+        return tile
+    if not tile.get("ring"):
+        # The folded dense walk also benefits without a ring. The
+        # sparse and dithered kernels have independent staging constraints.
+        if (
+            tile.get("sparse")
+            or tile.get("fresh")
+            or not int(tile.get("vfold", _SCALE_DEFAULTS["vfold"]))
+        ):
+            return tile
+    return {**tile, "codec_only": 0}
 
 
 def wide_layout_serves(head_dim: int, tile: dict) -> bool:
@@ -1098,6 +1167,90 @@ def _price_wave_plan(
     return plan
 
 
+def launch_builds(
+    k_bits: int,
+    v_bits: int,
+    vq_k: bool = False,
+    vq_v: bool = False,
+    *,
+    head_dim: int,
+    ring: bool = True,
+    verify: bool = True,
+    softcap: bool = False,
+    alibi: bool = False,
+    relbias: bool = False,
+):
+    """Yield ``(tile, k_dec, v_dec)`` of every build a served launch at these widths can select.
+
+    Asked of the launch's own choosers (:func:`served_tile`, :func:`in_loop_tile`,
+    :func:`predec_fallback_tile`, :func:`launch_tile`) over the classes they branch on, so a choice
+    added there is in this set without being listed. ``ring``: a recent ring is attached;
+    ``verify``: a caller-split (speculative verify) launch can be presented.
+    """
+    # Either side of each chooser's threshold.
+    cells = [c for c in choice.rules().cells if c.head_dim]
+    min_rows = (
+        0,
+        *{int(c.rows) for c in cells},
+        predec_batch_min_rows(head_dim),
+    )
+    prefixes = (0, max((int(c.prefix) for c in cells), default=0))
+    # A fresh-diagonal launch takes the requantized widths' row rules at every width (int8_served).
+    requants = {requant_side(k_bits, vq_k) or requant_side(v_bits, vq_v)}
+    if launch_flags().prefill_int8_fresh_s8:
+        requants.add(True)
+    forms = (factors_form(), 2) if relbias else (0,)
+    seen = set()
+    for seqs, splits, keys, rows, prefix, requant, ringed, form in itertools.product(
+        (1, 2),
+        (1, 2) if verify else (1,),
+        (VERIFY_TILE_MAX_K, VERIFY_TILE_MAX_K + 1),
+        min_rows,
+        prefixes,
+        requants,
+        (False, True) if ring else (False,),
+        forms,
+    ):
+        picked = served_tile(
+            splits,
+            keys,
+            seqs,
+            min_query_len=rows,
+            requant=requant,
+            head_dim=head_dim,
+            widths=(int(k_bits), int(v_bits)),
+            min_prefix=prefix,
+        )
+        tiles = [picked, in_loop_tile(picked)]
+        if picked and int(picked.get("predec", 0)):
+            tiles.append(predec_fallback_tile(picked))
+            if not launch_flags().prefill_int8_fresh_s8:
+                # A hybrid chunk keeps the bf16 fresh phase a codec-only build compiles out.
+                tiles.append({k: v for k, v in picked.items() if k != "codec_only"})
+            if seqs == 1 and wide_layout_serves(head_dim, picked):
+                tiles.append({**picked, "wide": 1})  # a wave plan's other grid
+        for tile in tiles:
+            t = dict(
+                DEFAULT_TILE,
+                **launch_tile(
+                    tile,
+                    batch=seqs,
+                    ring=ringed,
+                    head_dim=head_dim,
+                    softcap=softcap,
+                    alibi=alibi,
+                    relbias=form,
+                ),
+            )
+            t = {k: v for k, v in t.items() if v or k in ("seqgrid", *_SCALE_DEFAULTS)}
+            for k_dec in served_decode_kinds(k_bits, vq_k):
+                for v_dec in served_decode_kinds(v_bits, vq_v):
+                    key = (tuple(sorted(t.items())), k_dec, v_dec)
+                    if key not in seen:
+                        seen.add(key)
+                        yield t, k_dec, v_dec
+
+
 def served_builds(
     k_bits: int,
     v_bits: int,
@@ -1108,23 +1261,25 @@ def served_builds(
     alibi: bool = False,
     relbias: bool = False,
     ring: bool | None = None,
+    head_dim: int | None = None,
     overrides: dict | None = None,
+    sparse: bool = False,
 ):
-    "Yield build keys that served launches may select."
+    """Yield build keys that served launches may select. ``sparse``: the model's prefill walks the key
+    blocks an indexer picks (:mod:`.block_sparse`), whose builds are none of :data:`SERVED_TILES`."""
     mods = {
         **({"softcap": 1} if softcap else {}),
         **({"alibi": 1} if alibi else {}),
     }
     over = dict(overrides or {})
-    # A model with the relative bias is served by both forms of its build: the factors form a launch
-    # asks for (``factors_form``: its flag picks the tensor-core or the scalar chain), and the
-    # per-distance logits form (a separate instantiation, tkv.rel_logits).
-    forms = (factors_form(), 2) if relbias else (0,)
+    # A model with the relative bias is served by both forms of its build: the factors form, and the
+    # per-distance logits form (a separate instantiation, tkv.rel_logits). The pre-decoded build takes
+    # the factors on the tensor cores under the launch's flag.
     for tile in SERVED_TILES:
         if ring is False and tile.get("ring", 0):
             continue
-        for seqgrid in SERVED_GRIDS:
-            for form in forms:
+        for seqgrid in _served_grids(head_dim, {**tile, **over}):
+            for form in (factors_form() if tile.get("predec") else 1, 2) if relbias else (0,):
                 t = {
                     **tile,
                     **mods,
@@ -1135,6 +1290,10 @@ def served_builds(
                 for k_dec in served_decode_kinds(k_bits, vq_k):
                     for v_dec in served_decode_kinds(v_bits, vq_v):
                         yield t, k_dec, v_dec
+    for tile, seqgrid in itertools.product(walk_tiles() if sparse else (), SERVED_GRIDS):
+        for k_dec in served_decode_kinds(k_bits, vq_k):
+            for v_dec in served_decode_kinds(v_bits, vq_v):
+                yield {**tile, "seqgrid": seqgrid}, k_dec, v_dec
 
 
 #: ``_module`` results by call arguments. Resolving a module walks the tile's
@@ -1189,7 +1348,7 @@ def _module(
 def _module_uncached(
     head_dim, k_bit_width, v_bit_width, tile, k_dec, v_dec, *, in_process=False, device_only=False
 ):
-    tile = _predec_layout(head_dim, dict(DEFAULT_TILE, **(tile or {})))
+    tile = _ring_layout(head_dim, _predec_layout(head_dim, dict(DEFAULT_TILE, **(tile or {}))))
     ablate = int(tile.get("ablate", 0))  # bench-only bound finding, see the .cu header
     codec_only = int(tile.get("codec_only", 0))  # fresh (bf16) phase compiled out (NI8_CODEC_ONLY)
     profile = int(tile.get("profile", 0))  # bench-only: per-warp clock64 phase accounting
@@ -1248,7 +1407,7 @@ def _module_uncached(
     # The P scale's lift, from the one place its default lives, so the parity
     # emulation reads the same policy this build compiles. See _SCALE_DEFAULTS.
     policy = scale_policy(tile)
-    jbound, pdown = policy["jbound"], policy["pdown"]
+    jbound, pdown, vfold = policy["jbound"], policy["pdown"], policy["vfold"]
     phase = int(
         tile.get("phase", 1)
     )  # producer ping-pong phase assignment (1 = subpartition mates opposite)
@@ -1285,6 +1444,7 @@ def _module_uncached(
         qink,
         jbound,
         pdown,
+        vfold,
         seqgrid,
         predec,
         ring,
@@ -1334,6 +1494,7 @@ def _module_uncached(
         # directory holds is not the arithmetic that ships.
         + (f"_jb{jbound}" if jbound else "")
         + (f"_pd{pdown}" if pdown else "")
+        + (f"_vf{vfold}" if vfold else "")
         + ("_seqgrid" if seqgrid else "")
         + ("_predec" if predec else "")
         + ("_recent" if ring else "")
@@ -1369,6 +1530,7 @@ def _module_uncached(
             "NI8_QINK": qink,
             "NI8_JBOUND": jbound,
             "NI8_PDOWN": pdown,
+            "NI8_VFOLD": vfold,
             "NI8_SEQGRID": seqgrid,
             "NI8_PREDEC": predec,
             "NI8_RING": ring,
@@ -1913,6 +2075,7 @@ def turbo_attn_int8_paged_varlen(
         tile,
         batch=batch,
         ring=ring is not None,
+        head_dim=head_dim,
         softcap=bool(softcap),
         alibi=alibi_slopes is not None,
         relbias=0 if rel_bias is None else 2 if is_logits_form(rel_bias) else factors_form(),

@@ -79,8 +79,8 @@ class EditTarget(BaseModel):
     to_step: int | None = None
     from_time: datetime | None = None
     to_time: datetime | None = None
-    #: `hide` only: the run's step spans in the step range too (a rewind).
-    step_spans: bool = False
+    #: `hide` only: the run's step events in the step range too (a rewind).
+    step_events: bool = False
     #: `hide` only: these files instead of points.
     file_ids: list[UUID] = Field(default_factory=list)
 
@@ -180,7 +180,7 @@ class EditCounts(BaseModel):
     points: int = 0
     #: Transformed copies written back.
     written: int = 0
-    spans: int = 0
+    timeline_events: int = 0
     files: int = 0
     findings: int = 0
     #: Identities other points already hold: refused unless the edit replaces them.

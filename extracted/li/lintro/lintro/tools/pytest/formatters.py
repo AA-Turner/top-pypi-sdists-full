@@ -12,9 +12,14 @@ from loguru import logger
 
 from lintro.parsers.pytest.pytest_issue import PytestIssue
 from lintro.parsers.pytest.pytest_parser import extract_pytest_summary
+from lintro.parsers.pytest.summary_extractor import has_closing_line
 from lintro.tools.pytest.coverage_processor import (
     parse_coverage_summary,
 )
+from lintro.utils.quoting import QUOTE_PREFIX, clean_line
+
+#: Outcomes that pytest counts besides those of the tests themselves.
+_NOT_TESTS: tuple[str, ...] = ("rerun", "subtests")
 
 
 def process_test_summary(
@@ -22,7 +27,7 @@ def process_test_summary(
     issues: list[PytestIssue],
     total_available_tests: int,
 ) -> dict[str, Any]:
-    """Process test summary and calculate skipped tests.
+    """Process test summary and count tests without an outcome.
 
     Args:
         output: Raw output from pytest.
@@ -35,51 +40,55 @@ def process_test_summary(
     # Extract summary statistics
     summary = extract_pytest_summary(output)
 
-    # Filter to only failed/error issues for display
-    failed_issues = [
-        issue for issue in issues if issue.test_status in ("FAILED", "ERROR")
-    ]
+    if not has_closing_line(output):
+        # Counts found elsewhere in the output are a guess. Parsed tests are not.
+        statuses = [issue.test_status for issue in issues]
+        summary.failed = statuses.count("FAILED")
+        summary.error = statuses.count("ERROR")
+        summary.skipped = statuses.count("SKIPPED") or summary.skipped
+        summary.xfailed = statuses.count("XFAILED") or summary.xfailed
 
-    # Use actual failed issues count, not summary count
-    # (in case parsing is inconsistent)
-    actual_failures = len(failed_issues)
-
-    # Calculate actual skipped tests (tests that exist but weren't run)
-    # This includes deselected tests that pytest doesn't report in summary
-    # Note: summary.error is already counted in actual_failures, so don't double-count
-    # Include xfailed and xpassed in collected count as they are tests that ran
+    # Tests that exist but have no outcome in pytest's summary, because they
+    # never ran. They are not skips (#3975).
     collected_tests = (
         summary.passed
-        + actual_failures
+        + summary.failed
+        + summary.error
         + summary.skipped
         + summary.xfailed
         + summary.xpassed
+        + sum(
+            count
+            for outcome, count in summary.other.items()
+            if not outcome.startswith(_NOT_TESTS)
+        )
     )
-    actual_skipped = max(0, total_available_tests - collected_tests)
+    no_outcome = max(0, total_available_tests - collected_tests)
 
     logger.debug(f"Total available tests: {total_available_tests}")
     logger.debug(f"Collected tests: {collected_tests}")
     logger.debug(
         f"Summary: passed={summary.passed}, "
-        f"failed={actual_failures}, "
+        f"failed={summary.failed}, "
         f"skipped={summary.skipped}, "
         f"error={summary.error}",
     )
-    logger.debug(f"Actual skipped: {actual_skipped}")
+    logger.debug(f"Without an outcome: {no_outcome}")
 
-    # Use the larger of summary.skipped or actual_skipped
-    # (summary.skipped is runtime skips, actual_skipped includes deselected)
-    total_skipped = max(summary.skipped, actual_skipped)
-
-    summary_data = {
+    summary_data: dict[str, Any] = {
         "passed": summary.passed,
-        # Use actual parsed failures, not regex summary
-        "failed": actual_failures,
-        "skipped": total_skipped,
+        "failed": summary.failed,
+        "skipped": summary.skipped,
         "error": summary.error,
+        "xfailed": summary.xfailed,
+        "xpassed": summary.xpassed,
         "duration": summary.duration,
         "total": total_available_tests,
     }
+    if summary.other:
+        summary_data["other"] = summary.other
+    if no_outcome:
+        summary_data["no_outcome"] = no_outcome
 
     return summary_data
 
@@ -100,7 +109,7 @@ def format_pytest_issue(issue: PytestIssue) -> str:
         emoji = "X"
     elif status == "ERROR":
         emoji = "!"
-    elif status == "SKIPPED":
+    elif status in ("SKIPPED", "XFAILED"):
         emoji = "-"
     else:
         emoji = "?"
@@ -218,8 +227,8 @@ def format_pytest_issues_table(issues: list[PytestIssue]) -> str:
             status_display = "\033[91mX FAILED\033[0m"
         elif status == "ERROR":
             status_display = "\033[91m! ERROR\033[0m"
-        elif status == "SKIPPED":
-            status_display = "\033[93m- SKIPPED\033[0m"
+        elif status in ("SKIPPED", "XFAILED"):
+            status_display = f"\033[93m- {status}\033[0m"
         else:
             status_display = f"? {status}"
 
@@ -336,10 +345,40 @@ def extract_failure_section(raw_output: str | None) -> str:
     return section
 
 
+#: How much of the end of pytest's output a run that did not succeed shows.
+_QUOTED_LINES: int = 30
+#: pytest-cov's reason for failing a run. A long summary can follow it.
+_COVERAGE_REASONS: tuple[str, ...] = (
+    "FAIL Required test coverage",
+    "ERROR: Coverage failure:",
+)
+
+
+def quote_output_end(raw_output: str, shown: str = "") -> str:
+    """Quote the end of pytest's output, where it says why it did not succeed.
+
+    Args:
+        raw_output: Raw pytest output.
+        shown: Failure section already shown, which is not repeated.
+
+    Returns:
+        The last lines, after any coverage reason that came before them, each
+        led by :data:`QUOTE_PREFIX`.
+    """
+    rest = raw_output.split(shown)[-1] if shown else raw_output
+    # Colours would hide the coverage reason, and a test can print any escape.
+    lines = [clean_line(line) for line in rest.strip().splitlines()]
+    earlier = lines[:-_QUOTED_LINES]
+    reasons = [line for line in earlier if line.startswith(_COVERAGE_REASONS)]
+    quoted = [*reasons, *lines[-_QUOTED_LINES:]]
+    return "\n".join(f"{QUOTE_PREFIX}{line}" for line in quoted)
+
+
 def build_output_with_failures(
     summary_data: dict[str, Any],
     all_issues: list[PytestIssue],
     raw_output: str | None = None,
+    failure_reason: str = "",
 ) -> str:
     """Build output string with summary and test details.
 
@@ -347,6 +386,8 @@ def build_output_with_failures(
         summary_data: Summary data dictionary.
         all_issues: List of all test issues (failures, errors, skips).
         raw_output: Optional raw pytest output to extract coverage report from.
+        failure_reason: Why pytest did not succeed; empty when it did. It leads
+            the output, and the end of pytest's own output closes it.
 
     Returns:
         str: Formatted output string.
@@ -358,7 +399,9 @@ def build_output_with_failures(
             summary_data["coverage"] = coverage_summary
 
     # Build output with summary and test details
-    output_lines = [json.dumps(summary_data)]
+    output_lines = [failure_reason] if failure_reason else []
+    output_lines.append(json.dumps(summary_data))
+    failure_section = ""
 
     # Note: We no longer include the verbose coverage report in output
     # Coverage summary will be displayed by result_formatters.py using summary_data
@@ -368,7 +411,6 @@ def build_output_with_failures(
         # Separate by status for organized output
         failed = [i for i in all_issues if i.test_status == "FAILED"]
         errors = [i for i in all_issues if i.test_status == "ERROR"]
-        skipped = [i for i in all_issues if i.test_status == "SKIPPED"]
 
         # Show failures and errors in a table (most important)
         if failed or errors:
@@ -377,17 +419,17 @@ def build_output_with_failures(
             if table:
                 output_lines.append(table)
 
-        # Show skipped tests in a separate table - only if there are few
-        if skipped and len(skipped) <= 10:
-            output_lines.append("")
-            output_lines.append("Skipped Tests")
-            table = format_pytest_issues_table(skipped)
-            if table:
-                output_lines.append(table)
-        elif skipped:
-            # Just show count if many skipped
-            output_lines.append("")
-            output_lines.append(f"- {len(skipped)} tests skipped")
+        # Show the tests of these outcomes in a separate table each - only if
+        # there are few, otherwise just their count
+        for status, title, words in (
+            ("SKIPPED", "Skipped Tests", "tests skipped"),
+            ("XFAILED", "Expected Failures", "tests failed as expected"),
+        ):
+            listed = [i for i in all_issues if i.test_status == status]
+            if len(listed) > 10:
+                output_lines += ["", f"- {len(listed)} {words}"]
+            elif listed:
+                output_lines += ["", title, format_pytest_issues_table(listed)]
 
         # The table above truncates every message to one short line, so append
         # pytest's own failure section: without it a CI log carries no
@@ -398,5 +440,8 @@ def build_output_with_failures(
             if failure_section:
                 output_lines.append("")
                 output_lines.append(failure_section)
+
+    if failure_reason and raw_output:
+        output_lines += ["", quote_output_end(raw_output, failure_section)]
 
     return "\n".join(output_lines)

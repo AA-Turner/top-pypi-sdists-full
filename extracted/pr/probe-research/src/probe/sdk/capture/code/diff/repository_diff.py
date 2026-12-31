@@ -10,7 +10,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from .....generated.code_state import MAX_CODE_DIFF_BYTES, MAX_FILE_BYTES, OVER_1_MB
+from probe.generated.units import BYTES_PER_MIB
+
+from .....generated.code_state import MAX_CODE_DIFF_BYTES, MAX_FILE_BYTES, OVER_1_MIB
 from ....held_files import CodeHolds, FileHolds, HeldFile, HoldCause, is_block_policy_on, make_path_hold, mask_path
 from ..code import _printable
 from .changed_file import (
@@ -32,7 +34,7 @@ from .patch_scan import PatchScanner
 from .repository import GitUnreadable, RepositoryReader
 
 #: Past this many bytes of changed files no patch is made at all: packing it would hold the run's start.
-MAX_CHANGED_BYTES = 200 * 1024 * 1024
+MAX_CHANGED_BYTES = 200 * BYTES_PER_MIB
 _STATUSES = {"R": RENAMED}
 _NO_OID = re.compile(r"^0+$")
 
@@ -81,7 +83,7 @@ class DiffBuilder:
         kept = [change for change in self.changes if change.path not in self.left_out]
         size = sum(self._get_size(change) for change in kept)
         if size > MAX_CHANGED_BYTES:
-            self.out.too_large = f"{size // 1024**2} MB of changed files, over {MAX_CHANGED_BYTES // 1024**2} MB"
+            self.out.too_large = f"{size // BYTES_PER_MIB} MB of changed files, over {MAX_CHANGED_BYTES // BYTES_PER_MIB} MB"
         else:
             self._build_patch()
         self._list_results()
@@ -162,7 +164,7 @@ class DiffBuilder:
         """The new large files that are a tracked one under another name, by the new one. What was edited since counts for
         less than half (`ALIKE`)."""
         gone = {change.path: change for change in self.changes if change.status == "D" and change.file_oids
-                and self.left_out.get(change.path, OVER_1_MB) == OVER_1_MB}  # fmt: skip
+                and self.left_out.get(change.path, OVER_1_MIB) == OVER_1_MIB}  # fmt: skip
         new = {path: change for path, change in self._over_size.items()
                if change.is_new_file and self._get_size(change) <= MAX_LARGE_TEXT_BYTES
                and any(is_near_size(self._get_size(change), self._get_size(old)) for old in gone.values())}  # fmt: skip
@@ -177,7 +179,7 @@ class DiffBuilder:
         return {change.path: change for change in found if change.old_path in gone and change.path in new}
 
     def _build_large_section(self, change: FileChange, deadline: float) -> PatchSection | None:
-        """None: it stays `over 1 MB`, or is held. A binary file, a patch over 1 MB, one git or the key scan has no time for."""
+        """None: it stays `over 1 MiB`, or is held. A binary file, a patch over 1 MB, one git or the key scan has no time for."""
         try:
             blobs = self.reader.read_blobs(change.file_oids, timeout=deadline - time.monotonic())
             if any(is_binary(raw) for raw in blobs.values()):
@@ -197,7 +199,7 @@ class DiffBuilder:
                 self.changes = [other for other in self.changes if other.path not in change.paths] + [change]
             return section
         except GitUnreadable:
-            self.left_out.setdefault(change.path, OVER_1_MB)
+            self.left_out.setdefault(change.path, OVER_1_MIB)
             return None
 
     def _check_name_and_size(self, change: FileChange) -> None:
@@ -225,7 +227,7 @@ class DiffBuilder:
             if found is not None:
                 self._should_hold(change, found)
         if self._get_size(change) > MAX_FILE_BYTES and change.path not in self.left_out:
-            self.left_out[change.path] = OVER_1_MB
+            self.left_out[change.path] = OVER_1_MIB
             self._over_size[change.path] = change
 
     def _should_hold(self, change: FileChange, found: HeldFile, *, is_large_text: bool = False) -> bool:
@@ -278,12 +280,12 @@ class DiffBuilder:
             return
         size = sum(len(section.data) for section in sections)
         if size > MAX_PATCH_BYTES:
-            self.out.too_large = f"{size // 1024**2} MB of changes, over {MAX_PATCH_BYTES // 1024**2} MB"
+            self.out.too_large = f"{size // BYTES_PER_MIB} MB of changes, over {MAX_PATCH_BYTES // BYTES_PER_MIB} MB"
             return
         packed = pack_diff(sections)
         if len(packed.data) > MAX_CODE_DIFF_BYTES:
-            limit = MAX_CODE_DIFF_BYTES // 1024**2
-            self.out.too_large = f"{len(packed.data) / 1024**2:.0f} MB, over {limit} MB"
+            limit = MAX_CODE_DIFF_BYTES // BYTES_PER_MIB
+            self.out.too_large = f"{len(packed.data) / BYTES_PER_MIB:.0f} MB, over {limit} MB"
         else:
             self.out.packed = packed
 

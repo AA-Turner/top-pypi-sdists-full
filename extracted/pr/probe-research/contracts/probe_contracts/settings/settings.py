@@ -1,4 +1,4 @@
-"""SettingKey: the seven settings `settings.json` holds; SetBy: who chose a value. One vocabulary for the
+"""SettingKey: the eight settings `settings.json` holds; SetBy: who chose a value. One vocabulary for the
 CLI and the Probe service (plan app-never-waits: settings are a file the service makes true)."""
 
 from __future__ import annotations
@@ -20,6 +20,9 @@ class SettingKey(StrEnum):
     #: Who sets a chat's switch: `auto` (the main agent, by the work, until the researcher types `/probe`) or
     #: `manual` (the researcher). Probe auto mode, 2026-11-07.
     SESSION_CONTROL = "session_control"
+    #: Share product feedback with the Probe team (agents' notes, crash reports): `on` or `off`. A computer that never
+    #: chose has no record and reads as on (agent-feedback-setting D3).
+    AGENT_FEEDBACK = "agent_feedback"
 
 
 class SetBy(StrEnum):

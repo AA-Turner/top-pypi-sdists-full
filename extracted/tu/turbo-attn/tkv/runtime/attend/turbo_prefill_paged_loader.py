@@ -381,6 +381,16 @@ def _turbo_attn_int8_requested() -> bool:
     return bool(launch_flags().prefill_int8)
 
 
+def longest_walk(table_keys: int, fresh_rows: int, longest: int | None) -> int:
+    """Host-known bound on the longest KV walk: it picks the build, clips the split-KV grid and sizes
+    the pre-decode scratch.
+
+    The fresh rows follow the cached prefix and need not be in any page of the block table, so they
+    widen what the table holds. ``longest`` is the exact length where the caller knows it."""
+    keys = int(table_keys) + int(fresh_rows)
+    return min(keys, int(longest)) if longest else keys
+
+
 def turbo_prefill_from_paged_cache_varlen(
     q: torch.Tensor,  # (total_q, H_q, D) bf16 — all Q tokens stacked
     kv_cache: torch.Tensor,  # (NB, BS, total_bytes) uint8
@@ -445,6 +455,10 @@ def turbo_prefill_from_paged_cache_varlen(
     # Split-KV fan-out for decode-shaped (MTP verify) launches. 1 =
     # today's single-CTA-per-row grid. See ``mtp_verify_num_splits``.
     num_splits: int = 1,
+    # For a verify being recorded into a CUDA graph, the most keys a sequence of
+    # any replay may hold (more than the table's width: the width). None where
+    # the launch runs once, for ``s_kv_py`` keys.
+    replay_keys: int | None = None,
     # Ancestors-only mask over the trailing ``seqlen_q`` keys, turning a
     # chain verify block into a TREE one. ``(M, M)`` int32; None = chain.
     ancestor_mask: torch.Tensor | None = None,
@@ -698,10 +712,13 @@ def turbo_prefill_from_paged_cache_varlen(
             vq_mode_v=vq_mode_v,
         )
         if _why is None:
-            # Host-known bound on the longest KV walk (block-table width, or the
-            # exact length when the caller passed one): picks the build and
-            # clips the split-KV grid.
-            _k_bound = min(int(block_table_i32.shape[1]) * BS, int(s_kv_py) if s_kv_py else 1 << 30)
+            _table_keys = int(block_table_i32.shape[1]) * BS
+            _k_pick = longest_walk(_table_keys, total_q if _hybrid else 0, s_kv_py)
+            # The step's own length still picks the build and the split of a
+            # recorded verify; its grid and scratch cover every replay.
+            _k_bound = (
+                _k_pick if replay_keys is None else min(_table_keys, max(int(replay_keys), _k_pick))
+            )
             # A caller that asked for a split (the MTP verify) keeps it and its
             # build; a prefill launch is widened by the auto-split, and a mixed
             # step with a long enough chunk runs as runs of its sequences
@@ -754,6 +771,7 @@ def turbo_prefill_from_paged_cache_varlen(
                 cu_seqlens_q_i32,
                 cu_seqlens_k_i32,
                 k_bound=_k_bound,
+                k_pick=_k_pick,
                 num_splits=num_splits,
                 q_lens=q_lens_py,
                 kv_lens=kv_lens_py,

@@ -1,3 +1,5 @@
+import asyncio
+import contextlib
 import socket
 import struct
 import unittest
@@ -204,7 +206,7 @@ class TestTCP_1_1_Handler(unittest.TestCase):
 
     def test_recv_abrupt_disconnect_closes_cleanly(self):
         self.dispatcher.map("/SYNC", self.mock_meth)
-        for exc_cls in (ConnectionResetError, BrokenPipeError):
+        for exc_cls in (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
             with self.subTest(exc=exc_cls.__name__):
                 mock_sock = mock.Mock()
                 mock_sock.recv.side_effect = exc_cls("peer closed")
@@ -217,7 +219,7 @@ class TestTCP_1_1_Handler(unittest.TestCase):
 
     def test_sendall_abrupt_disconnect_closes_cleanly(self):
         self.dispatcher.map("/SYNC", lambda address: "/reply")
-        for exc_cls in (ConnectionResetError, BrokenPipeError):
+        for exc_cls in (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
             with self.subTest(exc=exc_cls.__name__):
                 mock_sock = mock.Mock()
                 mock_sock.recv.side_effect = [
@@ -429,6 +431,41 @@ class TestOSCTCPServer(unittest.TestCase):
             mock_activate.assert_not_called()
             self.assertEqual(server.timeout, 5.0)
             self.assertEqual(server.max_buffer_size, 4096)
+
+    def test_tcp_handler_normalizes_ipv6_client_address(self):
+        received_addrs = []
+        disp = dispatcher.Dispatcher()
+        disp.map(
+            "/SYNC",
+            lambda client_addr, address: received_addrs.append(client_addr),
+            needs_reply_address=True,
+        )
+        server_mock = mock.Mock(spec=osc_tcp_server.OSCTCPServer)
+        server_mock.dispatcher = disp
+        server_mock.framing = SLIP_FRAMING
+        server_mock.max_buffer_size = 1048576
+        sock_mock = mock.Mock()
+        sock_mock.recv.side_effect = [_SIMPLE_MSG_NO_PARAMS_1_1, b""]
+
+        osc_tcp_server.TCPHandler(sock_mock, ("::1", 54321, 0, 0), server_mock)
+        self.assertEqual(received_addrs, [("::1", 54321)])
+
+    def test_init_invalid_max_buffer_size_raises(self):
+        for bad in (0, -1, False, True, 1.5, float("nan"), float("inf")):
+            with self.subTest(max_buffer_size=bad), self.assertRaises(ValueError):
+                osc_tcp_server.BlockingOSCTCPServer(
+                    ("127.0.0.1", 0),
+                    dispatcher.Dispatcher(),
+                    bind_and_activate=False,
+                    max_buffer_size=bad,  # type: ignore[arg-type]
+                )
+            with self.subTest(async_max_buffer_size=bad), self.assertRaises(ValueError):
+                osc_tcp_server.AsyncOSCTCPServer(
+                    "127.0.0.1",
+                    0,
+                    dispatcher.Dispatcher(),
+                    max_buffer_size=bad,  # type: ignore[arg-type]
+                )
 
 
 class TestAsync1_1Handler(unittest.IsolatedAsyncioTestCase):
@@ -666,7 +703,7 @@ class TestAsync1_1Handler(unittest.IsolatedAsyncioTestCase):
 
     async def test_read_abrupt_disconnect_closes_cleanly(self):
         self.dispatcher.map("/SYNC", self.mock_meth)
-        for exc_cls in (ConnectionResetError, BrokenPipeError):
+        for exc_cls in (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
             with self.subTest(exc=exc_cls.__name__):
                 self.mock_writer.close.reset_mock()
                 self.mock_writer.wait_closed.reset_mock()
@@ -680,7 +717,7 @@ class TestAsync1_1Handler(unittest.IsolatedAsyncioTestCase):
 
     async def test_drain_abrupt_disconnect_closes_cleanly(self):
         self.dispatcher.map("/SYNC", lambda address: "/reply")
-        for exc_cls in (ConnectionResetError, BrokenPipeError):
+        for exc_cls in (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
             with self.subTest(exc=exc_cls.__name__):
                 self.mock_writer.close.reset_mock()
                 self.mock_writer.wait_closed.reset_mock()
@@ -736,6 +773,40 @@ class TestAsync1_1Handler(unittest.IsolatedAsyncioTestCase):
         self.mock_writer.close.assert_called_once()
         self.mock_writer.wait_closed.assert_awaited_once()
         self.assertTrue(any("framing error" in m for m in logs.output))
+
+    async def test_stop_with_idle_connected_client_does_not_deadlock(self):
+        async with osc_tcp_server.AsyncOSCTCPServer(
+            "127.0.0.1", 0, self.dispatcher
+        ) as server:
+            start_task = asyncio.create_task(server.start())
+            try:
+                async with asyncio.timeout(2.0):
+                    while server._server is None or not server._server.sockets:
+                        await asyncio.sleep(0.01)
+                port = server._server.sockets[0].getsockname()[1]
+
+                reader, writer = await asyncio.open_connection("127.0.0.1", port)
+                try:
+                    # Wait until the server registers the active client connection.
+                    async with asyncio.timeout(2.0):
+                        while not server._client_writers:
+                            await asyncio.sleep(0.01)
+
+                    # stop() must return promptly even though the client is idle.
+                    async with asyncio.timeout(2.0):
+                        await server.stop()
+
+                    # The client sees EOF once the server closes active connections.
+                    async with asyncio.timeout(2.0):
+                        self.assertEqual(b"", await reader.read(16))
+                finally:
+                    writer.close()
+                    with contextlib.suppress(OSError):
+                        await writer.wait_closed()
+            finally:
+                start_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await start_task
 
 
 if __name__ == "__main__":

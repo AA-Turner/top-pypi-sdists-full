@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pivot-tui
-Version: 0.18.5
+Version: 0.18.6
 Summary: Textual-based TUI for the Pivot pipeline framework
 Author: Sami Jawhar
 Author-email: Sami Jawhar <sami@metr.org>
@@ -9,16 +9,16 @@ License-File: LICENSE
 Classifier: Development Status :: 3 - Alpha
 Classifier: Operating System :: POSIX
 Classifier: Programming Language :: Python :: 3.13
-Requires-Dist: pivot>=0.18.5
+Requires-Dist: pivot>=0.18.6
 Requires-Dist: textual>=7.0
 Requires-Dist: pytest>=7.0 ; extra == 'dev'
 Requires-Dist: pytest-asyncio>=0.24.0 ; extra == 'dev'
 Requires-Dist: pytest-mock>=3.15.1 ; extra == 'dev'
 Requires-Python: >=3.13, <3.14
-Project-URL: Documentation, https://sjawhar.github.io/pivot/
 Project-URL: Homepage, https://github.com/sjawhar/pivot
-Project-URL: Issues, https://github.com/sjawhar/pivot/issues
+Project-URL: Documentation, https://sjawhar.github.io/pivot/
 Project-URL: Repository, https://github.com/sjawhar/pivot
+Project-URL: Issues, https://github.com/sjawhar/pivot/issues
 Provides-Extra: dev
 Description-Content-Type: text/markdown
 

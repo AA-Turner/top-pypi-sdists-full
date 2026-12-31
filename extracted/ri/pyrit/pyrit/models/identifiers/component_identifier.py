@@ -22,6 +22,7 @@ import hashlib
 import json
 import logging
 from abc import ABC, abstractmethod
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, ClassVar, Self, get_args, get_origin
 
 from pydantic import (
@@ -180,6 +181,14 @@ def _dump_child_identifiers_to_dict(value: Any) -> Any:
     return value
 
 
+#: Modules of PyRIT classes that moved after runs were saved with them. Every hash counts the module, so these keep the
+#: one they had: otherwise a saved run couldn't resume, and its results couldn't be compared with new ones.
+_SAVED_CLASS_MODULES = {
+    "pyrit.scenario.attack_techniques.attack_technique": "pyrit.scenario.core.attack_technique",
+    "pyrit.scenario.attack_techniques.attack_technique_factory": "pyrit.scenario.core.attack_technique_factory",
+}
+
+
 class ComponentIdentifier(BaseModel):
     """
     Immutable snapshot of a component's behavioral configuration.
@@ -264,6 +273,19 @@ class ComponentIdentifier(BaseModel):
     #: / ``ScorerIdentifier``) overrides it with its own ``ComponentType`` so a
     #: child-identifier-typed field self-reports which registry resolves it.
     component_type: ClassVar[ComponentType | None] = None
+
+    #: Constructor arguments that are registry references without being promoted
+    #: identity fields, keyed by argument name. A promoted child field gets its own
+    #: persistence column, so a reference whose identity is already carried in
+    #: ``children`` (e.g. a scorer's observation ``source``) is declared here
+    #: instead, which leaves stored identities and their schema unchanged.
+    constructor_references: ClassVar[Mapping[str, ComponentType]] = MappingProxyType({})
+
+    #: Whether params without a declared field still feed the eval hash once a declared param
+    #: field is ``Evaluate.Exclude()``. False (the default) turns the type's kept declared fields
+    #: into an allow-list, as targets need. True drops only the excluded fields, for types whose
+    #: undeclared params define behavior, such as a scorer's prompts.
+    eval_keeps_undeclared_params: ClassVar[bool] = False
 
     #: Cache backing the read-only ``hash`` computed field. Populated once by the
     #: after-validator from the identifier's content; never set externally.
@@ -391,12 +413,14 @@ class ComponentIdentifier(BaseModel):
         ``component_type`` is ``None`` and is therefore not buildable) contribute
         nothing.
 
+        References declared in ``constructor_references`` are included as well.
+
         Returns:
             dict[str, ComponentType]: Constructor-arg-name → referenced component type.
         """
         from pyrit.models.identifiers.param_markers import ClassAttrMarker, ExcludeMarker, IncludeMarker, ParamMarker
 
-        references: dict[str, ComponentType] = {}
+        references: dict[str, ComponentType] = dict(cls.constructor_references)
         for field_name in cls._promoted_fields():
             field = cls.model_fields[field_name]
             marker = next((m for m in field.metadata if isinstance(m, ParamMarker)), None)
@@ -604,7 +628,7 @@ class ComponentIdentifier(BaseModel):
         return data
 
     @model_validator(mode="after")
-    def _promote_typed_fields(self) -> ComponentIdentifier:
+    def _promote_typed_fields(self) -> Self:
         """
         Mirror promoted typed fields into ``params`` / ``children``, then hash.
 
@@ -847,7 +871,7 @@ class ComponentIdentifier(BaseModel):
 
         return cls(
             class_name=obj.__class__.__name__,
-            class_module=obj.__class__.__module__,
+            class_module=_SAVED_CLASS_MODULES.get(obj.__class__.__module__, obj.__class__.__module__),
             params=clean_params,
             children=clean_children,
             attributes=clean_attributes,

@@ -24,103 +24,83 @@ fn get_system() -> String {
 }
 
 impl<'a> Model<'a> {
-    pub(crate) fn fn_isnumber(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        if args.len() == 1 {
-            match self.evaluate_node_in_context(&args[0], cell) {
-                CalcResult::Number(_) => return CalcResult::Boolean(true),
-                _ => {
-                    return CalcResult::Boolean(false);
-                }
-            };
+    /// The IS functions that look at the type of a value (ISNUMBER, ISERROR,
+    /// ...). `test` is given the value, or `None` for something that is not a
+    /// value of any type (a missing argument, a lambda). A range or an array is
+    /// tested element by element and gives an array of booleans.
+    fn is_value_of_type(
+        &mut self,
+        args: &[Node],
+        cell: CellReferenceIndex,
+        test: impl Fn(Option<&ArrayNode>) -> bool,
+    ) -> CalcResult {
+        if args.len() != 1 {
+            return CalcResult::new_args_number_error(cell);
         }
-        CalcResult::new_args_number_error(cell)
+        let array = match self.evaluate_node_in_context(&args[0], cell) {
+            CalcResult::Range { left, right } => {
+                if left.sheet != right.sheet {
+                    return CalcResult::new_error(
+                        Error::ERROR,
+                        cell,
+                        "3D ranges are not allowed".to_string(),
+                    );
+                }
+                self.evaluate_range(left, right)
+            }
+            CalcResult::Array(array) => array,
+            CalcResult::Number(f) => return CalcResult::Boolean(test(Some(&ArrayNode::Number(f)))),
+            CalcResult::String(s) => return CalcResult::Boolean(test(Some(&ArrayNode::String(s)))),
+            CalcResult::Boolean(b) => {
+                return CalcResult::Boolean(test(Some(&ArrayNode::Boolean(b))))
+            }
+            CalcResult::Error { error, .. } => {
+                return CalcResult::Boolean(test(Some(&ArrayNode::Error(error))))
+            }
+            CalcResult::EmptyCell => return CalcResult::Boolean(test(Some(&ArrayNode::Empty))),
+            _ => return CalcResult::Boolean(test(None)),
+        };
+        CalcResult::Array(
+            array
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|value| ArrayNode::Boolean(test(Some(value))))
+                        .collect()
+                })
+                .collect(),
+        )
+    }
+
+    pub(crate) fn fn_isnumber(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
+        self.is_value_of_type(args, cell, |v| matches!(v, Some(ArrayNode::Number(_))))
     }
     pub(crate) fn fn_istext(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        if args.len() == 1 {
-            match self.evaluate_node_in_context(&args[0], cell) {
-                CalcResult::String(_) => return CalcResult::Boolean(true),
-                _ => {
-                    return CalcResult::Boolean(false);
-                }
-            };
-        }
-        CalcResult::new_args_number_error(cell)
+        self.is_value_of_type(args, cell, |v| matches!(v, Some(ArrayNode::String(_))))
     }
     pub(crate) fn fn_isnontext(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        if args.len() == 1 {
-            match self.evaluate_node_in_context(&args[0], cell) {
-                CalcResult::String(_) => return CalcResult::Boolean(false),
-                _ => {
-                    return CalcResult::Boolean(true);
-                }
-            };
-        }
-        CalcResult::new_args_number_error(cell)
+        self.is_value_of_type(args, cell, |v| !matches!(v, Some(ArrayNode::String(_))))
     }
     pub(crate) fn fn_islogical(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        if args.len() == 1 {
-            match self.evaluate_node_in_context(&args[0], cell) {
-                CalcResult::Boolean(_) => return CalcResult::Boolean(true),
-                _ => {
-                    return CalcResult::Boolean(false);
-                }
-            };
-        }
-        CalcResult::new_args_number_error(cell)
+        self.is_value_of_type(args, cell, |v| matches!(v, Some(ArrayNode::Boolean(_))))
     }
     pub(crate) fn fn_isblank(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        if args.len() == 1 {
-            match self.evaluate_node_in_context(&args[0], cell) {
-                CalcResult::EmptyCell => return CalcResult::Boolean(true),
-                _ => {
-                    return CalcResult::Boolean(false);
-                }
-            };
-        }
-        CalcResult::new_args_number_error(cell)
+        self.is_value_of_type(args, cell, |v| matches!(v, Some(ArrayNode::Empty)))
     }
     pub(crate) fn fn_iserror(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        if args.len() == 1 {
-            match self.evaluate_node_in_context(&args[0], cell) {
-                CalcResult::Error { .. } => return CalcResult::Boolean(true),
-                _ => {
-                    return CalcResult::Boolean(false);
-                }
-            };
-        }
-        CalcResult::new_args_number_error(cell)
+        self.is_value_of_type(args, cell, |v| matches!(v, Some(ArrayNode::Error(_))))
     }
     pub(crate) fn fn_iserr(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        if args.len() == 1 {
-            match self.evaluate_node_in_context(&args[0], cell) {
-                CalcResult::Error { error, .. } => {
-                    if Error::NA == error {
-                        return CalcResult::Boolean(false);
-                    } else {
-                        return CalcResult::Boolean(true);
-                    }
-                }
-                _ => {
-                    return CalcResult::Boolean(false);
-                }
-            };
-        }
-        CalcResult::new_args_number_error(cell)
+        self.is_value_of_type(
+            args,
+            cell,
+            |v| matches!(v, Some(ArrayNode::Error(error)) if *error != Error::NA),
+        )
     }
     pub(crate) fn fn_isna(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
-        if args.len() == 1 {
-            match self.evaluate_node_in_context(&args[0], cell) {
-                CalcResult::Error {
-                    error: Error::NA, ..
-                } => {
-                    return CalcResult::Boolean(true);
-                }
-                _ => {
-                    return CalcResult::Boolean(false);
-                }
-            };
-        }
-        CalcResult::new_args_number_error(cell)
+        self.is_value_of_type(args, cell, |v| {
+            matches!(v, Some(ArrayNode::Error(Error::NA)))
+        })
     }
 
     // Returns true if it is a reference or evaluates to a reference
@@ -136,23 +116,23 @@ impl<'a> Model<'a> {
     fn gives_reference(&mut self, node: &Node, cell: CellReferenceIndex) -> bool {
         match node {
             Node::ReferenceKind { .. } | Node::RangeKind { .. } | Node::OpRangeKind { .. } => true,
-            // INDEX gives a reference when what it indexes is one, even to a
-            // single cell, where what it gives here is the value. So it is
-            // not what it gives that is looked at, only whether it fails.
-            node @ Node::FunctionKind {
+            // INDEX gives a reference when what it indexes is one
+            Node::FunctionKind {
                 kind: Function::Index,
-                args,
-            } => {
-                args.first()
-                    .is_some_and(|array| self.gives_reference(array, cell))
-                    && !self.evaluate_node_with_reference(node, cell).is_error()
-            }
-            Node::FunctionKind { kind, args: _ } => kind.returns_reference(),
-            // A defined name or a variable is a reference if what it stands
-            // for is one
-            Node::DefinedNameKind(_) | Node::NamedVariableKind { .. } => matches!(
+                ..
+            } => matches!(
                 self.evaluate_node_with_reference(node, cell),
                 CalcResult::Range { .. }
+            ),
+            Node::FunctionKind { kind, args: _ } => kind.returns_reference(),
+            // A defined name or a variable is a reference if what it stands
+            // for is one, and so is an intersection if there is one
+            Node::DefinedNameKind { .. }
+            | Node::NamedVariableKind { .. }
+            | Node::OpIntersectKind { .. }
+            | Node::OpUnionKind(_) => matches!(
+                self.evaluate_reference_or_union(node, cell),
+                CalcResult::Range { .. } | CalcResult::Union(_)
             ),
             _ => false,
         }
@@ -163,10 +143,11 @@ impl<'a> Model<'a> {
             return CalcResult::new_args_number_error(cell);
         }
         let value = match self.get_number_no_bools(&args[0], cell) {
-            Ok(f) => f.abs().trunc() as i64,
+            Ok(f) => f.abs().trunc(),
             Err(s) => return s,
         };
-        CalcResult::Boolean(value % 2 == 1)
+        // Stay in f64: casting to i64 saturates above 2^63 and turns every large number odd
+        CalcResult::Boolean(value % 2.0 == 1.0)
     }
 
     pub(crate) fn fn_iseven(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
@@ -174,13 +155,14 @@ impl<'a> Model<'a> {
             return CalcResult::new_args_number_error(cell);
         }
         let value = match self.get_number_no_bools(&args[0], cell) {
-            Ok(f) => f.abs().trunc() as i64,
+            Ok(f) => f.abs().trunc(),
             Err(s) => return s,
         };
-        CalcResult::Boolean(value % 2 == 0)
+        CalcResult::Boolean(value % 2.0 == 0.0)
     }
 
-    // ISFORMULA arg needs to be a reference or something that evaluates to a reference
+    // ISFORMULA arg needs to be a reference or something that evaluates to a reference.
+    // A range is tested cell by cell and gives an array of booleans.
     pub(crate) fn fn_isformula(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
         if args.len() != 1 {
             return CalcResult::new_args_number_error(cell);
@@ -196,20 +178,21 @@ impl<'a> Model<'a> {
                 message: "3D ranges not supported".to_string(),
             };
         }
-        if left.row != right.row && left.column != right.column {
-            // FIXME: Implicit intersection or dynamic arrays
-            return CalcResult::Error {
-                error: Error::VALUE,
-                origin: cell,
-                message: "argument must be a reference to a single cell".to_string(),
-            };
-        }
-        let is_formula = if let Ok(f) = self.get_cell_formula(left.sheet, left.row, left.column) {
-            f.is_some()
-        } else {
-            false
+        let is_formula = |row: i32, column: i32| {
+            matches!(self.get_cell_formula(left.sheet, row, column), Ok(Some(_)))
         };
-        CalcResult::Boolean(is_formula)
+        if left.row == right.row && left.column == right.column {
+            return CalcResult::Boolean(is_formula(left.row, left.column));
+        }
+        CalcResult::Array(
+            (left.row..=right.row)
+                .map(|row| {
+                    (left.column..=right.column)
+                        .map(|column| ArrayNode::Boolean(is_formula(row, column)))
+                        .collect()
+                })
+                .collect(),
+        )
     }
 
     pub(crate) fn fn_errortype(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
@@ -267,7 +250,7 @@ impl<'a> Model<'a> {
                 CalcResult::Number(1.0)
             }
             CalcResult::Array(_) => CalcResult::Number(64.0),
-            CalcResult::Lambda(_) => CalcResult::Error {
+            CalcResult::Lambda(_) | CalcResult::Union(_) => CalcResult::Error {
                 error: Error::NIMPL,
                 origin: cell,
                 message: "Lambdas not supported yet".to_string(),
@@ -286,7 +269,7 @@ impl<'a> Model<'a> {
         // The arg could be a defined name or a table
         // let  = &args[0];
         match &args[0] {
-            Node::DefinedNameKind((name, scope, _)) => {
+            Node::DefinedNameKind { name, scope, .. } => {
                 // Let's see if it is a defined name
                 if let Some(defined_name) = self
                     .parsed_defined_names
@@ -300,7 +283,7 @@ impl<'a> Model<'a> {
                             return CalcResult::Number(range.left.sheet as f64 + 1.0)
                         }
                         ParsedDefinedName::InvalidDefinedNameFormula
-                        | ParsedDefinedName::LambdaDefinition(..) => {
+                        | ParsedDefinedName::Formula(_) => {
                             return CalcResult::Error {
                                 error: Error::ERROR,
                                 origin: cell,
@@ -378,7 +361,7 @@ impl<'a> Model<'a> {
                     message: "Arrays not supported yet".to_string(),
                 }
             }
-            CalcResult::Array(_) | CalcResult::Lambda(_) => {
+            CalcResult::Array(_) | CalcResult::Lambda(_) | CalcResult::Union(_) => {
                 return CalcResult::Error {
                     error: Error::NIMPL,
                     origin: cell,
@@ -485,7 +468,7 @@ impl<'a> Model<'a> {
                     CalcResult::Error { .. } => "v",
                     CalcResult::Range { .. } => "v",
                     CalcResult::EmptyArg => "v",
-                    CalcResult::Array(_) | CalcResult::Lambda(_) => "v",
+                    CalcResult::Array(_) | CalcResult::Lambda(_) | CalcResult::Union(_) => "v",
                 };
                 CalcResult::String(cell_type.to_string())
             }

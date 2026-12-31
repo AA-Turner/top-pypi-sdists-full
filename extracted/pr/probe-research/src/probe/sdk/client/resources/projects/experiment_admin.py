@@ -5,6 +5,14 @@ from __future__ import annotations
 import warnings
 from collections.abc import Iterator
 from typing import Any
+
+from probe.generated.api_paths import (
+    GROUP,
+    PROJECT_EXPERIMENT,
+    PROJECT_EXPERIMENTS,
+    PROJECT_EXPERIMENT_EDGES,
+    PROJECT_EXPERIMENT_GROUPS,
+)
 from .....models import (
     RunGroupCreate,
     RunGroupPatch)
@@ -109,11 +117,11 @@ class ExperimentAdminMixin:
         # wrote the OTHER fields; on its own it declares authorship of nothing.
         _put_authorship(body, authored_by)
         if can_queue:
-            written = self.write("PATCH", f"/v1/projects/{project}/experiments/{experiment}", body)
+            written = self.write("PATCH", PROJECT_EXPERIMENT.format(project_ref=project, experiment_ref=experiment), body)
             if written is None:
                 return None
         else:
-            written = self.transport.patch(f"/v1/projects/{project}/experiments/{experiment}", body)
+            written = self.transport.patch(PROJECT_EXPERIMENT.format(project_ref=project, experiment_ref=experiment), body)
         if document is not None:
             self._verify_entity_markdown_written(
                 "experiment", document, written, "PATCH /v1/projects/{P}/experiments/{E}"
@@ -154,11 +162,11 @@ class ExperimentAdminMixin:
         project, experiment = self._get_write_home(experiment_id, from_project_id, can_queue=can_queue)
         if can_queue:
             written = self.write(
-                "PATCH", f"/v1/projects/{project}/experiments/{experiment}", {"project_id": str(project_id)})
+                "PATCH", PROJECT_EXPERIMENT.format(project_ref=project, experiment_ref=experiment), {"project_id": str(project_id)})
             return None if written is None else _from_experiment_api(written)
         return _from_experiment_api(
             self.transport.patch(
-                f"/v1/projects/{project}/experiments/{experiment}",
+                PROJECT_EXPERIMENT.format(project_ref=project, experiment_ref=experiment),
                 {"project_id": str(project_id)},
             )
         )
@@ -198,7 +206,7 @@ class ExperimentAdminMixin:
             query: dict[str, Any] = {"offset": offset}
             if limit is not None:
                 query["limit"] = limit
-            page = self.transport.get(f"/v1/projects/{project_id}/experiments", params=query)
+            page = self.transport.get(PROJECT_EXPERIMENTS.format(project_ref=project_id), params=query)
             items = [_from_experiment_api(item) for item in page.get("items") or []]
             if name is not None:
                 items = [row for row in items if _same_name(row, name)]
@@ -247,10 +255,10 @@ class ExperimentAdminMixin:
         if reason:
             params["reason"] = reason
         if not params:
-            return self.transport.delete(f"/v1/projects/{project}/experiments/{experiment}")
+            return self.transport.delete(PROJECT_EXPERIMENT.format(project_ref=project, experiment_ref=experiment))
         resp = self.transport.request(
             "DELETE",
-            f"/v1/projects/{project}/experiments/{experiment}",
+            PROJECT_EXPERIMENT.format(project_ref=project, experiment_ref=experiment),
             params=params,
             idempotent=True,
         )
@@ -268,7 +276,7 @@ class ExperimentAdminMixin:
         params = {"limit": limit} if limit is not None else None
         return self._on_experiment(
             lambda p, e: self.transport.get(
-                f"/v1/projects/{p}/experiments/{e}/edges", params=params
+                PROJECT_EXPERIMENT_EDGES.format(project_ref=p, experiment_ref=e), params=params
             ),
             experiment_id,
             project_id,
@@ -334,11 +342,11 @@ class ExperimentAdminMixin:
         }
         if can_queue:
             return self._on_experiment(
-                lambda p, e: self.write("POST", f"/v1/projects/{p}/experiments/{e}/groups", body),
+                lambda p, e: self.write("POST", PROJECT_EXPERIMENT_GROUPS.format(project_ref=p, experiment_ref=e), body),
                 experiment_id, project_id, can_queue=True,
             )
         return self._on_experiment(
-            lambda p, e: self.transport.post(f"/v1/projects/{p}/experiments/{e}/groups", body),
+            lambda p, e: self.transport.post(PROJECT_EXPERIMENT_GROUPS.format(project_ref=p, experiment_ref=e), body),
             experiment_id,
             project_id,
         )
@@ -347,13 +355,13 @@ class ExperimentAdminMixin:
         """The experiment's run groups, newest first
         (``GET /v1/projects/{P}/experiments/{E}/groups``)."""
         return self._on_experiment(
-            lambda p, e: self.transport.get(f"/v1/projects/{p}/experiments/{e}/groups"),
+            lambda p, e: self.transport.get(PROJECT_EXPERIMENT_GROUPS.format(project_ref=p, experiment_ref=e)),
             experiment_id,
             project_id,
         )
 
     def get_group(self, group_id: str) -> dict:
-        return self.transport.get(f"/v1/groups/{group_id}")
+        return self.transport.get(GROUP.format(group_id=group_id))
 
     def update_group(
         self,
@@ -388,8 +396,8 @@ class ExperimentAdminMixin:
         dumped = RunGroupPatch(name=name, spec=spec).model_dump(mode="json", exclude_none=True)
         body = {key: value for key, value in dumped.items() if key in ("name", "spec")}
         if can_queue:
-            return self.write("PATCH", f"/v1/groups/{group_id}", body)
-        return self.transport.patch(f"/v1/groups/{group_id}", body)
+            return self.write("PATCH", GROUP.format(group_id=group_id), body)
+        return self.transport.patch(GROUP.format(group_id=group_id), body)
 from probe.sdk.client.authorship import _put_authorship  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.client.resources.projects.experiment_locator import UNPLACED_PROJECT, _get_list_filters, _get_unplaced_home, _offset_cursor  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.client.resources.projects.experiments import (  # noqa: E402 -- pieces need each other; the front door loads this one first

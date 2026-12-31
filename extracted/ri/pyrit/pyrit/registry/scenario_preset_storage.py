@@ -9,25 +9,37 @@ import json
 import logging
 from typing import TYPE_CHECKING
 
-from pyrit.models import ScenarioPreset, StoredPreset
+from pyrit.models import ScenarioDatasetSettings, ScenarioPreset, StoredPreset
+from pyrit.models.saved_dataset_settings import convert_saved_dataset_settings, has_saved_dataset_fields
 from pyrit.registry.file_document_storage import DocumentConflictError, FileDocumentStorage
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
     from pathlib import Path
+    from typing import Any
+
+    DatasetDefaultsLookup = Callable[[Mapping[str, Any]], ScenarioDatasetSettings]
 
 logger = logging.getLogger(__name__)
+
+
+def _no_dataset_defaults(_: Mapping[str, Any]) -> ScenarioDatasetSettings:
+    return ScenarioDatasetSettings()
 
 
 class ScenarioPresetConflictError(DocumentConflictError):
     """A stored preset changed after the caller read it."""
 
-    def __init__(self, *, name: str, expected_version: str | None, actual_version: str | None) -> None:
+    def __init__(
+        self, *, name: str, expected_version: str | None, actual_version: str | None, action: str = "saved"
+    ) -> None:
         """Initialize the error with the versions that failed to match."""
         super().__init__(
             name=name,
             expected_version=expected_version,
             actual_version=actual_version,
             label="Scenario preset",
+            action=action,
         )
 
 
@@ -88,26 +100,39 @@ class ScenarioPresetStorage(FileDocumentStorage):
         """
         return self._get_document_source(name)
 
-    def list_presets(self) -> dict[str, StoredPreset]:
+    def list_presets(
+        self, *, dataset_defaults: DatasetDefaultsLookup = _no_dataset_defaults
+    ) -> dict[str, StoredPreset]:
         """
         Read every stored preset, skipping any that cannot be parsed.
 
         A malformed, unreadable, or hand-edited file must not prevent the rest of the
         library from loading, so failures are logged and that preset is omitted.
 
+        Args:
+            dataset_defaults (Callable[[Mapping[str, Any]], ScenarioDatasetSettings]): Finds the default
+                settings of a stored preset's scenario. Called only for a preset saved before ``seed_groups``.
+                Without it, a limit for each default dataset is dropped, which is enough to check the file.
+
         Returns:
             dict[str, StoredPreset]: Stored presets keyed by name.
         """
         presets: dict[str, StoredPreset] = {}
         for name, content in self._list_documents().items():
-            preset = self._parse_preset(name=name, content=content)
+            preset = self._parse_preset(name=name, content=content, dataset_defaults=dataset_defaults)
             if preset is not None:
                 presets[preset.name] = StoredPreset(preset=preset, version=self._compute_version(content))
         return presets
 
-    def load_preset(self, name: str) -> StoredPreset | None:
+    def load_preset(
+        self, name: str, *, dataset_defaults: DatasetDefaultsLookup = _no_dataset_defaults
+    ) -> StoredPreset | None:
         """
         Read one stored preset.
+
+        Args:
+            name (str): The preset name.
+            dataset_defaults (Callable[[Mapping[str, Any]], ScenarioDatasetSettings]): As for ``list_presets``.
 
         Returns:
             StoredPreset | None: The preset and its version, or ``None`` if it is absent
@@ -119,7 +144,7 @@ class ScenarioPresetStorage(FileDocumentStorage):
         content = self._read_document_bytes(name)
         if content is None:
             return None
-        preset = self._parse_preset(name=name, content=content)
+        preset = self._parse_preset(name=name, content=content, dataset_defaults=dataset_defaults)
         if preset is None:
             return None
         return StoredPreset(preset=preset, version=self._compute_version(content))
@@ -161,32 +186,37 @@ class ScenarioPresetStorage(FileDocumentStorage):
         version = self._save_document_conditional(name=preset.name, content=content, expected_version=expected_version)
         return StoredPreset(preset=preset, version=version)
 
-    def delete_preset(self, name: str) -> bool:
+    def delete_preset(self, name: str, *, expected_version: str | None = None) -> bool:
         """
         Delete one stored preset, reporting whether it was there to delete.
 
         Args:
             name (str): The preset name.
+            expected_version (str | None): The version the caller read, or ``None`` to
+                delete whatever is stored. Defaults to ``None``.
 
         Returns:
             bool: True if a document existed and was deleted, False if it was already gone.
 
         Raises:
+            ScenarioPresetConflictError: If the stored version does not match *expected_version*.
             ValueError: If *name* is not a legal preset name.
             TimeoutError: If a local delete could not acquire the document lock.
         """
-        return self._delete_document(name)
+        return self._delete_document(name, expected_version=expected_version)
 
     def _conflict_error(
-        self, *, name: str, expected_version: str | None, actual_version: str | None
+        self, *, name: str, expected_version: str | None, actual_version: str | None, action: str = "saved"
     ) -> ScenarioPresetConflictError:
         """
-        Report a refused write as a preset conflict.
+        Report a refused write or delete as a preset conflict.
 
         Returns:
             ScenarioPresetConflictError: The error describing the version mismatch.
         """
-        return ScenarioPresetConflictError(name=name, expected_version=expected_version, actual_version=actual_version)
+        return ScenarioPresetConflictError(
+            name=name, expected_version=expected_version, actual_version=actual_version, action=action
+        )
 
     @staticmethod
     def _serialize_preset(preset: ScenarioPreset) -> bytes:
@@ -210,7 +240,7 @@ class ScenarioPresetStorage(FileDocumentStorage):
         return (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
     @staticmethod
-    def _parse_preset(*, name: str, content: bytes) -> ScenarioPreset | None:
+    def _parse_preset(*, name: str, content: bytes, dataset_defaults: DatasetDefaultsLookup) -> ScenarioPreset | None:
         """
         Parse one stored preset document.
 
@@ -237,9 +267,10 @@ class ScenarioPresetStorage(FileDocumentStorage):
             logger.error(f"Skipping stored scenario preset '{name}': it is not a JSON object.")
             return None
 
-        fields = {**payload, "name": name}
         try:
-            return ScenarioPreset.model_validate(fields)
+            if has_saved_dataset_fields(payload):
+                payload = convert_saved_dataset_settings(payload, defaults=dataset_defaults(payload))
+            return ScenarioPreset.model_validate({**payload, "name": name})
         except Exception:
             logger.exception(f"Skipping stored scenario preset '{name}': it is not a valid preset.")
             return None

@@ -3,14 +3,33 @@ import operator
 from collections import OrderedDict
 from functools import reduce
 
-from petl.comparison import comparable_itemgetter
+from petl.comparison import Comparable
 from petl.compat import string_types, text_type
 from petl.errors import ArgumentError, FieldSelectionError
 from petl.transform.basics import cut
 from petl.transform.dedup import distinct
-from petl.transform.sorts import mergesort, sort
+from petl.transform.sorts import _sort_key, mergesort, sort
 from petl.util.base import Table, asindices, iterpeek, records, rowgroupby, values
 from petl.util.counting import nrows
+
+
+def _group_order(value):
+    """Keep distinct container keys apart when petl's ordering ties them."""
+    if isinstance(value, dict):
+        items = ((_group_order(k), _group_order(v)) for k, v in value.items())
+        return tuple(sorted(items, key=Comparable)), "dict"
+    if isinstance(value, (list, tuple)):
+        kind = "list" if isinstance(value, list) else "tuple"
+        return tuple(map(_group_order, value)), kind
+    return value
+
+
+def _group_sort_key(key):
+    # rowgroupby compares the original keys for equality. Only the sorting
+    # step needs to distinguish e.g. [1] from (1,).
+    if callable(key):
+        return lambda row: _group_order(key(row))
+    return key
 
 
 def rowreduce(table, key, reducer, header=None, presorted=False,
@@ -68,7 +87,7 @@ class RowReduceView(Table):
         if presorted:
             self.source = source
         else:
-            self.source = sort(source, key, buffersize=buffersize, 
+            self.source = sort(source, _group_sort_key(key), buffersize=buffersize,
                                tempdir=tempdir, cache=cache)
         self.key = key
         self._header = header
@@ -209,7 +228,11 @@ def aggregate(table, key, aggregation=None, value=None, presorted=False,
     `buffersize`, `tempdir` and `cache` arguments under the
     :func:`petl.transform.sorts.sort` function.
 
-    If `key` is None, sorting is not necessary.
+    A callable `key` receives a record and returns its group key. Both
+    sorting and grouping use this callable, so it should give consistent
+    results for the same row. Use keys whose ordering agrees with equality.
+    For grouping, list and tuple keys remain distinct and dictionary keys
+    are ordered by their items. If `key` is None, sorting is not necessary.
 
     If both `key` and `value` are None, a callable `aggregation` receives an
     iterator of whole records, with values accessible by field name or index.
@@ -218,7 +241,16 @@ def aggregate(table, key, aggregation=None, value=None, presorted=False,
     for both simple and multiple aggregations.
 
     The source fields of multiple aggregations may also be given by field
-    index.
+    index. Within a compound source selector, repeated names select
+    successive matching columns. If a name occurs more often in the selector
+    than in the header, all uses of that name select its first column.
+    Other names are matched independently. Explicit indexes do not count
+    as name selections.
+
+    In a multiple aggregation, a function applied to a value field receives
+    that field's values as a list, as it does in the single aggregation form,
+    so a function such as `len` works. The rows have already been grouped, so
+    this does not change how much of the table is held in memory.
 
     """
 
@@ -248,7 +280,7 @@ class SimpleAggregateView(Table):
         if presorted or key is None:
             self.table = table
         else:
-            self.table = sort(table, key, buffersize=buffersize, 
+            self.table = sort(table, _group_sort_key(key), buffersize=buffersize,
                               tempdir=tempdir, cache=cache)    
         self.key = key
         self.aggregation = aggregation
@@ -324,6 +356,25 @@ def _aggregatesrcindex(hdr, fld):
     return hdr.index(fld)
 
 
+def _aggregatesrcindices(hdr, fields):
+    """Use successive columns only when every request for a name can match."""
+    indices = []
+    requests = {}
+    for i, field in enumerate(fields):
+        indices.append(_aggregatesrcindex(hdr, field))
+        if isinstance(field, string_types):
+            requests.setdefault(field, []).append(i)
+
+    for name, positions in requests.items():
+        if len(positions) == 1:
+            continue
+        matches = [i for i, column in enumerate(hdr) if column == name]
+        if len(matches) >= len(positions):
+            for position, index in zip(positions, matches):
+                indices[position] = index
+    return indices
+
+
 class MultiAggregateView(Table):
     
     def __init__(self, source, key, aggregation=None, presorted=False, 
@@ -331,7 +382,7 @@ class MultiAggregateView(Table):
         if presorted or key is None:
             self.source = source
         else:
-            self.source = sort(source, key, buffersize=buffersize, 
+            self.source = sort(source, _group_sort_key(key), buffersize=buffersize,
                                tempdir=tempdir, cache=cache)
         self.key = key
         if aggregation is None:
@@ -414,15 +465,19 @@ def itermultiaggregate(source, key, aggregation):
                 aggval = aggfun(rows)
                 outrow.append(aggval)
             elif isinstance(srcfld, (list, tuple)):
-                idxs = [_aggregatesrcindex(hdr, f) for f in srcfld]
+                idxs = _aggregatesrcindices(hdr, srcfld)
                 valgetter = operator.itemgetter(*idxs)
-                vals = (valgetter(row) for row in rows)
+                # rows are already materialised, so build the values as a list:
+                # an aggregation function such as len needs a sized sequence,
+                # as it gets from the single-field path below
+                vals = [valgetter(row) for row in rows]
                 aggval = aggfun(vals)
                 outrow.append(aggval)
             else:
                 idx = _aggregatesrcindex(hdr, srcfld)
-                # try using generator comprehension
-                vals = (row[idx] for row in rows)
+                # rows are already materialised, so build the values as a list:
+                # an aggregation function such as len needs a sized sequence
+                vals = [row[idx] for row in rows]
                 aggval = aggfun(vals)
                 outrow.append(aggval)
         yield tuple(outrow)
@@ -430,11 +485,18 @@ def itermultiaggregate(source, key, aggregation):
 
 def groupcountdistinctvalues(table, key, value):
     """Group by the `key` field then count the number of distinct values in the
-    `value` field."""
-    
-    s1 = cut(table, key, value)
+    `value` field.
+
+    The `key` can also be a field index, or a list or tuple of fields, as in
+    :func:`petl.transform.reductions.aggregate`.
+
+    """
+
+    keys = _keyspec(key)
+    s1 = cut(table, *keys, value)
     s2 = distinct(s1)
-    s3 = aggregate(s2, key, len)
+    # cut() moved the key fields to the front, so group by their new positions
+    s3 = aggregate(s2, list(range(len(keys))), len)
     return s3
 
 
@@ -528,6 +590,7 @@ def groupselectmin(table, key, value, presorted=False, buffersize=None,
     `value` field within each group. N.B., will only return one row for each
     group, even if multiple rows have the same (minimum) value.
 
+    A callable `value` receives a record and returns the value to minimize.
     With `presorted=True`, input rows must already be grouped by `key`.
     Values are sorted within each group, without sorting the keys. This
     also supports callable keys. A repeatable input table is required;
@@ -539,9 +602,10 @@ def groupselectmin(table, key, value, presorted=False, buffersize=None,
         return _PresortedGroupSelectExtremeView(table, key, value, False,
                                                buffersize, tempdir, cache)
 
-    return groupselectfirst(sort(table, value, reverse=False), key,
-                            presorted=False, buffersize=buffersize,
-                            tempdir=tempdir, cache=cache)
+    ordered = sort(table, value, reverse=False, buffersize=buffersize,
+                   tempdir=tempdir, cache=cache)
+    return groupselectfirst(ordered, key, presorted=False,
+                            buffersize=buffersize, tempdir=tempdir, cache=cache)
 
 
 Table.groupselectmin = groupselectmin
@@ -553,6 +617,7 @@ def groupselectmax(table, key, value, presorted=False, buffersize=None,
     `value` field within each group. N.B., will only return one row for each
     group, even if multiple rows have the same (maximum) value.
 
+    A callable `value` receives a record and returns the value to maximize.
     With `presorted=True`, input rows must already be grouped by `key`.
     Values are sorted within each group, without sorting the keys. This
     also supports callable keys. A repeatable input table is required;
@@ -564,9 +629,10 @@ def groupselectmax(table, key, value, presorted=False, buffersize=None,
         return _PresortedGroupSelectExtremeView(table, key, value, True,
                                                buffersize, tempdir, cache)
 
-    return groupselectfirst(sort(table, value, reverse=True), key,
-                            presorted=False, buffersize=buffersize,
-                            tempdir=tempdir, cache=cache)
+    ordered = sort(table, value, reverse=True, buffersize=buffersize,
+                   tempdir=tempdir, cache=cache)
+    return groupselectfirst(ordered, key, presorted=False,
+                            buffersize=buffersize, tempdir=tempdir, cache=cache)
 
 
 Table.groupselectmax = groupselectmax
@@ -592,9 +658,7 @@ class _PresortedGroupSelectExtremeView(Table):
         yield tuple(hdr)
 
         # Preserve sort's selector validation even on header-only input.
-        indices = (range(len(hdr)) if self.value is None
-                   else asindices(hdr, self.value))
-        comparable_itemgetter(*indices)
+        _sort_key(hdr, self.value)
 
         source = itertools.chain([hdr], it)
         for _, rows in rowgroupby(source, self.key):
@@ -785,7 +849,7 @@ def merge(*tables, **kwargs):
                                   header=kwargs.get('header'))))
         key = kwargs['key'] = [hdr[i] for i in _mergekeyindices(hdr, key)]
     t1 = mergesort(*tables, **kwargs)
-    t2 = mergeduplicates(t1, key=key, presorted=True)
+    t2 = mergeduplicates(t1, key=key, presorted=True, missing=kwargs.get('missing'))
     return t2
 
 
@@ -842,7 +906,7 @@ class FoldView(Table):
         if presorted:
             self.table = table
         else:
-            self.table = sort(table, key, buffersize=buffersize,
+            self.table = sort(table, _group_sort_key(key), buffersize=buffersize,
                               tempdir=tempdir, cache=cache)
         self.key = key
         self.f = f

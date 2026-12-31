@@ -7,6 +7,8 @@ every failure returns empty instead of raising, since the monitor's circuit brea
 
 from __future__ import annotations
 
+from probe.generated.metric_names import HW_MEM_USED_PERCENT
+
 from probe.sdk.hardware.mappings import CounterTracker, MappingPack
 from probe.sdk.hardware.types import HwSample
 
@@ -74,7 +76,7 @@ def _make_memory_samples(gauges: dict[str, float]) -> list[HwSample]:
     total, available = gauges.get(_MEMORY_TOTAL, 0.0), gauges.get(_MEMORY_AVAILABLE)
     if total <= 0 or available is None:
         return []
-    return [HwSample("hw/mem/used_percent", (total - available) / total * 100.0, {}, "max")]
+    return [HwSample(HW_MEM_USED_PERCENT, (total - available) / total * 100.0, {}, "max")]
 
 
 class OpenMetricsResource:

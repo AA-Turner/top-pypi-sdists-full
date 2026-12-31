@@ -2,8 +2,8 @@
 
 Starting from the model class, the shaker follows the names each kept
 definition reads, across the peer's local imports, and keeps exactly the
-top-level statements that bind them. Kept definitions are copied line for line
-from the peer's file. Three things change, each recorded:
+top-level statements that bind them or change what they hold. Kept definitions
+are copied line for line from the peer's file. Three things change, each recorded:
 
 * import lines, rewritten to the flat file names (``models/net.py`` becomes
   ``tb_src_models_net.py``) and cut to the names still used;
@@ -20,16 +20,17 @@ import textwrap
 from dataclasses import dataclass, field
 
 from tracebloc.convert.interfaces import ConversionRefusedError, RefusalCause
+from tracebloc.convert.owncode.download_switches import SwitchEdit, switch_edits
 from tracebloc.convert.owncode.import_check import judge_import
+from tracebloc.convert.owncode.module_changes import ModuleChanges
+from tracebloc.convert.owncode.module_changes import is_guard as _is_guard
 from tracebloc.convert.owncode.source_tree import (
     SourceModule,
     SourceTree,
-    SwitchEdit,
     bound_names,
     dotted,
     loaded_names,
     statement_start,
-    switch_edits,
     unbound_reads,
 )
 
@@ -38,18 +39,6 @@ FLAT_PREFIX = "tb_src_"
 
 #: Exceptions whose handler makes an import optional.
 IMPORT_ERRORS = ("ImportError", "ModuleNotFoundError", "Exception")
-
-#: Keyword arguments that download a known backbone's weights, and the value
-#: that switches the download off, per library.
-DOWNLOAD_SWITCHES = {
-    "timm.": {"pretrained": "False"},
-    "torchvision.models.": {
-        "pretrained": "False",
-        "pretrained_backbone": "False",
-        "weights": "None",
-        "weights_backbone": "None",
-    },
-}
 
 #: Calls that fetch a model or weights from a hub while the model is built.
 HUB_FETCHES = ("from_pretrained", "hf_hub_download", "snapshot_download")
@@ -86,6 +75,7 @@ class Shaker:
         self.optional: dict[tuple[str, int], str] = {}
         self.notes: list[str] = []
         self.changes: list[str] = []
+        self.module_changes = ModuleChanges(tree)
 
     def need(self, module_name: str, name: str) -> None:
         module = self.tree.modules.get(module_name)
@@ -95,6 +85,8 @@ class Shaker:
         for index, stmt in enumerate(module.tree.body):
             if name in bound_names(stmt) and not _is_guard(stmt):
                 self._keep(module, index)
+        for index in self.module_changes.changing(module, name):
+            self._keep(module, index)
 
     def _keep(self, module: SourceModule, index: int) -> None:
         kept = self.kept.setdefault(module.name, set())
@@ -311,7 +303,7 @@ class Shaker:
             isinstance(n, ast.Raise) for h in stmt.handlers for n in ast.walk(h)
         ):
             return False
-        lines = module.text.splitlines()
+        lines = module.text.split("\n")  # as ast counts them: a form feed ends none
         body = stmt.handlers[0].body
         handler = textwrap.dedent(
             "\n".join(lines[body[0].lineno - 1 : body[-1].end_lineno])
@@ -355,7 +347,8 @@ class Shaker:
     def render(self) -> Shaken:
         order = [n for n in sorted(self.tree.modules) if self.kept.get(n)]
         flats = tuple(self._render(self.tree.modules[n]) for n in order)
-        return Shaken(flats, tuple(self.notes), tuple(self.changes))
+        left_out = self.module_changes.left_out(self.kept, self.needed)
+        return Shaken(flats, (*self.notes, *left_out), tuple(self.changes))
 
     def _render(self, module: SourceModule) -> FlatModule:
         flat = FlatModule(module, flat_name(module.name))
@@ -426,7 +419,7 @@ class Shaker:
         return "\n".join(out)
 
     def _switch_downloads(self, module: SourceModule) -> list[str]:
-        lines = module.text.splitlines()
+        lines = module.text.split("\n")
         edits: list[SwitchEdit] = []
         kept = [module.tree.body[i] for i in sorted(self.kept[module.name])]
         for stmt in kept:
@@ -444,32 +437,12 @@ class Shaker:
                         "downloads: save those weights into your checkpoint and "
                         "build the part from its config",
                     )
-                for library, switches in DOWNLOAD_SWITCHES.items():
-                    if name.startswith(library):
-                        edits += switch_edits(module, node, switches)
+                edits += switch_edits(module, node, name)
         for line, start, end, value, text in sorted(edits, reverse=True):
-            lines[line - 1] = lines[line - 1][:start] + value + lines[line - 1][end:]
+            cut = lines[line - 1].encode("utf-8")  # ast's columns count bytes
+            lines[line - 1] = (cut[:start] + value.encode() + cut[end:]).decode("utf-8")
             self.changes.append(text)
         return lines
-
-
-def _is_guard(stmt: ast.stmt) -> bool:
-    """A block that never runs when the model is built, with no ``else`` that
-    does: ``if __name__ == "__main__":`` or ``if TYPE_CHECKING:``."""
-    if not isinstance(stmt, ast.If) or stmt.orelse:
-        return False
-    test = stmt.test
-    if isinstance(test, (ast.Name, ast.Attribute)):
-        return (dotted(test) or [""])[-1] == "TYPE_CHECKING"
-    return (
-        isinstance(test, ast.Compare)
-        and isinstance(test.left, ast.Name)
-        and test.left.id == "__name__"
-        and len(test.ops) == 1
-        and isinstance(test.ops[0], ast.Eq)
-        and isinstance(test.comparators[0], ast.Constant)
-        and test.comparators[0].value == "__main__"
-    )
 
 
 def _library_star(stmt: ast.stmt) -> bool:

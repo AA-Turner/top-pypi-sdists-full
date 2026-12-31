@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 from . import paths, procid
 from .service_api import TIMEOUT_S, Connection, ServiceError, connect
@@ -293,12 +294,12 @@ def runtime_python() -> str | None:
     try:
         data = json.loads(paths.runtime_path().read_text(encoding="utf-8"))
         if isinstance(data, dict) and isinstance(data.get("python"), str):
-            candidates.append(data["python"])
+            candidates.append(paths.find_this_machines_python(data["python"]))
     except (OSError, ValueError):
         pass
     candidates.append(str(paths.fallback_python()))
     for candidate in candidates:
-        if os.path.isabs(candidate) and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+        if _is_runnable(candidate):
             return candidate
     return None
 
@@ -314,11 +315,11 @@ def get_cli_python() -> str | None:
     except (OSError, ValueError):
         data = None
     if isinstance(data, dict) and isinstance(data.get("python"), str):
-        machine = data.get("machine")
-        if machine is not None and machine != paths.install_key():
+        machine, python = data.get("machine"), paths.find_this_machines_python(data["python"])
+        if machine not in (None, paths.install_key()) and python == data["python"]:
             return None  # another machine's CLI, on a home both share
-        if _is_runnable(data["python"]):
-            return data["python"]
+        if _is_runnable(python):
+            return python
     if os.environ.get(paths.SERVICE_ROOT_ENV) or paths.get_root_override():
         return None
     fallback = str(paths.fallback_python())
@@ -326,11 +327,11 @@ def get_cli_python() -> str | None:
 
 
 def _is_runnable(path: str) -> bool:
-    return os.path.isabs(path) and os.path.isfile(path) and os.access(path, os.X_OK)
+    return os.path.isabs(path) and os.path.isfile(path) and os.access(path, os.X_OK) and paths.has_its_probe(path)
 
 
-def write_runtime(python: str, cli_version: str) -> bool:
-    """Record the CLI's interpreter for every client (the CLI calls this at start).
+def write_runtime(python: str, cli_version: str, *, root: Path | None = None, **notes: bool) -> bool:
+    """Record the CLI's interpreter for every client (the CLI calls this at start), with what else is known of it.
 
     Cheap when nothing changed: one small read. True when the file was written.
     """
@@ -340,8 +341,8 @@ def write_runtime(python: str, cli_version: str) -> bool:
     # interpreter, and resolving it would lose the venv.
     # The machine it was written on: on a home several machines share, another one's CLI is not
     # this machine's install (`get_cli_python`).
-    wanted = {"python": os.path.abspath(python), "cli_version": cli_version, "machine": paths.install_key()}
-    target = paths.runtime_path()
+    wanted = {"python": os.path.abspath(python), "cli_version": cli_version, "machine": paths.install_key(), **notes}
+    target = paths.runtime_path() if root is None else root / paths.RUNTIME_NAME
     try:
         if json.loads(target.read_text(encoding="utf-8")) == wanted:
             return False

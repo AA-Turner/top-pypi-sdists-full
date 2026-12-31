@@ -1,9 +1,4 @@
 from enum import StrEnum
-from typing import Annotated, Any, Optional
-
-from pydantic import BeforeValidator
-
-from ..definitions import avisar_valor_legado_una_vez
 
 class SourceType(StrEnum):
     OTHER_SOURCE = "other_source"
@@ -22,9 +17,6 @@ class SourceType(StrEnum):
     #: Instagram (TDD §4.1): one of each per Instagram account.
     INSTAGRAM_ORGANIC = "instagram_organic"
     INSTAGRAM_BUSINESS_ECHO = "instagram_business_echo"
-    #: Instagram comments and story replies/mentions: as many per account as the company loads.
-    INSTAGRAM_COMMENT_SOURCE = "instagram_comment_source"
-    INSTAGRAM_STORY_SOURCE = "instagram_story_source"
     @classmethod
     def list(cls):
         return [member.value for member in cls]
@@ -41,29 +33,8 @@ class SourceCheckerType(StrEnum):
     CONTACT_IMPORT = "contact_import"
     COEXISTENCE_ECHO = "coexistence_echo"
     REFERRAL_CONVERSION = "referral_conversion"
-    INSTAGRAM_COMMENT = "instagram_comment"
-    INSTAGRAM_STORY = "instagram_story"
-
-
-def _read_stored_source_checker(value: Any) -> Any:
-    """A checker stored by a newer version reads as None, so the document can still be read."""
-    if isinstance(value, str) and value not in SourceCheckerType._value2member_map_:
-        avisar_valor_legado_una_vez("SourceCheckerType", value, None)
-        return None
-    return value
-
-
-SourceCheckerTypeTolerante = Annotated[Optional[SourceCheckerType], BeforeValidator(_read_stored_source_checker)]
 
 source_checker_types_schema = {
-    SourceCheckerType.INSTAGRAM_COMMENT: {
-        "label": "Comentario en una publicación de Instagram",
-        "description": "Chatty reconoce los comentarios en las publicaciones de la cuenta de Instagram, todos o sólo los que tienen alguna de las palabras elegidas."
-    },
-    SourceCheckerType.INSTAGRAM_STORY: {
-        "label": "Historia de Instagram",
-        "description": "Chatty reconoce las respuestas y menciones en las historias de la cuenta de Instagram."
-    },
     SourceCheckerType.SMART_MESSAGES: {
         "label": "Smart Messages de Chatty (recomendado)",
         "description": "Chatty administra y asigna mensajes de forma inteligente para hacer el seguimiento de la fuente de origen del contacto."
@@ -158,14 +129,6 @@ source_types_schema = {
     SourceType.INSTAGRAM_BUSINESS_ECHO: {
         "label": "Instagram, escribió el negocio",
         "description": "Fuente interna de Chatty para los chats de Instagram que empezó el negocio desde la app de Instagram, sin un mensaje entrante."
-    },
-    SourceType.INSTAGRAM_COMMENT_SOURCE: {
-        "label": "Comentarios de Instagram",
-        "description": "Respondé los comentarios de tus publicaciones de Instagram y empezá la conversación por mensaje privado."
-    },
-    SourceType.INSTAGRAM_STORY_SOURCE: {
-        "label": "Historias de Instagram",
-        "description": "Reconocé a quienes responden o mencionan tus historias de Instagram."
     },
     SourceType.META_AD_INFERRED: {
         "label": "Anuncios Meta (inferido)",

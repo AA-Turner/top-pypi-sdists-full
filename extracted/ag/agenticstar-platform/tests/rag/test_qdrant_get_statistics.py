@@ -41,6 +41,9 @@ class _FakeClient:
     def get_collection(self, collection_name):
         return self._collection_info
 
+    def facet(self, *, collection_name, key, limit, exact):
+        raise ValueError("no index")
+
     def scroll(self, *, collection_name, limit, with_payload, with_vectors):
         return (self._scroll_points, None)
 
@@ -102,3 +105,25 @@ class TestGetStatisticsVectorsCountCompat:
 
         assert result["success"] is True
         assert "error" not in result or result.get("error") is None
+
+
+async def test_content_types_are_counted_over_all_points():
+    """件数は先頭の 1000 件の見本ではなく全件。content_type の無い点は unknown に足す。"""
+    from types import SimpleNamespace as NS
+
+    class _Client(_FakeClient):
+        def facet(self, *, collection_name, key, limit, exact):
+            assert (key, exact) == ("content_type", True)
+            return NS(hits=[NS(value="text", count=5000), NS(value="unknown", count=2)])
+
+        def count(self, *, collection_name, exact):
+            assert exact
+            return NS(count=5005)
+
+        def scroll(self, **kwargs):
+            raise AssertionError("not a sample")
+
+    mgr = _make_manager(_CollectionInfoWithoutVectorsCount(points_count=5005))
+    mgr.client = _Client(_CollectionInfoWithoutVectorsCount(points_count=5005), [])
+    result = await mgr.get_statistics()
+    assert result["data"]["content_type_breakdown"] == {"text": 5000, "unknown": 5}

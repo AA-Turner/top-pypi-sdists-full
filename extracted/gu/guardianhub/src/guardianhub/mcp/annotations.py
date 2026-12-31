@@ -45,6 +45,8 @@ def ashtadhyayi_tool(
     check: Optional[list] = None,
     result_model: Optional[Any] = None,
     ui_node: Optional[str] = None,
+    abilities: Optional[Iterable[str]] = None,
+    undo: Optional[str] = None,
 ):
     """Attach Pāṇinian grammar metadata to an MCP tool (apply BELOW @mcp_server.tool).
 
@@ -53,7 +55,13 @@ def ashtadhyayi_tool(
     result_model: the pydantic model of the tool's typed result; its jsonSchema is published in the registry.
     ui_node: the SDUI node that lays the result out by default (guardianhub.agents.result_views; a tenant admin
     may override it). Both are optional: a tool without them streams as before.
+    abilities: what the tool needs a mission to be allowed (guardianhub.agents.abilities.ABILITIES); [] when it needs
+    none. Left out, the tool counts as undeclared: recorded, and refused where the rules are enforced.
+    undo: how to take the change back, in a sentence; shown to the person who approves it (guardianhub.agents.change_gate).
     """
+    if abilities is not None:
+        from guardianhub.agents.abilities import check_names
+        abilities = check_names(abilities)
     if check:
         from guardianhub.agents.checks import validate_rules
         validate_rules(check)
@@ -75,6 +83,8 @@ def ashtadhyayi_tool(
             "check": list(check or []),
             "ui_node": ui_node,
             "result_model": result_model,
+            "abilities": abilities,
+            "undo": undo,
         }
         # The step events (guardianhub.agents.step_events) read a step's annotation by its tool name
         from guardianhub.agents import step_events
@@ -158,6 +168,8 @@ def build_action_registry(
             "governance_tier": meta.get("governance_tier"),
             "check": meta.get("check") or [],
         }
+        if meta.get("abilities") is not None:
+            entry["abilities"] = meta["abilities"]
         if meta.get("ui_node"):
             entry["ui_node"] = meta["ui_node"]
         if meta.get("result_model") is not None:

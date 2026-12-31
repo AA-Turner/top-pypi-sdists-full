@@ -28,6 +28,7 @@ import backoff
 from aiohttp import ClientConnectionError, ClientResponse, ClientTimeout
 from yarl import URL
 
+from .activity import is_voice_activity
 from .alexalogin import AlexaLogin
 from .const import (
     ALEXA_API_BASE,
@@ -524,6 +525,7 @@ class AlexaAPI:
         sub_domain: str = "alexa",
         with_status: bool = False,
         use_discovered_api_base: bool = False,
+        return_on_429: bool = False,
     ) -> tuple[int, ClientResponse] | ClientResponse | None:
         await login._refresh_session_if_expired()
         session = login.session
@@ -633,7 +635,14 @@ class AlexaAPI:
             login.status["login_successful"] = False
             raise AlexapyLoginError("Alexa API redirected to Amazon sign-in")
 
-        delay = await AlexaAPI._static_retry_delay(response, login, method, url)
+        # Let the caller process an opted-out 429 outside the backoff decorator.
+        # Do not read a potentially stalled error body or sleep in that case.
+        defer_429 = return_on_429 and response.status == 429
+        delay = (
+            None
+            if defer_429
+            else await AlexaAPI._static_retry_delay(response, login, method, url)
+        )
         if delay is not None:
             # Prevent concurrent mass retries on the same login.
             login._rate_retry_inflight = True
@@ -649,6 +658,7 @@ class AlexaAPI:
                     sub_domain=sub_domain,
                     with_status=with_status,
                     use_discovered_api_base=use_discovered_api_base,
+                    return_on_429=return_on_429,
                 )
             finally:
                 login._rate_retry_inflight = False
@@ -658,7 +668,9 @@ class AlexaAPI:
             if login.stats:
                 login.stats["api_calls"] += 1
             return response.status, response
-        return await AlexaAPI._process_response(response, login)
+        return (
+            response if defer_429 else await AlexaAPI._process_response(response, login)
+        )
 
     @_catch_all_exceptions
     async def run_behavior(
@@ -2126,7 +2138,14 @@ class AlexaAPI:
 
     @staticmethod
     async def _request_customer_history_page(
-        login, start_time, end_time, max_record_size, token, headers
+        login,
+        start_time,
+        end_time,
+        max_record_size,
+        token,
+        headers,
+        *,
+        retry_on_429: bool = True,
     ) -> dict | None:
         """Fetch one RVH payload through the shared authenticated transport."""
         response = await AlexaAPI._static_request(
@@ -2142,7 +2161,18 @@ class AlexaAPI:
                 "maxRecordSize": max_record_size,
             },
             sub_domain="www",
+            return_on_429=not retry_on_429,
         )
+        if (
+            not retry_on_429
+            and response is not None
+            and not isinstance(response, tuple)
+            and response.status == 429
+        ):
+            response.release()
+            # Preserve request statistics and raise the normal rate-limit error
+            # outside _static_request, so its backoff cannot intercept it.
+            await AlexaAPI._process_response(response, login)
         payload, valid = await get_json_value(response, None, dict)
         return payload if valid else None
 
@@ -2166,6 +2196,7 @@ class AlexaAPI:
         max_record_size: int | None = None,
         *,
         continuation: HistoryContinuation | None = None,
+        retry_on_429: bool = True,
     ) -> HistoryPage:
         """Return a normalized page and an in-memory, session-scoped cursor.
 
@@ -2175,6 +2206,9 @@ class AlexaAPI:
         An error may retain the input cursor for retry. Callers must bound
         retries: the transport can hide HTTP rejection/expiry as no response.
         Connection failures raise AlexapyConnectionError, as for other requests.
+        Set retry_on_429=False to raise AlexapyTooManyRequestsError as soon as
+        an RVH HTTP 429 is received, without reading its body or retrying.
+        This option can be chosen independently on each resumed page.
         """
         session, domain, account = login.session, login.url, login.email
         if continuation is not None:
@@ -2217,7 +2251,13 @@ class AlexaAPI:
                 [], "error", error="session changed during header refresh"
             )
         payload = await AlexaAPI._request_customer_history_page(
-            login, start_time, end_time, max_record_size, token, headers
+            login,
+            start_time,
+            end_time,
+            max_record_size,
+            token,
+            headers,
+            retry_on_429=retry_on_429,
         )
         if (
             login.session is not session
@@ -2281,6 +2321,7 @@ class AlexaAPI:
         *,
         max_pages: int = 1,
         stop_on_usable_activity: bool = False,
+        retry_on_429: bool = True,
     ) -> list[dict[str, Any]] | None:
         """Get normalized customer history records, optionally across RVH pages.
 
@@ -2290,6 +2331,8 @@ class AlexaAPI:
         A failed page returns None, rather than presenting partial history as
         complete. Missing or repeated continuation tokens end the search.
         The default start time is seven days ago.
+        Set retry_on_429=False to raise AlexapyTooManyRequestsError immediately
+        on any RVH HTTP 429, without reading its body or retrying.
         """
         max_pages = max(1, min(max_pages, 10))
         start_time = (
@@ -2322,6 +2365,7 @@ class AlexaAPI:
                 max_record_size,
                 previous_token,
                 extra_headers,
+                retry_on_429=retry_on_429,
             )
             if payload is None:
                 log_stop(page_number, "invalid or missing response")
@@ -2345,7 +2389,7 @@ class AlexaAPI:
                 o = await AlexaAPI._normalize_history_record(login, record)
                 ret.append(o)
 
-                if stop_on_usable_activity and AlexaAPI._is_usable_history_activity(o):
+                if stop_on_usable_activity and is_voice_activity(o):
                     log_stop(page_number, "usable activity found")
                     return ret
 
@@ -2390,6 +2434,12 @@ class AlexaAPI:
         for key in ("domain", "intent", "skillName"):
             if key in record:
                 o[key] = record[key]
+
+        device = record.get("device")
+        name = device.get("deviceName") if isinstance(device, dict) else None
+        o["deviceName"] = name if isinstance(name, str) else None
+        persons = record.get("personsInfo")
+        o["personsInfo"] = persons if isinstance(persons, list) else []
 
         wake_word = (
             await AlexaAPI.find_wake_word(login, o["deviceSerialNumber"])
@@ -2595,34 +2645,16 @@ class AlexaAPI:
         return valid and result.get("status") == status
 
     @staticmethod
-    def _is_usable_history_activity(activity: dict[str, Any]) -> bool:
-        """Identify voice history suitable for last_called."""
-        serial = activity.get("deviceSerialNumber")
-        summary = (activity.get("description") or {}).get("summary")
-        return (
-            isinstance(serial, str)
-            and bool(serial.strip())
-            and activity.get("utteranceType")
-            not in (
-                "DEVICE_ARBITRATION",
-                "ASR_TIMEOUT",
-                "WAKE_WORD_ONLY",
-                "ROUTINES_3P",
-            )
-            and isinstance(summary, str)
-            and any(char.isalnum() for char in summary)
-        )
-
-    @staticmethod
     @_catch_all_exceptions
     async def get_last_device_serial(
-        login: AlexaLogin, items: int = 10
+        login: AlexaLogin, items: int = 10, *, retry_on_429: bool = True
     ) -> dict[str, Any] | None:
         """Identify the last device's serial number and last summary.
 
         Search up to ten RVH pages of ``items`` records for the latest
         usable voice command with a device serial number. The existing
-        default history time window applies to every page.
+        default history time window applies to every page. Set retry_on_429
+        to False to propagate RVH HTTP 429 without retrying.
         """
         try:
             response = await AlexaAPI.get_customer_history_records(
@@ -2630,6 +2662,7 @@ class AlexaAPI:
                 max_record_size=items,
                 max_pages=10,
                 stop_on_usable_activity=True,
+                retry_on_429=retry_on_429,
             )
         except TypeError as e:
             _LOGGER.debug("Customer history request failed: %s", e)
@@ -2637,7 +2670,7 @@ class AlexaAPI:
         if response is not None:
             for last_activity in response:
                 summary = ""
-                if AlexaAPI._is_usable_history_activity(last_activity):
+                if is_voice_activity(last_activity):
                     with contextlib.suppress(AttributeError, JSONDecodeError):
                         summary = last_activity["description"]["summary"]
                     return {

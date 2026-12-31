@@ -15,6 +15,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
 
+from probe.generated.units import BYTES_PER_GIB, BYTES_PER_KIB
+
 from .....generated.code_state import is_safe_repo_path
 from ...owndirs import CODE_PREFIX
 from ..diff.pushed_base import _REPOSITORY_VARIABLES
@@ -26,14 +28,14 @@ from .git_details import GitDetails
 FETCH_BUDGET_SECONDS = 90.0
 _LOCAL_SECONDS = 30.0
 #: What one commit may take on this disk: a host that ignores the filters below sends whole histories.
-MAX_FETCH_BYTES = 1024**3
+MAX_FETCH_BYTES = BYTES_PER_GIB
 #: What git and its helpers may hold in memory, and what one command may print.
-MAX_MEMORY_BYTES = 1024**3
+MAX_MEMORY_BYTES = BYTES_PER_GIB
 _LOOK_SECONDS = 0.25
 #: The only contents read are `.gitignore` files and Git LFS pointers. The commit comes with files of a pointer's size;
 #: a larger `.gitignore` is asked for by name, or comes along where a host gives out branches only.
-_MAX_LFS_POINTER_BYTES = 1024
-_MAX_IGNORE_FILE_BYTES = 64 * 1024
+_MAX_LFS_POINTER_BYTES = BYTES_PER_KIB
+_MAX_IGNORE_FILE_BYTES = 64 * BYTES_PER_KIB
 _LFS_POINTER = re.compile(rb"^oid sha256:[0-9a-f]{64}\nsize (\d+)$", re.M)
 #: Branches and tags that hold the commit, looked at for the one it is nearest to.
 _MAX_HOLDERS = 20

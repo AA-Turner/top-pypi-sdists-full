@@ -194,6 +194,9 @@ class UserUploadMethods:
             model_name: Model file name (without extension); or a Hugging Face
                 folder, a checkpoint, your own code or a live model object,
                 converted and checked to behave the same (tracebloc.convert).
+                A trained scikit-learn, lifelines or scikit-survival model may
+                hold only the libraries' own classes, never a function or class
+                its file defines (README, "Your own classes").
             weights: Whether to also upload a companion weights file.
                 Defaults to ``False``.
             tokenizer: Optional path to a contributor-supplied
@@ -214,10 +217,11 @@ class UserUploadMethods:
                 is the platform's. A subclass of ``ModelValidationError``.
             ModelValidationError: The model file failed validation, no
                 upload handler exists for the (task, framework) pair, or
-                the upload completed without returning a model id.
-            FrameworkNotInstalledError: The required ML framework is not
-                installed. The error message includes the matching
-                ``pip install`` command.
+                the upload completed without returning a model id. Also when
+                the file imports an ML framework that is not installed; the
+                message includes the matching ``pip install`` command.
+            FrameworkNotInstalledError: The model file loads, but the SDK's
+                own checks need a framework that is not installed.
         """
         task = dataset_task(self._User__client, dataset_id) if dataset_id else None
         given = for_upload(
@@ -285,7 +289,6 @@ class UserUploadMethods:
                 warn_if_seed_skipped(
                     self._User__client, self._User__model_file_path, self._User__weights
                 )
-            remove_tmp_file(tmp_dir_path=self._User__general_checks_obj.tmp_file_path)
         finally:
             # Defensive: the progress bar's lifetime spans general checks
             # (owned here) → upload pipeline (owned by ModelUpload, which
@@ -298,6 +301,10 @@ class UserUploadMethods:
             bar = getattr(self, "_User__progress_bar", None)
             if bar is not None:
                 bar.close()
+            # The checks staged the model into a temporary folder, and any step
+            # after them can raise. Unset when the checks failed: they removed it.
+            staged = getattr(self._User__general_checks_obj, "tmp_file_path", "")
+            remove_tmp_file(tmp_dir_path=staged)
             gc.collect()
 
     def _prepare_model_check(

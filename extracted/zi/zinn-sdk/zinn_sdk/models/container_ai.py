@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -9,6 +9,10 @@ from attrs import field as _attrs_field
 from ..models.container_ai_paused_by_type_1 import ContainerAiPausedByType1
 from ..models.container_ai_paused_by_type_2_type_1 import ContainerAiPausedByType2Type1
 from ..models.container_ai_paused_by_type_3_type_1 import ContainerAiPausedByType3Type1
+
+if TYPE_CHECKING:
+    from ..models.container_ai_prices_item import ContainerAiPricesItem
+
 
 T = TypeVar("T", bound="ContainerAi")
 
@@ -29,6 +33,8 @@ class ContainerAi:
         key_name (str):
         url_name (str):
         url (str):
+        prices (list[ContainerAiPricesItem]): What AI costs, by model, in cents of `currency`. The price per token is
+            charged; the price of short answers is an estimate. Empty where AI is not offered.
     """
 
     available: bool
@@ -42,6 +48,7 @@ class ContainerAi:
     key_name: str
     url_name: str
     url: str
+    prices: list[ContainerAiPricesItem]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -75,6 +82,11 @@ class ContainerAi:
 
         url = self.url
 
+        prices = []
+        for prices_item_data in self.prices:
+            prices_item = prices_item_data.to_dict()
+            prices.append(prices_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -90,6 +102,7 @@ class ContainerAi:
                 "key_name": key_name,
                 "url_name": url_name,
                 "url": url,
+                "prices": prices,
             }
         )
 
@@ -97,6 +110,8 @@ class ContainerAi:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.container_ai_prices_item import ContainerAiPricesItem  # noqa: PLC0415
+
         d = dict(src_dict)
         available = d.pop("available")
 
@@ -153,6 +168,13 @@ class ContainerAi:
 
         url = d.pop("url")
 
+        prices = []
+        _prices = d.pop("prices")
+        for prices_item_data in _prices:
+            prices_item = ContainerAiPricesItem.from_dict(prices_item_data)
+
+            prices.append(prices_item)
+
         container_ai = cls(
             available=available,
             enabled=enabled,
@@ -165,6 +187,7 @@ class ContainerAi:
             key_name=key_name,
             url_name=url_name,
             url=url,
+            prices=prices,
         )
 
         container_ai.additional_properties = d

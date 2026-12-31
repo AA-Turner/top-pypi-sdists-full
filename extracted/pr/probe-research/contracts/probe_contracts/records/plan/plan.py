@@ -22,7 +22,7 @@ class Plan(Record):
     customer_id: Annotated[str, FieldFacts("Team", ValueType.LINK)]
     project_id: Annotated[UUID, FieldFacts("Project", ValueType.LINK)]
     state: Annotated[PlanState, FieldFacts("State", ValueType.STATUS)]
-    revision: Annotated[int, FieldFacts("Version", ValueType.NUMBER)]
+    revision: Annotated[int, FieldFacts("Revision", ValueType.NUMBER)]
     body: Annotated[str | None, FieldFacts("Text", ValueType.TEXT)] = None
     approved_at: Annotated[datetime | None, FieldFacts("Approved", ValueType.TIME)] = None
     approved_revision: Annotated[int | None, FieldFacts("Approved version", ValueType.NUMBER)] = None

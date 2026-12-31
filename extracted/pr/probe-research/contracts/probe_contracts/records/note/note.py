@@ -26,7 +26,7 @@ class Note(Record):
     body: Annotated[str, FieldFacts("Text", ValueType.TEXT)]
     version: Annotated[int | None, FieldFacts("Version", ValueType.NUMBER, home=Column("notes_version"))] = None
     chars: Annotated[int | None, FieldFacts("Characters", ValueType.COUNT)] = None
-    tokens: Annotated[int | None, FieldFacts("Length", ValueType.NUMBER, unit=Unit.TOKEN)] = None
+    tokens: Annotated[int | None, FieldFacts("Tokens", ValueType.NUMBER, unit=Unit.TOKEN)] = None
     created_by: Annotated[str | None, FieldFacts("Created by", ValueType.PERSON)] = None
     created_at: Annotated[datetime | None, FieldFacts("Created", ValueType.TIME)] = None
     updated_at: Annotated[datetime | None, FieldFacts("Updated", ValueType.TIME)] = None

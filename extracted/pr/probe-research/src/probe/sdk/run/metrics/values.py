@@ -81,7 +81,7 @@ def _as_metric_value(value: Any) -> float | None:
 def _json_safe(key: str, value: Any) -> Any:
     """``value`` if it survives a JSON round trip, else its repr.
 
-    ``spans.attributes`` is JSONB, so an unserialisable object would fail at
+    ``timeline_events.attributes`` is JSONB, so an unserialisable object would fail at
     encode time — INSIDE the training loop, past the fail-open boundary. Keeping
     the repr loses fidelity but never the loop, and says so."""
     try:

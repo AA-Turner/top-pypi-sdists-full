@@ -195,8 +195,8 @@ fn subagent_tools(mode: &subagents::Mode, prompts: &subagents::Prompts) -> Vec<T
         .collect()
 }
 
-fn background_process_tools() -> Vec<ToolBinding> {
-    background_processes::tools()
+fn background_process_tools(descriptions: file_system::BashDescriptions) -> Vec<ToolBinding> {
+    background_processes::tools(descriptions)
         .into_iter()
         .map(|spec| ToolBinding {
             descriptor: TypeScriptTool {
@@ -352,7 +352,9 @@ pub(crate) fn hook_tool_catalog(config: &HarnessConfig) -> Vec<HookToolKey> {
         tools.push(skill_tool());
     }
     if config.settings.tools.background_processes.is_enabled() {
-        tools.extend(background_process_tools());
+        tools.extend(background_process_tools(
+            config.settings.tools.bash.descriptions,
+        ));
     }
     if config.settings.tools.subagents.is_enabled() {
         tools.extend(subagent_tools(
@@ -397,6 +399,7 @@ pub(crate) fn hook_tool_catalog(config: &HarnessConfig) -> Vec<HookToolKey> {
 pub(super) fn non_filesystem_runtime_builtin_tools(
     max_sleep_ms: u64,
     conversation_forking: bool,
+    descriptions: file_system::BashDescriptions,
 ) -> Vec<ToolBinding> {
     let mut tools = subagent_tools(
         &subagents::Mode::enabled().with_conversation_forking(conversation_forking),
@@ -404,7 +407,7 @@ pub(super) fn non_filesystem_runtime_builtin_tools(
     );
     tools.extend(self_tools(max_sleep_ms));
     tools.push(skill_tool());
-    tools.extend(background_process_tools());
+    tools.extend(background_process_tools(descriptions));
     tools.extend(session_tools());
     tools
 }
@@ -596,7 +599,9 @@ Example:
         .into_iter()
         .chain(self_tools(30_000))
         .chain(std::iter::once(skill_tool()))
-        .chain(background_process_tools())
+        .chain(background_process_tools(
+            file_system::BashDescriptions::Enabled,
+        ))
         .chain(subagent_tools(
             &subagents::Mode::enabled(),
             &crate::core::prompt::PromptSettings::default().agent_tools,
@@ -785,14 +790,18 @@ Example:
         .into_iter()
         .map(|contract| contract.name)
         .chain(
-            non_filesystem_runtime_builtin_tools(30_000, false)
-                .into_iter()
-                .map(|tool| match tool.target {
-                    ToolTarget::RuntimeBuiltin { name } => name,
-                    ToolTarget::Provided { .. } => {
-                        unreachable!("resolved built-in tools contain no provided tools")
-                    }
-                }),
+            non_filesystem_runtime_builtin_tools(
+                30_000,
+                false,
+                file_system::BashDescriptions::Disabled,
+            )
+            .into_iter()
+            .map(|tool| match tool.target {
+                ToolTarget::RuntimeBuiltin { name } => name,
+                ToolTarget::Provided { .. } => {
+                    unreachable!("resolved built-in tools contain no provided tools")
+                }
+            }),
         )
         .collect::<Vec<_>>();
 

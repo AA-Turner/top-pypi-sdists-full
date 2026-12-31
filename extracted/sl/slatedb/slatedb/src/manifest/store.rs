@@ -1,5 +1,5 @@
 use crate::checkpoint::Checkpoint;
-use crate::config::CheckpointOptions;
+use crate::config::{CheckpointOptions, EpochClaim};
 use crate::error::SlateDBError;
 use crate::error::SlateDBError::{
     CheckpointMissing, InvalidDBState, LatestTransactionalObjectVersionMissing, ManifestMissing,
@@ -37,13 +37,13 @@ impl FenceableManifest {
         stored_manifest: StoredManifest,
         manifest_update_timeout: Duration,
         system_clock: Arc<dyn SystemClock>,
-        expected_epoch: Option<u64>,
+        epoch_claim: EpochClaim,
     ) -> Result<Self, SlateDBError> {
         Self::init(
             stored_manifest,
             manifest_update_timeout,
             system_clock,
-            expected_epoch,
+            epoch_claim,
             |m: &Manifest| m.writer_epoch,
             |m: &mut Manifest, e: u64| m.writer_epoch = e,
         )
@@ -60,25 +60,37 @@ impl FenceableManifest {
             stored_manifest,
             manifest_update_timeout,
             system_clock,
-            expected_epoch,
+            expected_epoch.map_or(EpochClaim::Increment, |expected| {
+                EpochClaim::ExpectCurrent(expected)
+            }),
             |m: &Manifest| m.compactor_epoch,
             |m: &mut Manifest, e: u64| m.compactor_epoch = e,
         )
         .await
     }
 
-    /// Uses a fixed claim for an observed epoch, or the default retry loop.
+    /// Claims an epoch as `epoch_claim` specifies.
     async fn init(
         stored_manifest: StoredManifest,
         manifest_update_timeout: Duration,
         system_clock: Arc<dyn SystemClock>,
-        expected_epoch: Option<u64>,
+        epoch_claim: EpochClaim,
         get_epoch: fn(&Manifest) -> u64,
         set_epoch: fn(&mut Manifest, u64),
     ) -> Result<Self, SlateDBError> {
         let clock = system_clock.clone();
-        let inner = match expected_epoch {
-            Some(expected_epoch) => {
+        let inner = match epoch_claim {
+            EpochClaim::Increment => {
+                FenceableTransactionalObject::init(
+                    stored_manifest.inner,
+                    manifest_update_timeout,
+                    system_clock,
+                    get_epoch,
+                    set_epoch,
+                )
+                .await?
+            }
+            EpochClaim::ExpectCurrent(expected_epoch) => {
                 let epoch = expected_epoch
                     .checked_add(1)
                     .ok_or(SlateDBError::InvalidTransactionalObjectState)?;
@@ -93,11 +105,13 @@ impl FenceableManifest {
                 )
                 .await?
             }
-            None => {
-                FenceableTransactionalObject::init(
+            EpochClaim::AssignIfGreater(epoch) => {
+                FenceableTransactionalObject::init_with_epoch(
                     stored_manifest.inner,
                     manifest_update_timeout,
                     system_clock,
+                    epoch,
+                    false,
                     get_epoch,
                     set_epoch,
                 )
@@ -405,46 +419,6 @@ impl StoredManifest {
             .await?)
     }
 
-    /// Replace an existing checkpoint with a new checkpoint. If the old checkpoint
-    /// is missing, the new checkpoint will still be added. This helps avoid
-    /// issuing two manifest updates when creating a new checkpoint.
-    pub(crate) async fn replace_checkpoint(
-        &mut self,
-        old_checkpoint_id: Uuid,
-        new_checkpoint_id: Uuid,
-        new_checkpoint_options: &CheckpointOptions,
-    ) -> Result<Checkpoint, SlateDBError> {
-        let clock = Arc::clone(&self.clock);
-        self.inner
-            .maybe_apply_update(|sr| {
-                let mut new_val = sr.object().clone();
-                // compute new checkpoint
-                let checkpoint = Self::new_checkpoint(
-                    &new_val,
-                    sr.id().into(),
-                    clock.as_ref(),
-                    new_checkpoint_id,
-                    new_checkpoint_options,
-                )?;
-                new_val
-                    .core
-                    .checkpoints
-                    .retain(|cp| cp.id != old_checkpoint_id);
-                new_val.core.checkpoints.push(checkpoint);
-                let mut dirty = sr.prepare_dirty()?;
-                dirty.value = new_val;
-                let result: Result<Option<DirtyObject<Manifest>>, SlateDBError> = Ok(Some(dirty));
-                result
-            })
-            .await?;
-        let new_checkpoint = self
-            .db_state()
-            .find_checkpoint(new_checkpoint_id)
-            .expect("update applied but checkpoint not found")
-            .clone();
-        Ok(new_checkpoint)
-    }
-
     pub(crate) async fn refresh_checkpoint(
         &mut self,
         checkpoint_id: Uuid,
@@ -654,7 +628,7 @@ pub(crate) mod test_utils {
 #[cfg(test)]
 mod tests {
     use crate::checkpoint::Checkpoint;
-    use crate::config::CheckpointOptions;
+    use crate::config::{CheckpointOptions, EpochClaim};
     use crate::error::SlateDBError;
     use crate::manifest::store::{FenceableManifest, ManifestStore, StoredManifest};
     use crate::manifest::ManifestCore;
@@ -689,15 +663,24 @@ mod tests {
         let current = StoredManifest::load(store.clone(), clock.clone())
             .await
             .unwrap();
-        let mut winner =
-            FenceableManifest::init_writer(current, Duration::from_secs(5), clock.clone(), None)
-                .await
-                .unwrap();
+        let mut winner = FenceableManifest::init_writer(
+            current,
+            Duration::from_secs(5),
+            clock.clone(),
+            EpochClaim::Increment,
+        )
+        .await
+        .unwrap();
         let before = store.read_latest_manifest().await.unwrap();
         object_store.clear();
 
-        let result =
-            FenceableManifest::init_writer(stale, Duration::from_secs(5), clock, Some(0)).await;
+        let result = FenceableManifest::init_writer(
+            stale,
+            Duration::from_secs(5),
+            clock,
+            EpochClaim::ExpectCurrent(0),
+        )
+        .await;
 
         assert!(matches!(result, Err(SlateDBError::Fenced)));
         assert_eq!(object_store.write_kinds().len(), 1);
@@ -723,9 +706,14 @@ mod tests {
         let before = store.read_latest_manifest().await.unwrap();
         object_store.clear();
 
-        let writer = FenceableManifest::init_writer(stale, Duration::from_secs(5), clock, Some(0))
-            .await
-            .unwrap();
+        let writer = FenceableManifest::init_writer(
+            stale,
+            Duration::from_secs(5),
+            clock,
+            EpochClaim::ExpectCurrent(0),
+        )
+        .await
+        .unwrap();
 
         assert_eq!(object_store.write_kinds().len(), 2);
         let after = store.read_latest_manifest().await.unwrap();
@@ -734,6 +722,154 @@ mod tests {
         assert_eq!(after.compactor_epoch(), before.compactor_epoch());
         assert_eq!(writer.local_epoch(), after.writer_epoch());
         compactor.refresh().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_assigned_writer_epoch_skips_epochs() {
+        let (store, object_store) = new_recording_manifest_store();
+        let clock = Arc::new(DefaultSystemClock::new());
+        let stored =
+            StoredManifest::create_new_db(store.clone(), ManifestCore::new(), clock.clone())
+                .await
+                .unwrap();
+        let before = store.read_latest_manifest().await.unwrap();
+        object_store.clear();
+
+        let writer = FenceableManifest::init_writer(
+            stored,
+            Duration::from_secs(5),
+            clock,
+            EpochClaim::AssignIfGreater(7),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(object_store.write_kinds().len(), 1);
+        let after = store.read_latest_manifest().await.unwrap();
+        assert_eq!(after.id(), before.id() + 1);
+        assert_eq!(after.writer_epoch(), 7);
+        assert_eq!(after.compactor_epoch(), before.compactor_epoch());
+        assert_eq!(writer.local_epoch(), 7);
+    }
+
+    #[tokio::test]
+    async fn test_assigned_writer_epoch_rejects_epoch_not_greater_than_stored() {
+        let (store, object_store) = new_recording_manifest_store();
+        let clock = Arc::new(DefaultSystemClock::new());
+        let stored =
+            StoredManifest::create_new_db(store.clone(), ManifestCore::new(), clock.clone())
+                .await
+                .unwrap();
+        let mut owner = FenceableManifest::init_writer(
+            stored,
+            Duration::from_secs(5),
+            clock.clone(),
+            EpochClaim::AssignIfGreater(7),
+        )
+        .await
+        .unwrap();
+        let before = store.read_latest_manifest().await.unwrap();
+        object_store.clear();
+
+        for epoch in [0, 6, 7] {
+            let current = StoredManifest::load(store.clone(), clock.clone())
+                .await
+                .unwrap();
+            let result = FenceableManifest::init_writer(
+                current,
+                Duration::from_secs(5),
+                clock.clone(),
+                EpochClaim::AssignIfGreater(epoch),
+            )
+            .await;
+            assert!(matches!(result, Err(SlateDBError::Fenced)));
+        }
+
+        assert!(object_store.write_kinds().is_empty());
+        assert_eq!(store.read_latest_manifest().await.unwrap(), before);
+        owner.refresh().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_assigned_max_writer_epoch_blocks_later_claims() {
+        let store = new_memory_manifest_store();
+        let clock = Arc::new(DefaultSystemClock::new());
+        let timeout = Duration::from_secs(5);
+        let stored =
+            StoredManifest::create_new_db(store.clone(), ManifestCore::new(), clock.clone())
+                .await
+                .unwrap();
+        let mut owner = FenceableManifest::init_writer(
+            stored,
+            timeout,
+            clock.clone(),
+            EpochClaim::AssignIfGreater(u64::MAX),
+        )
+        .await
+        .unwrap();
+
+        // The default claim must not wrap the epoch to 0.
+        let current = StoredManifest::load(store.clone(), clock.clone())
+            .await
+            .unwrap();
+        let result =
+            FenceableManifest::init_writer(current, timeout, clock.clone(), EpochClaim::Increment)
+                .await;
+        assert!(matches!(
+            result,
+            Err(SlateDBError::InvalidTransactionalObjectState)
+        ));
+
+        let current = StoredManifest::load(store.clone(), clock.clone())
+            .await
+            .unwrap();
+        let result =
+            FenceableManifest::init_writer(current, timeout, clock, EpochClaim::AssignIfGreater(3))
+                .await;
+        assert!(matches!(result, Err(SlateDBError::Fenced)));
+
+        let latest = store.read_latest_manifest().await.unwrap();
+        assert_eq!(latest.writer_epoch(), u64::MAX);
+        owner.refresh().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_assigned_writer_epoch_fences_lower_competing_writer() {
+        let (store, object_store) = new_recording_manifest_store();
+        let clock = Arc::new(DefaultSystemClock::new());
+        let stale =
+            StoredManifest::create_new_db(store.clone(), ManifestCore::new(), clock.clone())
+                .await
+                .unwrap();
+        let current = StoredManifest::load(store.clone(), clock.clone())
+            .await
+            .unwrap();
+        let mut loser = FenceableManifest::init_writer(
+            current,
+            Duration::from_secs(5),
+            clock.clone(),
+            EpochClaim::Increment,
+        )
+        .await
+        .unwrap();
+        object_store.clear();
+
+        // The first write conflicts with the competing claim. The retry succeeds, because the
+        // assigned epoch is still greater than the stored epoch.
+        let writer = FenceableManifest::init_writer(
+            stale,
+            Duration::from_secs(5),
+            clock,
+            EpochClaim::AssignIfGreater(5),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(object_store.write_kinds().len(), 2);
+        assert_eq!(writer.local_epoch(), 5);
+        let after = store.read_latest_manifest().await.unwrap();
+        assert_eq!(after.writer_epoch(), 5);
+        assert!(matches!(loser.refresh().await, Err(SlateDBError::Fenced)));
     }
 
     #[tokio::test]
@@ -889,9 +1025,14 @@ mod tests {
             let sm = StoredManifest::load(ms.clone(), Arc::new(DefaultSystemClock::new()))
                 .await
                 .unwrap();
-            FenceableManifest::init_writer(sm, timeout, Arc::new(DefaultSystemClock::new()), None)
-                .await
-                .unwrap();
+            FenceableManifest::init_writer(
+                sm,
+                timeout,
+                Arc::new(DefaultSystemClock::new()),
+                EpochClaim::Increment,
+            )
+            .await
+            .unwrap();
             let manifest = ms.read_latest_manifest().await.unwrap();
             assert_eq!(manifest.manifest.writer_epoch, i);
         }
@@ -909,17 +1050,26 @@ mod tests {
         .await
         .unwrap();
         let timeout = Duration::from_secs(300);
-        let mut writer1 =
-            FenceableManifest::init_writer(sm, timeout, Arc::new(DefaultSystemClock::new()), None)
-                .await
-                .unwrap();
+        let mut writer1 = FenceableManifest::init_writer(
+            sm,
+            timeout,
+            Arc::new(DefaultSystemClock::new()),
+            EpochClaim::Increment,
+        )
+        .await
+        .unwrap();
         let sm2 = StoredManifest::load(ms.clone(), Arc::new(DefaultSystemClock::new()))
             .await
             .unwrap();
 
-        FenceableManifest::init_writer(sm2, timeout, Arc::new(DefaultSystemClock::new()), None)
-            .await
-            .unwrap();
+        FenceableManifest::init_writer(
+            sm2,
+            timeout,
+            Arc::new(DefaultSystemClock::new()),
+            EpochClaim::Increment,
+        )
+        .await
+        .unwrap();
 
         let result = writer1.refresh().await;
         assert!(matches!(result, Err(SlateDBError::Fenced)));
@@ -1058,17 +1208,25 @@ mod tests {
         .await
         .unwrap();
         let timeout = Duration::from_secs(300);
-        let mut fm1 =
-            FenceableManifest::init_writer(sm, timeout, Arc::new(DefaultSystemClock::new()), None)
-                .await
-                .unwrap();
+        let mut fm1 = FenceableManifest::init_writer(
+            sm,
+            timeout,
+            Arc::new(DefaultSystemClock::new()),
+            EpochClaim::Increment,
+        )
+        .await
+        .unwrap();
         let sm2 = StoredManifest::load(ms.clone(), Arc::new(DefaultSystemClock::new()))
             .await
             .unwrap();
-        let mut fm2 =
-            FenceableManifest::init_writer(sm2, timeout, Arc::new(DefaultSystemClock::new()), None)
-                .await
-                .unwrap();
+        let mut fm2 = FenceableManifest::init_writer(
+            sm2,
+            timeout,
+            Arc::new(DefaultSystemClock::new()),
+            EpochClaim::Increment,
+        )
+        .await
+        .unwrap();
 
         let result = fm1
             .maybe_apply_update(|fm| {
@@ -1145,6 +1303,35 @@ mod tests {
         assert!(flaky.put_attempts() >= 2);
         let written = ms.try_read_manifest(1).await.unwrap().unwrap();
         assert_eq!(written, super::super::Manifest::initial(core));
+    }
+
+    #[tokio::test]
+    async fn test_read_latest_manifest_retries_body_failures() {
+        let base = Arc::new(InMemory::new());
+        let core = ManifestCore::new();
+        StoredManifest::create_new_db(
+            Arc::new(ManifestStore::new(&Path::from(ROOT), base.clone())),
+            core.clone(),
+            Arc::new(DefaultSystemClock::new()),
+        )
+        .await
+        .unwrap();
+        let flaky = Arc::new(
+            FlakyObjectStore::new(base, 0)
+                .with_get_body_failures(1)
+                .with_truncated_get_bodies(1),
+        );
+        let retrying = Arc::new(RetryingObjectStore::new(
+            flaky,
+            Arc::new(DbRand::default()),
+            Arc::new(DefaultSystemClock::new()),
+            None,
+        ));
+        let ms = ManifestStore::new(&Path::from(ROOT), retrying);
+
+        let latest = ms.read_latest_manifest().await.unwrap();
+
+        assert_eq!(latest.manifest, super::super::Manifest::initial(core));
     }
 
     #[tokio::test]
@@ -1533,67 +1720,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_replace_checkpoint() {
-        let ms = new_memory_manifest_store();
-        let state = ManifestCore::new();
-        let mut sm = StoredManifest::create_new_db(
-            ms.clone(),
-            state.clone(),
-            Arc::new(DefaultSystemClock::new()),
-        )
-        .await
-        .unwrap();
-
-        let checkpoint = sm
-            .write_checkpoint(uuid::Uuid::new_v4(), &CheckpointOptions::default())
-            .await
-            .unwrap();
-
-        let replaced_checkpoint = sm
-            .replace_checkpoint(
-                checkpoint.id,
-                uuid::Uuid::new_v4(),
-                &CheckpointOptions::default(),
-            )
-            .await
-            .unwrap();
-        assert_ne!(checkpoint.id, replaced_checkpoint.id);
-        assert_eq!(None, sm.manifest().core.find_checkpoint(checkpoint.id));
-        assert_eq!(
-            Some(&replaced_checkpoint),
-            sm.manifest().core.find_checkpoint(replaced_checkpoint.id),
-        );
-    }
-
-    #[tokio::test]
-    async fn should_ignore_missing_checkpoint_if_replacing() {
-        let ms = new_memory_manifest_store();
-        let state = ManifestCore::new();
-        let mut sm = StoredManifest::create_new_db(
-            ms.clone(),
-            state.clone(),
-            Arc::new(DefaultSystemClock::new()),
-        )
-        .await
-        .unwrap();
-
-        let missing_checkpoint_id = uuid::Uuid::new_v4();
-        let replaced_checkpoint = sm
-            .replace_checkpoint(
-                uuid::Uuid::new_v4(),
-                missing_checkpoint_id,
-                &CheckpointOptions::default(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(
-            Some(&replaced_checkpoint),
-            sm.manifest().core.find_checkpoint(replaced_checkpoint.id),
-        );
-    }
-
-    #[tokio::test]
     async fn should_delete_checkpoint() {
         let ms = new_memory_manifest_store();
         let state = ManifestCore::new();
@@ -1657,7 +1783,7 @@ mod tests {
             sm_b,
             timeout,
             Arc::new(DefaultSystemClock::new()),
-            None,
+            EpochClaim::Increment,
         )
         .await
         .unwrap();
@@ -1668,7 +1794,7 @@ mod tests {
             sm_a,
             timeout,
             Arc::new(DefaultSystemClock::new()),
-            None,
+            EpochClaim::Increment,
         )
         .await
         .unwrap();

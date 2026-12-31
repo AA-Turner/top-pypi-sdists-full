@@ -10,6 +10,8 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..compat import make_word_enum
+
 PANE_API_PATH = Path(__file__).with_name("pane_api.json")
 
 
@@ -119,3 +121,14 @@ class PaneApi:
             ),
             caps=tuple(PaneApiCap(c["name"], int(c["value"]), c["doc"]) for c in raw["caps"]),
         )
+
+
+def _make_enum(name: str, doc: str, words: tuple[PaneApiName, ...]):
+    return make_word_enum(__name__, name, doc, {word.name.upper(): word.name for word in words})
+
+
+_LISTS = PaneApi.load()
+#: What the Pane record's fields hold: classes here, so the record and the server share one.
+PaneWidth = _make_enum("PaneWidth", "How much of the middle column a pane takes.", _LISTS.widths)
+PaneShowsOn = _make_enum("PaneShowsOn", "Which page lists a pane: its own, or each of its runs'.", _LISTS.shows_on)
+PaneWriterKind = _make_enum("PaneWriterKind", "Who last wrote a pane, from the credential.", _LISTS.writer_kinds)

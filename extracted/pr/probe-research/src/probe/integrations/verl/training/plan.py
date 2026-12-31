@@ -8,16 +8,30 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from probe.generated.metric_names import (
+    ACTOR_DISTILLATION_LOSS,
+    ACTOR_ENTROPY,
+    ACTOR_ENTROPY_LOSS,
+    ACTOR_KL_LOSS,
+    ACTOR_LOSS,
+    ACTOR_PG_CLIPFRAC,
+    ACTOR_PG_LOSS,
+    ACTOR_PPO_KL,
+    CRITIC_LOSS,
+    CRITIC_VF_CLIPFRAC,
+    CRITIC_VF_LOSS,
+)
+
 from probe.generated.samples import SampleSplit
 from probe.generated.samples.points import Dtype, Grouping, LossRole, Reducer, RollupSource
 
 #: verl's per-micro-batch keys the hook logs per sample (`losses.py:56-180`, vanilla `core_algos.py:1286-1375`;
 #: score centering's `actor/sc_correction`, `core_algos.py:2415`; distillation's term, `distillation/losses.py:263`).
-VALUE_KEYS = ("actor/pg_loss", "actor/entropy_loss", "actor/kl_loss", "actor/pg_clipfrac", "actor/ppo_kl",
-              "actor/pg_clipfrac_lower", "actor/sc_correction", "actor/distillation/loss")  # fmt: skip
+VALUE_KEYS = (ACTOR_PG_LOSS, ACTOR_ENTROPY_LOSS, ACTOR_KL_LOSS, ACTOR_PG_CLIPFRAC, ACTOR_PPO_KL,
+              "actor/pg_clipfrac_lower", "actor/sc_correction", ACTOR_DISTILLATION_LOSS)  # fmt: skip
 #: Terms verl reduces in the autocast dtype (the engine's entropy, S0: bf16 `agg_loss` sums it in bf16); the score
 #: centering and distillation keys too until a GPU run proves them fp32 (only CPU fp32 ran, T2c).
-AUTOCAST_KEYS = frozenset({"actor/entropy_loss", "actor/sc_correction", "actor/distillation/loss"})
+AUTOCAST_KEYS = frozenset({ACTOR_ENTROPY_LOSS, "actor/sc_correction", ACTOR_DISTILLATION_LOSS})
 #: [update: sum, step: mean]: the row's weight is its share of its update's number (A1).
 UPDATE_MEAN = [{"by": Grouping.UPDATE, "reducer": Reducer.SUM}, {"by": Grouping.STEP, "reducer": Reducer.MEAN}]
 #: `actor/loss`: per rank the micro-batches' losses summed, averaged over ranks (`engine_workers.py:229-234`),
@@ -50,7 +64,7 @@ SUPPORTED_LOSS_MODES = frozenset(mode for mode, reason in LOSS_MODES.items() if 
 #: only under these `loss_agg_mode`s: each row's token mean, weighted by its tokens (token-mean) or 1 per row with a
 #: trained token (seq-mean-token-mean). `loss_scale_factor` only scales seq-mean-token-sum-norm (`core_algos.py:1189`).
 ENTROPY_MODES = frozenset({"token-mean", "seq-mean-token-mean"})
-ENTROPY_KEY = "actor/entropy"
+ENTROPY_KEY = ACTOR_ENTROPY
 
 #: The Megatron engine's configurations a GPU proof ran (D18 proven boundary, `rl-trajectory-gaps/gpu/p2/verl/
 #: RESULT.md` and `gpu/p2/dp/RESULT.md`), by role: (tensor, pipeline) parallel sizes -> the largest data-parallel size
@@ -132,7 +146,7 @@ FULLY_ASYNC_UNLOGGED = {
                                        "them at, with no verl value there to rebuild",
 }  # fmt: skip
 #: The critic's per-micro-batch keys (`value_loss`, `workers/utils/losses.py:187`; D4): verl's own names.
-CRITIC_VALUE_KEYS = ("critic/vf_loss", "critic/vf_clipfrac")
+CRITIC_VALUE_KEYS = (CRITIC_VF_LOSS, CRITIC_VF_CLIPFRAC)
 CRITIC_UNSUPPORTED = {
     "critic/vpred_mean": "verl's value_loss computes vpred_mean with a masked_mean the loss watch does not see",
 }
@@ -143,7 +157,7 @@ CRITIC_WARMUP = {
                              "rows and no actor/entropy rows, though verl logs critic/* and actor/entropy there",
 }  # fmt: skip
 #: A critic's path the hook does not support names only the critic's keys (D4: never `*`, never the actor's).
-CRITIC_KEYS = (*CRITIC_VALUE_KEYS, "critic/loss")
+CRITIC_KEYS = (*CRITIC_VALUE_KEYS, CRITIC_LOSS)
 #: Every key the plans declare a per-sample value for: only these are matched to a watched mean (T2c finding 1).
 DECLARED_KEYS = frozenset((*VALUE_KEYS, *CRITIC_VALUE_KEYS))
 
@@ -156,7 +170,7 @@ def build_training_plan(config: Any, unsupported_here: Mapping[str, str] | None 
     rollups: dict[str, Any] = {
         key: {"levels": UPDATE_MEAN, "dtype": autocast if key in AUTOCAST_KEYS else Dtype.FP32} for key in VALUE_KEYS
     }
-    rollups["actor/loss"] = {"source": RollupSource.CONTRIBUTION, "levels": LOSS_LEVELS, "dtype": autocast}
+    rollups[ACTOR_LOSS] = {"source": RollupSource.CONTRIBUTION, "levels": LOSS_LEVELS, "dtype": autocast}
     unsupported = {**UNSUPPORTED, **SCORE_CENTERING_UNSENT, **DISTILLATION_UNSENT, **(unsupported_here or {})}
     policy_loss = _get(actor, "policy_loss")
     if str(_get(policy_loss, "loss_mode") or "vanilla") == "clip_cov":
@@ -177,7 +191,7 @@ def build_critic_plan(engine_config: Any, reason: str | None = None) -> dict[str
     autocast = get_autocast_dtype(engine_config)
     rollups: dict[str, Any] = {key: {"role": LossRole.CRITIC, "levels": UPDATE_MEAN, "dtype": autocast}
                                for key in CRITIC_VALUE_KEYS}  # fmt: skip
-    rollups["critic/loss"] = {"role": LossRole.CRITIC, "source": RollupSource.CONTRIBUTION, "levels": LOSS_LEVELS,
+    rollups[CRITIC_LOSS] = {"role": LossRole.CRITIC, "source": RollupSource.CONTRIBUTION, "levels": LOSS_LEVELS,
                               "dtype": autocast}  # fmt: skip
     return {"sends_loss_bookkeeping": True, "rollups": rollups, "unsupported": {**CRITIC_UNSUPPORTED, **CRITIC_WARMUP}}
 

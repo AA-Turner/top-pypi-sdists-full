@@ -92,17 +92,18 @@ def json_date_time_hook(dct):
 	elif '__time__' in dct:
 		tzinfo = get_tz(dct)
 		return time(hour=dct.get('hour', 0), minute=dct.get('minute', 0), second=dct.get('second', 0),
-			microsecond=dct.get('microsecond', 0), tzinfo=tzinfo)
+			microsecond=dct.get('microsecond', 0), tzinfo=tzinfo, fold=dct.get('fold', 0))
 	elif '__datetime__' in dct:
 		tzinfo = get_tz(dct)
 		dt = datetime(year=dct.get('year', 0), month=dct.get('month', 0), day=dct.get('day', 0),
 			hour=dct.get('hour', 0), minute=dct.get('minute', 0), second=dct.get('second', 0),
-			microsecond=dct.get('microsecond', 0))
+			microsecond=dct.get('microsecond', 0), fold=dct.get('fold', 0))
 		if tzinfo is None:
 			return dt
 		if isinstance(tzinfo, timezone):
 			return dt.replace(tzinfo=tzinfo)
-		return tzinfo.localize(dt, is_dst=dct.get('is_dst', None))
+		localized = tzinfo.localize(dt, is_dst=dct.get('is_dst', None))
+		return localized.replace(fold=dt.fold)
 	elif '__timedelta__' in dct:
 		return timedelta(days=dct.get('days', 0), seconds=dct.get('seconds', 0),
 			microseconds=dct.get('microseconds', 0))
@@ -122,7 +123,7 @@ def json_complex_hook(dct):
 		return dct
 	parts = dct['__complex__']
 	assert len(parts) == 2
-	return parts[0] + parts[1] * 1j
+	return complex(parts[0], parts[1])
 
 
 def json_bytes_hook(dct):
@@ -232,6 +233,12 @@ class ClassInstanceHook(ClassInstanceHookBase):
 		return obj
 
 
+def _lists_to_tuples(item):
+	if isinstance(item, list):
+		return tuple(_lists_to_tuples(value) for value in item)
+	return item
+
+
 def json_set_hook(dct):
 	"""
 	Return an encoded set to it's python representation.
@@ -240,7 +247,27 @@ def json_set_hook(dct):
 		return dct
 	if '__set__' not in dct:
 		return dct
-	return set((tuple(item) if isinstance(item, list) else item) for item in dct['__set__'])
+	return set(_lists_to_tuples(item) for item in dct['__set__'])
+
+
+def _pandas_column(data, type_name, categories=None):
+	"""
+	Restore the values of a DataFrame column or a Series, including pandas types like `category` or `Int64`.
+	"""
+	from pandas import CategoricalDtype, DatetimeTZDtype, PeriodDtype, Series
+	from pandas.api.types import pandas_dtype
+	dtype = pandas_dtype(type_name)
+	if categories is not None:
+		# Files from older versions don't have the categories.
+		values = _pandas_column(categories['values'], categories['type'])
+		dtype = CategoricalDtype(values, ordered=categories['ordered'])
+	if isinstance(dtype, PeriodDtype):
+		raise TypeError('Cannot load pandas data of type {}, the values were not stored'.format(type_name))
+	if isinstance(dtype, DatetimeTZDtype):
+		# Values are stored in UTC, whichever timezone the column has.
+		utc = Series(data, dtype='datetime64[{}]'.format(dtype.unit)).dt.tz_localize('UTC')
+		return utc.dt.tz_convert(dtype.tz).array
+	return Series(data, dtype=dtype).array
 
 
 def pandas_hook(dct):
@@ -253,15 +280,15 @@ def pandas_hook(dct):
 			from pandas import DataFrame
 		except ImportError:
 			raise NoPandasException('Trying to decode a map which appears to repr esent a pandas data structure, but pandas appears not to be installed.')
-		from numpy import dtype, array
 		meta = dct.pop('__pandas_dataframe__')
 		if 'index' in meta:
 			indx = meta['index']
 		else:
 			indx = dct.pop('index') if 'index' in dct else None
 		data = OrderedDict()
-		for name, tp in zip(meta['column_order'], meta['types']):
-			data[name] = array(dct[str(name)], dtype=dtype(tp))
+		categories = meta.get('categories', (None,) * len(meta['types']))
+		for name, tp, cats in zip(meta['column_order'], meta['types'], categories):
+			data[name] = _pandas_column(dct[str(name)], tp, cats)
 		return DataFrame(
 			data=data,
 			index=indx,
@@ -273,11 +300,12 @@ def pandas_hook(dct):
 		from pandas.api.types import pandas_dtype
 		meta = dct.pop('__pandas_series__')
 		indx = dct.pop('index') if 'index' in dct else None
+		data = _pandas_column(dct['data'], meta['type'], meta.get('categories'))
 		return Series(
-			data=dct['data'],
+			data=data,
 			index=indx,
 			name=meta['name'],
-			dtype=pandas_dtype(meta['type']),
+			dtype=data.dtype if 'categories' in meta else pandas_dtype(meta['type']),
 		)
 	return dct	# impossible
 

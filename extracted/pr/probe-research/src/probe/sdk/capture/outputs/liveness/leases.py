@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
 
+from probe.generated.api_paths import RUN_WRITERS
+
 from .....foundation.compat.compat import fromisoformat
 
 #: How soon the server is asked about a run again, and the most one look at all of them takes.
@@ -96,7 +98,7 @@ class LeaseBook:
 
         transport = self._get_transport(record, key)
         with deadline_scope(time.monotonic() + _REQUEST_SECONDS):
-            rows = transport.get(f"/v1/runs/{run_id}/writers") or []
+            rows = transport.get(RUN_WRITERS.format(run_ref=run_id)) or []
         return Answer(tuple(
             Lease(str(row["session_id"]), row.get("host"), str(row["state"]), fromisoformat(row["last_beat_at"])) for row in rows
         ))  # fmt: skip

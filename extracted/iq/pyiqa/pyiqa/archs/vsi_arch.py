@@ -17,27 +17,27 @@ Modified by: Jiadi Mo (https://github.com/JiadiMo)
 
 Refer to:
     IQA-Optimization from https://github.com/dingkeyan93/IQA-optimization/blob/master/IQA_pytorch/VSI.py
-    Official matlab code is not available
+    Official MATLAB code: https://cslinzhang.github.io/home/IQA/VSI/VSI.htm
 """
 
+import functools
 import math
 import warnings
-import functools
-from typing import Union, Tuple
+from typing import Tuple, Union
+
 import torch
 import torch.nn as nn
-from torch.nn.functional import avg_pool2d, interpolate, pad
+from torch.nn.functional import interpolate
 
-from pyiqa.utils.registry import ARCH_REGISTRY
-from pyiqa.utils.color_util import rgb2lmn, rgb2lab
-from .func_util import (
-    ifftshift,
-    gradient_map,
+from pyiqa.matlab_utils.statistics import (
+    average_subsample,
     get_meshgrid,
-    similarity_map,
-    scharr_filter,
+    gradient_magnitude,
     safe_sqrt,
+    similarity,
 )
+from pyiqa.utils.color_util import rgb2lab, rgb2lmn
+from pyiqa.utils.registry import ARCH_REGISTRY
 
 
 def vsi(
@@ -55,6 +55,7 @@ def vsi(
     sigma_c: float = 0.001,
 ) -> torch.Tensor:
     r"""Compute Visual Saliency-induced Index for a batch of images.
+
     Args:
         x: An input tensor. Shape :math:`(N, C, H, W)`.
         y: A target tensor. Shape :math:`(N, C, H, W)`.
@@ -111,40 +112,22 @@ def vsi(
         sigma_c=sigma_c,
     )
 
-    # Averaging image if the size is large enough
-    kernel_size = max(1, round(min(vs_x.size()[-2:]) / 256))
-    padding = kernel_size // 2
-
-    if padding:
-        upper_pad = padding
-        bottom_pad = (kernel_size - 1) // 2
-        pad_to_use = [upper_pad, bottom_pad, upper_pad, bottom_pad]
-        mode = 'replicate'
-        vs_x = pad(vs_x, pad=pad_to_use, mode=mode)
-        vs_y = pad(vs_y, pad=pad_to_use, mode=mode)
-        x = pad(x, pad=pad_to_use, mode=mode)
-        y = pad(y, pad=pad_to_use, mode=mode)
-
-    if kernel_size > 1:
-        vs_x = avg_pool2d(vs_x, kernel_size=kernel_size)
-        vs_y = avg_pool2d(vs_y, kernel_size=kernel_size)
-        x = avg_pool2d(x, kernel_size=kernel_size)
-        y = avg_pool2d(y, kernel_size=kernel_size)
+    vs_x, vs_y = average_subsample(vs_x), average_subsample(vs_y)
+    x, y = average_subsample(x), average_subsample(y)
 
     # Convert to LMN colour space (linear, so it commutes with padding and pooling)
     x_lmn = rgb2lmn(x)
     y_lmn = rgb2lmn(y)
 
     # Calculate gradient map
-    scharr = scharr_filter()
-    kernels = torch.stack([scharr, scharr.transpose(1, 2)]).to(x_lmn)
-    gm_x = gradient_map(x_lmn[:, :1], kernels)
-    gm_y = gradient_map(y_lmn[:, :1], kernels)
+    gm_x = gradient_magnitude(x_lmn[:, :1], eps=torch.finfo(x_lmn.dtype).eps)
+    gm_y = gradient_magnitude(y_lmn[:, :1], eps=torch.finfo(y_lmn.dtype).eps)
 
     # Calculate all similarity maps
-    s_vs = similarity_map(vs_x, vs_y, c1)
-    s_gm = similarity_map(gm_x, gm_y, c2)
-    s_mn = similarity_map(x_lmn[:, 1:], y_lmn[:, 1:], c3)
+    similarity_eps = torch.finfo(torch.float32).eps
+    s_vs = similarity(vs_x, vs_y, c1, eps=similarity_eps)
+    s_gm = similarity(gm_x, gm_y, c2, eps=similarity_eps)
+    s_mn = similarity(x_lmn[:, 1:], y_lmn[:, 1:], c3, eps=similarity_eps)
     s_c = s_mn[:, :1] * s_mn[:, 1:]
 
     # Real part of s_c ** beta: the phase is pi for negative values and 0 otherwise
@@ -173,8 +156,10 @@ def sdsp(
     sigma_d: float = 145.0,
     sigma_c: float = 0.001,
 ) -> torch.Tensor:
-    r"""SDSP algorithm for salient region detection from a given image.
+    r"""Compute the SDSP saliency map for a given image.
+
     Supports only colour images with RGB channel order.
+
     Args:
         x: Tensor. Shape :math:`(N, 3, H, W)`.
         data_range: Maximum value range of images (usually 1.0 or 255).
@@ -189,7 +174,9 @@ def sdsp(
     size = x.size()
     size_to_use = (256, 256)
     # Bilinear resizing is linear, so resize first and scale only the small image
-    x = interpolate(input=x, size=size_to_use, mode='bilinear', align_corners=False)
+    x = interpolate(
+        x, size_to_use, mode='bilinear', align_corners=False, antialias=True
+    )
 
     x_lab = rgb2lab(x, data_range=data_range)
 
@@ -218,14 +205,17 @@ def sdsp(
     s_c = 1 - torch.exp(-norm / sigma_c**2)
 
     vs_m = s_f * s_d * s_c
-    vs_m = interpolate(vs_m, size[-2:], mode='bilinear', align_corners=True)
+    vs_m = interpolate(
+        vs_m, size[-2:], mode='bilinear', align_corners=False, antialias=True
+    )
     min_vs_m = vs_m.min(dim=-1, keepdim=True).values.min(dim=-2, keepdim=True).values
     max_vs_m = vs_m.max(dim=-1, keepdim=True).values.max(dim=-2, keepdim=True).values
     return vs_m.sub_(min_vs_m).div_(max_vs_m - min_vs_m + eps)
 
 
 def _log_gabor(size: Tuple[int, int], omega_0: float, sigma_f: float) -> torch.Tensor:
-    r"""Creates log Gabor filter
+    r"""Create a log-Gabor filter.
+
     Args:
         size: size of the requires log Gabor filter
         omega_0: center frequency of the filter
@@ -240,7 +230,7 @@ def _log_gabor(size: Tuple[int, int], omega_0: float, sigma_f: float) -> torch.T
     mask = radius <= 0.5
 
     r = radius * mask
-    r = ifftshift(r)
+    r = torch.fft.ifftshift(r)
     r[0, 0] = 1
 
     lg = torch.exp((-(r / omega_0).log().pow(2)) / (2 * sigma_f**2))
@@ -250,8 +240,8 @@ def _log_gabor(size: Tuple[int, int], omega_0: float, sigma_f: float) -> torch.T
 
 @ARCH_REGISTRY.register()
 class VSI(nn.Module):
-    r"""Creates a criterion that measures Visual Saliency-induced Index error between
-    each element in the input and target.
+    r"""Compute the Visual Saliency-induced Index between distorted and reference images.
+
     Args:
         data_range: Maximum value range of images (usually 1.0 or 255).
         c1: coefficient to calculate saliency component of VSI
@@ -317,16 +307,18 @@ class VSI(nn.Module):
         )
 
     def forward(self, x, y):
-        r"""Computation of VSI as a loss function.
+        r"""Compute VSI as a loss function.
+
         Args:
             x: An input tensor. Shape :math:`(N, C, H, W)`.
             y: A target tensor. Shape :math:`(N, C, H, W)`.
+
         Returns:
             Value of VSI loss to be minimized in [0, 1] range.
+
         Note:
             Both inputs are supposed to have RGB channels order in accordance with the original approach.
             Nevertheless, the method supports greyscale images, which they are converted to RGB by copying the grey
             channel 3 times.
         """
-
         return self.vsi(x=x, y=y)

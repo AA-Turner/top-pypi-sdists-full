@@ -21,6 +21,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from probe.generated.api_paths import RUN_TOKENS
+from probe.generated.units import SECONDS_PER_DAY
+
 from . import ray_kv
 from .offline import LOCAL_PREFIX, local_ref
 from .queue import _write_mapping, read_mapping
@@ -38,7 +41,7 @@ SLOW_AFTER_SECONDS = 60.0
 MINT_BACKOFF_MAX_SECONDS = 60.0
 #: The workers' token lives a day, not the server's 30-day default: the KV entry and the workers' env outlive a
 #: driver killed by SIGTERM or OOM (no exit hook runs), so the token dies with it a day later at most.
-WORKER_TOKEN_TTL_SECONDS = 24 * 3600
+WORKER_TOKEN_TTL_SECONDS = SECONDS_PER_DAY
 #: While the driver lives it mints again this often, which moves the run's one expiry (the server keeps the later
 #: one): a job of any length keeps its token, with ~20 h of slack for an outage between two renewals.
 RENEW_SECONDS = 4 * 3600.0
@@ -315,7 +318,7 @@ def _read_login(settings: Any) -> Any:
 def _mint(run_id: str, settings: Any) -> dict:
     transport = make_transport(settings)
     try:
-        minted = transport.post(f"/v1/runs/{run_id}/tokens", json_body={"ttl_seconds": WORKER_TOKEN_TTL_SECONDS},
+        minted = transport.post(RUN_TOKENS.format(run_ref=run_id), json_body={"ttl_seconds": WORKER_TOKEN_TTL_SECONDS},
                                 idempotent=True)
     finally:
         transport.close()
@@ -724,7 +727,7 @@ def _get_staged_days() -> int:
     """How many days a queued big-file upload is kept (`STAGED_TTL_SECONDS`, counted from its first send, #33)."""
     from ...artifact.storage_handlers.multipart import STAGED_TTL_SECONDS
 
-    return max(round(STAGED_TTL_SECONDS / 86400), 1)
+    return max(round(STAGED_TTL_SECONDS / SECONDS_PER_DAY), 1)
 
 
 def _get_last_look_seconds(deadline: float | None) -> float:

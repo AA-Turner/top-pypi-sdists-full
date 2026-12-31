@@ -122,7 +122,7 @@ class SklearnTabularClassifier(SklTabularBase):
         return super()._average_family_specific(models, model_type, ensemble_cls)
 
 
-# --- Deprecated aliases (see _deprecation.py) ---
+# --- Deprecated aliases (see compat/deprecation.py) ---
 from tracebloc.compat.deprecation import deprecated_aliases
 
 __getattr__, __dir__ = deprecated_aliases({

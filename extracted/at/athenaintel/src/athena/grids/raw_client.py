@@ -21,6 +21,9 @@ from ..types.grid_changed_out import GridChangedOut
 from ..types.grid_changes_out import GridChangesOut
 from ..types.grid_column_in import GridColumnIn
 from ..types.grid_criterion_in import GridCriterionIn
+from ..types.grid_monitor_schedule_in import GridMonitorScheduleIn
+from ..types.grid_monitor_set_out import GridMonitorSetOut
+from ..types.grid_monitors_out import GridMonitorsOut
 from ..types.grid_out import GridOut
 from ..types.grid_quote_out import GridQuoteOut
 from ..types.grid_row_detail_out import GridRowDetailOut
@@ -35,7 +38,9 @@ from ..types.stopped_grid_run_out import StoppedGridRunOut
 from .types.grid_run_in_depth import GridRunInDepth
 from .types.grid_run_in_kind import GridRunInKind
 from .types.query_grid_rows_in_matches_item import QueryGridRowsInMatchesItem
+from .types.quote_new_grid_in_depth import QuoteNewGridInDepth
 from .types.set_grid_answer_in_value import SetGridAnswerInValue
+from .types.set_grid_monitor_in_depth import SetGridMonitorInDepth
 from .types.start_grid_run_in_depth import StartGridRunInDepth
 from .types.start_grid_run_in_kind import StartGridRunInKind
 from .types.update_grid_in_row_kind import UpdateGridInRowKind
@@ -47,6 +52,172 @@ OMIT = typing.cast(typing.Any, ...)
 class RawGridsClient:
     def __init__(self, *, client_wrapper: SyncClientWrapper):
         self._client_wrapper = client_wrapper
+
+    def list_monitors(
+        self, *, workspace_id: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[GridMonitorsOut]:
+        """
+        List the monitors of the workspace's Grids you can open, those turned off too, newest first.
+
+        Parameters
+        ----------
+        workspace_id : str
+            The workspace whose Grids to list the monitors of.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[GridMonitorsOut]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            "api/v0/grids/monitors",
+            method="GET",
+            params={
+                "workspace_id": workspace_id,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    GridMonitorsOut,
+                    parse_obj_as(
+                        type_=GridMonitorsOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def quote_new(
+        self,
+        *,
+        workspace_id: str,
+        columns: typing.Optional[int] = OMIT,
+        criteria: typing.Optional[int] = OMIT,
+        depth: typing.Optional[QuoteNewGridInDepth] = OMIT,
+        target: typing.Optional[int] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[GridQuoteOut]:
+        """
+        Ask what finding the first rows of a Grid would cost, about and at most, before you make the Grid. Nothing is made, nothing is asked of the web and nothing is spent.
+
+        Parameters
+        ----------
+        workspace_id : str
+            The workspace the Grid would be made in, which would pay.
+
+        columns : typing.Optional[int]
+            How many columns the Grid would have.
+
+        criteria : typing.Optional[int]
+            How many criteria the Grid would have.
+
+        depth : typing.Optional[QuoteNewGridInDepth]
+            How hard to look: `quick`, `standard` or `thorough`. Deeper finds more and is surer, takes longer and costs more.
+
+        target : typing.Optional[int]
+            How many rows that meet every criterion to look for.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[GridQuoteOut]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            "api/v0/grids/quote",
+            method="POST",
+            json={
+                "columns": columns,
+                "criteria": criteria,
+                "depth": depth,
+                "target": target,
+                "workspace_id": workspace_id,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    GridQuoteOut,
+                    parse_obj_as(
+                        type_=GridQuoteOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
     def get(self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None) -> HttpResponse[GridOut]:
         """
@@ -146,6 +317,7 @@ class RawGridsClient:
         *,
         columns: typing.Optional[typing.Sequence[GridColumnIn]] = OMIT,
         criteria: typing.Optional[typing.Sequence[GridCriterionIn]] = OMIT,
+        exclude_grids: typing.Optional[typing.Sequence[str]] = OMIT,
         question: typing.Optional[str] = OMIT,
         remove: typing.Optional[typing.Sequence[str]] = OMIT,
         row_kind: typing.Optional[UpdateGridInRowKind] = OMIT,
@@ -153,7 +325,7 @@ class RawGridsClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[GridOut]:
         """
-        Change what a Grid looks for, its criteria and its columns. What you leave out stays as it is, so two people can change two columns at once. Nothing is asked of the web: start a run for that. Answers to an earlier wording stay, each with the `wording_id` it answered. Needs edit access.
+        Change what a Grid looks for, its criteria, its columns and the Grids whose rows it leaves out. What you leave out stays as it is, so two people can change two columns at once. Nothing is asked of the web: start a run for that. Answers to an earlier wording stay, each with the `wording_id` it answered. Needs edit access.
 
         Parameters
         ----------
@@ -165,6 +337,9 @@ class RawGridsClient:
 
         criteria : typing.Optional[typing.Sequence[GridCriterionIn]]
             The criteria to add or change. The others stay as they are.
+
+        exclude_grids : typing.Optional[typing.Sequence[str]]
+            Other Grids of the workspace, by asset id. A run that looks for rows leaves out the rows of theirs that meet every one of their criteria. Whoever starts one has to be able to open each. All of them: an empty list leaves out none.
 
         question : typing.Optional[str]
             What to look for, in your own words.
@@ -196,6 +371,7 @@ class RawGridsClient:
                 "criteria": convert_and_respect_annotation_metadata(
                     object_=criteria, annotation=typing.Sequence[GridCriterionIn], direction="write"
                 ),
+                "exclude_grids": exclude_grids,
                 "question": question,
                 "remove": remove,
                 "row_kind": row_kind,
@@ -377,11 +553,320 @@ class RawGridsClient:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
+    def get_monitor(
+        self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[GridMonitorSetOut]:
+        """
+        Read what a Grid's monitor looks for, when, and when it looks next. One that was turned off keeps what it was set to.
+
+        Parameters
+        ----------
+        asset_id : str
+            The Grid's asset id.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[GridMonitorSetOut]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"api/v0/grids/{jsonable_encoder(asset_id)}/monitor",
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    GridMonitorSetOut,
+                    parse_obj_as(
+                        type_=GridMonitorSetOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def set_monitor(
+        self,
+        asset_id: str,
+        *,
+        looks_for: str,
+        schedule: GridMonitorScheduleIn,
+        depth: typing.Optional[SetGridMonitorInDepth] = OMIT,
+        email: typing.Optional[bool] = OMIT,
+        most_rows: typing.Optional[int] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> HttpResponse[GridMonitorSetOut]:
+        """
+        Set what a Grid's monitor looks for and when, and turn it on. Each time it looks it starts a find for up to `most_rows` rows, which costs what `quote_run` says of one. It looks as you, for as long as you may edit the Grid. Needs edit access and a membership of the Grid's workspace; for now, only Athena's staff can set one.
+
+        Parameters
+        ----------
+        asset_id : str
+            The Grid's asset id.
+
+        looks_for : str
+            What a new row has to be, beyond what the Grid asks. The Grid itself is not changed: only what meets this when the monitor looks is added.
+
+        schedule : GridMonitorScheduleIn
+            When it looks.
+
+        depth : typing.Optional[SetGridMonitorInDepth]
+            How hard to look: `quick`, `standard` or `thorough`. Deeper finds more and is surer, takes longer and costs more.
+
+        email : typing.Optional[bool]
+            Whether the person who set it is written to when a look finds new rows.
+
+        most_rows : typing.Optional[int]
+            The most rows one look adds.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[GridMonitorSetOut]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"api/v0/grids/{jsonable_encoder(asset_id)}/monitor",
+            method="PUT",
+            json={
+                "depth": depth,
+                "email": email,
+                "looks_for": looks_for,
+                "most_rows": most_rows,
+                "schedule": convert_and_respect_annotation_metadata(
+                    object_=schedule, annotation=GridMonitorScheduleIn, direction="write"
+                ),
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    GridMonitorSetOut,
+                    parse_obj_as(
+                        type_=GridMonitorSetOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    def disable_monitor(
+        self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[GridMonitorSetOut]:
+        """
+        Turn a Grid's monitor off. What it is set to stays, and setting it again turns it on. A find it has started goes on. Needs edit access.
+
+        Parameters
+        ----------
+        asset_id : str
+            The Grid's asset id.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[GridMonitorSetOut]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"api/v0/grids/{jsonable_encoder(asset_id)}/monitor/disable",
+            method="POST",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    GridMonitorSetOut,
+                    parse_obj_as(
+                        type_=GridMonitorSetOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
     def query_rows(
         self,
         asset_id: str,
         *,
+        facts: typing.Optional[typing.Sequence[str]] = OMIT,
         filters: typing.Optional[typing.Sequence[GridRowFilterIn]] = OMIT,
+        latest_find_first: typing.Optional[bool] = OMIT,
         limit: typing.Optional[int] = OMIT,
         matches: typing.Optional[typing.Sequence[QueryGridRowsInMatchesItem]] = OMIT,
         offset: typing.Optional[int] = OMIT,
@@ -397,8 +882,14 @@ class RawGridsClient:
         asset_id : str
             The Grid's asset id.
 
+        facts : typing.Optional[typing.Sequence[str]]
+            Names of what the search service says of a row, as `get_row` answers them in `facts`, to send with each row. Left out, none is sent.
+
         filters : typing.Optional[typing.Sequence[GridRowFilterIn]]
             Only rows that fit every one of these.
+
+        latest_find_first : typing.Optional[bool]
+            The rows of the latest find before those of the one before it. `sort` then orders the rows of each find.
 
         limit : typing.Optional[int]
             The most rows to answer.
@@ -427,9 +918,11 @@ class RawGridsClient:
             f"api/v0/grids/{jsonable_encoder(asset_id)}/rows/query",
             method="POST",
             json={
+                "facts": facts,
                 "filters": convert_and_respect_annotation_metadata(
                     object_=filters, annotation=typing.Sequence[GridRowFilterIn], direction="write"
                 ),
+                "latest_find_first": latest_find_first,
                 "limit": limit,
                 "matches": matches,
                 "offset": offset,
@@ -1133,7 +1626,7 @@ class RawGridsClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> HttpResponse[GridRunsOut]:
         """
-        List the runs of a Grid, newest first, with what each one cost.
+        List the runs of a Grid, newest first, with what each one cost. The ones a person took back (`undone`) are here and nowhere else.
 
         Parameters
         ----------
@@ -1602,6 +2095,103 @@ class RawGridsClient:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
+    def restore_run(
+        self, asset_id: str, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> HttpResponse[GridRowsChangedOut]:
+        """
+        Take a Grid back to what it held when this find ended. What later finds put in it is no longer shown, and those finds become `undone`. What the Grid asks, its answers and the rows a person took out stay. Nothing is deleted, but there is no way forward again. Needs edit access.
+
+        Parameters
+        ----------
+        asset_id : str
+            The Grid's asset id.
+
+        run_id : str
+            A run's id.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        HttpResponse[GridRowsChangedOut]
+            Successful Response
+        """
+        _response = self._client_wrapper.httpx_client.request(
+            f"api/v0/grids/{jsonable_encoder(asset_id)}/runs/{jsonable_encoder(run_id)}/restore",
+            method="POST",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    GridRowsChangedOut,
+                    parse_obj_as(
+                        type_=GridRowsChangedOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return HttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
     def stop_run(
         self, asset_id: str, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
     ) -> HttpResponse[StoppedGridRunOut]:
@@ -1704,6 +2294,172 @@ class AsyncRawGridsClient:
     def __init__(self, *, client_wrapper: AsyncClientWrapper):
         self._client_wrapper = client_wrapper
 
+    async def list_monitors(
+        self, *, workspace_id: str, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[GridMonitorsOut]:
+        """
+        List the monitors of the workspace's Grids you can open, those turned off too, newest first.
+
+        Parameters
+        ----------
+        workspace_id : str
+            The workspace whose Grids to list the monitors of.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[GridMonitorsOut]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            "api/v0/grids/monitors",
+            method="GET",
+            params={
+                "workspace_id": workspace_id,
+            },
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    GridMonitorsOut,
+                    parse_obj_as(
+                        type_=GridMonitorsOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def quote_new(
+        self,
+        *,
+        workspace_id: str,
+        columns: typing.Optional[int] = OMIT,
+        criteria: typing.Optional[int] = OMIT,
+        depth: typing.Optional[QuoteNewGridInDepth] = OMIT,
+        target: typing.Optional[int] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[GridQuoteOut]:
+        """
+        Ask what finding the first rows of a Grid would cost, about and at most, before you make the Grid. Nothing is made, nothing is asked of the web and nothing is spent.
+
+        Parameters
+        ----------
+        workspace_id : str
+            The workspace the Grid would be made in, which would pay.
+
+        columns : typing.Optional[int]
+            How many columns the Grid would have.
+
+        criteria : typing.Optional[int]
+            How many criteria the Grid would have.
+
+        depth : typing.Optional[QuoteNewGridInDepth]
+            How hard to look: `quick`, `standard` or `thorough`. Deeper finds more and is surer, takes longer and costs more.
+
+        target : typing.Optional[int]
+            How many rows that meet every criterion to look for.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[GridQuoteOut]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            "api/v0/grids/quote",
+            method="POST",
+            json={
+                "columns": columns,
+                "criteria": criteria,
+                "depth": depth,
+                "target": target,
+                "workspace_id": workspace_id,
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    GridQuoteOut,
+                    parse_obj_as(
+                        type_=GridQuoteOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
     async def get(
         self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None
     ) -> AsyncHttpResponse[GridOut]:
@@ -1804,6 +2560,7 @@ class AsyncRawGridsClient:
         *,
         columns: typing.Optional[typing.Sequence[GridColumnIn]] = OMIT,
         criteria: typing.Optional[typing.Sequence[GridCriterionIn]] = OMIT,
+        exclude_grids: typing.Optional[typing.Sequence[str]] = OMIT,
         question: typing.Optional[str] = OMIT,
         remove: typing.Optional[typing.Sequence[str]] = OMIT,
         row_kind: typing.Optional[UpdateGridInRowKind] = OMIT,
@@ -1811,7 +2568,7 @@ class AsyncRawGridsClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[GridOut]:
         """
-        Change what a Grid looks for, its criteria and its columns. What you leave out stays as it is, so two people can change two columns at once. Nothing is asked of the web: start a run for that. Answers to an earlier wording stay, each with the `wording_id` it answered. Needs edit access.
+        Change what a Grid looks for, its criteria, its columns and the Grids whose rows it leaves out. What you leave out stays as it is, so two people can change two columns at once. Nothing is asked of the web: start a run for that. Answers to an earlier wording stay, each with the `wording_id` it answered. Needs edit access.
 
         Parameters
         ----------
@@ -1823,6 +2580,9 @@ class AsyncRawGridsClient:
 
         criteria : typing.Optional[typing.Sequence[GridCriterionIn]]
             The criteria to add or change. The others stay as they are.
+
+        exclude_grids : typing.Optional[typing.Sequence[str]]
+            Other Grids of the workspace, by asset id. A run that looks for rows leaves out the rows of theirs that meet every one of their criteria. Whoever starts one has to be able to open each. All of them: an empty list leaves out none.
 
         question : typing.Optional[str]
             What to look for, in your own words.
@@ -1854,6 +2614,7 @@ class AsyncRawGridsClient:
                 "criteria": convert_and_respect_annotation_metadata(
                     object_=criteria, annotation=typing.Sequence[GridCriterionIn], direction="write"
                 ),
+                "exclude_grids": exclude_grids,
                 "question": question,
                 "remove": remove,
                 "row_kind": row_kind,
@@ -2035,11 +2796,320 @@ class AsyncRawGridsClient:
             raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
         raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
 
+    async def get_monitor(
+        self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[GridMonitorSetOut]:
+        """
+        Read what a Grid's monitor looks for, when, and when it looks next. One that was turned off keeps what it was set to.
+
+        Parameters
+        ----------
+        asset_id : str
+            The Grid's asset id.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[GridMonitorSetOut]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"api/v0/grids/{jsonable_encoder(asset_id)}/monitor",
+            method="GET",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    GridMonitorSetOut,
+                    parse_obj_as(
+                        type_=GridMonitorSetOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def set_monitor(
+        self,
+        asset_id: str,
+        *,
+        looks_for: str,
+        schedule: GridMonitorScheduleIn,
+        depth: typing.Optional[SetGridMonitorInDepth] = OMIT,
+        email: typing.Optional[bool] = OMIT,
+        most_rows: typing.Optional[int] = OMIT,
+        request_options: typing.Optional[RequestOptions] = None,
+    ) -> AsyncHttpResponse[GridMonitorSetOut]:
+        """
+        Set what a Grid's monitor looks for and when, and turn it on. Each time it looks it starts a find for up to `most_rows` rows, which costs what `quote_run` says of one. It looks as you, for as long as you may edit the Grid. Needs edit access and a membership of the Grid's workspace; for now, only Athena's staff can set one.
+
+        Parameters
+        ----------
+        asset_id : str
+            The Grid's asset id.
+
+        looks_for : str
+            What a new row has to be, beyond what the Grid asks. The Grid itself is not changed: only what meets this when the monitor looks is added.
+
+        schedule : GridMonitorScheduleIn
+            When it looks.
+
+        depth : typing.Optional[SetGridMonitorInDepth]
+            How hard to look: `quick`, `standard` or `thorough`. Deeper finds more and is surer, takes longer and costs more.
+
+        email : typing.Optional[bool]
+            Whether the person who set it is written to when a look finds new rows.
+
+        most_rows : typing.Optional[int]
+            The most rows one look adds.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[GridMonitorSetOut]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"api/v0/grids/{jsonable_encoder(asset_id)}/monitor",
+            method="PUT",
+            json={
+                "depth": depth,
+                "email": email,
+                "looks_for": looks_for,
+                "most_rows": most_rows,
+                "schedule": convert_and_respect_annotation_metadata(
+                    object_=schedule, annotation=GridMonitorScheduleIn, direction="write"
+                ),
+            },
+            headers={
+                "content-type": "application/json",
+            },
+            request_options=request_options,
+            omit=OMIT,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    GridMonitorSetOut,
+                    parse_obj_as(
+                        type_=GridMonitorSetOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def disable_monitor(
+        self, asset_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[GridMonitorSetOut]:
+        """
+        Turn a Grid's monitor off. What it is set to stays, and setting it again turns it on. A find it has started goes on. Needs edit access.
+
+        Parameters
+        ----------
+        asset_id : str
+            The Grid's asset id.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[GridMonitorSetOut]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"api/v0/grids/{jsonable_encoder(asset_id)}/monitor/disable",
+            method="POST",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    GridMonitorSetOut,
+                    parse_obj_as(
+                        type_=GridMonitorSetOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
     async def query_rows(
         self,
         asset_id: str,
         *,
+        facts: typing.Optional[typing.Sequence[str]] = OMIT,
         filters: typing.Optional[typing.Sequence[GridRowFilterIn]] = OMIT,
+        latest_find_first: typing.Optional[bool] = OMIT,
         limit: typing.Optional[int] = OMIT,
         matches: typing.Optional[typing.Sequence[QueryGridRowsInMatchesItem]] = OMIT,
         offset: typing.Optional[int] = OMIT,
@@ -2055,8 +3125,14 @@ class AsyncRawGridsClient:
         asset_id : str
             The Grid's asset id.
 
+        facts : typing.Optional[typing.Sequence[str]]
+            Names of what the search service says of a row, as `get_row` answers them in `facts`, to send with each row. Left out, none is sent.
+
         filters : typing.Optional[typing.Sequence[GridRowFilterIn]]
             Only rows that fit every one of these.
+
+        latest_find_first : typing.Optional[bool]
+            The rows of the latest find before those of the one before it. `sort` then orders the rows of each find.
 
         limit : typing.Optional[int]
             The most rows to answer.
@@ -2085,9 +3161,11 @@ class AsyncRawGridsClient:
             f"api/v0/grids/{jsonable_encoder(asset_id)}/rows/query",
             method="POST",
             json={
+                "facts": facts,
                 "filters": convert_and_respect_annotation_metadata(
                     object_=filters, annotation=typing.Sequence[GridRowFilterIn], direction="write"
                 ),
+                "latest_find_first": latest_find_first,
                 "limit": limit,
                 "matches": matches,
                 "offset": offset,
@@ -2791,7 +3869,7 @@ class AsyncRawGridsClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncHttpResponse[GridRunsOut]:
         """
-        List the runs of a Grid, newest first, with what each one cost.
+        List the runs of a Grid, newest first, with what each one cost. The ones a person took back (`undone`) are here and nowhere else.
 
         Parameters
         ----------
@@ -3235,6 +4313,103 @@ class AsyncRawGridsClient:
                 )
             if _response.status_code == 404:
                 raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 422:
+                raise UnprocessableEntityError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            _response_json = _response.json()
+        except JSONDecodeError:
+            raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response.text)
+        raise ApiError(status_code=_response.status_code, headers=dict(_response.headers), body=_response_json)
+
+    async def restore_run(
+        self, asset_id: str, run_id: str, *, request_options: typing.Optional[RequestOptions] = None
+    ) -> AsyncHttpResponse[GridRowsChangedOut]:
+        """
+        Take a Grid back to what it held when this find ended. What later finds put in it is no longer shown, and those finds become `undone`. What the Grid asks, its answers and the rows a person took out stay. Nothing is deleted, but there is no way forward again. Needs edit access.
+
+        Parameters
+        ----------
+        asset_id : str
+            The Grid's asset id.
+
+        run_id : str
+            A run's id.
+
+        request_options : typing.Optional[RequestOptions]
+            Request-specific configuration.
+
+        Returns
+        -------
+        AsyncHttpResponse[GridRowsChangedOut]
+            Successful Response
+        """
+        _response = await self._client_wrapper.httpx_client.request(
+            f"api/v0/grids/{jsonable_encoder(asset_id)}/runs/{jsonable_encoder(run_id)}/restore",
+            method="POST",
+            request_options=request_options,
+        )
+        try:
+            if 200 <= _response.status_code < 300:
+                _data = typing.cast(
+                    GridRowsChangedOut,
+                    parse_obj_as(
+                        type_=GridRowsChangedOut,  # type: ignore
+                        object_=_response.json(),
+                    ),
+                )
+                return AsyncHttpResponse(response=_response, data=_data)
+            if _response.status_code == 400:
+                raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 403:
+                raise ForbiddenError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 404:
+                raise NotFoundError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Optional[typing.Any],
+                        parse_obj_as(
+                            type_=typing.Optional[typing.Any],  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 409:
+                raise ConflictError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Optional[typing.Any],

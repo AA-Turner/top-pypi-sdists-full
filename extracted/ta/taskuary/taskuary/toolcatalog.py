@@ -22,7 +22,7 @@ L = buttons.label        # a button is named by its one label (buttons.json) - n
 PURPOSE = {
     'task.create_from_message': 'hand this message to an agent or put it on the list - `kind`: coding | general | task',
     'task.create_from_text':    ('a new job with no message behind it - `kind`: todo (a to-do or reminder the owner does '
-                                 'themselves, no agent) | general (a regular agent) | coding | send (a new message the owner starts, '
+                                 'themselves, no agent; `until`: when it comes back to them) | general (a regular agent) | coding | send (a new message the owner starts, '
                                  'to someone - `channel`: email | whatsapp | telegram | teams | slack, the one they said; `to`: the name of '
                                  'the person, chat or group as they said it (never the channel word), '
                                  'or an address; drafted in their voice for their Send, never sent from here) | '
@@ -56,7 +56,7 @@ PURPOSE = {
     'agent.tell':               ('tell the agent WORKING on a task something new, as the owner\'s next prompt ("tell the agent to use the '
                                  'main branch", "also check the March file") - `text`: the words, as the owner would type them; `ref` when '
                                  'it is not the one on the table. It goes in when the agent stops at its prompt - never mid-step. With no '
-                                 'agent at work nobody hears it'),
+                                 'agent at work nobody hears it. A letter of that task waiting for their Send is set aside - so words that drop that letter go here too - until the agent writes it again'),
     'agent.stop':               "stop the agent working on a task now - the x on its running turn: the one on the table, or the task `ref` names. On the desk it stops at once and typing to it carries it on; on a phone it is the yes-or-no that ends its session. Several at once is agents.stop",
     'report.rerun':             'run that report again',
     # THE JOB-IDEAS PASS, NOW (the owner, 2026-11-03: "how do I trigger it now"): the daily pass, started at once off the chat's thread
@@ -155,7 +155,7 @@ PURPOSE = {
     'pipe.defer':               ('put a SET away until a day - `select` (below) and `until` (as task.defer takes it): "snooze everything '
                                  'from Gail until Monday" is select sender: Gail. Runs at once and the count is said'),
     'pipe.close':               ('close a SET at once - `select` (below): each task in it is marked done, each notice read. "Close all '
-                                 'the tasks from Priya" is select sender: Priya. Runs at once and the count is said'),
+                                 'the tasks from Priya" is select sender: Priya. Runs at once and the count is said; with older_than_hours the count is shown and waits for their yes'),
     # ROWS THE MODEL CHOSE, each by its own button (bulk.py, the owner 2026-10-28: "dismiss the spam"): `select` with `keys` - the TQ refs
     # and m-numbers pipe.read printed - names a set no field can ("what looks like spam"). Code refuses what a sweep never touches
     'pipe.remove':              (f'{L("not_ours")} for a SET at once - `select` (below; `keys`: the rows you judged, from pipe.read): each mail is filed, each '
@@ -218,7 +218,7 @@ PURPOSE = {
     # ...and the two pages app.find has no link for: the Board, and Search with the words already in its box
     'page.open':                ('bring up a page app.find cannot link - `page`: board (every agent and task at work, as columns) | search '
                                  '(the search over everything - tasks, mail, chats, PRs, settings); `query`: the words to search for, '
-                                 'with search. Finding something to answer from is timeline.search or tasks.list - this only shows the owner'),
+                                 'with search; or `ref`: a task or a message by its handle, brought up as its own card with its buttons. Finding something to answer from is timeline.search or tasks.list - this only shows the owner'),
 }
 
 # THE APP'S OWN KNOBS - reports, settings, connections, scripts - named by what they do. They ran at once, put back from the receipt
@@ -378,12 +378,12 @@ _DECIDE = {
                         "agent's session - that is agent.continue"),
     # ...and Close out's other send (the owner, 2026-11-03): "send it" is approve, "send it and close it" this
     'send_close':      'the same send, then the task closes - unless an agent or anything else on it still waits',
-    'redraft':         "ask the task's agent to write the draft again - `text`: the change",
+    'redraft':         "ask the task's agent to write the draft again - `text`: the change; the one that waits is set aside for it",
     'mine':            "make it a task on the owner's own list - no agent",
-    'regular_agent':   ('send it to an agent that does not write code - `text`: the job; '
+    'regular_agent':   ('send it to an agent that does not write code - `text`: the job; `title`: a few words naming it; '
                         '`new`: true when the job is NOT about the item on the table - it becomes a task of its own. Taskuary\'s own '
                         'settings, connections and update are its own screens (app.find); a meeting is meeting.new'),
-    'coding_agent':    ('send it to a coding agent - `text`: what is wanted; `as`: the repository (repos.list); without it, '
+    'coding_agent':    ('send it to a coding agent - `text`: what is wanted; `title`: a few words naming it; `as`: the repository (repos.list); without it, '
                         'its card offers every repository to pick. '
                         '`new`: true when the job is NOT about the item on the table'),
     'not_ours':        'file it, just this once - the put-down when no scope was said ("ignore it"); its card then asks how far: from now on, or as a rule',
@@ -515,7 +515,7 @@ BUCKETS = (
 
 
 # what a tool takes, when its registry entry cannot say it: a tool that needs one of several, or takes its words as `text`
-HINTS = {'task.create_from_text': 'kind, text, channel?, to?, dual?', 'report.route': 'line, how, to?', 'pipe.remove': 'select, learn?','agents.stop': 'refs|all', 'page.open': 'page, query?', 'pipe.block': 'select, how?', 'pipe.mine': 'select', 'rule.change': 'about, how?', 'hub.vote': 'post, up?', 'memory.remember': 'note, subject, about?, signature?, doc?', 'memory.wrong': 'key, how?', 'button.light': 'button, ref?, note?', 'app.repair': 'name, how', 'issue.draft': 'kind, trying, happened', 'pipe.clear': 'select, scope?', 'pipe.defer': 'select, until', 'pipe.close': 'select', 'hub.publish': 'title, body, topic?, kind?, why_earned?', 'task.update': 'priority|title|assignee|due', 'reply': 'text', 'redraft': 'text', 'regular_agent': 'text, new?', 'coding_agent': 'text, as?, new?',
+HINTS = {'task.create_from_text': 'kind, text, channel?, to?, dual?, until?', 'report.route': 'line, how, to?', 'pipe.remove': 'select, learn?','agents.stop': 'refs|all', 'page.open': 'page|ref, query?', 'pipe.block': 'select, how?', 'pipe.mine': 'select', 'rule.change': 'about, how?', 'hub.vote': 'post, up?', 'memory.remember': 'note, subject, about?, signature?, doc?', 'memory.wrong': 'key, how?', 'button.light': 'button, ref?, note?', 'app.repair': 'name, how', 'issue.draft': 'kind, trying, happened', 'pipe.clear': 'select, scope?', 'pipe.defer': 'select, until', 'pipe.close': 'select', 'hub.publish': 'title, body, topic?, kind?, why_earned?', 'task.update': 'priority|title|assignee|due', 'reply': 'text', 'redraft': 'text', 'regular_agent': 'text, new?', 'coding_agent': 'text, as?, new?',
          'answer_agent': 'text', 'remember': 'text, subject, about?', 'setup': 'text', 'task.handoff': 'who, note?', 'task.share': 'who, about?', 'task.complete': 'note?',
          'dispatch.prepare': 'kind, instructions?', 'task.check': 'item, done?, note?', 'task.checklist': 'add?, items?, emails?, drop?', 'task.watch': 'what?', 'task.defer': 'until', 'meeting.new': 'who?, about?, when?, minutes?'}
 

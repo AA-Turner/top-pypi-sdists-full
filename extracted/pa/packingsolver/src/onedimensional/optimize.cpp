@@ -14,6 +14,7 @@
 #include "onedimensional/trivial_bound.hpp"
 #include "algorithms/dichotomic_search.hpp"
 #include "algorithms/sequential_value_correction.hpp"
+#include "algorithms/equivalent_objective.hpp"
 #include "algorithms/column_generation.hpp"
 #include "algorithms/column_generation_patterns.hpp"
 #include "algorithms/thread_pool.hpp"
@@ -263,6 +264,8 @@ void optimize_sequential_value_correction(
         = parameters.sequential_value_correction_minimum_fill_rate_spread;
     svc_parameters.maximum_number_of_iterations_without_improvement
         = parameters.sequential_value_correction_maximum_number_of_iterations_without_improvement;
+    svc_parameters.fractional_copies
+        = parameters.sequential_value_correction_fractional_copies;
     if (anytime) {
         svc_parameters.increase_subproblem_effort = [&queue_size]()
             {
@@ -526,7 +529,7 @@ void optimize_column_generation(
             kpl_instance_builder.set_bin_type_cost(
                     kpl_bin_type_id,
                     kp_instance.bin_type(0).cost / multiplier_cost);
-            kpl_instance_builder.set_leftover_value_factor(instance.leftover_value_factor());
+            kpl_instance_builder.set_leftover_price(instance.leftover_price() / multiplier_cost);
             kpl_instance_builder.set_knapsack_cutoff(kp_instance.knapsack_cutoff());
             kpl_instance_builder.set_knapsack_goal(kp_instance.knapsack_goal());
             for (ItemTypeId item_type_id = 0;
@@ -696,8 +699,8 @@ void optimize_item_types_fit(
  * one, which occupies its length. So adding 's' to the length of the items
  * and of the bins gives an equivalent instance without spacing, in which
  * the items and the bins end 's' after the ones of the original instance.
- * Thus, the leftovers have the same lengths; their refunds are kept with
- * 'BinType::leftover_refund_length_offset'.
+ * Thus, the leftovers have the same lengths, and the same refunds, since the
+ * instance keeps the leftover price of the original instance.
  */
 Instance build_instance_without_spacing(const Instance& instance)
 {
@@ -712,16 +715,12 @@ Instance build_instance_without_spacing(const Instance& instance)
     instance_builder.set_knapsack_goal(instance.knapsack_goal());
     instance_builder.set_knapsack_cutoff(instance.knapsack_cutoff());
     instance_builder.set_variable_sized_bin_packing_goal(instance.variable_sized_bin_packing_goal());
-    instance_builder.set_leftover_value_factor(instance.leftover_value_factor());
     for (BinTypeId bin_type_id = 0;
             bin_type_id < instance.number_of_bin_types();
             ++bin_type_id) {
         const BinType& bin_type = instance.bin_type(bin_type_id);
         BinTypeId new_bin_type_id = instance_builder.add_bin_type_from_original_instance(bin_type_id);
         instance_builder.set_bin_type_length(new_bin_type_id, bin_type.length + spacing);
-        instance_builder.set_bin_type_leftover_refund_length_offset(
-                new_bin_type_id,
-                bin_type.leftover_refund_length_offset + spacing);
     }
     for (ItemTypeId item_type_id = 0;
             item_type_id < instance.number_of_item_types();
@@ -850,8 +849,8 @@ packingsolver::onedimensional::Output packingsolver::onedimensional::optimize(
     // Over-production allowed ('copies_min' < 'copies', see
     // 'has_optional_item_copies'): the other algorithms (reduction, bounds,
     // heuristics) assume that every copy is packed, so only the column
-    // generation, whose demand rows have both bounds, and the multiplicity
-    // enumeration are run.
+    // generation, whose demand rows have both bounds, the multiplicity
+    // enumeration and the sequential value correction are run.
     bool optional_item_copies = has_optional_item_copies(instance);
 
     // Instance reduction (see 'Reduction'): applied once, upfront, wrapping
@@ -977,6 +976,20 @@ packingsolver::onedimensional::Output packingsolver::onedimensional::optimize(
         return output;
     }
 
+    // Instances solved as instances of an equivalent objective (see
+    // 'equivalent_objective').
+    if (optimize_equivalent_objective<Instance, InstanceBuilder, Solution, OptimizeParameters, Output>(
+                instance,
+                parameters,
+                algorithm_formatter,
+                [](const Instance& equivalent_instance, const OptimizeParameters& equivalent_parameters)
+                {
+                    return packingsolver::onedimensional::optimize(equivalent_instance, equivalent_parameters);
+                })) {
+        algorithm_formatter.end();
+        return output;
+    }
+
     // Select algorithms to run.
     double mean_number_of_items_in_bins
         = packingsolver::mean_number_of_items_in_bins(instance);
@@ -997,17 +1010,18 @@ packingsolver::onedimensional::Output packingsolver::onedimensional::optimize(
         && has_extra_constraints(instance)
         && milp_assignment_models_all_constraints(instance);
     if (optional_item_copies) {
-        // Only the column generation and the multiplicity enumeration support
-        // the over-production.
+        // Only the column generation, the multiplicity enumeration and the
+        // sequential value correction support the over-production.
         use_tree_search = false;
-        use_sequential_value_correction = false;
         use_dichotomic_search = false;
         use_milp_assignment = false;
         // Automatic selection.
         if (!use_column_generation
-                && !use_multiplicity_enumeration) {
+                && !use_multiplicity_enumeration
+                && !use_sequential_value_correction) {
             use_column_generation = true;
             use_multiplicity_enumeration = multiplicity_enumeration_applies(instance);
+            use_sequential_value_correction = true;
         }
     } else if (instance.number_of_bins() <= 1) {
         use_sequential_value_correction = false;

@@ -1,17 +1,18 @@
 import ast
 import dataclasses
+import functools
 import inspect
 import logging
 import textwrap
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from copy import deepcopy
-from functools import partial
+from functools import partial, partialmethod
 from importlib import import_module
 from types import MethodType
-from typing import Any, Union
+from typing import Any, Final, Literal, NamedTuple, Union
 
 from ._common import (
     LoggerProperty,
@@ -22,7 +23,7 @@ from ._common import (
     is_unpack_typehint,
     parse_logger,
 )
-from ._optionals import get_annotated_base_type, is_annotated, is_pydantic_model, parse_docs
+from ._optionals import get_annotated_base_type, is_annotated, is_pydantic_model, parse_docs, strip_annotated_doc
 from ._postponed_annotations import evaluate_postponed_annotations
 from ._stubs_resolver import get_arg_type, get_stub_types, get_stubs_resolver
 from ._util import (
@@ -105,6 +106,10 @@ def is_method(attr) -> bool:
     )
 
 
+def is_partial_method(attr) -> bool:
+    return isinstance(attr, partialmethod)
+
+
 def is_property(attr) -> bool:
     return isinstance(attr, property)
 
@@ -122,10 +127,6 @@ def is_classmethod(parent, component) -> bool:
 
 def is_lambda(value: Any) -> bool:
     return callable(value) and getattr(value, "__name__", "") == "<lambda>"
-
-
-def ast_str(node):
-    return getattr(ast, "unparse", ast.dump)(node)
 
 
 def ast_variable_load(name):
@@ -174,17 +175,13 @@ def ast_is_call_with_value(node, value_dump) -> bool:
     return False
 
 
-ast_constant_attr = {ast.Constant: "value"}
-ast_constant_types = tuple(ast_constant_attr)
-
-
 def ast_is_constant(node):
-    return isinstance(node, ast_constant_types)
+    return isinstance(node, ast.Constant)
 
 
 def ast_get_constant_value(node):
     assert ast_is_constant(node)
-    return getattr(node, ast_constant_attr[node.__class__])
+    return node.value
 
 
 def ast_get_name_and_attrs(node) -> list[str]:
@@ -205,6 +202,43 @@ def ast_is_kwargs_pop_or_get(node, value_dump) -> bool:
         and len(node.args) == 2
         and isinstance(ast_get_constant_value(node.args[0]), str)
     )
+
+
+def ast_get_guard_clause_rejection(node: ast.Assert | ast.If) -> list[ast.AST] | None:
+    """What runs only when a guard clause raises, or None if node isn't a guard clause.
+
+    A guard clause is an assert, or an if without else whose body can only end in a raise.
+    """
+    if isinstance(node, ast.Assert):
+        return [node.msg] if node.msg else []
+    if (
+        not node.orelse
+        and isinstance(node.body[-1], ast.Raise)
+        and not any(isinstance(n, (ast.Return, ast.Break, ast.Continue)) for s in node.body for n in ast.walk(s))
+    ):
+        return [*node.body]
+    return None
+
+
+def ast_walk_guard_test(node):
+    """Walk the test of a guard clause, skipping what could make use of a value even if nothing is raised."""
+    is_check = isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in {"bool", "len"}
+    if isinstance(node, (ast.Call, ast.NamedExpr)) and not is_check:
+        return
+    yield node
+    for child in ast.iter_child_nodes(node):
+        yield from ast_walk_guard_test(child)
+
+
+def ast_guard_clause_node_ids(body) -> set[int]:
+    """Ids of the nodes in guard clauses that only check values or that only run when raising."""
+    ids: set[int] = set()
+    for node in (n for s in body for n in ast.walk(s) if isinstance(n, (ast.Assert, ast.If))):
+        rejection = ast_get_guard_clause_rejection(node)
+        if rejection is not None:
+            ids.update(id(n) for n in ast_walk_guard_test(node.test))
+            ids.update(id(n) for r in rejection for n in ast.walk(r))
+    return ids
 
 
 def ast_is_super_call(node) -> bool:
@@ -237,7 +271,7 @@ def ast_is_supported_super_call(node, self_name, log_debug) -> bool:
                 supported = True
                 break
     if not supported:
-        log_debug(f"unsupported super parameters: {ast_str(node)}")
+        log_debug(f"unsupported super parameters: {ast.unparse(node)}")
     return supported
 
 
@@ -270,7 +304,7 @@ def remove_given_parameters(node, params, removed_params: set | None = None):
     given_args = set(ast_get_call_positional_indexes(node))
     given_kwargs = set(ast_get_call_keyword_names(node))
     input_params = params
-    params = [p for n, p in enumerate(params) if n not in given_args]
+    params = [p for n, p in enumerate(params) if n not in given_args or p.kind == kinds.VAR_KEYWORD]
     params = [p for p in params if p.name not in given_kwargs]
     if removed_params is not None and len(params) < len(input_params):
         removed_params.update(p.name for p in input_params if p.name in given_kwargs)
@@ -279,6 +313,31 @@ def remove_given_parameters(node, params, removed_params: set | None = None):
 
 def get_arg_kind_index(params, kind):
     return next((n for n, p in enumerate(params) if p.kind == kind), -1)
+
+
+def get_unresolved_kwargs_param(component, parent) -> ParamData:
+    """Parameter that stands for a ``**kwargs`` that the resolvers were unable to resolve.
+
+    Its presence means that keyword arguments other than the resolved ones are accepted. The name
+    is not a valid identifier so that it can't collide with a real parameter.
+    """
+    return ParamData(name="**", annotation=inspect._empty, kind=kinds.VAR_KEYWORD, component=component, parent=parent)
+
+
+def accepts_unresolved_kwargs(params: ParamList) -> bool:
+    """Whether the parameters include an unresolved ``**kwargs``."""
+    return any(p.kind == kinds.VAR_KEYWORD for p in params)
+
+
+def remove_unresolved_kwargs(params: ParamList) -> ParamList:
+    return [p for p in params if p.kind != kinds.VAR_KEYWORD]
+
+
+def get_accepted_kwargs(params: ParamList) -> set[str] | Literal[True]:
+    """Names of the keyword arguments accepted, or True when any name is accepted."""
+    if accepts_unresolved_kwargs(params):
+        return True
+    return {n for p in params for n in (p.name, *(p.aliases or ()))}
 
 
 def get_signature_parameters_and_indexes(component, parent, logger):
@@ -300,8 +359,38 @@ def get_signature_parameters_and_indexes(component, parent, logger):
         )
     evaluate_postponed_annotations(params, signature_source, parent, logger)
     stubs = get_stub_types(params, signature_source, parent, logger)
+    strip_field_qualifiers(params)
     replace_generic_type_vars(params, parent)
     return params, args_idx, kwargs_idx, doc_params, stubs
+
+
+def strip_qualified_annotated_doc(annotation) -> tuple[Any, str | None]:
+    """Like strip_annotated_doc, also inside TypedDict key qualifiers, e.g. ``NotRequired[Annotated[...]]``."""
+    from ._typehints import typed_dict_key_qualifiers
+
+    origin = get_typehint_origin(annotation)
+    if origin in typed_dict_key_qualifiers:
+        subtype, doc = strip_qualified_annotated_doc(annotation.__args__[0])
+        return origin[subtype], doc
+    return strip_annotated_doc(annotation)
+
+
+def set_annotated_docs(params: ParamList) -> ParamList:
+    """Sets descriptions from ``Annotated[..., Doc(...)]``, which take precedence over docstrings."""
+    for param in params:
+        param.annotation, doc = strip_qualified_annotated_doc(param.annotation)
+        if doc is not None:
+            param.doc = doc
+    return params
+
+
+def strip_field_qualifiers(params: ParamList) -> None:
+    """Removes a top level Final or InitVar, which qualify a field of a dataclass-like type but not its value."""
+    for param in params:
+        if get_typehint_origin(param.annotation) is Final:
+            param.annotation = param.annotation.__args__[0]
+        elif isinstance(param.annotation, dataclasses.InitVar):
+            param.annotation = param.annotation.type
 
 
 def replace_generic_type_vars(params: ParamList, parent) -> None:
@@ -422,7 +511,13 @@ ast_literals = {ast.dump(ast.parse(v, mode="eval").body): partial(ast.literal_ev
 
 
 def is_param_subclass_instance_default(param: ParamData) -> bool:
-    from ._typehints import ActionTypeHint, get_optional_arg, get_subclass_types, is_instance_or_supports_protocol
+    from ._typehints import (
+        ActionTypeHint,
+        get_callable_return_type,
+        get_optional_arg,
+        get_subclass_types,
+        is_instance_or_supports_protocol,
+    )
 
     annotation = get_optional_arg(param.annotation)
     class_types = get_subclass_types(annotation, callable_return=True)
@@ -430,23 +525,51 @@ def is_param_subclass_instance_default(param: ParamData) -> bool:
         (class_types and any(is_instance_or_supports_protocol(param.default, ct) for ct in class_types))
         or (
             is_lambda(param.default)
-            and ActionTypeHint.is_callable_typehint(annotation)
-            and getattr(annotation, "__args__", None)
-            and ActionTypeHint.is_subclass_typehint(annotation.__args__[-1], all_subtypes=False)
+            and ActionTypeHint.is_subclass_typehint(get_callable_return_type(annotation), all_subtypes=False)
         )
     )
 
 
-def split_args_and_kwargs(params: ParamList) -> tuple[ParamList, ParamList]:
-    args = [p for p in params if p.kind == kinds.POSITIONAL_ONLY]
-    kwargs = [p for p in params if p.kind in {kinds.KEYWORD_ONLY, kinds.POSITIONAL_OR_KEYWORD}]
+def get_callable_num_positionals(callable_type) -> int:
+    """Number of parameters of a ``Callable`` or callable protocol that can be given positionally."""
+    from ._typehints import is_protocol
+
+    if is_protocol(callable_type):
+        params = get_signature_parameters(callable_type, "__call__")
+        return sum(p.kind in {kinds.POSITIONAL_ONLY, kinds.POSITIONAL_OR_KEYWORD} for p in params)
+    return len(callable_type.__args__) - 1
+
+
+kwargs_kinds = {kinds.KEYWORD_ONLY, kinds.POSITIONAL_OR_KEYWORD, kinds.VAR_KEYWORD}
+
+
+def split_args_and_kwargs(params: ParamList, forwards_kwargs: bool = True) -> tuple[ParamList, ParamList]:
+    """Splits the parameters of a target into the ones given through ``*args`` and through ``**kwargs``.
+
+    The ones before a ``*args`` of the target go through ``*args``, since a non-empty ``*args``
+    requires them to be given positionally. Without ``**kwargs`` forwarded, the parameters that
+    can be given positionally are only accepted positionally.
+    """
+    args_idx = get_arg_kind_index(params, kinds.VAR_POSITIONAL)
+    args = []
+    kwargs = []
+    for num, param in enumerate(params):
+        if param.kind in {kinds.POSITIONAL_ONLY, kinds.VAR_POSITIONAL} or (
+            param.kind == kinds.POSITIONAL_OR_KEYWORD and (num < args_idx or not forwards_kwargs)
+        ):
+            if not forwards_kwargs and param.kind == kinds.POSITIONAL_OR_KEYWORD:
+                param = dataclasses.replace(param, kind=kinds.POSITIONAL_ONLY)
+            args.append(param)
+        elif param.kind in kwargs_kinds:
+            kwargs.append(param)
     return args, kwargs
 
 
-def replace_args_and_kwargs(params: ParamList, args: ParamList, kwargs: ParamList) -> ParamList:
+def replace_args_and_kwargs(params: ParamList, args: ParamList | None, kwargs: ParamList) -> ParamList:
+    """Replaces ``*args`` and ``**kwargs`` in params. When args is None, the ``*args`` is kept."""
     args_idx = get_arg_kind_index(params, kinds.VAR_POSITIONAL)
     kwargs_idx = get_arg_kind_index(params, kinds.VAR_KEYWORD)
-    if args_idx >= 0:
+    if args_idx >= 0 and args is not None:
         params = params[:args_idx] + args + params[args_idx + 1 :]
         if kwargs_idx >= 0:
             kwargs_idx += len(args) - 1
@@ -454,6 +577,22 @@ def replace_args_and_kwargs(params: ParamList, args: ParamList, kwargs: ParamLis
         existing_names = {p.name for p in params[:kwargs_idx] + params[kwargs_idx + 1 :]}
         kwargs = [p for p in kwargs if p.name not in existing_names]
         params = params[:kwargs_idx] + kwargs + params[kwargs_idx + 1 :]
+    return params
+
+
+def apply_partial_method(params: ParamList, partial_method: partialmethod) -> ParamList:
+    """Applies to the parameters the arguments given in a partialmethod, as inspect.signature does."""
+    placeholder = getattr(functools, "Placeholder", object())  # python>=3.14
+    positionals = [p for p in params if p.kind in {kinds.POSITIONAL_ONLY, kinds.POSITIONAL_OR_KEYWORD}]
+    given = {p.name for p, arg in zip(positionals, partial_method.args) if arg is not placeholder}
+    params = [p for p in params if p.name not in given]
+    to_keyword_only = False
+    for param in params:
+        if param.name in partial_method.keywords:
+            param.default = partial_method.keywords[param.name]
+            to_keyword_only = True
+        if to_keyword_only and param.kind == kinds.POSITIONAL_OR_KEYWORD:
+            param.kind = kinds.KEYWORD_ONLY
     return params
 
 
@@ -530,13 +669,13 @@ def get_mro_parameters(method_name, get_parameters_fn, logger):
         remainder = classes[num + 1 :] + [object]
         if method and not any(method is getattr(c, method_name, None) for c in remainder):
             current_mro.set((classes, num))
-            return get_parameters_fn(cls, method, logger=logger)
+            return get_parameters_fn(cls, method_name, logger=logger)
     return []
 
 
 def get_component_and_parent(
     function_or_class: Callable | type,
-    method_or_property: str | Callable | None = None,
+    method_or_property: str | None = None,
 ):
     if is_subclass(function_or_class, ClassFromFunctionBase) and method_or_property in {None, "__init__"}:
         function_or_class = function_or_class.wrapped_function  # type: ignore[union-attr]
@@ -547,8 +686,6 @@ def get_component_and_parent(
             method_or_property = None
     elif inspect.isclass(get_generic_origin(function_or_class)) and method_or_property is None:
         method_or_property = "__init__"
-    elif method_or_property and not isinstance(method_or_property, str):
-        method_or_property = method_or_property.__name__
     parent = component = None
     if method_or_property:
         try:
@@ -563,6 +700,8 @@ def get_component_and_parent(
             component = getattr(function_or_class, "__new__")
         elif is_method(attr):
             component = attr
+        elif is_partial_method(attr) and is_method(attr.func):
+            component = attr.func
         elif is_property(attr):
             component = attr.fget
         elif isinstance(attr, classmethod):
@@ -582,11 +721,13 @@ class ParametersVisitor(LoggerProperty, ast.NodeVisitor):
     def __init__(
         self,
         function_or_class: Callable | type,
-        method_or_property: str | Callable | None = None,
+        method_or_property: str | None = None,
         **kwargs,
     ):
         super().__init__(**kwargs)
         self.component, self.parent, _ = get_component_and_parent(function_or_class, method_or_property)
+        # keyed by id of the call node, which is kept in the value so that the id is not reused
+        self.call_parameters: dict[int, tuple[ast.AST, ParamList | None]] = {}
 
     def log_debug(self, message) -> None:
         self.logger.debug(f"AST resolver: {message}")
@@ -598,9 +739,13 @@ class ParametersVisitor(LoggerProperty, ast.NodeVisitor):
         try:
             source = textwrap.dedent(inspect.getsource(self.component))
             tree = ast.parse(source)
-            assert isinstance(tree, ast.Module) and len(tree.body) == 1
-            self.component_node = tree.body[0]
-            self.self_name = self.component_node.args.args[0].arg if self.parent else None
+            node = tree.body[0]
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                raise ValueError(f"Source code is not a function definition: {source}")
+            self.component_node = node
+            args = self.component_node.args
+            # self can be positional-only, e.g. in a method with a positional-only parameter
+            self.self_name = (args.posonlyargs + args.args)[0].arg if self.parent else None
         except Exception as ex:
             raise SourceNotAvailable(f"Problems getting source code for {self.component}: {ex}") from ex
 
@@ -695,7 +840,7 @@ class ParametersVisitor(LoggerProperty, ast.NodeVisitor):
             exec(compile(ast_exec, filename="<ast>", mode="exec"), aliases, aliases)
         except Exception as ex:
             if self.logger:
-                self.logger.debug(f"Failed to get '{name}' from '{ast_str(source)}'", exc_info=ex)
+                self.logger.debug(f"Failed to get '{name}' from '{ast.unparse(source)}'", exc_info=ex)
         return aliases.get(name)
 
     def get_node_component(self, node, source) -> tuple[type, str | None] | None:
@@ -727,7 +872,7 @@ class ParametersVisitor(LoggerProperty, ast.NodeVisitor):
                 elif container is not None and hasattr(container, names[-1]):
                     function_or_class = getattr(container, names[-1])
         if not function_or_class:
-            self.log_debug(f"not supported: {ast_str(node)}")
+            self.log_debug(f"not supported: {ast.unparse(node)}")
             return None
         return function_or_class, method_or_property
 
@@ -739,12 +884,14 @@ class ParametersVisitor(LoggerProperty, ast.NodeVisitor):
             kwarg = ast_get_call_kwarg_with_value(node, value)
             if kwarg:
                 if kwarg.arg:
-                    self.log_debug(f"kwargs attribute given as keyword parameter not supported: {ast_str(node)}")
+                    self.log_debug(f"kwargs attribute given as keyword parameter not supported: {ast.unparse(node)}")
                 else:
                     get_param_args = self.get_node_component(node, source)
                     if get_param_args:
                         try:
-                            params = get_signature_parameters(*get_param_args, logger=self.logger)
+                            params = get_signature_parameters(
+                                *get_param_args, logger=self.logger, include_var_keyword=True
+                            )
                         except Exception:
                             self.log_debug(f"failed to get parameters for call that uses attr: {get_param_args}")
             params = remove_given_parameters(node, params)
@@ -756,18 +903,22 @@ class ParametersVisitor(LoggerProperty, ast.NodeVisitor):
             self.parse_source_tree()
             default_nodes = self.get_default_nodes({p.name for p in params})
             assert len(params) == len(default_nodes)
-            from ._typehints import get_subclass_types
+            from ._typehints import get_optional_arg, get_subclass_types, is_subclass_or_implements_protocol
 
             for param, default_node in zip(params, default_nodes):
                 lambda_default = is_lambda(param.default)
                 node = default_node
                 num_positionals = 0
+                lambda_positionals: list[str] = []
                 if lambda_default:
                     node = default_node.body
-                    num_positionals = len(param.annotation.__args__) - 1
+                    num_positionals = get_callable_num_positionals(get_optional_arg(param.annotation))
+                    lambda_positionals = [a.arg for a in default_node.args.posonlyargs + default_node.args.args]
                 class_type = self.get_call_class_type(node)
-                subclass_types = get_subclass_types(param.annotation, callable_return=True)
-                if not (class_type and subclass_types and is_subclass(class_type, subclass_types)):
+                subclass_types = get_subclass_types(param.annotation, callable_return=True, subscripted_protocols=True)
+                if not (
+                    class_type and subclass_types and is_subclass_or_implements_protocol(class_type, subclass_types)
+                ):
                     continue
                 default: dict = {"class_path": get_import_path(class_type), "init_args": {}}
                 for kwarg in node.keywords:
@@ -776,8 +927,10 @@ class ParametersVisitor(LoggerProperty, ast.NodeVisitor):
                     else:
                         default.clear()
                         break
-                if not default or len(node.args) - num_positionals > 0:
-                    self.log_debug(f"unsupported class instance default: {ast_str(default_node)}")
+                # the call must forward the lambda's positionals unchanged, as the resolved default does
+                call_positionals = [a.id if isinstance(a, ast.Name) else None for a in node.args]
+                if not default or call_positionals != lambda_positionals or len(call_positionals) > num_positionals:
+                    self.log_debug(f"unsupported class instance default: {ast.unparse(default_node)}")
                 elif default:
                     if not default["init_args"]:
                         del default["init_args"]
@@ -810,7 +963,7 @@ class ParametersVisitor(LoggerProperty, ast.NodeVisitor):
                 default = ast_literals[default]()
             else:
                 default = UnknownDefault("ast-resolver")
-                self.log_debug(f"unsupported kwargs pop/get default: {ast_str(node)}")
+                self.log_debug(f"unsupported kwargs pop/get default: {ast.unparse(node)}")
         return ParamData(
             name=name,
             annotation=inspect._empty,
@@ -822,10 +975,65 @@ class ParametersVisitor(LoggerProperty, ast.NodeVisitor):
             origin=param_kwargs_pop_or_get + self.get_node_origin(node),
         )
 
-    def get_parameters_args_and_kwargs(self) -> tuple[ParamList, ParamList]:
+    def get_call_parameters(self, node, source) -> ParamList | None:
+        """Parameters of the component called by node, or None if it could not be determined."""
+        if id(node) not in self.call_parameters:
+            self.call_parameters[id(node)] = (node, self.resolve_call_parameters(node, source))
+        params = self.call_parameters[id(node)][1]
+        return None if params is None else [dataclasses.replace(p) for p in params]
+
+    def resolve_call_parameters(self, node, source) -> ParamList | None:
+        params = None
+        if self.parent and ast_is_super_call(node):
+            if ast_is_supported_super_call(node, self.self_name, self.log_debug):
+                params = get_mro_parameters(
+                    node.func.attr,
+                    partial(get_signature_parameters, include_var_keyword=True, include_var_positional=True),
+                    self.logger,
+                )
+        else:
+            get_param_args = self.get_node_component(node, source)
+            if get_param_args:
+                params = get_signature_parameters(
+                    *get_param_args, logger=self.logger, include_var_keyword=True, include_var_positional=True
+                )
+        return params
+
+    def get_parameters_args(self, args_name, args_uses, kwargs_calls) -> ParamList | None:
+        """Parameters that ``*args`` stands for, or None when it is to be kept as a parameter."""
+        # references in guard clauses, e.g. to reject values or check how many, are not uses of the values
+        guard_ids = ast_guard_clause_node_ids(self.component_node.body)
+        references = sum(
+            isinstance(n, ast.Name) and n.id == args_name and id(n) not in guard_ids
+            for s in self.component_node.body
+            for n in ast.walk(s)
+        )
+        if not references:
+            self.log_debug(f"*{args_name} is not used, so its values would be discarded")
+            return []
+        forward_calls = [(n, s) for n, s in args_uses if isinstance(n, ast.Call) and id(n) not in guard_ids]
+        if references > len(forward_calls):
+            self.log_debug(f"*{args_name} is used other than forwarded to calls")
+            return None
+        resolved = []
+        for node, source in forward_calls:
+            params = self.get_call_parameters(node, source)
+            if params is None:
+                self.log_debug(f"*{args_name} is forwarded to an unresolved call: {ast.unparse(node)}")
+                return None
+            params = remove_given_parameters(node, params)
+            resolved.append(split_args_and_kwargs(params, forwards_kwargs=any(node is n for n in kwargs_calls))[0])
+        signatures = [[(p.name, p.kind, p.annotation, p.default) for p in params] for params in resolved]
+        if any(s != signatures[0] for s in signatures[1:]):
+            self.log_debug(f"*{args_name} is forwarded to calls that differ in their positional parameters")
+            return None
+        return resolved[0]
+
+    def get_parameters_args_and_kwargs(self, kwargs_idx: int) -> tuple[ParamList | None, ParamList]:
         self.parse_source_tree()
         args_name = getattr(self.component_node.args.vararg, "arg", None)
-        kwargs_name = getattr(self.component_node.args.kwarg, "arg", None)
+        # kwargs_idx is negative when the **kwargs was already replaced, i.e. an Unpack[TypedDict]
+        kwargs_name = getattr(self.component_node.args.kwarg, "arg", None) if kwargs_idx >= 0 else None
         values_to_find = {}
         if args_name:
             values_to_find[args_name] = ast_variable_load(args_name)
@@ -833,15 +1041,19 @@ class ParametersVisitor(LoggerProperty, ast.NodeVisitor):
             values_to_find[kwargs_name] = ast_variable_load(kwargs_name)
 
         values_found = self.find_values_usage(values_to_find)
-        if not values_found:
-            return [], []
+        kwargs_uses = [(v, s) for k, v, s in values_found if k == kwargs_name] if kwargs_name else []
+        args_uses = [(v, s) for k, v, s in values_found if k == args_name] if args_name else []
+        args = self.get_parameters_args(args_name, args_uses, [v for v, _ in kwargs_uses]) if args_name else []
+        # a **kwargs not used in the body is discarded by the component, but still accepted
+        kwargs_unresolved = bool(kwargs_name) and not kwargs_uses
 
         params_list = []
         removed_params: set[str] = set()
         pop_or_get_params: set[str] = set()
         kwargs_value = kwargs_name and values_to_find[kwargs_name]
         kwargs_value_dump = kwargs_value and ast.dump(kwargs_value)
-        for node, source in [(v, s) for k, v, s in values_found if k == kwargs_name]:
+        for node, source in kwargs_uses:
+            params = None  # None means that where the kwargs go could not be determined
             if isinstance(node, ast.Call):
                 if ast_is_kwargs_pop_or_get(node, kwargs_value_dump):
                     param = self.get_kwargs_pop_or_get_parameter(node, self.component, self.parent, self.doc_params)
@@ -849,39 +1061,31 @@ class ParametersVisitor(LoggerProperty, ast.NodeVisitor):
                     params_list.append([param])
                     continue
                 kwarg = ast_get_call_kwarg_with_value(node, kwargs_value)
-                params = []
                 if kwarg.arg:
-                    self.log_debug(f"kwargs given as keyword parameter not supported: {ast_str(node)}")
-                elif self.parent and ast_is_super_call(node):
-                    if ast_is_supported_super_call(node, self.self_name, self.log_debug):
-                        params = get_mro_parameters(
-                            node.func.attr,  # type: ignore[attr-defined]
-                            get_signature_parameters,
-                            self.logger,
-                        )
+                    self.log_debug(f"kwargs given as keyword parameter not supported: {ast.unparse(node)}")
                 else:
-                    get_param_args = self.get_node_component(node, source)
-                    if get_param_args:
-                        params = get_signature_parameters(*get_param_args, logger=self.logger)
-                params = remove_given_parameters(node, params, removed_params)
-                if params:
-                    self.add_node_origins(params, node)
-                    params_list.append(params)
-            elif isinstance(node, ast_assign_type):
-                self_attr = self.parent and ast_is_attr_assign(node, self.self_name)
-                if self_attr:
-                    params = self.get_parameters_attr_use_in_members(self_attr)
-                    if params:
-                        self.add_node_origins(params, node)
-                        params_list.append(params)
-                else:
-                    self.log_debug(f"unsupported type of assign: {ast_str(node)}")
+                    params = self.get_call_parameters(node, source)
+                if params is not None:
+                    params = remove_given_parameters(node, params, removed_params)
+            elif self.parent and (self_attr := ast_is_attr_assign(node, self.self_name)):
+                params = self.get_parameters_attr_use_in_members(self_attr) or None
+            else:
+                self.log_debug(f"unsupported type of assign: {ast.unparse(node)}")
+            if params is None:
+                kwargs_unresolved = True
+            elif params:
+                self.add_node_origins(params, node)
+                params_list.append(params)
 
         params = group_parameters(params_list)
         # a pop/get from kwargs means the parameter is accepted, even if the value is then given explicitly
         removed_params -= pop_or_get_params
         params = [p for p in params if p.name not in removed_params]
-        return split_args_and_kwargs(params)
+        args_names = {p.name for p in args or []}
+        kwargs = [p for p in params if p.kind in kwargs_kinds and p.name not in args_names]
+        if kwargs_unresolved and not accepts_unresolved_kwargs(kwargs):
+            kwargs.append(get_unresolved_kwargs_param(self.component, self.parent))
+        return args, kwargs
 
     def get_parameters_attr_use_in_members(self, attr_name) -> ParamList:
         attr_value = ast_attribute_load(self.self_name, attr_name)
@@ -942,7 +1146,7 @@ class ParametersVisitor(LoggerProperty, ast.NodeVisitor):
         if args_idx >= 0 or kwargs_idx >= 0:
             self.doc_params = doc_params
             with mro_context(self.parent):
-                args, kwargs = self.get_parameters_args_and_kwargs()
+                args, kwargs = self.get_parameters_args_and_kwargs(kwargs_idx)
             params = replace_args_and_kwargs(params, args, kwargs)
         add_stub_types(stubs, params, self.component)
         params = self.remove_ignore_parameters(params)
@@ -982,13 +1186,8 @@ def get_field_data_pydantic2_dataclass(field, name, doc_params):
     elif field.default_factory is not dataclasses.MISSING:
         default = field.default_factory()
 
-    # Get the type, stripping Annotated like get_type_hints does.
-    if is_annotated(field.type):
-        field_type = get_annotated_base_type(field.type)
-    else:
-        field_type = field.type
     return {
-        "annotation": field_type,
+        "annotation": field.type,
         "default": default,
         "doc": doc_params.get(name),
     }
@@ -1086,65 +1285,103 @@ def is_init_field_attrs(field) -> bool:
     return field.init is not False
 
 
+class FrameworkFields(NamedTuple):
+    fields: Iterable[tuple[str, Any]]
+    get_field_data: Callable
+    get_field_names: Callable
+    is_init_field: Callable
+    strip_annotated: bool
+
+
+def get_pydantic_or_attrs_fields(cls) -> FrameworkFields | None:
+    """Returns the fields of a pydantic model, pydantic dataclass or attrs class, and how to interpret them."""
+    from ._optionals import attrs_support, pydantic_support
+
+    if pydantic_support:
+        pydantic_model = is_pydantic_model(cls)
+        if pydantic_model == 1:
+            return FrameworkFields(
+                cls.__fields__.items(), get_field_data_pydantic1_model, get_field_names_default, lambda _: True, False
+            )
+        if pydantic_model > 1:
+            return FrameworkFields(
+                cls.model_fields.items(),
+                get_field_data_pydantic2_model,
+                get_field_names_pydantic2_model,
+                lambda _: True,
+                False,
+            )
+        if dataclasses.is_dataclass(cls) and hasattr(cls, "__pydantic_fields__"):
+            return FrameworkFields(
+                [(f.name, f) for f in dataclasses.fields(cls)],
+                get_field_data_pydantic2_dataclass,
+                get_field_names_pydantic2_dataclass,
+                is_init_field_pydantic2_dataclass,
+                True,
+            )
+
+    if attrs_support:
+        import attrs
+
+        if attrs.has(cls):
+            return FrameworkFields(
+                [(f.name, f) for f in attrs.fields(cls)],
+                get_field_data_attrs,
+                get_field_names_attrs,
+                is_init_field_attrs,
+                False,
+            )
+
+    return None
+
+
+def get_init_field_names(cls) -> dict[str, str] | None:
+    """Maps the attribute names of the init fields of a pydantic or attrs class to the names its init accepts."""
+    framework = get_pydantic_or_attrs_fields(cls)
+    if framework is None:
+        return None
+    return {
+        name: framework.get_field_names(field, name, cls)[0]
+        for name, field in framework.fields
+        if framework.is_init_field(field)
+    }
+
+
 def get_parameters_from_pydantic_or_attrs(
     function_or_class: Callable | type,
     method_or_property: str | None,
     logger: logging.Logger,
 ) -> ParamList | None:
-    from ._optionals import attrs_support, pydantic_support
-
-    if method_or_property or not (pydantic_support or attrs_support):
+    if method_or_property:
         return None
 
     function_or_class = get_unaliased_type(function_or_class)
-    fields_iterator = get_field_data = None
-    get_field_names = get_field_names_default
-    if pydantic_support:
-        pydantic_model = is_pydantic_model(function_or_class)
-        if pydantic_model == 1:
-            fields_iterator = function_or_class.__fields__.items()
-            get_field_data = get_field_data_pydantic1_model
-            is_init_field = lambda _: True
-        elif pydantic_model > 1:
-            fields_iterator = function_or_class.model_fields.items()
-            get_field_data = get_field_data_pydantic2_model
-            get_field_names = get_field_names_pydantic2_model
-            is_init_field = lambda _: True
-        elif dataclasses.is_dataclass(function_or_class) and hasattr(function_or_class, "__pydantic_fields__"):
-            fields_iterator = dataclasses.fields(function_or_class)
-            fields_iterator = {v.name: v for v in fields_iterator}.items()
-            get_field_data = get_field_data_pydantic2_dataclass
-            get_field_names = get_field_names_pydantic2_dataclass
-            is_init_field = is_init_field_pydantic2_dataclass
-
-    if not fields_iterator and attrs_support:
-        import attrs
-
-        if attrs.has(function_or_class):
-            fields_iterator = {f.name: f for f in attrs.fields(function_or_class)}.items()
-            get_field_data = get_field_data_attrs
-            get_field_names = get_field_names_attrs
-            is_init_field = is_init_field_attrs
-
-    if not fields_iterator or not get_field_data:
+    framework = get_pydantic_or_attrs_fields(function_or_class)
+    if framework is None or not framework.fields:
         return None
 
     params = []
     field_names = []
     doc_params = parse_docs(function_or_class, None, logger)
-    for name, field in fields_iterator:
-        if is_init_field(field):
+    for name, field in framework.fields:
+        if framework.is_init_field(field):
             params.append(
                 ParamData(
                     name=name,
                     kind=kinds.KEYWORD_ONLY,
                     component=function_or_class,
-                    **get_field_data(field, name, doc_params),
+                    **framework.get_field_data(field, name, doc_params),
                 )
             )
-            field_names.append(get_field_names(field, name, function_or_class))
+            field_names.append(framework.get_field_names(field, name, function_or_class))
     # after the attribute names have been used to resolve the annotations
     evaluate_postponed_annotations(params, function_or_class, None, logger)
+    if framework.strip_annotated:
+        # like get_type_hints does, after getting the descriptions
+        for param in set_annotated_docs(params):
+            if is_annotated(param.annotation):
+                param.annotation = get_annotated_base_type(param.annotation)
+    strip_field_qualifiers(params)
     set_param_names_and_aliases(params, field_names)
 
     return params
@@ -1185,7 +1422,8 @@ def get_parameters_from_stubs(
     if stub_import:
         origin = get_parameter_origins(component, parent)
         aliases = resolver.get_aliases(stub_import)
-        arg_asts = stub_import.info.ast.args.args + stub_import.info.ast.args.kwonlyargs
+        args_ast = stub_import.info.ast.args
+        arg_asts = args_ast.args + args_ast.kwonlyargs
         params = []
         for num, arg_ast in enumerate(arg_asts):
             if parent and num == 0:
@@ -1205,6 +1443,8 @@ def get_parameters_from_stubs(
                     origin=origin,
                 )
             )
+        if args_ast.kwarg:
+            params.append(get_unresolved_kwargs_param(component, parent))
     return params
 
 
@@ -1216,6 +1456,7 @@ def get_parameters_by_assumptions(
     component, parent, method_name = get_component_and_parent(function_or_class, method_name)
     params, args_idx, kwargs_idx, _, stubs = get_signature_parameters_and_indexes(component, parent, logger)
 
+    subparams = None
     if parent and (args_idx >= 0 or kwargs_idx >= 0):
         with mro_context(parent):
             subparams = get_mro_parameters(method_name, get_parameters_by_assumptions, logger)
@@ -1223,7 +1464,9 @@ def get_parameters_by_assumptions(
             args, kwargs = split_args_and_kwargs(subparams)
             params = replace_args_and_kwargs(params, args, kwargs)
 
-    params = replace_args_and_kwargs(params, [], [])
+    # a *args of a function is kept, since where it goes is unknown
+    args = None if not parent or subparams else []
+    params = replace_args_and_kwargs(params, args, [get_unresolved_kwargs_param(component, parent)])
     add_stub_types(stubs, params, component)
     return params
 
@@ -1232,6 +1475,8 @@ def get_signature_parameters(
     function_or_class: Callable | type,
     method_or_property: str | None = None,
     logger: bool | str | dict | logging.Logger = True,
+    include_var_keyword: bool = False,
+    include_var_positional: bool = False,
 ) -> ParamList:
     """Get parameters by inspecting ASTs, stubs or by inheritance assumptions.
 
@@ -1245,18 +1490,22 @@ def get_signature_parameters(
             which to get the signature parameters. If not provided it returns
             the parameters for ``__init__``.
         logger: Useful for debugging. Only logs at ``DEBUG`` level.
+        include_var_keyword: Whether to include a ``**kwargs`` that could not be resolved, see
+            :func:`get_unresolved_kwargs_param`.
+        include_var_positional: Whether to include a ``*args``, i.e. one that the component uses
+            itself or that could not be resolved.
     """
     from ._typehints import is_namedtuple, is_typed_dict
 
     logger = parse_logger(logger, "get_signature_parameters")
     if method_or_property is None and is_typed_dict(function_or_class):
         # a typed dict has no signature to inspect, its parameters correspond to its keys
-        return get_typed_dict_params(function_or_class, logger, component=function_or_class)
+        return set_annotated_docs(get_typed_dict_params(function_or_class, logger, component=function_or_class))
     if method_or_property is None and is_namedtuple(function_or_class):
         # the generated __new__ of a named tuple doesn't keep the annotations as written, and a
         # subscripted generic one has no signature, so its parameters come from its fields
-        return get_namedtuple_params(function_or_class, logger, component=function_or_class)
-    get_component_and_parent(function_or_class, method_or_property)  # verify input
+        return set_annotated_docs(get_namedtuple_params(function_or_class, logger, component=function_or_class))
+    component, parent, method_name = get_component_and_parent(function_or_class, method_or_property)
     params = None
     for get_parameters in [
         get_parameters_from_pydantic_or_attrs,
@@ -1277,4 +1526,13 @@ def get_signature_parameters(
             )
         if params is not None:
             break
-    return params or []
+    params = params or []
+    if parent:
+        attr = inspect.getattr_static(get_generic_origin(parent), method_name)
+        if is_partial_method(attr) and component is attr.func:
+            params = apply_partial_method(params, attr)
+    if not include_var_keyword:
+        params = remove_unresolved_kwargs(params)
+    if not include_var_positional:
+        params = [p for p in params if p.kind != kinds.VAR_POSITIONAL]
+    return set_annotated_docs(params)

@@ -32,7 +32,7 @@ class RunMetricsData(BaseModel):
 
 
 class RunAlertData(BaseModel):
-    """`run.alert`: an alert the run's agents get (`run_alerts.kind`: crashed, still_running, flagged_then_stopped,
+    """`run.alert`: an alert the run's agents get (`alert_deliveries.feed_kind`: crashed, still_running, flagged_then_stopped,
     token_expiring, samples_hung, ...), with the finding it leads with when it has one."""
 
     kind: str

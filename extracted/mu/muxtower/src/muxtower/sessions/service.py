@@ -58,7 +58,7 @@ from muxtower.sessions.left_running import (
 )
 from muxtower.sessions.link_files import LinkFiles
 from muxtower.sessions.linking import Linker
-from muxtower.sessions.live import Effective, HookState, LiveSession, merge, news
+from muxtower.sessions.live import Effective, HookState, LiveSession, ScreenState, merge, news
 from muxtower.sessions.models import CreateSession, Session, UpdateSession
 from muxtower.sessions.names import MUXTOWER, SessionNames
 from muxtower.sessions.ports import EndingAgent, SessionRecord, SessionRepository, SessionSource
@@ -735,6 +735,7 @@ class SessionService:
             live.terminal_closed = closed
             live.screen = live.suggestion = live.suggestion_seen = live.effective = None
             live.queue, live.alt_screen, live.attached = Queue.NONE, False, False
+            live.background_tasks = []
         if closed:
             logger.warning(
                 "session %s (%s): its terminal is closed, its agent still runs: kept", record.id, record.name
@@ -978,6 +979,7 @@ class SessionService:
                     question.free_text = bool(runtime.free_text)
             errors = runtime.errors if runtime else None
             live.heard(event)
+            live.mode_word = event.mode_word or live.mode_word
             live.failure = after_event(live.failure, event, errors, time.monotonic())
             if live.hook is not None and live.hook.last_message:
                 live.said(live.hook)
@@ -1098,6 +1100,22 @@ class SessionService:
             return True
         finally:
             live.writing.release()
+
+    def clear_question_hook(self, session_id: str, left: HookState, screen: ScreenState) -> None:
+        """Clears a stale question hook after the owner's input dismissed the question dialog on screen, as `screen`
+        shows. Only `left`, the one seen before the key: one told since, though in the same words, stands."""
+        record = self.repo.get(session_id)
+        if record is None:
+            return
+        live = self.live_of(session_id)
+        with live.writing:
+            prev = self.effective(record).state
+            live.screen = replace(screen, ansi=live.screen.ansi if live.screen else None)
+            if live.hook is not None and (live.hook.request_id, live.hook.at) == (left.request_id, left.at):
+                live.hook = None
+                pane_threads.stamp(live, record)
+                self._save_hook(session_id, live, False)
+            self.refresh(record, live, prev)
 
     def refresh(self, record: SessionRecord, live: LiveSession, before: AgentState) -> bool:
         effective = self._merge(record, live)

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: ag_ui_strands
-Version: 1.2.0
+Version: 1.2.1
 Summary: Implementation of the AG-UI protocol for AWS Strands Agents.
 Project-URL: Changelog, https://github.com/ag-ui-protocol/ag-ui/releases
 Author: AG-UI Contributors
@@ -101,6 +101,10 @@ It exposes:
 | `/a2ui-dynamic-schema`      | A2UI surfaces composed on the fly              |
 | `/a2ui-fixed-schema`        | A2UI from fixed-layout backend tools           |
 | `/a2ui-recovery`            | A2UI validate-and-retry recovery loop          |
+
+Give an AG-UI client the final URL of a route, with a trailing slash, such as
+`http://localhost:8000/agentic-chat/`. Without the slash the server answers with
+a redirect, which `HttpAgent` from `@ag-ui/client` does not follow.
 
 This is the easiest way to test multiple flows locally. Each route still follows the pattern described below (Strands agent → wrapper → FastAPI).
 

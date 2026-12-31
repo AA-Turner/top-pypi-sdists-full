@@ -1,11 +1,11 @@
 """Loader for ASR and VAD models."""
 
+from __future__ import annotations
+
 import warnings
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
-
-import onnxruntime as rt
+from typing import TYPE_CHECKING, Any
 
 from onnx_asr.adapters import TextResultsAsrAdapter, VadAdapter
 from onnx_asr.manager import Manager, PreprocessorRuntimeConfig
@@ -18,6 +18,9 @@ from onnx_asr.model_specs import (
     create_vad_resolver,
 )
 from onnx_asr.onnx import OnnxSessionOptions, Provider, TensorRtProfile
+
+if TYPE_CHECKING:
+    import onnxruntime as rt
 
 
 def load_model(
@@ -33,6 +36,7 @@ def load_model(
     provider_options: Sequence[dict[Any, Any]] | None = None,
     tensorrt_profile: TensorRtProfile | None = None,
     asr_config: OnnxSessionOptions | None = None,
+    decoder_config: OnnxSessionOptions | None = None,
     preprocessor_config: PreprocessorRuntimeConfig | None = None,
     resampler_config: OnnxSessionOptions | None = None,
     cpu_preprocessing: bool | None = None,
@@ -59,6 +63,7 @@ def load_model(
         tensorrt_profile: TensorRT shape overrides for this load. A profile in a component's
             session options takes precedence.
         asr_config: Session options for the ASR model only, replacing the default model session options.
+        decoder_config: ONNX Runtime session options for decoding. Omit to use the ASR model settings.
         preprocessor_config: Preprocessor ONNX options and runtime settings.
         resampler_config: ONNX options for resampling.
         cpu_preprocessing: Deprecated and ignored, use `preprocessor_config` and `resampler_config` instead.
@@ -88,7 +93,7 @@ def load_model(
         resampler_config=resampler_config,
     )
     resolver = create_asr_resolver(model, local_dir=path, repo_id=repo_id, revision=revision, subfolder=subfolder)
-    return manager.create_asr(resolver, quantization=quantization, config=asr_config)
+    return manager.create_asr(resolver, quantization=quantization, config=asr_config, decoder_config=decoder_config)
 
 
 def load_vad(

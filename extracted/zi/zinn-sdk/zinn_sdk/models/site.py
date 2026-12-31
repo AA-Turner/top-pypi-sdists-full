@@ -85,6 +85,9 @@ class Site:
             `used_mb` is null when the site has never been measured — never 0. `limit_mb` is null when the site has no disk
             allowance (unlimited).
         created_at (datetime.datetime):
+        blueprint_not_started (bool | Unset): Only in the answer to creating a site with `site_blueprint_id`, and only
+            when the blueprint could not be started. The site itself is created; put the blueprint on it again with `POST
+            /v1/sites/{id}/site-blueprint-deploy`.
         blueprint_id (None | Unset | UUID): The exact blueprint version the site was built from; null for imports.
         subscription_id (None | Unset | UUID): The subscription entitling this site; null while unassigned.
         plan_code (None | str | Unset): Stable code of the plan behind this site's subscription (e.g. `pbn_25`); null
@@ -220,6 +223,11 @@ class Site:
             not a connected server). Nothing on such a site can be changed any more: every panel action answers `409
             SITE_SERVER_GONE`, and the site leaves with its usual deletion grace (`deletion_scheduled_for`). The dashboard
             says so on the site page and hides the actions that cannot work. False for a site on shared hosting.
+        wordpress_removed (bool | Unset): True when the site was built as WordPress and our last reading proved that
+            WordPress is no longer in its folder while the site itself answers: the customer removed it or put another
+            application in its place. The dashboard then shows it as a PHP application and offers no WordPress login. False
+            when the reading could not be taken. A restore of WordPress sets it back with the next reading, which the
+            restore asks for.
         application_name (None | str | Unset): The application this site runs, by its proper name (`Joomla`, `Drupal`,
             `Node.js`, `WordPress`), or null where the stack names none (static HTML, plain PHP). A non-WordPress site on a
             line whose name says WordPress is shown under "Zinn® Managed <application_name>" (or "Zinn® Managed Hosting"
@@ -237,6 +245,7 @@ class Site:
     server: SiteServer
     disk: SiteDisk
     created_at: datetime.datetime
+    blueprint_not_started: bool | Unset = UNSET
     blueprint_id: None | Unset | UUID = UNSET
     subscription_id: None | Unset | UUID = UNSET
     plan_code: None | str | Unset = UNSET
@@ -267,6 +276,7 @@ class Site:
     updated_at: datetime.datetime | Unset = UNSET
     compute_server_id: None | Unset | UUID = UNSET
     server_removed: bool | Unset = UNSET
+    wordpress_removed: bool | Unset = UNSET
     application_name: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -298,6 +308,8 @@ class Site:
         disk = self.disk.to_dict()
 
         created_at = self.created_at.isoformat()
+
+        blueprint_not_started = self.blueprint_not_started
 
         blueprint_id: None | str | Unset
         if isinstance(self.blueprint_id, Unset):
@@ -453,6 +465,8 @@ class Site:
 
         server_removed = self.server_removed
 
+        wordpress_removed = self.wordpress_removed
+
         application_name: None | str | Unset
         if isinstance(self.application_name, Unset):
             application_name = UNSET
@@ -476,6 +490,8 @@ class Site:
                 "created_at": created_at,
             }
         )
+        if blueprint_not_started is not UNSET:
+            field_dict["blueprint_not_started"] = blueprint_not_started
         if blueprint_id is not UNSET:
             field_dict["blueprint_id"] = blueprint_id
         if subscription_id is not UNSET:
@@ -536,6 +552,8 @@ class Site:
             field_dict["compute_server_id"] = compute_server_id
         if server_removed is not UNSET:
             field_dict["server_removed"] = server_removed
+        if wordpress_removed is not UNSET:
+            field_dict["wordpress_removed"] = wordpress_removed
         if application_name is not UNSET:
             field_dict["application_name"] = application_name
 
@@ -573,6 +591,8 @@ class Site:
         disk = SiteDisk.from_dict(d.pop("disk"))
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
+
+        blueprint_not_started = d.pop("blueprint_not_started", UNSET)
 
         def _parse_blueprint_id(data: object) -> None | Unset | UUID:
             if data is None:
@@ -863,6 +883,8 @@ class Site:
 
         server_removed = d.pop("server_removed", UNSET)
 
+        wordpress_removed = d.pop("wordpress_removed", UNSET)
+
         def _parse_application_name(data: object) -> None | str | Unset:
             if data is None:
                 return data
@@ -884,6 +906,7 @@ class Site:
             server=server,
             disk=disk,
             created_at=created_at,
+            blueprint_not_started=blueprint_not_started,
             blueprint_id=blueprint_id,
             subscription_id=subscription_id,
             plan_code=plan_code,
@@ -914,6 +937,7 @@ class Site:
             updated_at=updated_at,
             compute_server_id=compute_server_id,
             server_removed=server_removed,
+            wordpress_removed=wordpress_removed,
             application_name=application_name,
         )
 

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: freqtrade-client
-Version: 2026.11
+Version: 2026.12
 Summary: Freqtrade - Client scripts
 Author-email: Freqtrade Team <freqtrade@protonmail.com>
 License-Expression: GPL-3.0-only
@@ -17,6 +17,7 @@ Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Operating System :: MacOS
 Classifier: Operating System :: Microsoft :: Windows
 Classifier: Operating System :: Unix

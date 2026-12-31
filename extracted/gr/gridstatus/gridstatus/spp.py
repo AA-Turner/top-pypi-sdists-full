@@ -1,7 +1,8 @@
-import re
+import time
 import urllib
 from collections.abc import Callable
 from enum import StrEnum
+from io import BytesIO
 from typing import BinaryIO
 
 import pandas as pd
@@ -11,6 +12,7 @@ import tqdm
 
 from gridstatus import utils
 from gridstatus.base import (
+    LATEST_NOT_SUPPORTED,
     InterconnectionQueueStatus,
     ISOBase,
     Markets,
@@ -35,6 +37,9 @@ HOURLY_LOAD_WIDE_FORMAT_END_DATE = pd.Timestamp("2026-03-24", tz="US/Central")
 # NOTE: Typically SWPW is ~2000-3000MW and SPP is ~20000-30000MW, so we can tell if there
 # is a load value with null BAA value, we can tell which BAA it is.
 BAA_LOAD_THRESHOLD_MW = 5000
+# First SWPW interval in SPP's generation mix files, from the RTO West expansion
+# on April 1, 2026
+SWPW_FUEL_MIX_START = pd.Timestamp("2026-04-01 06:05", tz="UTC")
 
 MARKETPLACE_BASE_URL = "https://portal.spp.org"
 FILE_BROWSER_API_URL = "https://portal.spp.org/file-browser-api/"
@@ -160,6 +165,32 @@ def fill_baa_column(df, load_col):
             ),
         )
     return df
+
+
+def combine_baa_fuel_mix(df: pd.DataFrame) -> pd.DataFrame:
+    """Sum fuel mix across BAAs at each interval.
+
+    SPP publishes each BAA in its own rolling file, so one file can hold an
+    interval the other doesn't. An interval is kept only when every BAA reports
+    it, so one BAA's values are never returned as the combined total. Before
+    SWPW_FUEL_MIX_START, SPP alone is the full system.
+
+    Args:
+        df: fuel mix with a BAA column and one row per BAA per interval
+
+    Returns:
+        pd.DataFrame: fuel mix summed across BAAs
+    """
+    baa_count = df.groupby("Interval Start")["BAA"].transform("nunique")
+    complete = (baa_count == len(BAAEnum)) | (
+        df["Interval Start"] < SWPW_FUEL_MIX_START
+    )
+    return (
+        df[complete]
+        .drop(columns="BAA")
+        .groupby(["Interval Start", "Interval End"], as_index=False)
+        .sum()
+    )
 
 
 def _binding_constraints_real_time_5_min_frequency(args_dict: dict) -> str:
@@ -348,37 +379,10 @@ class SPP(ISOBase):
             baa=BAAEnum.SWPW,
         )
 
+        df = pd.concat([spp_df, swpw_df], ignore_index=True)
         if by_baa:
-            df = pd.concat([spp_df, swpw_df], ignore_index=True)
-            df = df.sort_values(
-                ["Interval Start", "BAA"],
-                ignore_index=True,
-            )
-            return df
-
-        # Sum fuel columns across BAAs for each interval
-        time_cols = ["Interval Start", "Interval End"]
-        fuel_cols = [c for c in spp_df.columns if c not in time_cols + ["BAA"]]
-
-        spp_df = spp_df.drop(columns=["BAA"], errors="ignore")
-        swpw_df = swpw_df.drop(columns=["BAA"], errors="ignore")
-
-        df = pd.merge(
-            spp_df,
-            swpw_df,
-            on=time_cols,
-            suffixes=("_spp", "_swpw"),
-            how="outer",
-        )
-
-        for col in fuel_cols:
-            spp_col = f"{col}_spp"
-            swpw_col = f"{col}_swpw"
-            df[col] = df[spp_col].fillna(0) + df[swpw_col].fillna(0)
-            df = df.drop(columns=[spp_col, swpw_col])
-
-        df = df.sort_values("Interval Start", ignore_index=True)
-        return df
+            return df.sort_values(["Interval Start", "BAA"], ignore_index=True)
+        return combine_baa_fuel_mix(df)
 
     def _get_fuel_mix(
         self,
@@ -423,7 +427,7 @@ class SPP(ISOBase):
         if date != "latest" and isinstance(date, pd.Timestamp):
             df = df[df["Interval Start"] >= date]
             if end is None:
-                end = date.normalize() + pd.Timedelta(days=1)
+                end = date.normalize() + pd.DateOffset(days=1)
             df = df[df["Interval Start"] < end]
             df = df.reset_index(drop=True)
 
@@ -436,6 +440,9 @@ class SPP(ISOBase):
         verbose: bool = False,
     ) -> pd.DataFrame:
         """Returns total RTO load in 5 minute intervals from STLF data."""
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         baa_df = self.get_load_by_baa(date=date, end=end, verbose=verbose)
 
         if baa_df.empty:
@@ -458,6 +465,9 @@ class SPP(ISOBase):
         verbose: bool = False,
     ) -> pd.DataFrame:
         """Returns total RTO load forecast in hourly intervals from MTLF data."""
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         baa_df = self.get_load_forecast_by_baa(date=date, end=end, verbose=verbose)
 
         if baa_df.empty:
@@ -489,7 +499,7 @@ class SPP(ISOBase):
         Data from https://portal.spp.org/pages/stlf-vs-actual
 
         Arguments:
-            date (pd.Timestamp|str): date to get data for. Supports "latest" and "today"
+            date (pd.Timestamp|str): date to get data for. Supports "today"
             verbose (bool): print info
             end (pd.Timestamp|str): end date
             drop_null_forecast_rows (bool): if True, drop rows with null forecast values
@@ -497,23 +507,25 @@ class SPP(ISOBase):
         Returns:
             pd.DataFrame: forecast as dataframe.
         """
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         result = self._get_short_term_forecast_data(
             date,
             base_url=BASE_LOAD_FORECAST_SHORT_TERM_URL,
             file_prefix="OP-STLF",
-            buffer_minutes=2,
         )
 
         if result is None:
             return None
 
-        df, url = result
+        df, publish_time = result
 
         # According to the docs, the end time col should be GMTIntervalEnd, but it's
         # only GMTInterval in the data
         df = self._post_process_load_forecast(
             df,
-            url,
+            publish_time,
             forecast_type="SHORT_TERM",
             forecast_col="STLF",
             end_time_col="GMTInterval",
@@ -537,27 +549,29 @@ class SPP(ISOBase):
         for the past 24 hours. Data from https://portal.spp.org/pages/mtlf-vs-actual
 
         Arguments:
-            date (pd.Timestamp|str): date to get data for. Supports "latest" and "today"
+            date (pd.Timestamp|str): date to get data for. Supports "today"
             verbose (bool): print info
 
         Returns:
             pd.DataFrame: forecast as dataframe.
         """
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         result = self._get_mid_term_forecast_data(
             date,
             base_url=BASE_LOAD_FORECAST_MID_TERM_URL,
             file_prefix="OP-MTLF",
-            buffer_minutes=10,
         )
 
         if result is None:
             return None
 
-        df, url = result
+        df, publish_time = result
 
         df = self._post_process_load_forecast(
             df,
-            url,
+            publish_time,
             forecast_type="MID_TERM",
             forecast_col="MTLF",
             end_time_col="GMTIntervalEnd",
@@ -573,6 +587,9 @@ class SPP(ISOBase):
         verbose: bool = False,
     ) -> pd.DataFrame:
         """Returns hourly load forecast by BAA from MTLF data."""
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         df = self._get_load_forecast_by_baa_raw(date=date, end=end, verbose=verbose)
 
         if df is None or df.empty:
@@ -601,17 +618,16 @@ class SPP(ISOBase):
             date=date,
             base_url=BASE_LOAD_FORECAST_MID_TERM_URL,
             file_prefix="OP-MTLF",
-            buffer_minutes=10,
         )
 
         if result is None:
             return None
 
-        df, url = result
+        df, publish_time = result
 
         df = self._post_process_load_forecast(
             df,
-            url,
+            publish_time,
             forecast_type="MID_TERM",
             forecast_col="MTLF",
             end_time_col="GMTIntervalEnd",
@@ -645,27 +661,27 @@ class SPP(ISOBase):
 
         return floored_date
 
+    def _is_repeated_hour(self, timestamp: pd.Timestamp) -> bool:
+        """Whether a time is in the second occurrence of the hour repeated when DST
+        ends, so its UTC offset is lower than an hour earlier."""
+        return timestamp.utcoffset() < (timestamp - pd.Timedelta(hours=1)).utcoffset()
+
     def _get_short_term_forecast_data(
         self,
-        date: str | pd.Timestamp,
+        date: pd.Timestamp,
         base_url: str,
         file_prefix: str,
-        buffer_minutes: int = 2,
-    ) -> tuple[pd.DataFrame, str] | None:
+    ) -> tuple[pd.DataFrame, pd.Timestamp] | None:
         """Get short-term forecast data with common DST handling logic.
 
         Args:
-            date: Date to get data for. Supports "latest" and "today"
+            date: Date to get data for.
             base_url: Base URL for downloads
             file_prefix: Prefix for the file name (e.g., "OP-STLF", "OP-STRF")
-            buffer_minutes: Buffer minutes for "latest" date
 
         Returns:
-            tuple: (dataframe, url) or None if date is in the future
+            tuple: (dataframe, publish time) or None if date is in the future
         """
-        if date == "latest":
-            date = self.now() - pd.Timedelta(minutes=buffer_minutes)
-
         # Files do not exist in the future
         if date > self.now():
             return None
@@ -676,76 +692,65 @@ class SPP(ISOBase):
         padded_hour = str(hour).zfill(2)
         padded_hour_plus_one = str((hour + 1) % 24).zfill(2)
 
-        # NOTE: this needs to be updated for DST every year
-        # 0105d through 0155d have a "d" on 2025-11-02
-        add_d = (
-            floored_date.year == 2025
-            and floored_date.month == 11
-            and floored_date.day == 2
-            and floored_date.hour == 1
-            and floored_date.minute != 0
-        )
+        # Files published in the second 1am hour when DST ends have a "d" suffix,
+        # 0100d through 0155d. In the 2025 archive only these "d" files remain.
+        suffix = "d" if self._is_repeated_hour(floored_date) else ""
 
         # The first hour in the URL is 1 after the hour in the filename.
         url = base_url + floored_date.strftime(
-            f"/%Y/%m/%d/{padded_hour_plus_one}/{file_prefix}-%Y%m%d{padded_hour}%M{'d' if add_d else ''}.csv",
+            f"/%Y/%m/%d/{padded_hour_plus_one}/{file_prefix}-%Y%m%d{padded_hour}%M{suffix}.csv",
         )
 
         logger.info(f"Downloading {url}")
         df = pd.read_csv(url)
 
-        return df, url
+        return df, floored_date
 
     def _get_mid_term_forecast_data(
         self,
-        date: str | pd.Timestamp,
+        date: pd.Timestamp,
         base_url: str,
         file_prefix: str,
-        buffer_minutes: int = 10,
-    ) -> tuple[pd.DataFrame, str] | None:
+    ) -> tuple[pd.DataFrame, pd.Timestamp] | None:
         """Get mid-term forecast data with common DST handling logic.
 
         Args:
-            date: Date to get data for. Supports "latest" and "today"
+            date: Date to get data for.
             base_url: Base URL for downloads
             file_prefix: Prefix for the file name (e.g., "OP-MTLF", "OP-MTRF")
-            buffer_minutes: Buffer minutes for "latest" date
 
         Returns:
-            tuple: (dataframe, url) or None if date is in the future
+            tuple: (dataframe, publish time) or None if date is in the future
         """
-        if date == "latest":
-            date = self.now() - pd.Timedelta(minutes=buffer_minutes)
-
         # Files do not exist in the future
         if date > self.now():
             return None
 
         floored_date = self._handle_dst_floor_date(date, "h")
 
-        # For mid-term hourly forecasts during 2025 DST end there is a 0200d file.
-        # Special case for DST end on 2025-11-02
-        add_d = (
-            floored_date.year == 2025
-            and floored_date.month == 11
-            and floored_date.day == 2
-            and floored_date.hour == 2
-        )
+        # When DST ends, the file published in the second 1am hour is named 0200 and
+        # the one published at 2am is named 0200d. The 2025 archive has no 0200 file.
+        file_hour = floored_date.hour
+        suffix = ""
+        if self._is_repeated_hour(floored_date):
+            file_hour += 1
+        elif self._is_repeated_hour(floored_date - pd.Timedelta(hours=1)):
+            suffix = "d"
 
         # Explicitly set the minutes to 00 in the URL
         url = base_url + floored_date.strftime(
-            f"/%Y/%m/%d/{file_prefix}-%Y%m%d{str(floored_date.hour).zfill(2)}00{'d' if add_d else ''}.csv",
+            f"/%Y/%m/%d/{file_prefix}-%Y%m%d{str(file_hour).zfill(2)}00{suffix}.csv",
         )
 
         logger.info(f"Downloading {url}")
         df = pd.read_csv(url)
 
-        return df, url
+        return df, floored_date
 
     def _post_process_load_forecast(
         self,
         df: pd.DataFrame,
-        url: str,
+        publish_time: pd.Timestamp,
         forecast_type: str,
         forecast_col: str,
         end_time_col: str,
@@ -754,16 +759,9 @@ class SPP(ISOBase):
     ) -> pd.DataFrame:
         df = self._handle_market_end_to_interval(df, end_time_col, interval_duration)
 
-        # Assume the publish time is in the name of the file. There are different
-        # times on the webpage, but these could be the posting time.
-        df["Publish Time"] = pd.Timestamp(
-            re.search(r"[0-9]{12}", url).group(0),
-        ).tz_localize(
-            tz=self.default_timezone,
-            # Assume the "d" file occurs during CST and Pandas wants ambiguous=True
-            # during DST.
-            ambiguous=not url.endswith("d.csv"),
-        )
+        # The publish time is the requested hour or 5 minutes, which the file name
+        # matches except when DST ends. The webpage's times may be posting times.
+        df["Publish Time"] = publish_time
 
         df.columns = [col.strip() for col in df.columns]
 
@@ -797,29 +795,31 @@ class SPP(ISOBase):
         Data from https://portal.spp.org/pages/shortterm-resource-forecast
 
         Arguments:
-            date (pd.Timestamp|str): date to get data for. Supports "latest" and "today"
+            date (pd.Timestamp|str): date to get data for. Supports "today"
             verbose (bool): print info
 
         Returns:
             pd.DataFrame: forecast as dataframe.
         """
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         result = self._get_short_term_forecast_data(
             date,
             base_url=BASE_SOLAR_AND_WIND_SHORT_TERM_URL,
             file_prefix="OP-STRF",
-            buffer_minutes=2,
         )
 
         if result is None:
             return None
 
-        df, url = result
+        df, publish_time = result
 
         # According to the docs, the end time col should be GMTIntervalEnd, but it's
         # only GMTInterval in the data
         df = self._post_process_solar_and_wind_forecast(
             df,
-            url,
+            publish_time,
             forecast_type="SHORT_TERM",
             end_time_col="GMTInterval",
             interval_duration=pd.Timedelta(minutes=5),
@@ -840,27 +840,29 @@ class SPP(ISOBase):
         Data from https://portal.spp.org/pages/midterm-resource-forecast.
 
         Arguments:
-            date (pd.Timestamp|str): date to get data for. Supports "latest" and "today"
+            date (pd.Timestamp|str): date to get data for. Supports "today"
             verbose (bool): print info
 
         Returns:
             pd.DataFrame: forecast as dataframe.
         """
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         result = self._get_mid_term_forecast_data(
             date,
             base_url=BASE_SOLAR_AND_WIND_MID_TERM_URL,
             file_prefix="OP-MTRF",
-            buffer_minutes=10,
         )
 
         if result is None:
             return None
 
-        df, url = result
+        df, publish_time = result
 
         df = self._post_process_solar_and_wind_forecast(
             df,
-            url,
+            publish_time,
             forecast_type="MID_TERM",
             end_time_col="GMTIntervalEnd",
             interval_duration=pd.Timedelta(hours=1),
@@ -880,21 +882,23 @@ class SPP(ISOBase):
         Data from https://portal.spp.org/pages/resource-forecast-by-reserve-zone.
         The ``date`` parameter is the publish hour of the source file.
         """
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         result = self._get_mid_term_forecast_data(
             date,
             base_url=BASE_RESERVE_ZONE_FORECAST_URL,
             file_prefix="RF_RESERVE_ZONE",
-            buffer_minutes=10,
         )
 
         if result is None:
             return None
 
-        df, url = result
+        df, publish_time = result
 
         return self._post_process_solar_and_wind_forecast_by_reserve_zone(
             df,
-            url,
+            publish_time,
             end_time_col="GMTIntervalEnd",
             interval_duration=pd.Timedelta(hours=1),
         )
@@ -906,6 +910,9 @@ class SPP(ISOBase):
         verbose: bool = False,
     ) -> pd.DataFrame:
         """Returns actual load by BAA from short-term load forecast data."""
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         df = self._get_load_by_baa_raw(date=date, end=end, verbose=verbose)
 
         if df is None or df.empty:
@@ -934,17 +941,16 @@ class SPP(ISOBase):
             date=date,
             base_url=BASE_LOAD_FORECAST_SHORT_TERM_URL,
             file_prefix="OP-STLF",
-            buffer_minutes=2,
         )
 
         if result is None:
             return None
 
-        df, url = result
+        df, publish_time = result
 
         df = self._post_process_load_forecast(
             df,
-            url,
+            publish_time,
             forecast_type="SHORT_TERM",
             end_time_col="GMTInterval",
             interval_duration=pd.Timedelta(minutes=5),
@@ -968,28 +974,26 @@ class SPP(ISOBase):
         verbose: bool = False,
     ) -> pd.DataFrame | None:
         """Returns hourly actual load by BAA from mid-term load forecast data."""
-
         if date == "latest":
-            fetch_date: str | pd.Timestamp = date
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
+        date_ts = utils._handle_date(date, self.default_timezone)
+        now = self.now()
+        if date_ts.normalize() == now.normalize():
+            fetch_date = now - pd.Timedelta(minutes=10)
         else:
-            date_ts = utils._handle_date(date, self.default_timezone)
-            now = self.now()
-            if date_ts.normalize() == now.normalize():
-                fetch_date = now - pd.Timedelta(minutes=10)
-            else:
-                # Since 2026-09-25 the 23:00 file stops at the hour ending
-                # 23:00; the 23:00 hour's actual first appears in the next
-                # day's 00:00 file. Until that file is due, read the latest one.
-                fetch_date = min(
-                    date_ts.normalize() + pd.DateOffset(days=1),
-                    now - pd.Timedelta(minutes=10),
-                )
+            # Since 2026-09-25 the 23:00 file stops at the hour ending
+            # 23:00; the 23:00 hour's actual first appears in the next
+            # day's 00:00 file. Until that file is due, read the latest one.
+            fetch_date = min(
+                date_ts.normalize() + pd.DateOffset(days=1),
+                now - pd.Timedelta(minutes=10),
+            )
 
         result = self._get_mid_term_forecast_data(
             date=fetch_date,
             base_url=BASE_LOAD_FORECAST_MID_TERM_URL,
             file_prefix="OP-MTLF",
-            buffer_minutes=10,
         )
 
         if result is None:
@@ -997,11 +1001,11 @@ class SPP(ISOBase):
                 columns=["Interval Start", "Interval End", "BAA", "Load"],
             )
 
-        df, url = result
+        df, publish_time = result
 
         df = self._post_process_load_forecast(
             df,
-            url,
+            publish_time,
             forecast_type="MID_TERM",
             end_time_col="GMTIntervalEnd",
             interval_duration=pd.Timedelta(hours=1),
@@ -1016,15 +1020,13 @@ class SPP(ISOBase):
             .copy()
         )
 
-        if date != "latest":
-            date_ts = utils._handle_date(date, self.default_timezone)
-            day_start = date_ts.normalize()
-            # DateOffset keeps the 25th hour on DST fall-back days
-            day_end = day_start + pd.DateOffset(days=1)
-            result_df = result_df[
-                (result_df["Interval Start"] >= day_start)
-                & (result_df["Interval Start"] < day_end)
-            ]
+        day_start = date_ts.normalize()
+        # DateOffset keeps the 25th hour on DST fall-back days
+        day_end = day_start + pd.DateOffset(days=1)
+        result_df = result_df[
+            (result_df["Interval Start"] >= day_start)
+            & (result_df["Interval Start"] < day_end)
+        ]
 
         return (
             result_df.dropna(subset=["Load"])
@@ -1035,23 +1037,16 @@ class SPP(ISOBase):
     def _post_process_solar_and_wind_forecast(
         self,
         df: pd.DataFrame,
-        url: str,
+        publish_time: pd.Timestamp,
         forecast_type: str,
         end_time_col: str,
         interval_duration: pd.Timedelta,
     ) -> pd.DataFrame:
         df = self._handle_market_end_to_interval(df, end_time_col, interval_duration)
 
-        # Assume the publish time is in the name of the file. There are different
-        # times on the webpage, but these could be the posting time.
-        df["Publish Time"] = pd.Timestamp(
-            re.search(r"[0-9]{12}", url).group(0),
-        ).tz_localize(
-            tz=self.default_timezone,
-            # Assume the "d" file occurs during CST and Pandas wants ambiguous=True
-            # during DST.
-            ambiguous=not url.endswith("d.csv"),
-        )
+        # The publish time is the requested hour or 5 minutes, which the file name
+        # matches except when DST ends. The webpage's times may be posting times.
+        df["Publish Time"] = publish_time
 
         df.columns = [col.strip() for col in df.columns]
 
@@ -1073,7 +1068,7 @@ class SPP(ISOBase):
     def _post_process_solar_and_wind_forecast_by_reserve_zone(
         self,
         df: pd.DataFrame,
-        url: str,
+        publish_time: pd.Timestamp,
         end_time_col: str,
         interval_duration: pd.Timedelta,
     ) -> pd.DataFrame:
@@ -1081,12 +1076,7 @@ class SPP(ISOBase):
 
         df = self._handle_market_end_to_interval(df, end_time_col, interval_duration)
 
-        df["Publish Time"] = pd.Timestamp(
-            re.search(r"[0-9]{12}", url).group(0),
-        ).tz_localize(
-            tz=self.default_timezone,
-            ambiguous=not url.endswith("d.csv"),
-        )
+        df["Publish Time"] = publish_time
 
         df.columns = [col.strip() for col in df.columns]
 
@@ -1988,8 +1978,32 @@ class SPP(ISOBase):
         logger.info(f"Downloading {url}")
         df = pd.read_csv(url)
 
-        # Strip whitespace from column names for daily files
         df.columns = df.columns.str.strip()
+
+        # Daily files split each interval's prices between the balancing area
+        # (mileage) and its numbered zones (services). The other cells are zeros.
+        # Before SWPW joined, the BAA column was absent or entirely blank.
+        if "BAA" not in df or df["BAA"].isna().all():
+            df["BAA"] = BAAEnum.SPP.value
+        area = df["Reserve Zone"].eq(df["BAA"])
+        by_area = [df["GMTIntervalEnd"], df["BAA"]]
+        mileage = ["RegUpMile", "RegDNMile"]
+        services = [
+            "RegUPService",
+            "RegDNService",
+            "RampUP",
+            "RampDN",
+            "Spin",
+            "Supp",
+            "UncUP",
+        ]
+        for columns, source in [(mileage, area), (services, ~area)]:
+            prices = df[columns].where(source).groupby(by_area)
+            # Leave a missing or ambiguous area price unknown if zones disagree.
+            low = prices.transform("min")
+            shared = low.where(low.eq(prices.transform("max")))
+            df[columns] = df[columns].where(source, shared)
+
         return self._process_as_prices_real_time(df)
 
     def _process_as_prices_real_time(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -2129,15 +2143,15 @@ class SPP(ISOBase):
             end: end date
             verbose: print url
         """
+        if date == "latest":
+            raise NotSupported(LATEST_NOT_SUPPORTED)
+
         endpoint = "lmp-by-settlement-location-weis"
 
         # if no end, find nearest 5 minute interval end
         # to use
-        if date == "latest":
-            url = f"{FILE_BROWSER_DOWNLOAD_URL}/{endpoint}?path=/WEIS-RTBM-LMP-SL-latestInterval.csv"
-        else:
-            url = self._format_5_min_url(date, end, endpoint, "WEIS-RTBM-LMP-SL")
-            # todo before 2022 only annual files are available
+        url = self._format_5_min_url(date, end, endpoint, "WEIS-RTBM-LMP-SL")
+        # todo before 2022 only annual files are available
 
         # TODO: sometimes there are missing interval files (example: https://portal.spp.org/pages/lmp-by-settlement-location-weis#%2F2024%2F01%2FBy_Interval%2F21)
         # We can't do anything in these cases but log a message
@@ -2548,14 +2562,7 @@ class SPP(ISOBase):
             pd.DataFrame: Market Clearing Real Time
         """
         if date == "latest":
-            try:
-                return self.get_market_clearing_real_time("today")
-            except urllib.error.HTTPError:
-                logger.info("Data not available for today, trying yesterday")
-                return self.get_market_clearing_real_time(
-                    self.local_now().normalize() - pd.DateOffset(days=1),
-                    verbose=verbose,
-                )
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         url = f"{FILE_BROWSER_DOWNLOAD_URL}/market-clearing-rtbm?path=/{date.strftime('%Y')}/{date.strftime('%m')}/RTBM-MC-{date.strftime('%Y%m%d')}.csv"
 
@@ -2581,14 +2588,7 @@ class SPP(ISOBase):
             pd.DataFrame: Market Clearing Day Ahead
         """
         if date == "latest":
-            date = self.local_now().normalize() + pd.DateOffset(days=1)
-            try:
-                return self.get_market_clearing_day_ahead(date, verbose=verbose)
-            except urllib.error.HTTPError:
-                logger.info(
-                    f"Data not available for {date.strftime('%Y-%m-%d')}, trying today",
-                )
-                return self.get_market_clearing_day_ahead("today", verbose=verbose)
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         url = f"{FILE_BROWSER_DOWNLOAD_URL}/market-clearing?path=/{date.strftime('%Y')}/{date.strftime('%m')}/DA-MC-{date.strftime('%Y%m%d')}0100.csv"
 
@@ -2628,7 +2628,7 @@ class SPP(ISOBase):
         """Get Day-Ahead Binding Constraints
 
         Args:
-            date: date to get data for. Supports "latest" for most recently available data.
+            date: date to get data for.
             end: end date
             verbose: print url
 
@@ -2636,17 +2636,7 @@ class SPP(ISOBase):
             pd.DataFrame: Day-Ahead Binding Constraints
         """
         if date == "latest":
-            tomorrow = pd.Timestamp.now(
-                tz=self.default_timezone,
-            ).normalize() + pd.Timedelta(days=1)
-            try:
-                return self.get_binding_constraints_day_ahead_hourly(
-                    date=tomorrow,
-                    end=end,
-                    verbose=verbose,
-                )
-            except NoDataFoundException:
-                return self.get_binding_constraints_day_ahead_hourly(date="today")
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         url = f"{FILE_BROWSER_DOWNLOAD_URL}/{DA_BINDING_CONSTRAINTS}?path=/{date.strftime('%Y')}/{date.strftime('%m')}/By_Day/DA-BC-{date.strftime('%Y%m%d')}0100.csv"
         return self._process_binding_constraints_day_ahead_hourly(url)
@@ -2778,7 +2768,7 @@ class SPP(ISOBase):
         future intervals.
         """
         if end is None:
-            end = start.normalize() + pd.Timedelta(days=1)
+            end = start.normalize() + pd.DateOffset(days=1)
             if utils.is_today(start, self.default_timezone):
                 end = min(
                     end,
@@ -2866,6 +2856,36 @@ class SPP(ISOBase):
 
         return df[cols_to_keep].sort_values(["Interval Start", "Constraint Name"])
 
+    def _read_interchange_trend(
+        self,
+        chart: str,
+        max_attempts: int = 6,
+    ) -> pd.DataFrame:
+        url = f"{MARKETPLACE_BASE_URL}/chart-api/{chart}/asFile"
+        for attempt in range(1, max_attempts + 1):
+            logger.info(f"Downloading {url}")
+            try:
+                response = requests.get(url, timeout=5)
+                if response.ok and not response.content.endswith(b"\n"):
+                    raise requests.exceptions.ChunkedEncodingError(
+                        "The file is cut off in the middle of a line",
+                    )
+                break
+            # SPP rewrites its files for about 25 seconds of each minute. A request made
+            # then can get part of the file, with or without a connection held open for a
+            # minute.
+            except (
+                requests.exceptions.ChunkedEncodingError,
+                requests.exceptions.ConnectionError,
+                requests.exceptions.Timeout,
+            ) as error:
+                if attempt == max_attempts:
+                    raise
+                logger.warning(f"Incomplete download of {url}, retrying: {error}")
+                time.sleep(1)
+        response.raise_for_status()
+        return pd.read_csv(BytesIO(response.content))
+
     @support_date_range("MONTH_START")
     def get_interchange_real_time(
         self,
@@ -2875,7 +2895,7 @@ class SPP(ISOBase):
     ) -> pd.DataFrame:
         """Get real-time interchange (tie flow) data.
 
-        For "latest" and "today", returns ~2 days of 1-minute interchange data
+        For "today", returns ~2 days of 1-minute interchange data
         from the real-time endpoint.
 
         For historical dates, downloads monthly CSV files from the historical
@@ -2886,7 +2906,7 @@ class SPP(ISOBase):
         - Historical: https://portal.spp.org/pages/historical-tie-flow
 
         Args:
-            date: supports "latest", "today", or a historical date/date range
+            date: supports "today" or a historical date/date range
             end: end date for historical range queries
             verbose: print info
 
@@ -2894,27 +2914,22 @@ class SPP(ISOBase):
             pd.DataFrame: interchange data
         """
         if date == "latest":
-            return self.get_interchange_real_time(
-                "today",
-                verbose=verbose,
-            ).reset_index(drop=True)
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         # Handle tuple date ranges by checking if the start is recent
-        if isinstance(date, tuple):
-            start = date[0]
-        else:
-            start = utils._handle_date(date, tz=self.default_timezone)
+        start = utils._handle_date(
+            date[0] if isinstance(date, tuple) else date,
+            tz=self.default_timezone,
+        )
 
         if utils.is_within_last_days(start, days=2, tz=self.default_timezone):
-            url = f"{MARKETPLACE_BASE_URL}/chart-api/interchange-trend/asFile"
-            logger.info(f"Downloading {url}")
-            df = pd.read_csv(url)
+            df = self._read_interchange_trend("interchange-trend")
             return self._process_interchange_real_time(df)
 
         # Historical data: download monthly CSV
         month_str = start.strftime("%b%Y")  # e.g., "Apr2015"
         # Starting March 2026, files use "TieFlows_SPP_" prefix
-        if start >= pd.Timestamp("2026-03-01"):
+        if start >= pd.Timestamp("2026-03-01", tz=self.default_timezone):
             filename = f"TieFlows_SPP_{month_str}.csv"
         else:
             filename = f"TieFlows_{month_str}.csv"
@@ -2931,7 +2946,9 @@ class SPP(ISOBase):
                 )
             raise
 
-        # Normalize historical column names to match real-time format
+        # Normalize historical column names to match real-time format. Since
+        # Apr2026 some files name the time column "#GMTTIME" instead of "GMTTIME".
+        df.columns = df.columns.str.strip().str.lstrip("#")
         df = df.rename(
             columns={
                 "GMTTIME": "GMTTime",
@@ -2951,7 +2968,7 @@ class SPP(ISOBase):
     ) -> pd.DataFrame:
         """Get real-time interchange (tie flow) data for SPP West (SWPW).
 
-        For "latest" and "today", returns ~2 days of 1-minute interchange data
+        For "today", returns ~2 days of 1-minute interchange data
         from the real-time endpoint.
 
         For historical dates, downloads monthly CSV files from the historical
@@ -2962,7 +2979,7 @@ class SPP(ISOBase):
         - Historical: https://portal.spp.org/pages/historical-tie-flow
 
         Args:
-            date: supports "latest", "today", or a historical date/date range
+            date: supports "today" or a historical date/date range
             end: end date for historical range queries
             verbose: print info
 
@@ -2970,21 +2987,16 @@ class SPP(ISOBase):
             pd.DataFrame: interchange data
         """
         if date == "latest":
-            return self.get_west_interchange_real_time(
-                "today",
-                verbose=verbose,
-            ).reset_index(drop=True)
+            raise NotSupported(LATEST_NOT_SUPPORTED)
 
         # Handle tuple date ranges by checking if the start is recent
-        if isinstance(date, tuple):
-            start = date[0]
-        else:
-            start = utils._handle_date(date, tz=self.default_timezone)
+        start = utils._handle_date(
+            date[0] if isinstance(date, tuple) else date,
+            tz=self.default_timezone,
+        )
 
         if utils.is_within_last_days(start, days=2, tz=self.default_timezone):
-            url = f"{MARKETPLACE_BASE_URL}/chart-api/interchange-trend-swpw/asFile"
-            logger.info(f"Downloading {url}")
-            df = pd.read_csv(url)
+            df = self._read_interchange_trend("interchange-trend-swpw")
             return self._process_interchange_real_time(df)
 
         # Historical data: download monthly CSV
@@ -3005,7 +3017,9 @@ class SPP(ISOBase):
                 )
             raise
 
-        # Normalize historical column names to match real-time format
+        # Normalize historical column names to match real-time format. Since
+        # Apr2026 some files name the time column "#GMTTIME" instead of "GMTTIME".
+        df.columns = df.columns.str.strip().str.lstrip("#")
         df = df.rename(
             columns={
                 "GMTTIME": "GMTTime",

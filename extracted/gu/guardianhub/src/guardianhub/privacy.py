@@ -181,15 +181,20 @@ def masking_for(tenant_id: Optional[str], *session_ids: Optional[str]):
         _WORKING_FOR.reset(token)
 
 
+def working_for() -> Optional[Tuple[str, List[str]]]:
+    """(tenant, sessions) of the mission the running code works for; None when it works for none."""
+    from guardianhub.agents import mission_usage, observability
+    for ctx in (observability.MISSION.get(), mission_usage.COUNT_FOR.get()):
+        if ctx and ctx.get("tenant_id") and ctx.get("session_id"):
+            return str(ctx["tenant_id"]), [str(ctx["session_id"])]
+    return _WORKING_FOR.get()
+
+
 async def purpose_entities() -> Optional[List[str]]:
     """The kinds of data the current mission's purpose has masked; None when there is no mission or its purpose lists
     none. Raises PrivacyUnavailable when the mission can't be read: its purpose may ask for more than the default."""
-    from guardianhub.agents import mission_ledger, mission_stop, mission_usage, observability
-    where = _WORKING_FOR.get()
-    for ctx in (observability.MISSION.get(), mission_usage.COUNT_FOR.get()):
-        if ctx and ctx.get("tenant_id") and ctx.get("session_id"):
-            where = (str(ctx["tenant_id"]), [str(ctx["session_id"])])
-            break
+    from guardianhub.agents import mission_ledger, mission_stop
+    where = working_for()
     if not where or not mission_ledger.ledger_enabled():
         return None
     for session in where[1]:

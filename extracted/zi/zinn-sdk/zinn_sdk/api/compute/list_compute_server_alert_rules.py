@@ -74,9 +74,11 @@ def sync_detailed(
     """The alert rules on your server.
 
      The rules that e-mail you when a reading stays over a line for a while, for example CPU over 90
-    percent for 10 minutes. `firingSince` is set while a rule is over its line and has already told you
-    (one message per episode; it clears when the reading drops back). Requires `sites.view`; `404` for a
-    server that is not the caller's or not built by the platform.
+    percent for 10 minutes. Most servers that report their disk start with two rules the platform adds
+    once: disk over 80 and over 95 percent for 15 minutes. They can be paused or deleted like any other.
+    `firingSince` is set while a rule is over its line and has already told you (one message per
+    episode; it clears when the reading drops back). Requires `sites.view`; `404` for a server that is
+    not the caller's or not built by the platform.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -109,9 +111,11 @@ def sync(
     """The alert rules on your server.
 
      The rules that e-mail you when a reading stays over a line for a while, for example CPU over 90
-    percent for 10 minutes. `firingSince` is set while a rule is over its line and has already told you
-    (one message per episode; it clears when the reading drops back). Requires `sites.view`; `404` for a
-    server that is not the caller's or not built by the platform.
+    percent for 10 minutes. Most servers that report their disk start with two rules the platform adds
+    once: disk over 80 and over 95 percent for 15 minutes. They can be paused or deleted like any other.
+    `firingSince` is set while a rule is over its line and has already told you (one message per
+    episode; it clears when the reading drops back). Requires `sites.view`; `404` for a server that is
+    not the caller's or not built by the platform.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -139,9 +143,11 @@ async def asyncio_detailed(
     """The alert rules on your server.
 
      The rules that e-mail you when a reading stays over a line for a while, for example CPU over 90
-    percent for 10 minutes. `firingSince` is set while a rule is over its line and has already told you
-    (one message per episode; it clears when the reading drops back). Requires `sites.view`; `404` for a
-    server that is not the caller's or not built by the platform.
+    percent for 10 minutes. Most servers that report their disk start with two rules the platform adds
+    once: disk over 80 and over 95 percent for 15 minutes. They can be paused or deleted like any other.
+    `firingSince` is set while a rule is over its line and has already told you (one message per
+    episode; it clears when the reading drops back). Requires `sites.view`; `404` for a server that is
+    not the caller's or not built by the platform.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -172,9 +178,11 @@ async def asyncio(
     """The alert rules on your server.
 
      The rules that e-mail you when a reading stays over a line for a while, for example CPU over 90
-    percent for 10 minutes. `firingSince` is set while a rule is over its line and has already told you
-    (one message per episode; it clears when the reading drops back). Requires `sites.view`; `404` for a
-    server that is not the caller's or not built by the platform.
+    percent for 10 minutes. Most servers that report their disk start with two rules the platform adds
+    once: disk over 80 and over 95 percent for 15 minutes. They can be paused or deleted like any other.
+    `firingSince` is set while a rule is over its line and has already told you (one message per
+    episode; it clears when the reading drops back). Requires `sites.view`; `404` for a server that is
+    not the caller's or not built by the platform.
 
     Args:
         server_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

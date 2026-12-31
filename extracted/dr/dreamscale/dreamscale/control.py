@@ -31,7 +31,7 @@ _GATEWAY_STATUSES = frozenset({502, 503, 504})
 @dataclass(frozen=True)
 class DataPlane:
     transport: str
-    url: str
+    url: str = ""
 
     @classmethod
     def from_json(cls, data: dict[str, Any] | None) -> DataPlane | None:
@@ -39,6 +39,8 @@ class DataPlane:
             return None
         transport = str(data.get("transport") or "")
         url = str(data.get("url") or "")
+        if transport == "control_plane_relay":
+            return cls(transport=transport, url=url)
         if transport != "wss_tunnel" or not url:
             raise ValueError("unsupported session data-plane descriptor")
         return cls(transport=transport, url=url)

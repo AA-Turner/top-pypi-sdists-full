@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 
 import torch
 
@@ -20,22 +21,13 @@ from tkv.runtime.bypass_slot import UNIFORM_16BIT, BypassKVSlot, bypass_kv_slot
 logger = logging.getLogger(__name__)
 
 # -- Process-global tkv-bypass mode flag ----------------------------------
-# tkv-bypass (--kv-cache-dtype=tkv-bypass) is a WHOLE-RUN mode: every
-# attention layer serves an uncompressed bf16 KV slab (no codec, no
-# calibration). vLLM's KV-cache reshape path
-# (``gpu/attn_utils.py::_reshape_kv_cache``) calls ``get_kv_cache_shape``
-# on DENSE (non-hybrid) models WITHOUT threading the kv_cache_spec through
-# AND with ``cache_dtype_str`` coerced to "auto" (our spec's kv_quant_mode
-# is NONE) -- so neither the ``cache_dtype_str`` nor the ``spec.dtype``
-# bypass discriminators fire, and the slot-shape math wrongly falls into
-# the codec bit-width path (which demands TKV_BITS). Hybrid models (e.g.
-# Qwen3.5) happen to hit a different reshape site that DOES pass the spec,
-# masking the bug. A per-run global set at impl-construction time is the
-# only signal available at every call site regardless of arch.
-# ``TkvAttentionImpl`` sets it when it builds the bypass path;
-# ``get_kv_cache_shape`` checks it first.
+# tkv-bypass is a WHOLE-RUN mode: every layer serves an uncompressed 16-bit slab.
+# vLLM reshapes a dense model's KV cache without the cache spec and with the dtype
+# coerced to "auto", so ``get_kv_cache_shape`` cannot see the mode in its arguments:
+# it reads this global first, which ``TkvAttentionImpl`` sets.
 _BYPASS_MODE_ACTIVE = False
 _BYPASS_CACHE_DTYPES = ("tkv-bypass", "tkv-bf16")
+_BYPASS_PROBES: list[Callable[[], bool]] = []
 
 
 def mark_bypass_active() -> None:
@@ -44,18 +36,22 @@ def mark_bypass_active() -> None:
     _BYPASS_MODE_ACTIVE = True
 
 
+def register_bypass_probe(probe: Callable[[], bool]) -> None:
+    "Register an engine-specific predicate consulted by ``bypass_mode_active``."
+    if probe not in _BYPASS_PROBES:
+        _BYPASS_PROBES.append(probe)
+
+
 def bypass_mode_active() -> bool:
     "Return whether tkv-bypass / tkv-bf16 mode is active."
     if _BYPASS_MODE_ACTIVE:
         return True
-    try:
-        from vllm.config import get_current_vllm_config
-
-        cc = getattr(get_current_vllm_config(), "cache_config", None)
-        if getattr(cc, "cache_dtype", None) in _BYPASS_CACHE_DTYPES:
-            return True
-    except Exception:
-        pass
+    for probe in _BYPASS_PROBES:
+        try:
+            if probe():
+                return True
+        except Exception:
+            pass
     return False
 
 
@@ -144,6 +140,7 @@ class BypassBf16Attend:
             _stream_capturing,
             emit_provenance,
         )
+        from tkv.runtime._autotune_first_use import first_use_refused, shape_name
         from tkv.runtime.autotune import _select_picks
 
         if not tkv_flags().autotune_splits:
@@ -153,6 +150,8 @@ class BypassBf16Attend:
         table = _AUTOTUNE_TABLES.get(fp)
         regime = "cache-hit" if table is not None else None
         resolution: dict | None = None
+        if table is None and first_use_refused(shape_name(wrapper, kv_cache)):
+            return None, None, None, None
         if table is None:
             table = _load_cached_table(fp)
             if table is not None:

@@ -71,6 +71,7 @@ class SimplePOP3Retriever(POP3RetrieverBase, POP3initMixIn):
         ConfPassword(name='password', required=False, default=None),
         ConfTupleOfStrings(name='password_command', required=False, default=()),
         ConfBool(name='use_xoauth2', required=False, default=False),
+        ConfBool(name='use_scram', required=False, default=False),
         ConfBool(name='use_apop', required=False, default=False),
         ConfBool(name='delete_dup_msgids', required=False, default=False),
     )
@@ -106,6 +107,7 @@ class SimplePOP3SSLRetriever(POP3RetrieverBase, POP3SSLinitMixIn):
         ConfPassword(name='password', required=False, default=None),
         ConfTupleOfStrings(name='password_command', required=False, default=()),
         ConfBool(name='use_xoauth2', required=False, default=False),
+        ConfBool(name='use_scram', required=False, default=False),
         ConfBool(name='use_apop', required=False, default=False),
         ConfBool(name='delete_dup_msgids', required=False, default=False),
         ConfFile(name='keyfile', required=False, default=None),
@@ -192,6 +194,7 @@ class BrokenUIDLPOP3Retriever(BrokenUIDLPOP3RetrieverBase, POP3initMixIn):
         ConfPassword(name='password', required=False, default=None),
         ConfTupleOfStrings(name='password_command', required=False, default=()),
         ConfBool(name='use_xoauth2', required=False, default=False),
+        ConfBool(name='use_scram', required=False, default=False),
         ConfBool(name='use_apop', required=False, default=False),
     )
     received_with = 'POP3'
@@ -224,6 +227,7 @@ class BrokenUIDLPOP3SSLRetriever(BrokenUIDLPOP3RetrieverBase, POP3SSLinitMixIn):
         ConfPassword(name='password', required=False, default=None),
         ConfTupleOfStrings(name='password_command', required=False, default=()),
         ConfBool(name='use_xoauth2', required=False, default=False),
+        ConfBool(name='use_scram', required=False, default=False),
         ConfBool(name='use_apop', required=False, default=False),
         ConfFile(name='keyfile', required=False, default=None),
         ConfFile(name='certfile', required=False, default=None),
@@ -263,6 +267,7 @@ class MultidropPOP3Retriever(MultidropPOP3RetrieverBase, POP3initMixIn):
         ConfPassword(name='password', required=False, default=None),
         ConfTupleOfStrings(name='password_command', required=False, default=()),
         ConfBool(name='use_xoauth2', required=False, default=False),
+        ConfBool(name='use_scram', required=False, default=False),
         ConfBool(name='use_apop', required=False, default=False),
         ConfString(name='envelope_recipient'),
     )
@@ -298,6 +303,7 @@ class MultidropPOP3SSLRetriever(MultidropPOP3RetrieverBase, POP3SSLinitMixIn):
         ConfPassword(name='password', required=False, default=None),
         ConfTupleOfStrings(name='password_command', required=False, default=()),
         ConfBool(name='use_xoauth2', required=False, default=False),
+        ConfBool(name='use_scram', required=False, default=False),
         ConfBool(name='use_apop', required=False, default=False),
         ConfString(name='envelope_recipient'),
         ConfFile(name='keyfile', required=False, default=None),
@@ -347,6 +353,7 @@ class MultidropSDPSRetriever(SimplePOP3Retriever, POP3initMixIn):
         ConfPassword(name='password', required=False, default=None),
         ConfTupleOfStrings(name='password_command', required=False, default=()),
         ConfBool(name='use_xoauth2', required=False, default=False),
+        ConfBool(name='use_scram', required=False, default=False),
         # Demon apparently doesn't support APOP
         ConfBool(name='use_apop', required=False, default=False),
     )
@@ -412,6 +419,7 @@ class SimpleIMAPRetriever(IMAPRetrieverBase, IMAPinitMixIn):
         ConfBool(name='use_cram_md5', required=False, default=False),
         ConfBool(name='use_kerberos', required=False, default=False),
         ConfBool(name='use_xoauth2', required=False, default=False),
+        ConfBool(name='use_scram', required=False, default=False),
         ConfString(name='imap_search', required=False, default=None),
         ConfString(name='imap_on_delete', required=False, default=None),
         ConfBool(name='imap_id_extension', required=False, default=False),
@@ -465,6 +473,7 @@ class SimpleIMAPSSLRetriever(IMAPRetrieverBase, IMAPSSLinitMixIn):
         ConfBool(name='use_cram_md5', required=False, default=False),
         ConfBool(name='use_kerberos', required=False, default=False),
         ConfBool(name='use_xoauth2', required=False, default=False),
+        ConfBool(name='use_scram', required=False, default=False),
         ConfString(name='ssl_cert_hostname', required=False, default=None),
         ConfString(name='imap_search', required=False, default=None),
         ConfString(name='imap_on_delete', required=False, default=None),
@@ -513,6 +522,7 @@ class MultidropIMAPRetriever(MultidropIMAPRetrieverBase, IMAPinitMixIn):
         ConfBool(name='use_cram_md5', required=False, default=False),
         ConfBool(name='use_kerberos', required=False, default=False),
         ConfBool(name='use_xoauth2', required=False, default=False),
+        ConfBool(name='use_scram', required=False, default=False),
         ConfString(name='envelope_recipient'),
         ConfString(name='imap_search', required=False, default=None),
         ConfString(name='imap_on_delete', required=False, default=None),
@@ -567,6 +577,7 @@ class MultidropIMAPSSLRetriever(MultidropIMAPRetrieverBase, IMAPSSLinitMixIn):
         ConfBool(name='use_cram_md5', required=False, default=False),
         ConfBool(name='use_kerberos', required=False, default=False),
         ConfBool(name='use_xoauth2', required=False, default=False),
+        ConfBool(name='use_scram', required=False, default=False),
         ConfString(name='envelope_recipient'),
         ConfString(name='ssl_cert_hostname', required=False, default=None),
         ConfString(name='imap_search', required=False, default=None),
@@ -610,24 +621,40 @@ class SimpleLocalRetriever(RetrieverSkeleton):
         self.received_from = 'localhost'
 
     def select_mailbox(self, mailbox):
-        self.mailbox_selected = mailbox
+        paths = {}
+        sizes = {}
+        try:
+            with os.scandir(self.conf['path']) as entries:
+                for entry in sorted(entries, key=lambda item: item.name):
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
+                    info = entry.stat(follow_symlinks=False)
+                    key = self._file_id(entry.name, info)
+                    paths[key] = entry.path
+                    sizes[key] = info.st_size
+        except OSError as error:
+            raise getmailOperationError(str(error)) from error
+        # Refresh the on-disk history only after a successful scan. Pending
+        # deliveries are tracked separately and must survive until quit().
+        self.oldmail = {}
         self.read_oldmailfile(mailbox)
-        self.paths = {}
-        with os.scandir(self.conf['path']) as entries:
-            for entry in sorted(entries, key=lambda item: item.name):
-                if not entry.is_file(follow_symlinks=False):
-                    continue
-                info = entry.stat(follow_symlinks=False)
-                key = self._file_id(entry.name, info)
-                self.paths[key] = entry.path
-                self.msgsizes[key] = info.st_size
-                self.msgnum_by_msgid[key] = len(self.paths)
-        self.sorted_msgnum_msgid = [(num, key) for key, num in self.msgnum_by_msgid.items()]
+        self.mailbox_selected = mailbox
+        self.headercache.clear()
+        self.paths = paths
+        self.msgsizes = sizes
+        self.sorted_msgnum_msgid = list(enumerate(paths, start=1))
+        self.msgnum_by_msgid = {key: num for num, key in self.sorted_msgnum_msgid}
 
     @staticmethod
     def _file_id(name, info):
         return '%s-%x-%x-%x-%x' % (os.fsencode(name).hex(), info.st_dev,
                                      info.st_ino, info.st_mtime_ns, info.st_size)
+
+    def _message_path(self, msgid):
+        try:
+            return self.paths[msgid]
+        except KeyError:
+            raise getmailOperationError('no such message ID %s' % msgid) from None
 
     def _check_file(self, msgid, info):
         if (not stat.S_ISREG(info.st_mode) or
@@ -636,7 +663,7 @@ class SimpleLocalRetriever(RetrieverSkeleton):
 
     def _getmsgbyid(self, msgid):
         try:
-            descriptor = os.open(self.paths[msgid], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            descriptor = os.open(self._message_path(msgid), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(descriptor, 'rb') as message:
                 self._check_file(msgid, os.fstat(descriptor))
                 result = Message(fromfile=message)
@@ -648,7 +675,7 @@ class SimpleLocalRetriever(RetrieverSkeleton):
     _getheaderbyid = _getmsgbyid
 
     def _flagmsgbyid(self, msgid):
-        path = self.paths[msgid]
+        path = self._message_path(msgid)
         try:
             self._check_file(msgid, os.lstat(path))
             os.unlink(path)

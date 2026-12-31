@@ -896,6 +896,27 @@ class CostTracker:
         return {"cost_usd": float(row[0] or 0.0), "calls": int(row[1] or 0),
                 "input_tokens": int(row[2] or 0), "output_tokens": int(row[3] or 0)}
 
+    async def get_run_step_costs(self, run_id: str) -> dict[str, float]:
+        """Spend of one stored workflow run per step (WFL1-03): true totals over
+        every cost row whose ``run_step`` names the run, summed over the step's
+        turns and attempts. A step with no row is absent, not zero."""
+        if not run_id:
+            return {}
+        pattern = run_id.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"
+        # P2.2: pure SELECT — read-replica path.
+        cursor = await self._db_read.execute(
+            "SELECT run_step, COALESCE(SUM(estimated_cost), 0) FROM cost_log "
+            "WHERE run_step LIKE ? ESCAPE '\\' GROUP BY run_step",
+            (pattern,),
+        )
+        out: dict[str, float] = {}
+        for run_step, cost in await cursor.fetchall():
+            parts = str(run_step or "").split("/")
+            if len(parts) < 3 or parts[0] != run_id or not parts[1]:
+                continue
+            out[parts[1]] = out.get(parts[1], 0.0) + float(cost or 0.0)
+        return out
+
     async def get_caller_costs(self, callers: list[str], since_iso: str) -> dict[str, dict]:
         """Spend per caller since ``since_iso``: ``{caller: {cost_usd, calls,
         input_tokens, output_tokens}}``, true totals, every requested caller

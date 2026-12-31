@@ -7,9 +7,6 @@ from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from ..exceptions import APIError, RawModeCheckError
 
-# The schema read is ``FeatureConfig.load``'s, so it drops the same columns.
-from ..training.features import _EXCLUDED_COLUMNS  # pyright: ignore[reportPrivateUsage]
-
 from ..utils.errors import format_exception
 
 if TYPE_CHECKING:
@@ -31,9 +28,23 @@ LABEL_COLUMN = "label"
 SCHEMA_PATH = "dataset/global_meta_data/"
 
 
+#: The ingestor's bookkeeping columns, which this read and ``FeatureConfig.load`` both drop.
+EXCLUDED_COLUMNS = {
+    "id",
+    "created_at",
+    "updated_at",
+    "status",
+    "data_intent",
+    "data_id",
+    "filename",
+    "extension",
+    "annotation",
+    "ingestor_id",
+}
+
 
 def dataset_schema(
-    client: SchemaClient, dataset_id: str, excluded: Collection[str] = _EXCLUDED_COLUMNS
+    client: SchemaClient, dataset_id: str, excluded: Collection[str] = EXCLUDED_COLUMNS
 ) -> dict[str, Any]:
     """The dataset's columns and their stored types, in schema order, less the
     ingestor bookkeeping columns ``excluded`` (the label is kept).

@@ -115,7 +115,7 @@ class UploadQueueMixin:
         content_type: str | None = None,
         kind: str | None = None,
         meta: dict | None = None,
-        span_id: str | None = None,
+        timeline_event_id: str | None = None,
         step_index: int | None = None,
         run_ref: str | None = None,
         require_staged: bool = False,
@@ -157,7 +157,7 @@ class UploadQueueMixin:
                 content_type=content_type,
                 kind=kind,
                 meta=meta,
-                span_id=span_id,
+                timeline_event_id=timeline_event_id,
                 step_index=step_index,
                 run_ref=run_ref,
             )
@@ -172,7 +172,7 @@ class UploadQueueMixin:
             "content_type": content_type,
             "kind": kind,
             "meta": meta,
-            "span_id": span_id,
+            "timeline_event_id": timeline_event_id,
             "step_index": step_index,
             "src_path": os.path.abspath(src_path),
         }

@@ -13,9 +13,15 @@ without a WebUI (for example a CCU replacement that serves no ``/config/img``)
 can still show them. Subdirectories are kept: eleven ``device_icons`` entries
 point at ``coupling/<name>.png``.
 
+Images of the homebrew devices (``hb-*.png``) are not copied unless they are
+Apache 2.0: per OpenCCU-Base's ``licenses/licenses.md`` the others come from
+Icons8 and Flaticon and keep those licenses (see ``NOTICE.md``). The output tree
+carries this project's own drawings under the same names instead; their sources
+are in ``artwork/homebrew_device_images/`` and a run leaves them alone.
+
 After copying, every filename referenced by ``device_icons`` must exist in the
 output tree. A missing file is listed and the run fails with a non-zero exit
-code; nothing is guessed or filtered away.
+code; a new homebrew image has to be drawn first.
 
 Usage:
     OPENCCUBASE_PATH=/path/to/OpenCCU-Base openccu-extract-device-images
@@ -48,6 +54,11 @@ _OUTPUT_SUBDIR = "device_images/250"
 # Archive carrying the device model -> image filename table.
 _TRANSLATION_ARCHIVE = "translation_extract.json.gz"
 _DEVICE_ICONS_KEY = "device_icons"
+
+# Images of the homebrew devices, and the ones among them that are Apache 2.0
+# (OpenCCU-Base licenses/licenses.md, section "Third-party icons").
+_THIRD_PARTY_PREFIX = "hb-"
+_THIRD_PARTY_ALLOWED_PREFIXES = ("hb-lc-bl2-rd", "hb-cdl-6")
 
 # Default output directory (relative to project root)
 _DEFAULT_OUTPUT_DIR = str(Path(__file__).resolve().parent.parent / "data")
@@ -86,20 +97,30 @@ def _resolve_www_root(base_path: Path) -> Path:
     return base_path / "www"
 
 
+def is_excluded(filename: str) -> bool:
+    """Return True for an upstream image that is not copied; the tree has an own drawing instead."""
+    name = filename.rsplit("/", 1)[-1].lower()
+    return name.startswith(_THIRD_PARTY_PREFIX) and not name.startswith(_THIRD_PARTY_ALLOWED_PREFIXES)
+
+
 def copy_images(source_dir: Path, target_dir: Path) -> list[str]:
     """
-    Copy every ``*.png`` below ``source_dir`` to ``target_dir``, byte-identical.
+    Copy the ``*.png`` files below ``source_dir`` to ``target_dir``, byte-identical.
 
-    The target is cleared first so an image removed upstream does not linger.
+    Images for which ``is_excluded`` holds are skipped, and the own drawings of
+    those names in ``target_dir`` are kept.
+
+    Everything else in the target is cleared first so an image removed upstream does not linger.
     Return the copied paths relative to ``target_dir`` (POSIX separators, sorted).
     """
-    if target_dir.exists():
-        shutil.rmtree(target_dir)
+    for old in target_dir.rglob("*"):
+        if old.is_file() and not is_excluded(old.name):
+            old.unlink()
     copied: list[str] = []
     for src in sorted(source_dir.rglob("*.png")):
-        if not src.is_file():
-            continue
         rel = src.relative_to(source_dir)
+        if not src.is_file() or is_excluded(rel.as_posix()):
+            continue
         dst = target_dir / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         # copyfile copies content only; no metadata, so the committed tree
@@ -163,7 +184,8 @@ def main() -> int:
         print(f"ERROR: {archive_path} not found; run the translation extractor first.", file=sys.stderr)
         return 1
     device_icons = load_device_icons(archive_path)
-    missing = missing_images(device_icons, set(copied))
+    available = {path.relative_to(target_dir).as_posix() for path in target_dir.rglob("*.png")}
+    missing = missing_images(device_icons, available)
     if missing:
         print(
             f"ERROR: {len(missing)} image(s) referenced by {_DEVICE_ICONS_KEY} are missing:",
@@ -173,8 +195,10 @@ def main() -> int:
             print(f"  {filename}  (models: {', '.join(models)})", file=sys.stderr)
         return 1
 
-    referenced = len(set(device_icons.values()))
-    print(f"  all {referenced} images referenced by {len(device_icons)} {_DEVICE_ICONS_KEY} entries present")
+    referenced = set(device_icons.values())
+    drawings = sum(is_excluded(filename) for filename in referenced)
+    print(f"  all {len(referenced)} images referenced by {len(device_icons)} {_DEVICE_ICONS_KEY} entries present")
+    print(f"  {drawings} of them are own drawings")
     print("\nDone.")
     return 0
 

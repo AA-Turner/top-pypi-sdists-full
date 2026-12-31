@@ -4,6 +4,9 @@ from __future__ import annotations
 import os
 import re
 from typing import Any, Callable
+
+from probe.generated.api_paths import EDGES, RUN
+from probe.generated.units import SECONDS_PER_MINUTE
 from ... import errors
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ...secret_gate import CredentialBlocked
@@ -20,7 +23,7 @@ _PERMANENT_STATUSES = {501}
 #: How long one op may keep failing transiently, from its first failure on the wall clock,
 #: before the drain treats it as permanent (plan 0.6), so one poison op cannot park its run's
 #: writes forever. A count let the poll rate decide; a day outlasts any outage worth waiting out.
-TRANSIENT_BUDGET_SECONDS = 24 * 60 * 60.0
+TRANSIENT_BUDGET_SECONDS = 24 * SECONDS_PER_MINUTE * 60.0
 
 
 #: The server's answer when another write of the same run held its write lock past the wait (`MetricWriteBusy`,
@@ -189,7 +192,7 @@ def _run_exists_now() -> Callable[[dict], bool | None]:
             answers[key] = None
             return None
         try:
-            client.transport.request("GET", f"/v1/runs/{quote(str(op.get('run_ref')), safe='')}")
+            client.transport.request("GET", RUN.format(run_ref=quote(str(op.get('run_ref')), safe='')))
             answer = True
         except errors.NotFoundError as exc:
             answer = False if errors.names_no_such_run(exc) else None
@@ -227,7 +230,7 @@ def _edge_already_there(op: dict, exc: Exception) -> bool:
     delivery logs it (a dead letter would hold the outbox for a human over an annotation)."""
     if op.get("correlation"):
         return False
-    if not is_http_op(op) or op.get("method") != "POST" or op.get("path") != "/v1/edges":
+    if not is_http_op(op) or op.get("method") != "POST" or op.get("path") != EDGES:
         return False
     return edge_already_exists(exc)
 
@@ -330,7 +333,7 @@ def _resolve_queued_edge_ends(client, method: str, path: str, body: Any, cache: 
     """A queued `POST /v1/edges` body a 422 just rejected, its run petname and project or experiment slug ends
     named by id (`_resolve_queued_run_ref`, which raises `RefNotFound`), or None to re-raise it. `lineage add`
     queues an end as typed when Probe did not answer its lookup (outbox T9.12, D4); the route takes only ids."""
-    if method.upper() != "POST" or path.partition("?")[0] != "/v1/edges" or not isinstance(body, dict):
+    if method.upper() != "POST" or path.partition("?")[0] != EDGES or not isinstance(body, dict):
         return None
     resolved = dict(body)
     for side in ("source", "target"):

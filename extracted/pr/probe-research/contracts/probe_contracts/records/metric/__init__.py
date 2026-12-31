@@ -2,6 +2,6 @@
 
 from .metric import Metric
 from .point import MetricNonFinite, MetricPoint
-from .vocabulary import MetricGoal, ValueSource
+from .vocabulary import MetricAgg, MetricGoal, ValueSource
 
-__all__ = ["Metric", "MetricGoal", "MetricNonFinite", "MetricPoint", "ValueSource"]
+__all__ = ["Metric", "MetricAgg", "MetricGoal", "MetricNonFinite", "MetricPoint", "ValueSource"]

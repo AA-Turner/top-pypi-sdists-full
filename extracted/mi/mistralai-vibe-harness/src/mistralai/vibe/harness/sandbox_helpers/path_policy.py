@@ -5,10 +5,11 @@ import errno
 import os
 import re
 import tempfile
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from os import PathLike
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from .results import SandboxToolError
 
@@ -16,6 +17,11 @@ _TEMPORARY_PATH = Path("/tmp")
 _SYSTEM_WORKSPACE_ALIAS_ROOTS: tuple[Path, ...] = (Path("/var"),)
 HOST_FILES_FOLDER_NAME = "mistral-vibe-harness-local-host-files"
 """The folder, under `/tmp` or the system temporary folder, where a host sandbox writes files."""
+HELPER_FOLDER_NAME = "sandbox-helpers"
+"""The folder, in the system temporary folder, that holds each installed helper version.
+
+Its name ends with `-<uid>` where the system has user ids.
+"""
 _GIT_BASH_DRIVE_PATH = re.compile(r"/([A-Za-z])(?:[/\\](.*))?")
 
 
@@ -252,10 +258,21 @@ def resolve_outside_default_scope_path(
     return ResolvedFileToolPath(path=target, root=Path(target.anchor))
 
 
+def trusted_runtime_folders(request: Mapping[str, object]) -> tuple[Path, ...]:
+    """The folders the host names, besides the helper's own, that the sandbox runs from."""
+    value = request.get("runtime_folders", [])
+    if not isinstance(value, list) or not all(
+        isinstance(folder, str) and PurePosixPath(folder).is_absolute() for folder in value
+    ):
+        raise RuntimeError("trusted runtime folders must be a list of absolute POSIX paths")
+    return tuple(Path(folder) for folder in value)
+
+
 def resolve_file_tool_path(
     workspace: Path,
     requested: str,
     *,
+    runtime_folders: tuple[Path, ...] = (),
     extra_roots: Sequence[Path] = (),
     allow_outside_default_scope: bool = False,
     authorized_path: Path | None = None,
@@ -265,6 +282,11 @@ def resolve_file_tool_path(
     When ``allow_outside_default_scope`` is true (only from one explicit local approval
     answer), require and use the approval-time canonical absolute ``authorized_path``
     against its filesystem anchor rather than re-resolving ``requested`` at execution time.
+
+    A path in the helper folder or in one of `runtime_folders` is refused, approved or not: the
+    sandbox runs code and reads settings from them. A file tool passes
+    `trusted_runtime_folders(request)`; only a caller outside the helper, such as an approval
+    check, leaves them out.
     """
     if not requested.strip():
         raise SandboxToolError(
@@ -285,8 +307,7 @@ def resolve_file_tool_path(
             root=Path(authorized_path.anchor),
             check_junctions=True,
         )
-        resolved.reject_symbolic_links()
-        return resolved
+        return _reachable(resolved, requested, runtime_folders)
 
     workspace_root = workspace.resolve(strict=True)
     temporary_root = _resolved_temporary_root()
@@ -307,8 +328,7 @@ def resolve_file_tool_path(
                 resolved = ResolvedFileToolPath(path=lexical, root=root, is_temporary=True)
                 break
     if resolved is not None:
-        resolved.reject_symbolic_links()
-        return resolved
+        return _reachable(resolved, requested, runtime_folders)
 
     if supplied.is_absolute():
         allowed = "/tmp" if host_files_root is None else str(host_files_root)
@@ -325,6 +345,13 @@ def resolve_file_tool_path(
     )
 
 
+def helper_folder() -> Path:
+    """The folder the sandbox runs the installed helper from, for every helper version."""
+    uid = os.getuid() if hasattr(os, "getuid") else None
+    name = HELPER_FOLDER_NAME if uid is None else f"{HELPER_FOLDER_NAME}-{uid}"
+    return Path(tempfile.gettempdir()) / name
+
+
 def system_temporary_host_files_parent() -> Path:
     """Where a host sandbox writes the files it holds, such as skills, on a host without `/tmp`.
 
@@ -332,6 +359,74 @@ def system_temporary_host_files_parent() -> Path:
     system temporary folder, which holds other applications' files.
     """
     return Path(tempfile.gettempdir()) / HOST_FILES_FOLDER_NAME
+
+
+def _reachable(
+    resolved: ResolvedFileToolPath, requested: str, runtime_folders: tuple[Path, ...]
+) -> ResolvedFileToolPath:
+    """The path, unless a symbolic link or a runtime folder stands in its way.
+
+    The sandbox runs code and reads settings from its runtime folders, so the file tools never
+    reach them.
+    """
+    resolved.reject_symbolic_links()
+    for folder in (helper_folder(), *runtime_folders):
+        if _is_within(resolved.path, folder):
+            raise SandboxToolError(
+                "invalid_path",
+                f"Path is in a runtime folder of the sandbox: {requested}",
+                details={"path": requested},
+            )
+    return resolved
+
+
+def _is_within(path: Path, folder: Path) -> bool:
+    """Whether `path` is `folder` or below it, by name or as the same folder on disk.
+
+    While `folder` does not exist, `path` reaches it through the same existing folder on disk,
+    then its missing names in any case or Unicode form: a file system that does not tell those
+    apart would create it under the spelling `path` gives.
+    """
+    canonical = Path(os.path.realpath(folder))
+    if _relative_to(path, canonical) is not None:
+        return True
+    try:
+        folder_status = folder.stat()
+    except OSError:
+        return _reaches_missing_folder(path, canonical)
+    for ancestor in (path, *path.parents):
+        try:
+            if os.path.samestat(ancestor.stat(), folder_status):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _reaches_missing_folder(path: Path, folder: Path) -> bool:
+    existing = folder
+    while True:
+        try:
+            existing_status = existing.stat()
+            break
+        except OSError:
+            if existing.parent == existing:
+                return False
+            existing = existing.parent
+    missing = [_folded_name(part) for part in folder.parts[len(existing.parts) :]]
+    for ancestor in (path, *path.parents):
+        try:
+            same = os.path.samestat(ancestor.stat(), existing_status)
+        except OSError:
+            continue
+        if same:
+            below = path.parts[len(ancestor.parts) :][: len(missing)]
+            return [_folded_name(part) for part in below] == missing
+    return False
+
+
+def _folded_name(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
 
 
 def _rewrite_temporary_prefix(

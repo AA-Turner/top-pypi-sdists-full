@@ -26,6 +26,7 @@ from ..models import (
     ModelResponseIdentified,
     ModelToolCallArgumentsDelta,
     ModelToolCallStartedDelta,
+    ModelUsageReported,
 )
 
 
@@ -212,6 +213,10 @@ async def provider_events_to_completion_stream(
     An event that carries reasoning and starts the answer is preceded by an
     `"answer_started"` progress item, so its reasoning is not counted against a
     compaction reasoning limit.
+
+    Usage that arrives before the provider said how the reply ends is also yielded at once,
+    merged with the usage before it, as `ModelUsageReported`: a call cut off before its
+    finished item still consumed it.
     """
 
     calls: dict[int, _ToolCallState] = {}
@@ -229,6 +234,14 @@ async def provider_events_to_completion_stream(
         if named != identity:
             identity = named
             yield ModelResponseIdentified(response_id=named[0], response_model=named[1])
+        if chunk.finish_reason is not None:
+            finish_reason = chunk.finish_reason
+        if chunk.usage is not None:
+            usage = _merge_usage(usage, chunk.usage)
+            if finish_reason is None:
+                # Before the chunk's output, so a cancel while publishing that output
+                # still counts the usage the provider already reported.
+                yield ModelUsageReported(usage=usage)
         if chunk.content_delta or (keep_empty_text and chunk.content_delta == ""):
             has_text = has_text or bool(chunk.content_delta and chunk.content_delta.strip())
             yield ModelAssistantContentDelta(
@@ -282,10 +295,6 @@ async def provider_events_to_completion_stream(
                 for fragment in state.pending_arguments:
                     yield ModelToolCallArgumentsDelta(call_id=state.call_id, json=fragment)
                 state.pending_arguments.clear()
-        if chunk.finish_reason is not None:
-            finish_reason = chunk.finish_reason
-        if chunk.usage is not None:
-            usage = _merge_usage(usage, chunk.usage)
 
     incomplete_calls = [index for index, state in calls.items() if not state.started]
     if incomplete_calls:

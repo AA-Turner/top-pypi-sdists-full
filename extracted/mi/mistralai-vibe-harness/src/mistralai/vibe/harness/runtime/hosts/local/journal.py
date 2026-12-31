@@ -1,12 +1,14 @@
 """Atomic JSON-file persistence for one locally owned Runtime Session."""
 
 import asyncio
+import contextlib
 import os
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import IO
 
+from ....sandbox_helpers.state_root import replace_file
 from ...capabilities.carried_catalog import share_tool_catalog
 from ...session import runtime_state
 from ...session.journal import SessionJournal
@@ -115,10 +117,12 @@ def replace_file_with(
             if fsync:
                 handle.flush()
                 os.fsync(handle.fileno())
-        os.replace(temporary_path, path)
+        replace_file(temporary_path, path)
+        temporary_path = None
     finally:
-        if temporary_path is not None and os.path.exists(temporary_path):
-            os.unlink(temporary_path)
+        if temporary_path is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(temporary_path)
 
 
 __all__ = [

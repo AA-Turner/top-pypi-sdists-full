@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Hardware/kernel-invariant SKU-keyed lookup and shipped defaults for autotune tables.
+"""Hardware/kernel-invariant SKU-keyed disk cache for autotune tables.
 
 Avoids brittle per-torch / per-commit fingerprint misses that force 25-40s boot
-sweeps by keying persisted and shipped split/MTP tables on hardware and kernel
-shape invariants ``(gpu_sku, num_sms, head_dim, gqa_ratio, k_bw, v_bw, block_m)``.
+sweeps by keying persisted split/MTP tables on hardware and kernel shape
+invariants ``(gpu_sku, num_sms, head_dim, gqa_ratio, k_bw, v_bw, block_m)``.
+Every table here is one a sweep on that card wrote; the package ships none.
 """
 
 from __future__ import annotations
 
 import dataclasses
-import functools
 import json
 import logging
 import re
@@ -19,9 +19,6 @@ from tkv.runtime._autotune_io import _atomic_write_text
 
 logger = logging.getLogger(__name__)
 
-_SKU_DEFAULTS_PATH = (
-    Path(__file__).resolve().parent.parent / "data" / "decode_tune" / "sku_defaults.json"
-)
 _SKU_CACHE_VERSION = 1
 
 
@@ -134,42 +131,6 @@ def _parse_mtp_table(raw_table: dict) -> dict[tuple[int, int], tuple[int, int]]:
     return out
 
 
-@functools.cache
-def _load_shipped_defaults(path: str = str(_SKU_DEFAULTS_PATH)) -> dict:
-    p = Path(path)
-    if not p.is_file():
-        return {"splits": [], "mtp": []}
-    try:
-        return json.loads(p.read_text(encoding="utf-8"))
-    except Exception:
-        logger.debug("tkv sku-autotune: failed to read %s", p, exc_info=True)
-        return {"splits": [], "mtp": []}
-
-
-def _entry_matches(entry: dict, key: SkuTuneKey) -> bool:
-    sku_match = entry.get("sku") == key.gpu_sku or (
-        bool(key.sm_arch) and entry.get("sm_arch") == key.sm_arch
-    )
-    if not sku_match:
-        return False
-    if int(entry.get("num_sms", 0)) not in (0, key.num_sms):
-        return False
-    if int(entry.get("head_dim", 0)) != key.head_dim:
-        return False
-    entry_gqa = int(entry.get("gqa_ratio", 0))
-    if entry_gqa not in (0, key.gqa_ratio):
-        return False
-    if int(entry.get("k_bw", 0)) != key.k_bw or int(entry.get("v_bw", 0)) != key.v_bw:
-        return False
-    if int(entry.get("sliding_window", 0)) != key.sliding_window:
-        return False
-    if str(entry.get("loader", "tkv")) != key.loader:
-        return False
-    if key.block_m > 1 and int(entry.get("block_m", 1)) != key.block_m:
-        return False
-    return True
-
-
 def _adapt_to_legal(
     table: dict[tuple[int, int], tuple[str, int, int, int, int]], legal: set | None
 ) -> dict[tuple[int, int], tuple[str, int, int, int, int]]:
@@ -195,12 +156,12 @@ def lookup_sku_splits_table(
     *,
     legal: set | None = None,
 ) -> tuple[dict[tuple[int, int], tuple[str, int, int, int, int]], str] | None:
-    """Return ``(table, source)`` from SKU-keyed disk cache or shipped defaults."""
+    """Return ``(table, source)`` from the SKU-keyed disk cache."""
     if key is None:
         return None
     from tkv.runtime import _autotune_cache
 
-    # 1. Writable or baked SKU-keyed disk cache (survives torch/commit changes).
+    # Writable or baked; survives torch/commit changes.
     disk_path = _autotune_cache._readable_table_path(_sku_disk_path(key))
     if disk_path is not None:
         try:
@@ -211,18 +172,7 @@ def lookup_sku_splits_table(
                     return parsed, "sku-disk"
         except Exception:
             logger.debug("tkv sku-autotune: disk read failed for %s", disk_path, exc_info=True)
-
-    # 2. Shipped hardware defaults (exact gqa_ratio preferred over wildcard 0).
-    shipped = _load_shipped_defaults().get("splits") or []
-    matches = [e for e in shipped if _entry_matches(e, key)]
-    if not matches:
-        return None
-    matches.sort(
-        key=lambda e: (e.get("sku") == key.gpu_sku, int(e.get("gqa_ratio", 0)) == key.gqa_ratio),
-        reverse=True,
-    )
-    parsed = _adapt_to_legal(_parse_splits_table(matches[0].get("table") or {}), legal)
-    return (parsed, "sku-shipped") if parsed else None
+    return None
 
 
 def save_sku_splits_table(
@@ -252,7 +202,7 @@ def save_sku_splits_table(
 def lookup_sku_mtp_table(
     key: SkuTuneKey | None,
 ) -> tuple[dict[tuple[int, int], tuple[int, int]], str] | None:
-    """Return ``(table, source)`` for an MTP verify shape from SKU disk cache or shipped defaults."""
+    """Return ``(table, source)`` for an MTP verify shape from the SKU disk cache."""
     if key is None or key.block_m <= 1:
         return None
     from tkv.runtime import _autotune_cache
@@ -267,17 +217,7 @@ def lookup_sku_mtp_table(
                     return parsed, "sku-disk"
         except Exception:
             logger.debug("tkv sku-autotune: mtp disk read failed for %s", disk_path, exc_info=True)
-
-    shipped = _load_shipped_defaults().get("mtp") or []
-    matches = [e for e in shipped if _entry_matches(e, key)]
-    if not matches:
-        return None
-    matches.sort(
-        key=lambda e: (e.get("sku") == key.gpu_sku, int(e.get("gqa_ratio", 0)) == key.gqa_ratio),
-        reverse=True,
-    )
-    parsed = _parse_mtp_table(matches[0].get("table") or {})
-    return (parsed, "sku-shipped") if parsed else None
+    return None
 
 
 def save_sku_mtp_table(

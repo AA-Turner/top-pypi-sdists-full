@@ -6,9 +6,23 @@ use crate::core::helpers::{
 use crate::core::model_input_projection::{
     ImageOmission, embedded_image, project_model_input_messages, project_model_input_request,
 };
+use crate::core::older_images::OlderImages;
 use crate::core::step_protocol::ModelMessageUpdate;
 use crate::core::wire::content::{ContentBlock, ImageSource, ResourceContents, is_source_image};
 use crate::core::wire::message::{AssistantPart, Message, StoredMessage, StoredMessageSource};
+
+/// Where the running Turn's input landed when a compaction rebuilt the history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RebuiltTurnInput {
+    /// Survived in the kept tail (whole or cut in place) at this index in the
+    /// rebuilt messages.
+    Kept(usize),
+    /// Was in the kept tail, then reduced into the view or omitted for size.
+    Reduced,
+    /// Was in the summarized prefix (or there was no running Turn input); it
+    /// may still appear among carried user messages.
+    Summarized,
+}
 
 /// Gives every message except the generated system prompt a Turn group, numbered from zero.
 ///
@@ -180,7 +194,15 @@ impl ModelContext {
     /// Replaces history with a compacted form that becomes Turn 0. A Turn in progress
     /// continues in that group, and later Turns count up from it. The group is unlabelled until
     /// [`Self::label_compacted_turn`] names its Turn.
-    pub(crate) fn replace_with_compacted(&mut self, mut messages: Vec<StoredMessage>) {
+    ///
+    /// `rebuilt_turn_input` records where the running Turn's input landed in `messages`, so
+    /// kept inputs (including cut or injected context inputs) keep their exact index, reduced
+    /// kept inputs clear `turn_input`, and summarized inputs look for their carried copy.
+    pub(crate) fn replace_with_compacted(
+        &mut self,
+        mut messages: Vec<StoredMessage>,
+        rebuilt_turn_input: RebuiltTurnInput,
+    ) {
         for message in &mut messages {
             normalize_images(message);
         }
@@ -191,10 +213,13 @@ impl ModelContext {
             message.turn_index = Some(0);
             message.turn_id = None;
         }
-        let turn_input = self.turn_input.and_then(|input| {
-            self.kept_input(input, &messages)
-                .or_else(|| self.carried_input(input, &messages))
-        });
+        let turn_input = match rebuilt_turn_input {
+            RebuiltTurnInput::Kept(index) => Some(index),
+            RebuiltTurnInput::Reduced => None,
+            RebuiltTurnInput::Summarized => self
+                .turn_input
+                .and_then(|input| self.carried_input(input, &messages)),
+        };
         self.replace_recording_input(messages, turn_input, 0);
     }
 
@@ -305,6 +330,36 @@ impl ModelContext {
         if replaced {
             self.mark_replaced();
         }
+    }
+
+    /// The images an omission replaces so that history fits a host's limit on the size of the
+    /// state it saves: each that holds its bytes, oldest first, but the newest `keep_latest`.
+    ///
+    /// The running Turn's input and the messages waiting for the next Turn keep their images:
+    /// a restore finds both again by their content. A source image holds no bytes and stays.
+    pub(crate) fn older_images(&self, keep_latest: usize) -> OlderImages {
+        let waiting_from = self.messages.len().saturating_sub(self.waiting_context);
+        let turn_input = self.turn_input;
+        OlderImages::choose(&self.messages, keep_latest, |index, message| {
+            !message.is_generated_system() && Some(index) != turn_input && index < waiting_from
+        })
+    }
+
+    /// Replaces the images `older` chose on this history with notes. Replacing keeps the
+    /// message count, as `replace_rejected_turn_input` does. Returns how many it replaced.
+    pub(crate) fn omit_images_chosen(&mut self, older: &OlderImages) -> usize {
+        let omitted = older.apply(&mut self.messages);
+        if omitted > 0 {
+            self.mark_replaced();
+        }
+        omitted
+    }
+
+    /// Replaces each image [`Self::older_images`] chooses with a note.
+    #[cfg(test)]
+    pub(crate) fn omit_older_images(&mut self, keep_latest: usize) -> usize {
+        let older = self.older_images(keep_latest);
+        self.omit_images_chosen(&older)
     }
 
     /// Restores the count of trailing messages waiting for the next Turn from a checkpoint.
@@ -676,9 +731,7 @@ impl ModelContext {
     /// and the carry keeps the newest user messages from the history, the oldest one perhaps
     /// cut. The input is the one with as many such messages after it as before the
     /// compaction; none when the carry left it out, or when it was injected context, which
-    /// the carry never keeps. The same count finds an input the rebuild cut in the middle
-    /// after the summary because it did not fit whole: its text changed, so the input no
-    /// longer matches where it was kept, but it stays a user message of the history.
+    /// the carry never keeps.
     fn carried_input(&self, input: usize, messages: &[StoredMessage]) -> Option<usize> {
         if !self.messages[input].is_sent_user_message() {
             return None;
@@ -769,7 +822,7 @@ fn omit_images(message: &mut StoredMessage) -> bool {
     changed
 }
 
-fn for_each_block(message: &mut Message, mut visit: impl FnMut(&mut ContentBlock)) {
+pub(super) fn for_each_block(message: &mut Message, mut visit: impl FnMut(&mut ContentBlock)) {
     match message {
         Message::System { content, .. }
         | Message::User { content, .. }
@@ -839,7 +892,7 @@ fn normalized_image_block(block: &ContentBlock) -> Option<ContentBlock> {
 
 /// The text history keeps in place of an omitted image: `note`, followed by the
 /// resource that holds the image when `uri` names one.
-fn omitted_image_note(note: &str, uri: Option<&str>) -> ContentBlock {
+pub(super) fn omitted_image_note(note: &str, uri: Option<&str>) -> ContentBlock {
     ContentBlock::text(match uri {
         Some(uri) => format!("{note} [resource: {uri}]"),
         None => note.to_string(),

@@ -1,12 +1,19 @@
 """Type stubs for the ironcalc native extension.
 
+# How the date serial numbers of a workbook map to calendar days:
+# "IronCalc" (serial 0 is 1899-12-30, negative serials are earlier dates, the default),
+# "Excel1900" (Excel's default, serial 1 is 1900-01-01 and 60 is its 29 February 1900)
+# or "Excel1904" (serial 0 is 1904-01-01)
+DateSystem = Literal["IronCalc", "Excel1900", "Excel1904"]
+
+
 Complex values (styles, conditional formatting rules, themes, ...) cross the
 Rust/Python boundary as plain dictionaries with the same shapes used by the
 IronCalc wasm bindings. The TypedDicts below describe the most common ones.
 """
 
 from enum import Enum
-from typing import Any, TypedDict
+from typing import Any, TypedDict, Literal
 
 __version__: str
 
@@ -55,6 +62,14 @@ class AlignmentDict(TypedDict, total=False):
     vertical: str  # "top", "center", "bottom", ...
     wrap_text: bool
 
+class FormattedCellDict(TypedDict):
+    # The formatted value, as get_formatted_cell_value returns it
+    text: str
+    # The color of the number format section ("[Red]", "[Color10]", ...) as
+    # "#RRGGBB", or None if it sets none. It takes precedence over the font
+    # color of the cell.
+    color: str | None
+
 class StyleDict(TypedDict, total=False):
     alignment: AlignmentDict | None
     num_fmt: str
@@ -73,6 +88,32 @@ class DefinedNameDict(TypedDict):
     name: str
     scope: int | None
     formula: str
+    hidden: bool
+    comment: str
+
+class NamedFunctionParameterDict(TypedDict):
+    name: str
+    description: str
+    optional: bool
+
+class NamedFunctionParameterInput(TypedDict, total=False):
+    name: str
+    description: str
+    optional: bool
+
+class NamedFunctionDict(TypedDict):
+    name: str
+    scope: int | None
+    hidden: bool
+    description: str
+    parameters: list[NamedFunctionParameterDict]
+    formula: str
+
+class NamedFunctionCheckDict(TypedDict):
+    name: str | None
+    parameters: list[str | None]
+    formula: list[str]
+    warnings: list[str]
 
 class SheetPropertiesDict(TypedDict, total=False):
     name: str
@@ -135,6 +176,13 @@ def create(
 def load_from_xlsx(
     file_path: str, locale: str = "en", tz: str = "UTC", language_id: str = "en"
 ) -> Model: ...
+def load_from_xlsx_bytes(
+    bytes: bytes,
+    name: str = "workbook",
+    locale: str = "en",
+    tz: str = "UTC",
+    language_id: str = "en",
+) -> Model: ...
 def load_from_icalc(file_name: str, language_id: str = "en") -> Model: ...
 def load_from_bytes(bytes: bytes, language_id: str = "en") -> Model: ...
 def create_user_model(
@@ -142,6 +190,13 @@ def create_user_model(
 ) -> UserModel: ...
 def create_user_model_from_xlsx(
     file_path: str, locale: str = "en", tz: str = "UTC", language_id: str = "en"
+) -> UserModel: ...
+def create_user_model_from_xlsx_bytes(
+    bytes: bytes,
+    name: str = "workbook",
+    locale: str = "en",
+    tz: str = "UTC",
+    language_id: str = "en",
 ) -> UserModel: ...
 def create_user_model_from_icalc(
     file_name: str, language_id: str = "en"
@@ -199,6 +254,9 @@ class Model:
     def get_cell_value_by_ref(self, cell_ref: str) -> None | str | float | bool: ...
     def get_cell_type(self, sheet: int, row: int, column: int) -> CellType: ...
     def get_formatted_cell_value(self, sheet: int, row: int, column: int) -> str: ...
+    def get_formatted_cell(
+        self, sheet: int, row: int, column: int
+    ) -> FormattedCellDict: ...
     def is_empty_cell(self, sheet: int, row: int, column: int) -> bool: ...
     def get_all_cells(self) -> list[tuple[int, int, int]]: ...
     def get_sheet_markup(self, sheet: int) -> str: ...
@@ -278,17 +336,59 @@ class Model:
     # Defined names
     def get_defined_name_list(self) -> list[DefinedNameDict]: ...
     def new_defined_name(
-        self, name: str, scope: int | None, formula: str
+        self,
+        name: str,
+        formula: str,
+        scope: int | None = None,
+        hidden: bool = False,
+        comment: str = "",
     ) -> None: ...
     def update_defined_name(
         self,
         name: str,
         scope: int | None,
         new_name: str,
-        new_scope: int | None,
         new_formula: str,
+        new_scope: int | None = None,
+        new_hidden: bool = False,
+        new_comment: str = "",
     ) -> None: ...
     def delete_defined_name(self, name: str, scope: int | None) -> None: ...
+
+    # Named functions
+    def get_named_function_list(self) -> list[NamedFunctionDict]: ...
+    def new_named_function(
+        self,
+        name: str,
+        formula: str,
+        parameters: list[NamedFunctionParameterInput] | None = None,
+        scope: int | None = None,
+        hidden: bool = False,
+        description: str = "",
+    ) -> None: ...
+    def update_named_function(
+        self,
+        name: str,
+        scope: int | None,
+        new_name: str,
+        new_formula: str,
+        new_parameters: list[NamedFunctionParameterInput] | None = None,
+        new_scope: int | None = None,
+        new_hidden: bool = False,
+        new_description: str = "",
+    ) -> None: ...
+    def delete_named_function(self, name: str, scope: int | None) -> None: ...
+    def check_named_function(
+        self,
+        name: str,
+        formula: str,
+        parameters: list[NamedFunctionParameterInput] | None = None,
+        scope: int | None = None,
+        description: str = "",
+        current_name: str | None = None,
+        current_scope: int | None = None,
+    ) -> NamedFunctionCheckDict: ...
+    def named_function_usage_count(self, name: str, scope: int | None) -> int: ...
 
     # Workbook properties
     def get_theme(self) -> dict[str, Any]: ...
@@ -297,9 +397,13 @@ class Model:
     def set_timezone(self, timezone: str) -> None: ...
     def get_locale(self) -> str: ...
     def set_locale(self, locale: str) -> None: ...
+    def get_date_system(self) -> DateSystem: ...
+    def set_date_system(self, date_system: DateSystem) -> None: ...
     def get_language(self) -> str: ...
     def set_language(self, language: str) -> None: ...
     def get_fmt_settings(self) -> dict[str, str]: ...
+    def get_focus_on_open(self) -> tuple[int, int, int] | None: ...
+    def set_focus_on_open(self, focus: tuple[int, int, int] | None) -> None: ...
     def test_panic(self) -> None: ...
 
 class UserModel:
@@ -322,6 +426,14 @@ class UserModel:
     @staticmethod
     def from_xlsx(
         file_path: str, locale: str = "en", tz: str = "UTC", language_id: str = "en"
+    ) -> UserModel: ...
+    @staticmethod
+    def from_xlsx_bytes(
+        bytes: bytes,
+        name: str = "workbook",
+        locale: str = "en",
+        tz: str = "UTC",
+        language_id: str = "en",
     ) -> UserModel: ...
     @staticmethod
     def from_icalc(file_name: str, language_id: str = "en") -> UserModel: ...
@@ -352,12 +464,16 @@ class UserModel:
     def set_timezone(self, timezone: str) -> None: ...
     def get_locale(self) -> str: ...
     def set_locale(self, locale: str) -> None: ...
+    def get_date_system(self) -> DateSystem: ...
+    def set_date_system(self, date_system: DateSystem) -> None: ...
     def get_language(self) -> str: ...
     def set_language(self, language: str) -> None: ...
     def get_fmt_settings(self) -> dict[str, str]: ...
     def get_theme(self) -> dict[str, Any]: ...
     def set_theme(self, theme: dict[str, Any]) -> None: ...
     def resolve_color(self, color: Color) -> str: ...
+    def get_focus_on_open(self) -> tuple[int, int, int] | None: ...
+    def set_focus_on_open(self, focus: tuple[int, int, int] | None) -> None: ...
 
     # Cell values
     def set_user_input(self, sheet: int, row: int, column: int, value: str) -> None: ...
@@ -375,6 +491,9 @@ class UserModel:
         self, sheet: int, row: int, column: int
     ) -> str | None: ...
     def get_formatted_cell_value(self, sheet: int, row: int, column: int) -> str: ...
+    def get_formatted_cell(
+        self, sheet: int, row: int, column: int
+    ) -> FormattedCellDict: ...
     def get_cell_type(self, sheet: int, row: int, column: int) -> CellType: ...
     def get_cell_array_structure(
         self, sheet: int, row: int, column: int
@@ -510,7 +629,9 @@ class UserModel:
     def get_extended_cell_style(
         self, sheet: int, row: int, column: int
     ) -> dict[str, Any]: ...
-    def on_paste_styles(self, styles: list[list[StyleDict]]) -> None: ...
+    def paint_format(
+        self, sheet: int, start_row: int, start_column: int, end_row: int, end_column: int
+    ) -> None: ...
     def set_area_with_border(
         self,
         sheet: int,
@@ -559,19 +680,63 @@ class UserModel:
 
     # Defined names
     def get_defined_name_list(self) -> list[DefinedNameDict]: ...
-    def new_defined_name(self, name: str, scope: int | None, formula: str) -> None: ...
+    def new_defined_name(
+        self,
+        name: str,
+        formula: str,
+        scope: int | None = None,
+        hidden: bool = False,
+        comment: str = "",
+    ) -> None: ...
     def update_defined_name(
         self,
         name: str,
         scope: int | None,
         new_name: str,
-        new_scope: int | None,
         new_formula: str,
+        new_scope: int | None = None,
+        new_hidden: bool = False,
+        new_comment: str = "",
     ) -> None: ...
     def delete_defined_name(self, name: str, scope: int | None) -> None: ...
     def is_valid_defined_name(
         self, name: str, scope: int | None, formula: str
     ) -> None: ...
+
+    # Named functions
+    def get_named_function_list(self) -> list[NamedFunctionDict]: ...
+    def new_named_function(
+        self,
+        name: str,
+        formula: str,
+        parameters: list[NamedFunctionParameterInput] | None = None,
+        scope: int | None = None,
+        hidden: bool = False,
+        description: str = "",
+    ) -> None: ...
+    def update_named_function(
+        self,
+        name: str,
+        scope: int | None,
+        new_name: str,
+        new_formula: str,
+        new_parameters: list[NamedFunctionParameterInput] | None = None,
+        new_scope: int | None = None,
+        new_hidden: bool = False,
+        new_description: str = "",
+    ) -> None: ...
+    def delete_named_function(self, name: str, scope: int | None) -> None: ...
+    def check_named_function(
+        self,
+        name: str,
+        formula: str,
+        parameters: list[NamedFunctionParameterInput] | None = None,
+        scope: int | None = None,
+        description: str = "",
+        current_name: str | None = None,
+        current_scope: int | None = None,
+    ) -> NamedFunctionCheckDict: ...
+    def named_function_usage_count(self, name: str, scope: int | None) -> int: ...
 
     # Selection
     def get_selected_sheet(self) -> int: ...

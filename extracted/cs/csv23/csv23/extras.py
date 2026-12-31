@@ -5,8 +5,8 @@ import functools
 
 from ._common import DIALECT
 from ._dispatch import register_reader, register_writer
-from . import readers
-from . import writers
+from .readers import reader
+from .writers import writer
 
 __all__ = ['NamedTupleReader', 'NamedTupleWriter']
 
@@ -14,7 +14,7 @@ ROW_NAME = 'Row'
 
 
 @register_reader('namedtuple', 'bytes', 'text')
-class NamedTupleReader(object):
+class NamedTupleReader:
     r""":func:`csv23.reader` yielding namedtuples of :func:`py:unicode` strings (PY3: :class:`py3:str`).
 
     Args:
@@ -42,16 +42,16 @@ class NamedTupleReader(object):
         - If ``rename`` is callable, it is applied to turn the first row strings into ``field_names``.
 
     >>> import io
-    >>> text = u'coordinate.x,coordinate.y\r\n11,22\r\n'
+    >>> text = 'coordinate.x,coordinate.y\r\n11,22\r\n'
     >>> with io.StringIO(text, newline='') as f:
     ...     for row in NamedTupleReader(f, rename=lambda x: x.replace('.', '_')):
-    ...         print('%s %s' % (row.coordinate_x, row.coordinate_y))
+    ...         print(row.coordinate_x, row.coordinate_y)
     11 22
     """
 
     def __init__(self, stream, dialect=DIALECT, rename=False, row_name=ROW_NAME,
                  encoding=False, **kwargs):
-        self._reader = readers.reader(stream, dialect, encoding, **kwargs)
+        self._reader = reader(stream, dialect, encoding, **kwargs)
         self._rename = rename
         self._row_name = row_name
         self._row_cls = None
@@ -100,7 +100,7 @@ class NamedTupleReader(object):
 
 
 @register_writer('namedtuple', 'bytes', 'text')
-class NamedTupleWriter(object):
+class NamedTupleWriter:
     r""":func:`csv23.writer` for namedtuples where string values are :func:`py:unicode` strings (PY3: :class:`py3:str`).
 
     Args:
@@ -115,7 +115,7 @@ class NamedTupleWriter(object):
     """
 
     def __init__(self, stream, dialect=DIALECT, encoding=False, **kwargs):
-        self._writer = writers.writer(stream, dialect, encoding, **kwargs)
+        self._writer = writer(stream, dialect, encoding, **kwargs)
 
     def writerow(self, row):
         """Write the row namedtuple to the writer's file object,

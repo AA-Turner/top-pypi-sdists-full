@@ -9,7 +9,7 @@ from .sdk.run import commands as commands
 from .sdk.capture.capture import CaptureLedger as CaptureLedger
 from .sdk.capture.capture import CaptureState as CaptureState
 from .sdk.capture.capture import stable_external_key as stable_external_key
-from .sdk.capture.capture import stable_span_id as stable_span_id
+from .sdk.capture.capture import stable_timeline_event_id as stable_timeline_event_id
 from .sdk.catalog.catalog import source as source
 from .sdk.catalog.environments import EnvironmentRef as EnvironmentRef
 from .sdk.catalog.environments import environment as environment
@@ -39,14 +39,14 @@ from .sdk.fluent.fluent import init as init
 from .sdk.fluent.fluent import log as log
 from .sdk.fluent.fluent import log_artifact as log_artifact
 from .sdk.fluent.fluent import log_hw as log_hw
-from .sdk.fluent.fluent import span as span
+from .sdk.fluent.fluent import timeline_event as timeline_event
 from .sdk.fluent.fluent import update_config as update_config
 from .sdk.reads.reads import Reader as Reader
 from .sdk.run.commands.commands import CommandKind as CommandKind
 from .sdk.run.job_env.job_env import job_env as job_env
 from .sdk.run.media.audio import Audio as Audio
 from .sdk.run.media.image import Image as Image
-from .sdk.run.metrics.spans import SpanHandle as SpanHandle
+from .sdk.run.metrics.timeline import TimelineEventHandle as TimelineEventHandle
 from .sdk.run.run import Run as Run
 from .sdk.settings.settings import Settings as Settings
 from .sdk.settings.settings import resolve as resolve
@@ -77,7 +77,7 @@ __all__ = [
     "Run",
     "Settings",
     "SourceRef",
-    "SpanHandle",
+    "TimelineEventHandle",
     "EnvironmentRef",
     "EvalRef",
     "active_run",
@@ -94,9 +94,9 @@ __all__ = [
     "log_hw",
     "resolve",
     "source",
-    "span",
+    "timeline_event",
     "stable_external_key",
-    "stable_span_id",
+    "stable_timeline_event_id",
     "update_config",
     "errors",
     "events",

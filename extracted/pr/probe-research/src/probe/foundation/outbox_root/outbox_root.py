@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 from typing import NamedTuple
 
+from probe.generated.units import BYTES_PER_MIB
+
 
 class Placement(str, enum.Enum):
     """Why the outbox root is where it is (`get_outbox_place`); its warnings are made from it (D5)."""
@@ -188,7 +190,7 @@ DISK_TEMP_DIR = "/var/tmp"
 RAM_FSTYPES = frozenset({"tmpfs", "ramfs"})
 #: Free bytes a fallback base must have to be taken over a later one: the journal refuses small writes below it
 #: (`sdk.delivery.journal.headroom.DATA_FLOOR_BYTES`).
-MIN_ROOM_BYTES = 16 * 1024 * 1024
+MIN_ROOM_BYTES = 16 * BYTES_PER_MIB
 
 
 def get_fallback_bases(environ=None) -> list[Path]:

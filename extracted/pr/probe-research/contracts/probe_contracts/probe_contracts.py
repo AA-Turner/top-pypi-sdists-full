@@ -97,10 +97,10 @@ from .records import (
     SetPassMarkArgs,
     ShiftStepArgs,
     ShiftTimeArgs,
-    Span,
     Summary,
     Team,
     Thread,
+    TimelineEvent,
     View,
     WatchArgs,
 )
@@ -152,7 +152,7 @@ CONTRACTS = Contracts(
         # Work.
         Project, Experiment, Run, Relation,
         # Results.
-        Metric, MetricPoint, Sample, Span,
+        Metric, MetricPoint, Sample, TimelineEvent,
         # Files.
         File, Checkpoint, Data,
         # Agents.

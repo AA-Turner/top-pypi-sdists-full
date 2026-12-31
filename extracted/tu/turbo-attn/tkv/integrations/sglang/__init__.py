@@ -359,7 +359,6 @@ def _build_tkv_pool(runner):
         enable_memory_saver=getattr(args, "enable_memory_saver", False),
         start_layer=runner.layer_info.start_layer,
         end_layer=runner.layer_info.end_layer,
-        enable_alt_stream=not getattr(args, "enable_pdmux", False),
         enable_kv_cache_copy=spec_on,
         mtp_block_ms=mtp_block_ms,
         draft_head=_is_draft_tower(runner),

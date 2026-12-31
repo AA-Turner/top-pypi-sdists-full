@@ -80,7 +80,8 @@ from .record_cap import (
 )
 from .scrub import LayeredScrubber, ValueScrubber
 from .scrub import Scrubber as _Scrubber
-from .scrub_resolver import resolve_scrubber
+from .scrub.chain import scrub_strings
+from .scrub_resolver import UnregisteredScrubberError, Withheld, resolve_scrubber
 
 
 def _get_logging_config():
@@ -344,17 +345,6 @@ _TEXT_ESCAPES = control_escapes(keep="\t")
 _TRACEBACK_ESCAPES = control_escapes(keep="\t\n")
 
 
-def _scrub_strings(value, scrub: Callable[[str], str]):
-    """Return JSON-native ``value`` with every key and string passed through ``scrub``."""
-    if isinstance(value, str):
-        return scrub(value)
-    if isinstance(value, dict):
-        return {scrub(key): _scrub_strings(item, scrub) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_scrub_strings(item, scrub) for item in value]
-    return value
-
-
 class _WholeMessage(traceback.TracebackException):
     """Formats an exception's message and notes as one string, so a cut can't split a secret over a note's lines."""
 
@@ -587,6 +577,11 @@ def _current_scrubber() -> _Scrubber:
     return _span_scrubber
 
 
+def scrub_as_logged(text: str) -> str:
+    """Return ``text`` as the scrubber ``setup()`` resolved leaves it, or unchanged before any setup."""
+    return text if _span_scrubber is None else _span_scrubber.scrub(text)
+
+
 def _scrubbed_fields(scrubber: _Scrubber, fields: Mapping[Any, Any], *, names_only: bool) -> Any:
     """Return ``fields`` as scrubbed JSON-native data, a credential name's value masked even with ``names_only``."""
     if isinstance(scrubber, ValueScrubber):
@@ -595,7 +590,7 @@ def _scrubbed_fields(scrubber: _Scrubber, fields: Mapping[Any, Any], *, names_on
         )
     names = credential_scrubber(credential_terms(), ("field",))
     masked, _report = names.scrub_value(fields, default=str, max_depth=MAX_FIELD_DEPTH, max_strings=MAX_FIELD_STRINGS)
-    return masked if names_only else _scrub_strings(masked, scrubber.scrub)
+    return masked if names_only else scrub_strings(masked, scrubber.scrub)
 
 
 @contextlib.contextmanager
@@ -1255,6 +1250,7 @@ def setup(
     intercept_stdlib=None,
     throttle=None,
     service_version=None,
+    plugins=None,
 ):
     """Set up standard logging with RFC 3339 compliance and CHARS-POLICY.md enforcement.
 
@@ -1342,6 +1338,9 @@ def setup(
               ``LOG_THROTTLE_RATE``, off unless ``LOG_THROTTLE_ENABLED`` is
               ``1`` or ``true``
 
+        plugins: The app's own scrubbers, from :class:`scalo.plugins.Plugins`,
+            one of which ``logger.scrub.type`` may name.
+
     The stdlib ``boto3``, ``botocore``, ``s3transfer``, ``urllib3``, ``httpx``,
     ``httpx2``, ``httpcore`` and ``httpcore2`` loggers are raised to WARNING whatever ``level`` is,
     because botocore writes secret values to DEBUG and httpx writes every
@@ -1350,6 +1349,7 @@ def setup(
 
     Raises:
         RuntimeError: The console sink is on and ``sys.stderr`` is None.
+        ValueError: ``logger.scrub.type`` names no scrubber in ``plugins``.
     """
     # Get logging config (lazy import to avoid circular dependency)
     config = _get_logging_config()
@@ -1366,6 +1366,7 @@ def setup(
         masking_level=masking_level,
         config_dict=config,
         metrics=metrics,
+        plugins=plugins,
     )
     global _span_scrubber
     _span_scrubber = resolved_scrubber
@@ -1606,7 +1607,11 @@ if control_flag("AUTO_LOGGER_CONFIG") and not control_flag("NO_LOGGER_CONFIG"):
     # export: this runs on `import scalo.logger`, and importing a library must
     # not start an exporter thread. A service gets tracing from its own
     # setup() call, which is where scalo-rs composes it too.
-    setup(otel_tracing=False)
+    try:
+        setup(otel_tracing=False)
+    except UnregisteredScrubberError:
+        # The app registers its scrubber later, and until its own setup() a line logged is withheld.
+        setup(otel_tracing=False, scrubber=Withheld())
 
 
 # Standard logging functions for convenience. depth=1 records the caller's

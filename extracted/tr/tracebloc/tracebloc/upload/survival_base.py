@@ -75,6 +75,7 @@ class SurvivalTimeToEventBase(StatisticalModelerBase):
             )
 
             self._fit_smoke(features, duration, event)
+            self._refuse_own_code()
 
             # Dump weights from trained model will be used in averaging check
             get_model_parameters(

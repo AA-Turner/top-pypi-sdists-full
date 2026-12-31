@@ -127,3 +127,41 @@ fn test_lookup_array_form_range_wide() {
     model.evaluate();
     assert_eq!(model._get_text("E1"), "y");
 }
+
+#[test]
+fn test_lookup_blank_and_omitted_lookup_value() {
+    // A blank or omitted lookup value is the number 0
+    let mut model = new_empty_model();
+    model._set("C1", "=LOOKUP(A1,{-1,0,1})");
+    model._set("C2", "=LOOKUP(,{-1,0,1})");
+    model._set("C3", r#"=LOOKUP(,{-1,0,1},{"a","b","c"})"#);
+    model._set("C4", "=LOOKUP(,{1,2,3})");
+    model.evaluate();
+    assert_eq!(model._get_text("C1"), "0");
+    assert_eq!(model._get_text("C2"), "0");
+    assert_eq!(model._get_text("C3"), "b");
+    assert_eq!(model._get_text("C4"), "#N/A");
+}
+
+// Whole columns are read only as far as the sheet's used area. The sorted
+// search stops at the last cell that holds something: A4 finds 20, the largest
+// value not above 25, and gives the "b" next to it.
+#[test]
+fn test_lookup_vector_form_whole_columns() {
+    let mut model = new_empty_model();
+    model._set("D1", "10");
+    model._set("D2", "20");
+    model._set("D3", "30");
+    model._set("E1", "a");
+    model._set("E2", "b");
+    model._set("E3", "c");
+    model._set("A1", "=LOOKUP(-5,D:D,E:E)");
+    model._set("A2", "=LOOKUP(20,D1:D3,E:E)");
+    model._set("A3", "=LOOKUP(30,D1:D3,E1:E3)");
+    model._set("A4", "=LOOKUP(25,D:D,E:E)");
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), "#N/A");
+    assert_eq!(model._get_text("A2"), "b");
+    assert_eq!(model._get_text("A3"), "c");
+    assert_eq!(model._get_text("A4"), "b");
+}

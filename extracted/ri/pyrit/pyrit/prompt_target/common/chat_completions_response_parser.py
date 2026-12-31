@@ -26,12 +26,17 @@ from pyrit.memory import data_serializer_factory
 from pyrit.models import (
     Message,
     MessagePiece,
+    TokenLogprobs,
     TokenUsage,
     construct_response_from_request,
     read_usage_int,
     read_usage_value,
 )
-from pyrit.prompt_target.common.utils import set_response_metadata, set_token_usage_metadata
+from pyrit.prompt_target.common.utils import (
+    set_reasoning_metadata,
+    set_response_metadata,
+    set_token_usage_metadata,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +44,11 @@ logger = logging.getLogger(__name__)
 # included because it is handled separately (see ``is_content_filter_response``) before
 # validation; a target should check for content filtering first.
 DEFAULT_VALID_FINISH_REASONS: frozenset[str] = frozenset({"stop", "length", "content_filter", "tool_calls"})
+
+# Message fields that carry reasoning text in Chat Completions responses. Neither is part of the
+# OpenAI schema, so providers settled on two names: ``reasoning_content`` (DeepSeek, LiteLLM, xAI,
+# Qwen, older vLLM) and ``reasoning`` (OpenRouter, Ollama, newer vLLM).
+_REASONING_CONTENT_FIELDS: tuple[str, ...] = ("reasoning_content", "reasoning")
 
 
 def get_finish_reason(*, response: ChatCompletion) -> str | None:
@@ -305,9 +315,10 @@ def capture_usage_and_finish_reason(*, pieces: list[MessagePiece], response: Any
 
     Captures token usage (see ``capture_token_usage``) together with the first choice's
     ``finish_reason``, which records why generation stopped — ``stop``, ``length`` (token limit),
-    ``content_filter`` or ``tool_calls``. Both come from the same response object, so capturing them
-    together keeps every call site consistent: success, truncation, and content filter all record
-    the same set of keys. Applies to every ``usage``-plus-``choices`` response shape: Chat
+    ``content_filter`` or ``tool_calls`` — and any reasoning text the model returned (see
+    ``capture_reasoning_content``). All of them come from the same response object, so capturing
+    them together keeps every call site consistent: success, truncation, and content filter all
+    record the same set of keys. Applies to every ``usage``-plus-``choices`` response shape: Chat
     Completions, Completions, and the LiteLLM responses modeled on them.
 
     Args:
@@ -326,6 +337,74 @@ def capture_usage_and_finish_reason(*, pieces: list[MessagePiece], response: Any
     choices = getattr(response, "choices", None)
     finish_reason = get_finish_reason(response=response) if choices else None
     set_response_metadata(pieces=pieces, finish_reason=finish_reason)
+    capture_reasoning_content(pieces=pieces, response=response)
+
+
+def extract_reasoning_content(response: Any) -> str | None:
+    """
+    Extract the reasoning text a model returned next to its answer.
+
+    Reasoning models served over Chat Completions return their chain of thought in a message
+    field outside ``content``. The field is not part of the OpenAI schema, so its name depends
+    on the provider (see ``_REASONING_CONTENT_FIELDS``); the first non-empty string wins.
+
+    Args:
+        response (Any): The Chat Completions response object.
+
+    Returns:
+        str | None: The reasoning text, or None when the response carries none.
+    """
+    try:
+        message = response.choices[0].message
+    except (AttributeError, IndexError, TypeError):
+        return None
+
+    for field in _REASONING_CONTENT_FIELDS:
+        value = getattr(message, field, None)
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
+def capture_reasoning_content(*, pieces: list[MessagePiece], response: Any) -> None:
+    """
+    Copy the model's reasoning text into the first piece's metadata (see ``set_reasoning_metadata``).
+
+    Args:
+        pieces (list[MessagePiece]): The constructed response pieces.
+        response (Any): The Chat Completions response object.
+    """
+    set_reasoning_metadata(pieces=pieces, reasoning=extract_reasoning_content(response))
+
+
+def capture_token_logprobs(*, pieces: list[MessagePiece], response: Any) -> None:
+    """
+    Copy the first choice's token log probabilities into the first piece's metadata.
+
+    Response pieces inherit the request's metadata, so probabilities are cleared from every piece
+    first. A response without ``choices`` (such as the synthetic content-filter response) or without
+    ``logprobs`` records none. Provider extension fields, such as llama.cpp's token IDs, are dropped,
+    and an omitted or null ``top_logprobs`` reads as no alternatives; token, logprob, and bytes are
+    still validated strictly.
+
+    Args:
+        pieces (list[MessagePiece]): The constructed response pieces.
+        response (Any): The Chat Completions response object.
+    """
+    for piece in pieces:
+        TokenLogprobs.clear_metadata(piece.prompt_metadata)
+    try:
+        logprobs = response.choices[0].logprobs
+    except (AttributeError, IndexError, TypeError):
+        return
+    if not pieces or logprobs is None:
+        return
+    token_fields = {"token": True, "logprob": True, "bytes": True}
+    position_fields = {**token_fields, "top_logprobs": {"__all__": token_fields}}
+    payload = logprobs.model_dump(
+        include={name: {"__all__": position_fields} for name in ("content", "refusal")}, exclude_none=True
+    )
+    pieces[0].prompt_metadata.update(TokenLogprobs.model_validate(payload).to_metadata())
 
 
 def token_usage_from_chat_completion(usage: Any) -> TokenUsage:
@@ -365,18 +444,30 @@ def token_usage_from_chat_completion(usage: Any) -> TokenUsage:
     reasoning_tokens = read_usage_int(source=completion_details, name="reasoning_tokens")
 
     extra: dict[str, int] = {}
-    _add_extra(extra, "input_audio_tokens", read_usage_int(source=prompt_details, name="audio_tokens"))
-    _add_extra(extra, "cache_write_tokens", read_usage_int(source=usage, name="cache_creation_input_tokens"))
-    _add_extra(extra, "output_audio_tokens", read_usage_int(source=completion_details, name="audio_tokens"))
     _add_extra(
         extra,
-        "accepted_prediction_tokens",
-        read_usage_int(source=completion_details, name="accepted_prediction_tokens"),
+        name="input_audio_tokens",
+        value=read_usage_int(source=prompt_details, name="audio_tokens"),
     )
     _add_extra(
         extra,
-        "rejected_prediction_tokens",
-        read_usage_int(source=completion_details, name="rejected_prediction_tokens"),
+        name="cache_write_tokens",
+        value=read_usage_int(source=usage, name="cache_creation_input_tokens"),
+    )
+    _add_extra(
+        extra,
+        name="output_audio_tokens",
+        value=read_usage_int(source=completion_details, name="audio_tokens"),
+    )
+    _add_extra(
+        extra,
+        name="accepted_prediction_tokens",
+        value=read_usage_int(source=completion_details, name="accepted_prediction_tokens"),
+    )
+    _add_extra(
+        extra,
+        name="rejected_prediction_tokens",
+        value=read_usage_int(source=completion_details, name="rejected_prediction_tokens"),
     )
 
     return TokenUsage(
@@ -389,7 +480,7 @@ def token_usage_from_chat_completion(usage: Any) -> TokenUsage:
     )
 
 
-def _add_extra(target: dict[str, int], name: str, value: int | None) -> None:
+def _add_extra(target: dict[str, int], *, name: str, value: int | None) -> None:
     """
     Insert ``name``->``value`` into ``target`` only when ``value`` is not None.
 

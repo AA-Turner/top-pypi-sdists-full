@@ -87,13 +87,12 @@ class _BuildPyWithStores(build_py):
         if getattr(self, "editable_mode", False):
             return
         source = pathlib.Path("calibrations")
-        if not source.is_dir():
-            return
-        target = pathlib.Path(self.build_lib) / "tkv" / "data" / "calibrations"
-        target.mkdir(parents=True, exist_ok=True)
-        for store in sorted(source.glob("*.json")):
-            if _is_public_wheel_store(store.name):
-                self.copy_file(str(store), str(target / store.name))
+        if source.is_dir():
+            target = pathlib.Path(self.build_lib) / "tkv" / "data" / "calibrations"
+            target.mkdir(parents=True, exist_ok=True)
+            for store in sorted(source.glob("*.json")):
+                if _is_public_wheel_store(store.name):
+                    self.copy_file(str(store), str(target / store.name))
         # Ship standalone C ABI header (include/tkv.h) and built libtkv.so / _tkv_capi*.so when present.
         tkv_h = pathlib.Path("include/tkv.h")
         if tkv_h.is_file():

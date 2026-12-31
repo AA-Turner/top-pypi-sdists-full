@@ -39,6 +39,7 @@ from agntspace.llm.prompt import (
     render_open_loops_block,
     render_relevant_memories_block,
     render_withheld_block,
+    render_workflow_runs_block,
 )
 from agntspace.llm.provider import SYSTEM_CACHE_BOUNDARY
 from agntspace.llm.tool_protocol import ToolProtocolRepair, protocol_failure_message
@@ -503,6 +504,11 @@ class Agent:
         self._focus_service: object | None = None  # injected post-hoc — FocusService
         self._focus_summary_cache: dict | None = None
         self._focus_summary_ts: float = 0.0  # monotonic; 0 = never computed
+        # WFL1-03: the ambient `# Workflow Runs` block. The service is injected
+        # post-hoc; the attention read is refreshed off-turn and read sync.
+        self._workflow_runs_service: object | None = None  # injected post-hoc — WorkflowRunService
+        self._workflow_runs_cache: dict | None = None
+        self._workflow_runs_ts: float = 0.0  # monotonic; 0 = never computed
         # Calendar v2 (2026-07-27): ambient `# Calendar` block. Same shape —
         # store injected post-hoc, snapshot refreshed off-turn, read sync.
         self._calendar_store: object | None = None  # injected post-hoc — CalendarStore
@@ -985,6 +991,32 @@ class Agent:
         except Exception:
             log.debug("focus summary refresh failed (non-fatal)", exc_info=True)
 
+    async def _refresh_workflow_runs(self) -> None:
+        """Refresh the cached attention read feeding the ``# Workflow Runs``
+        block (WFL1-03). Mirrors ``_refresh_focus_summary``: async, TTL-gated,
+        fail-open. It reads ``WorkflowRunService.attention()``, the same
+        standing the run page and ``get_workflow_run`` show, so the agent's
+        ambient view and its tool answers cannot disagree (Rule 25). 60 s: a
+        step takes minutes, and anything finer is a ``get_workflow_run`` call.
+        """
+        svc = getattr(self, "_workflow_runs_service", None)
+        if svc is None:
+            return
+        import time as _time
+
+        now = _time.monotonic()
+        if (
+            getattr(self, "_workflow_runs_cache", None) is not None
+            and (now - getattr(self, "_workflow_runs_ts", 0.0)) < 60.0
+        ):
+            return
+        try:
+            summary = await svc.attention()
+            self._workflow_runs_cache = summary if isinstance(summary, dict) else None
+            self._workflow_runs_ts = now
+        except Exception:
+            log.debug("workflow runs refresh failed (non-fatal)", exc_info=True)
+
     async def _refresh_calendar_snapshot(self) -> None:
         """Refresh the cached snapshot feeding the ``# Calendar`` prompt block.
 
@@ -1082,6 +1114,7 @@ class Agent:
             await self._refresh_finance_summary()
             await self._refresh_portfolio_summary()
             await self._refresh_focus_summary()
+            await self._refresh_workflow_runs()
             await self._refresh_calendar_snapshot()
             await self._refresh_pending_proposals()
             await self._refresh_active_goals()
@@ -1406,6 +1439,8 @@ class Agent:
             "finance_summary": getattr(self, "_finance_summary_cache", None),
             "portfolio_summary": getattr(self, "_portfolio_summary_cache", None),
             "focus_summary": getattr(self, "_focus_summary_cache", None),
+            # Runs going or failed lately (WFL1-03), cache-read only (60s TTL).
+            "workflow_runs": getattr(self, "_workflow_runs_cache", None),
             # Today + tomorrow, refreshed off-turn (5-min TTL). Ambient because
             # "today is your friend's birthday" is something a partner is
             # expected to KNOW, not something the user should have to ask for.
@@ -1744,6 +1779,9 @@ class Agent:
             focus_block = render_focus_block(getattr(self, "_focus_summary_cache", None))
             if focus_block:
                 base = f"{base}\n\n---\n\n{focus_block}"
+            runs_block = render_workflow_runs_block(getattr(self, "_workflow_runs_cache", None))
+            if runs_block:
+                base = f"{base}\n\n---\n\n{runs_block}"
             goals_block = render_goals_block(_local_ctx["active_goals"])
             if goals_block:
                 base = f"{base}\n\n---\n\n{goals_block}"
@@ -1780,6 +1818,7 @@ class Agent:
                     finance_summary=_vol.get("finance_summary"),
                     portfolio_summary=_vol.get("portfolio_summary"),
                     focus_summary=_vol.get("focus_summary"),
+                    workflow_runs=_vol.get("workflow_runs"),
                     active_goals=_vol.get("active_goals"),
                     open_loops_text=_vol.get("open_loops_text"),
                     calendar_snapshot=_vol.get("calendar_snapshot"),
@@ -5951,6 +5990,11 @@ class Agent:
                 for a in atts
             ]
             lines.append("Attachments: " + ", ".join(names))
+            from agntspace.integrations.email_outbound import ReviewedAttachments
+
+            if isinstance(atts, ReviewedAttachments):
+                for _, name, _, size, fingerprint in atts.versions:
+                    lines.append(f"{name} · {size} bytes · revision {fingerprint[:12]}")
         lines.append("")
         lines.append(str(inp.get("body") or ""))
         return "\n".join(lines)
@@ -6060,6 +6104,7 @@ class Agent:
         there is nobody to ask, and executing anyway is what this gate
         exists to prevent.
         """
+        from agntspace.agent_execution.approvals import operation_digest
         from agntspace.security.confirmations import TARGET_BOUND_ACTIONS  # noqa: PLC0415
 
         gate = self._confirm_gate
@@ -6068,7 +6113,29 @@ class Agent:
         if refused is not None:
             return refused
         summary = self._confirmation_summary(contract_action, tool_input, tool_name=tool_name)
-        approval_target = {}
+        # The display string alone may truncate or mask fields. Bind every
+        # argument, and also the resolved mailbox or preview on literal cards.
+        arguments = tool_input or {}
+        if contract_action == "browser_submit" and isinstance(arguments.get("_preview"), dict):
+            # ScreenPool adds a fresh timestamp on every read. Keep its raw
+            # form digest even when two masked previews look identical.
+            preview = {k: v for k, v in arguments["_preview"].items() if k != "at"}
+            arguments = {**arguments, "_preview": preview}
+        binding: dict[str, Any] = {"tool": tool_name, "arguments": arguments}
+        if contract_action == "send_email" and arguments.get("attachments"):
+            from agntspace.integrations.email_outbound import ReviewedAttachments
+
+            files = arguments["attachments"]
+            if not isinstance(files, ReviewedAttachments):
+                return {"error": "The attachment revisions could not be verified. Nothing was sent.", "sent": False}
+            binding["attachment_revisions"] = files.binding
+        if contract_action in self._LITERAL_PAYLOAD_ACTIONS:
+            binding["card"] = summary
+        try:
+            digest = operation_digest(contract_action, binding)
+        except (TypeError, ValueError, UnicodeError):
+            return {"error": "Could not verify the exact tool arguments. The action was not performed."}
+        approval_target = {"payload_digest": digest}
         if contract_action in TARGET_BOUND_ACTIONS:
             # Only an approval given for THIS card may run this call.
             approval_target["archive_summary"] = summary
@@ -6082,6 +6149,7 @@ class Agent:
             return None
         pending = gate.request(
             conversation_id, contract_action, tool_name, summary, reason, reason_text,
+            payload_digest=digest,
         )
         if pending is None:
             # Autonomous scope — no user present, nothing can arm the gate.
@@ -6373,6 +6441,14 @@ class Agent:
                 await self._record_gate_decision(tool_name, tool_input, action,"blocked", refusal)
                 return refusal, action, None
 
+            if action == "send_email" and tool_input.get("attachments"):
+                from agntspace.integrations.email_outbound import prepare_attachment_review
+
+                refusal = await asyncio.to_thread(prepare_attachment_review, self._tool_executor, tool_input)
+                if refusal:
+                    await self._record_gate_decision(tool_name, tool_input, action, "blocked", refusal)
+                    return refusal, action, None
+
             # Contract `confirm` tier — enforced here since 2026-08-04.
             # Previously this fell through and the ToolExecutor's
             # turnstile "confirmed" on the LLM's own retry, which is
@@ -6502,6 +6578,8 @@ class Agent:
 
         # Contract, confirmation, untrusted-content and trust gates — the one
         # sequence shared with the local path (SEC-01: MCP calls included).
+        if tool_name == "send_email":
+            tool_input = dict(tool_input)
         _refusal, _gate_action, _trust_result = await self._run_tool_gates(tool_name, tool_input)
         if _refusal is not None:
             return _refusal
@@ -6516,16 +6594,35 @@ class Agent:
         # narrow permissions, never widen them.
         if self._hooks is not None:
             try:
+                from copy import deepcopy
+
                 from agntspace.plugins.hooks import HookContext, HookName
+
+                # Plugins may veto approved work, but cannot redirect it or
+                # replace the reviewed file references with unbound JSON.
+                gate = getattr(self, "_confirmation_gate_obj", None)
+                protected = _gate_action in self._LITERAL_PAYLOAD_ACTIONS or (
+                    _gate_action and gate is not None and any(
+                        p.contract_action == _gate_action and p.consumed_turn and p.payload_digest
+                        for p in gate.pending_for(current_conversation_id())
+                    )
+                )
                 pre_ctx = HookContext(
                     hook=HookName.BEFORE_TOOL_CALL,
                     tool_name=tool_name,
-                    tool_input=tool_input,
+                    tool_input=deepcopy(tool_input) if protected else tool_input,
                 )
                 await self._hooks.fire(HookName.BEFORE_TOOL_CALL, pre_ctx)
                 if pre_ctx.veto:
                     return {"error": f"Tool vetoed by plugin: {pre_ctx.veto_reason}"}
-                tool_input = pre_ctx.tool_input  # handlers may have rewritten args
+                if protected:
+                    if pre_ctx.tool_input != tool_input:
+                        return {
+                            "error": "A plugin changed the reviewed arguments. Request a new decision.",
+                            "reason": "approved_arguments_changed",
+                        }
+                else:
+                    tool_input = pre_ctx.tool_input
             except Exception:
                 # Hook bus exceptions are non-fatal here — fail_closed semantics
                 # are enforced inside HookBus.fire(), which converts handler
@@ -7970,6 +8067,8 @@ class Agent:
         if _cut is not None:  # cut-off arguments: refuse with the true reason
             return _cut
         await self._enrich_for_gate(tool_name, tool_input)  # B3: see _execute_tool
+        if tool_name == "send_email":
+            tool_input = dict(tool_input)
         # The same gates as the cloud path, from the same method: contract
         # (block / confirm tier, 2026-08-04), untrusted-content escalation and
         # trust. Local mode used to run its own copy, which checked only

@@ -110,23 +110,20 @@ fn restores_pending_programmatic_approval_and_continues_after_approval() {
         .only_action();
 }
 
-/// The saved stage object of the program's first operation.
-fn saved_operation_stage(checkpoint: &mut Value) -> &mut Value {
-    &mut checkpoint["turn"]["phase"]["batch"]["executions"][0]["execution"]["operations"][0]["execution"]
+fn first_saved_operation(checkpoint: &mut Value) -> &mut Value {
+    &mut checkpoint["turn"]["phase"]["batch"]["executions"][0]["execution"]["operations"][0]
 }
 
-///
-/// *Prepare*: A program operation waiting on its approval, restored from a checkpoint whose
-/// approval stage holds a field a newer build wrote.
-/// *Do*: The approval lets the operation run, so it moves to its pending stage.
-/// *Assert*: The next checkpoint loads, and the pending stage, a new object, does not carry the
-/// field of the stage that ended (ADR 0044 rule 7).
-///
-#[test]
-fn a_program_operation_past_its_approval_leaves_the_fields_of_the_stage_that_ended() {
-    // Prepare
-    let turn_id = "turn-program-stage";
-    let call_id = "program-stage";
+fn saved_operation_stage(checkpoint: &mut Value) -> &mut Value {
+    &mut first_saved_operation(checkpoint)["execution"]
+}
+
+/// A program whose one operation, `tools.process.start`, waits on its approval, with the
+/// policy that asks for it.
+fn program_awaiting_approval(
+    turn_id: &str,
+    call_id: &str,
+) -> (SynchronousRuntime, HarnessConfig, Value) {
     let source = "async function main() { return tools.process.start({ command: 'sleep 10' }); }";
     let mut config_value = serde_json::to_value(config()).unwrap();
     config_value["settings"]["tools"]["background_processes"] = json!({"mode": "enabled"});
@@ -168,10 +165,28 @@ fn a_program_operation_past_its_approval_leaves_the_fields_of_the_stage_that_end
                 .observe(core_tool_execution_started(turn_id, call_id)),
         )
         .only_action();
+    (runtime, harness_config, approval)
+}
+
+///
+/// *Prepare*: A program operation waiting on its approval, restored from a checkpoint whose
+/// approval stage and call object each hold a field a newer build wrote.
+/// *Do*: The approval lets the operation run, so it moves to its pending stage.
+/// *Assert*: The next checkpoint loads; the pending stage, a new object, does not carry the
+/// field of the stage that ended, and the call, the same object, keeps its own (ADR 0044 rule 7).
+///
+#[test]
+fn a_program_operation_past_its_approval_keeps_its_call_fields_and_leaves_those_of_the_stage_that_ended()
+ {
+    // Prepare
+    let turn_id = "turn-program-stage";
+    let (mut runtime, harness_config, approval) =
+        program_awaiting_approval(turn_id, "program-stage");
     let mut saved = runtime.checkpoint_value();
     let stage = saved_operation_stage(&mut saved);
     assert_eq!(stage["type"], "awaiting_approval");
     stage["saved_by_newer_build"] = json!(1);
+    stage["call"]["call_saved_by_newer_build"] = json!(2);
     runtime.restore_checkpoint_value(saved, harness_config);
 
     // Do
@@ -189,6 +204,27 @@ fn a_program_operation_past_its_approval_leaves_the_fields_of_the_stage_that_end
     let stage = saved_operation_stage(&mut next);
     assert_eq!(stage["type"], "pending");
     assert_eq!(stage["saved_by_newer_build"], Value::Null);
+    assert_eq!(stage["call"]["call_saved_by_newer_build"], json!(2));
+}
+
+///
+/// *Prepare*: A program operation waiting on its approval.
+/// *Do*: Restore a checkpoint with a field a newer build wrote on every object of the batch,
+/// the approval stage, its call and its programmatic name included.
+/// *Assert*: The next checkpoint writes each field back on its own object (ADR 0044 rule 7).
+///
+#[test]
+fn a_program_operation_awaiting_its_approval_writes_back_the_fields_a_newer_build_wrote() {
+    // Prepare
+    let (mut runtime, harness_config, _) =
+        program_awaiting_approval("turn-program-fields", "program-fields");
+    let saved = runtime.checkpoint_with_a_newer_field_on_every_batch_object();
+
+    // Do
+    runtime.restore_checkpoint_value(saved.clone(), harness_config);
+
+    // Assert
+    assert_eq!(runtime.checkpoint_value(), saved);
 }
 
 #[test]
@@ -663,11 +699,10 @@ async function main() {
 
 ///
 /// *Prepare*: A program with two operations, the first one running and the second waiting on its
-/// approval, restored from a checkpoint whose first operation's running stage holds a field a
-/// newer build wrote.
+/// approval. A newer build wrote fields on the first operation, its function and its stage.
 /// *Do*: The first operation's result arrives while the second still waits.
-/// *Assert*: The next checkpoint loads, and the first operation's settled result, a new object,
-/// does not carry the field of the stage that ended (ADR 0044 rule 7).
+/// *Assert*: The next checkpoint keeps the operation and function fields, but not the
+/// field of the stage that ended (ADR 0044 rule 7).
 ///
 #[test]
 fn a_program_operation_that_settles_leaves_the_fields_of_the_stage_that_ended() {
@@ -725,7 +760,10 @@ async function main() {
         )
         .only_action();
     let mut saved = runtime.checkpoint_value();
-    let stage = saved_operation_stage(&mut saved);
+    let operation = first_saved_operation(&mut saved);
+    operation["extra"] = json!("operation");
+    operation["function"]["extra"] = json!("function");
+    let stage = &mut operation["execution"];
     assert_eq!(stage["type"], "pending");
     stage["saved_by_newer_build"] = json!(1);
     runtime.restore_checkpoint_value(saved, harness_config);
@@ -744,9 +782,12 @@ async function main() {
     // Assert
     let mut next = runtime.checkpoint_value();
     crate::core::Checkpoint::load(&next.to_string()).expect("the next checkpoint loads");
-    let stage = saved_operation_stage(&mut next);
+    let operation = first_saved_operation(&mut next);
+    assert_eq!(operation["extra"], json!("operation"));
+    assert_eq!(operation["function"]["extra"], json!("function"));
+    let stage = &operation["execution"];
     assert_eq!(stage["type"], "resolved");
-    assert_eq!(stage["saved_by_newer_build"], Value::Null);
+    assert!(stage.get("saved_by_newer_build").is_none());
 }
 
 #[test]

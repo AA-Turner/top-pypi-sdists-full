@@ -1,11 +1,11 @@
-"""Escape NULs in descriptive span text without rewriting research identities.
+"""Escape NULs in descriptive event text without rewriting research identities.
 
-PostgreSQL cannot store U+0000 in text/jsonb. Only known text fields of span
+PostgreSQL cannot store U+0000 in text/jsonb. Only known text fields of event
 attributes are rewritten; keys, coordinates, identifiers, execution records and
 unknown schemas are refused locally (permanent validation error; the outbox
 keeps refused operations).
 
-Literal backslash-zero is a display escape, not reversible; per-span counts
+Literal backslash-zero is a display escape, not reversible; per-event counts
 disclose it but not the positions. Binary artifact uploads bypass this module.
 """
 
@@ -16,13 +16,13 @@ from typing import Any
 
 from . import values as _coerce
 from ..errors import BadArgument, ValidationError
-from ..routes import is_metrics_post, is_span_batch
+from ..routes import is_metrics_post, is_timeline_batch
 
 NUL = "\x00"
 ESCAPE = "\\0"
 RECORD_KEY = "probe.nul_escaped"
 _MAX_DEPTH = 256
-# Descriptive span fields (incl. ATIF's nested tool-output copies). New fields are refused until understood.
+# Descriptive event fields (incl. ATIF's nested tool-output copies). New fields are refused until understood.
 _TEXT_FIELDS = frozenset(
     {
         "result",
@@ -138,14 +138,14 @@ def _identity(key: Any) -> bool:
 
 
 def escape_nuls(body: Any, *, path: str, method: str = "POST") -> tuple[Any, dict[str, int]]:
-    """Non-mutating rewrite plus counts keyed by span position.
+    """Non-mutating rewrite plus counts keyed by event position.
 
-    Only POST span batches and the span part of ingest-run batches are rewritten;
+    Only POST event batches and the event part of ingest-run batches are rewritten;
     others are checked only. A record collision refuses the request.
     """
     if not has_nul(body):
         return body, {}
-    span_request = is_span_batch(method, path)
+    event_request = is_timeline_batch(method, path)
     counts: dict[str, int] = {}
 
     def walk(item: Any, location: tuple = (), allowed: bool = False, depth: int = 0):
@@ -158,9 +158,9 @@ def escape_nuls(body: Any, *, path: str, method: str = "POST") -> tuple[Any, dic
             return (item.replace(NUL, ESCAPE), count) if count else (item, 0)
         if isinstance(item, dict):
             attributes = (
-                span_request
+                event_request
                 and len(location) == 3
-                and location[0] == "spans"
+                and location[0] == "timeline_events"
                 and isinstance(location[1], int)
                 and location[2] == "attributes"
             )
@@ -176,9 +176,9 @@ def escape_nuls(body: Any, *, path: str, method: str = "POST") -> tuple[Any, dic
                 total += count
             if attributes and total:
                 if RECORD_KEY in item:
-                    raise _refuse("span escape record already exists alongside new NUL text")
+                    raise _refuse("event escape record already exists alongside new NUL text")
                 out[RECORD_KEY] = {"count": total, "encoding": "literal-backslash-zero"}
-                counts[f"spans[{location[1]}].attributes"] = total
+                counts[f"timeline_events[{location[1]}].attributes"] = total
             return out, total
         if isinstance(item, (list, tuple, set)):
             out = []
@@ -233,11 +233,11 @@ def validate_nuls(body: Any, *, path: str, method: str = "POST") -> None:
 
 
 def describe(counts: Mapping[str, int]) -> str:
-    """Bounded warning text; keys are span positions, never user keys."""
+    """Bounded warning text; keys are event positions, never user keys."""
     total = sum(counts.values())
     return (
         f"probe: escaped {total} NUL character(s) as literal \\0 in descriptive "
-        f"attributes of {len(counts)} span(s). Counts are recorded under {RECORD_KEY}. "
+        f"attributes of {len(counts)} timeline event(s). Counts are recorded under {RECORD_KEY}. "
         "This is a display escape, not a reversible encoding. "
         "Binary artifact bytes are unchanged by this safeguard."
     )
@@ -262,7 +262,7 @@ def step_out_of_range(step: Any) -> bool:
 
 def to_step_index(step: Any, step_index: Any) -> int | None:
     """``step_index``, else ``step``, as `Run.log` reads a step (`int()`: 12.5 is 12). One the server cannot store is a
-    `BadArgument`, so a guarded call drops it with a warning and still records the file or the span."""
+    `BadArgument`, so a guarded call drops it with a warning and still records the file or the event."""
     name, value = ("step", step) if step_index is None else ("step_index", step_index)
     if value is None:
         return None

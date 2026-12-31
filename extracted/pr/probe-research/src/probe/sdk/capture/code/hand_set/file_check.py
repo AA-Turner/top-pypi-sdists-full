@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from .....generated.code_state import DIFFERS, NOT_CHECKED, NOT_PUSHED, SET_BY_HAND, TRACKED
+from .....generated.code_state import DIFFERS, NOT_CHECKED, NOT_PUSHED, OVER_1_MIB, SET_BY_HAND, TRACKED
 from ..diff.changed_file import ADDED, MODIFIED, ChangedFile
 from ..diff.diff import CodeState
 from ..diff.file_rules import GENERATED
@@ -94,9 +94,9 @@ def _check_listed(
 
 
 def _describe_left_out(n_by_size: int, n_unhashed: int, n_ignored: int, held: Sequence[dict[str, Any]]) -> list[str]:
-    """What a match does not vouch for: `not compared: 1 over 1 MB, 2 ignored by git, 1 folder a tool made`."""
+    """What a match does not vouch for: `not compared: 1 over 1 MiB, 2 ignored by git, 1 folder a tool made`."""
     n_made = sum(1 for entry in held if entry.get("reason") == GENERATED)
-    counts = ((n_unhashed, "over 1 MB"), (n_ignored, "ignored by git"), (len(held) - n_made, "held back"),
+    counts = ((n_unhashed, OVER_1_MIB), (n_ignored, "ignored by git"), (len(held) - n_made, "held back"),
               (n_made, f"folder{'' if n_made == 1 else 's'} a tool made"))  # fmt: skip
     named = ", ".join(f"{count:,} {why}" for count, why in counts if count)
     by_size = [f"{n_by_size:,} Git LFS file{'' if n_by_size == 1 else 's'} compared by size only"] if n_by_size else []

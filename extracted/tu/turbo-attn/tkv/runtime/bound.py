@@ -138,8 +138,8 @@ class _ScratchAllocations(TorchDispatchMode):
     ) -> None:
         super().__init__()
         self.buffer = buffer
-        #: Where each buffer starts and, last, where they end: a longer step's, so that no address
-        #: depends on how many rows a shorter one has.
+        #: Where each buffer starts and, last, where they end: those of the longest step that takes the
+        #: same kernels, so that no address depends on how many rows a shorter one has.
         self.places = places
         self.retain_unknown = retain_unknown
         self.starts: list[int] = []
@@ -158,7 +158,9 @@ class _ScratchAllocations(TorchDispatchMode):
         next_used = self.used + (size + SCRATCH_ALIGN - 1) // SCRATCH_ALIGN * SCRATCH_ALIGN
         if self.places is not None:
             if index + 1 >= len(self.places):
-                raise BindRefused("a shorter step allocates buffers a longer one does not")
+                raise BindRefused(
+                    "a shorter step of the same kernels allocates buffers a longer one does not"
+                )
             start, next_used = self.places[index], self.places[index + 1]
             if start + size > next_used:
                 raise BindRefused("a buffer of a shorter step is larger than the longer step's")
@@ -333,10 +335,13 @@ def bind(
 class BoundRows:
     "The launches of a step of any row count up to ``rows``, for :func:`run_rows_address`."
 
-    def __init__(self, spans: list, rows: int, longest: BoundStep, keep: tuple) -> None:
-        self._handle = _host().AnyRows([span for _, _, span in spans])
+    def __init__(self, spans: list, rows: int, scratch: torch.Tensor, keep: tuple) -> None:
+        "``spans``: the first and last row count of each, its launches, and its buffers' places."
+        self._handle = _host().AnyRows([span for _, _, span, _ in spans])
         self._spans = spans
-        self._longest = longest
+        self._scratch = scratch
+        #: The most flags one set of kernels changes over its rows, of :data:`MAX_FLAG_CUTS`.
+        self.flag_cuts = 0
         self.rows = rows
         self._keep = keep
 
@@ -347,11 +352,9 @@ class BoundRows:
 
     def difference(self, step_of: Callable[[int], Any], rows: int) -> str:
         "What the launches held for ``rows`` rows do that ``step_of(rows)`` does not, or nothing."
-        span = next(s for lo, hi, s in self._spans if lo <= rows <= hi)
+        span, places = next((s, at) for lo, hi, s, at in self._spans if lo <= rows <= hi)
         span.fit(rows)
-        truth = bind(
-            lambda: step_of(rows), scratch=self._longest._scratch, _places=self._longest.places
-        )
+        truth = bind(lambda: step_of(rows), scratch=self._scratch, _places=places)
         return _host().difference(span.bound, truth._handle)
 
 
@@ -361,71 +364,159 @@ def run_rows_address() -> int:
     return int(_host().RUN_ROWS_ADDRESS)
 
 
+#: Flags a step may change over the rows one set of kernels serves. A step that needs more cuts does not
+#: follow its rows at all.
+MAX_FLAG_CUTS = 4
+
+
+class _Unfit(BindRefused):
+    "The launches of a span do not follow its rows; fewer rows may."
+
+
+def _span_starts(kernels: Callable[[int], Any], rows: int) -> list[int]:
+    """The row counts up to ``rows`` where ``kernels`` begins to give another answer, 1 among them.
+
+    A kernel's row ceiling is a power of two, so each is asked for with the count behind it. Between two
+    of them the kernels may change more than once, where a choice follows the outputs of a card's SMs:
+    the search goes on from each change it finds."""
+    counts = {1, rows}
+    for k in range(rows.bit_length()):
+        counts |= {n for n in (1 << k, (1 << k) + 1) if n <= rows}
+    counts, starts = sorted(counts), [1]
+    for a, end in zip(counts, counts[1:], strict=False):
+        while kernels(a) != kernels(end):
+            b = end
+            while b - a > 1:
+                mid = (a + b) // 2
+                a, b = (mid, b) if kernels(mid) == kernels(a) else (a, mid)
+            starts.append(b)
+            a = b
+    return starts
+
+
 def bind_rows(
     step_of: Callable[[int], Any], rows: int, *, scratch: torch.Tensor, keep: tuple = ()
 ) -> BoundRows:
     """Bind a step whose launches depend on its row count alone, for every count up to ``rows``.
 
     ``step_of(n)`` runs the step over the first ``n`` rows of fixed buffers. The counts fall into
-    spans of the same kernels. In each, an argument is linear in the rows and a grid axis is their
-    share of a block, both learned from a few counts and held to others; a step that does anything
-    else is refused.
+    spans of the same kernels and flags and as many buffers. In each, an argument is linear in the
+    rows and a grid axis is their share of a block, both learned from a few counts and held to
+    others; a step that does anything else is refused. A span's buffers lie where its longest step
+    has them: steps of other kernels may take other buffers, or none.
     """
+    # By row count, with every buffer where that step alone would put it: only for its kernels.
+    free: dict[int, BoundStep] = {}
+
+    def alone(n: int) -> BoundStep:
+        if n not in free:
+            free[n] = bind(lambda: step_of(n), scratch=scratch)
+        return free[n]
+
+    def kernels(n: int) -> tuple:
+        step = alone(n)
+        of = [(x["module"], x["role"], x["how"], x["block"], x["smem"]) for x in step.launches()]
+        return of, len(step.places)
+
+    starts = _span_starts(kernels, rows)
+
+    def learned(lo: int, hi: int):
+        places = alone(hi).places
+        known = {n for n in free if lo <= n <= hi}
+        return lo, hi, _learn_span(step_of, lo, hi, known, places, scratch), places
+
+    def longest(lo: int, hi: int) -> tuple:
+        """The most rows from ``lo`` that one span holds, where ``hi`` are too many: a launch may change a
+        flag and keep its kernel."""
+        held, fits, over = learned(lo, lo), lo, hi
+        while over - fits > 1:
+            # The counts already bound first: a ceiling most often lies between two of them.
+            between = sorted(n for n in free if fits < n < over)
+            mid = between[len(between) // 2] if between else (fits + over) // 2
+            try:
+                held, fits = learned(lo, mid), mid
+            except _Unfit:
+                over = mid
+        return held
+
+    spans, most = [], 0
+    for lo, hi in zip(starts, [s - 1 for s in starts[1:]] + [rows], strict=True):
+        cuts = 0
+        while lo <= hi:
+            try:
+                span = learned(lo, hi)
+            except _Unfit:
+                cuts += 1
+                if cuts > MAX_FLAG_CUTS:
+                    raise
+                span = longest(lo, hi)
+            spans.append(span)
+            lo = span[1] + 1
+        most = max(most, cuts)
+    held = BoundRows(spans, rows, scratch, (step_of, *keep))
+    held.flag_cuts = most
+    return held
+
+
+#: The most row counts a span is learned from before it is refused.
+MAX_LEARNED = 40
+
+
+def _learn_span(
+    step_of: Callable[[int], Any],
+    lo: int,
+    hi: int,
+    known: set[int],
+    places: list[int],
+    scratch: torch.Tensor,
+):
+    """The launches of ``lo`` to ``hi`` rows, which take the same kernels, over buffers at ``places``.
+
+    ``known``: row counts whose kernels were looked at, the first to learn from. A formula that the
+    counts seen do not tell from another is never taken: the host asks for the count that does
+    (``_tkv_row_shares.h``), and where ``MAX_LEARNED`` counts leave two, the span is refused."""
     host, held = _host(), {}
-    longest = bind(lambda: step_of(rows), scratch=scratch)
+
+    def fresh(n: int):
+        return bind(lambda: step_of(n), scratch=scratch, _places=places)._handle
 
     def at(n: int):
         if n not in held:
-            step = longest
-            if n != rows:
-                step = bind(lambda: step_of(n), scratch=scratch, _places=longest.places)
-            held[n] = step._handle
+            held[n] = fresh(n)
         return held[n]
 
-    def kernels(n: int) -> list:
-        return [(x["module"], x["role"], x["how"], x["block"], x["smem"]) for x in at(n).describe()]
-
-    # A kernel's row ceiling is a power of two; a change between two of them is found by halving.
-    counts = {1, rows}
-    for k in range(rows.bit_length()):
-        counts |= {n for n in (1 << k, (1 << k) + 1) if n <= rows}
-    counts, starts = sorted(counts), [1]
-    for a, b in zip(counts, counts[1:], strict=False):
-        while b - a > 1 and kernels(a) != kernels(b):
-            mid = (a + b) // 2
-            a, b = (mid, b) if kernels(mid) == kernels(a) else (a, mid)
-        if kernels(a) != kernels(b):
-            starts.append(b)
-
-    spans = []
-    for lo, hi in zip(starts, [s - 1 for s in starts[1:]] + [rows], strict=True):
-        seen = sorted({lo, hi, *(n for n in held if lo <= n <= hi)})
-        # A short span with few initial counts can have a spurious common divisor in its grids
-        # (e.g. gcd(9, 12) == 3 on [257, 384] for a 32-row kernel). When a check count disagrees,
-        # fold it into `seen` and re-learn before refusing.
-        while True:
-            # learn_rows takes the last handle as its mutable template (span.fit mutates it in
-            # place), so bind a fresh copy at `hi` and keep `at(hi)` untouched as ground truth.
-            target = bind(lambda n=hi: step_of(n), scratch=scratch, _places=longest.places)._handle
-            span = host.learn_rows([(n, target if n == hi else at(n)) for n in seen])
-            checks = {(lo + hi) // 2}
-            for q in span.steps:
-                block = hi // q * q
-                checks |= {block - 1, block, block + 1, block // 2, block // 2 + 1}
-            bad = None
-            for n in sorted(n for n in checks | set(seen) if lo <= n <= hi):
-                span.fit(n)
-                if why := host.difference(span.bound, at(n)):
-                    bad = (n, why)
-                    break
-            if bad is None:
+    seen = sorted({lo, hi, *(n for n in known if lo <= n <= hi)})
+    while True:
+        # learn_rows takes the last handle as its mutable template (span.fit mutates it in
+        # place), so bind a fresh copy at `hi` and keep `at(hi)` untouched as ground truth.
+        target = fresh(hi)
+        handles = [(n, target if n == hi else at(n)) for n in seen]
+        try:
+            span = host.learn_rows(handles)
+        except RuntimeError as why:
+            raise _Unfit(str(why)) from why
+        if span.ask:
+            if span.ask in seen or len(seen) >= MAX_LEARNED:
+                raise _Unfit(f"{len(seen)} row counts up to {hi} leave more than one formula")
+            seen = sorted({*seen, span.ask})
+            continue
+        # A step may be none of the formulas the host knows: held to counts in a row as well.
+        checks = set(range((lo + hi) // 2, (lo + hi) // 2 + 4))
+        for q in span.steps:
+            block = hi // q * q
+            checks |= {block - 1, block, block + 1, block // 2, block // 2 + 1}
+        bad = None
+        for n in sorted(n for n in checks | set(seen) if lo <= n <= hi):
+            span.fit(n)
+            if why := host.difference(span.bound, at(n)):
+                bad = (n, why)
                 break
-            n, why = bad
-            if n in seen or len(seen) >= 16:
-                raise BindRefused(f"a step of {n} rows does not follow from one of {hi}: {why}")
-            seen = sorted({*seen, n})
-        spans.append((lo, hi, span))
-    return BoundRows(spans, rows, longest, (step_of, *keep))
+        if bad is None:
+            return span
+        n, why = bad
+        if n in seen or len(seen) >= MAX_LEARNED:
+            raise _Unfit(f"a step of {n} rows does not follow from one of {hi}: {why}")
+        seen = sorted({*seen, n})
 
 
 def bind_range(

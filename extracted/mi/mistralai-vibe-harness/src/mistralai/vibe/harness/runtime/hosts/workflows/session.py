@@ -1,4 +1,4 @@
-"""Complete Workflow Session host for AgentConfig-driven Runtime execution."""
+"""Complete Workflow Session host for AgentHarnessState-driven Runtime execution."""
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -10,7 +10,7 @@ import temporalio.workflow
 from pydantic import JsonValue
 from temporalio.exceptions import ActivityError
 
-from ....app_server.session.models.configuration import AgentConfig, KeyedInstructions
+from ....app_server.session.models.configuration import AgentHarnessState, KeyedInstructions
 from ....app_server.session.models.history import HistoryImportEntry
 from ....core import protocol as core_protocol
 from ...agents.execution import AgentRuntimeBinding
@@ -199,7 +199,7 @@ def _host_sink(
 
 
 class WorkflowSessionHost:
-    """Open Mistral Workflow Sessions from AgentConfig and registered activities.
+    """Open Mistral Workflow Sessions from AgentHarnessState and registered activities.
 
     `sink` receives the agent and tool events, in deterministic Workflow code:
     its `emit` must return at once, without network, filesystem, or other
@@ -256,6 +256,7 @@ class WorkflowSessionHost:
         command_environment: core_protocol.CommandEnvironment | None = None,
         large_output: core_protocol.LargeOutputPolicy | None = None,
         bash: core_protocol.BashSettings | None = None,
+        catalogs: core_protocol.CatalogPlacement | None = None,
         bash_timeout: core_protocol.BashTimeoutSettings | None = None,
         bash_max_timeout: DeclaredBashMaxTimeout | None = None,
         filesystem: FilesystemHandler | None = None,
@@ -313,6 +314,7 @@ class WorkflowSessionHost:
         self._command_environment = command_environment or core_protocol.UnixCommandEnvironment()
         self._large_output = large_output or core_protocol.DisabledLargeOutputPolicy()
         self._bash = bash
+        self._catalogs = catalogs
         # The Host's bash timeouts; None is the agents SDK's (see
         # ``build_default_harness_settings``). ``bash_max_timeout`` is the maximum the
         # Session composition resolved once and gave its sandbox too; it must be the one
@@ -394,7 +396,7 @@ class WorkflowSessionHost:
     async def open(
         self,
         *,
-        agent_config: AgentConfig,
+        agent_config: AgentHarnessState,
         registrations: CapabilityRegistrationRegistry | None = None,
         initial_history: list[core_protocol.Message] | None = None,
         initial_history_entry_count: int = 0,
@@ -458,7 +460,7 @@ class WorkflowSessionHost:
     async def run_turn(
         self,
         *,
-        agent_config: AgentConfig,
+        agent_config: AgentHarnessState,
         content: str | list[core_protocol.ContentBlock],
         turn_id: str,
         continuation_policy: TurnContinuationPolicy,
@@ -642,7 +644,7 @@ class WorkflowSessionHost:
     async def _open(
         self,
         *,
-        agent_config: AgentConfig,
+        agent_config: AgentHarnessState,
         registrations: CapabilityRegistrationRegistry | None,
         initial_history: list[core_protocol.Message] | None,
         initial_history_entry_count: int,
@@ -704,7 +706,7 @@ class WorkflowSessionHost:
     async def _open_runtime(
         self,
         *,
-        agent_config: AgentConfig,
+        agent_config: AgentHarnessState,
         registrations: CapabilityRegistrationRegistry | None,
         initial_history: list[core_protocol.Message] | None,
         initial_history_entry_count: int,
@@ -775,6 +777,7 @@ class WorkflowSessionHost:
             command_environment=self._command_environment,
             large_output=self._large_output,
             bash=self._bash,
+            catalogs=self._catalogs,
             builtin_policy=builtin_tool_policy,
             bash_timeout=self._bash_timeout,
             warnings=self._warnings,
@@ -899,8 +902,8 @@ class WorkflowSessionHost:
         return state.capability_materializations[state.active_capability_revision].configuration
 
     def _with_served_saved_builtins(
-        self, agent_config: AgentConfig, saved: CapabilityConfiguration
-    ) -> tuple[AgentConfig, BuiltinToolPolicy]:
+        self, agent_config: AgentHarnessState, saved: CapabilityConfiguration
+    ) -> tuple[AgentHarnessState, BuiltinToolPolicy]:
         """`agent_config` with the saved built-ins, narrowed to what this Host serves."""
         supported = supported_sandbox_access(self._runtime_builtin_tools, self._command_environment)
         access = saved.sandbox_access
@@ -925,7 +928,7 @@ class WorkflowSessionHost:
         runtime: SessionRuntime,
         catalogues: RouteCatalogues,
         *,
-        agent_config: AgentConfig,
+        agent_config: AgentHarnessState,
         registrations: CapabilityRegistrationRegistry | None,
         start_new_actions: bool,
     ) -> None:
@@ -969,7 +972,7 @@ class WorkflowSessionHost:
             not_adopted=not_adopted, start_new_actions=start_new_actions
         )
 
-    def _resolve_builtin_tool_policy(self, agent_config: AgentConfig) -> BuiltinToolPolicy:
+    def _resolve_builtin_tool_policy(self, agent_config: AgentHarnessState) -> BuiltinToolPolicy:
         return resolve_builtin_tool_policy(
             agent_config,
             runtime_builtin_tools=self._runtime_builtin_tools,
@@ -993,13 +996,13 @@ class WorkflowSessionHost:
         self,
         runtime: SessionRuntime,
         *,
-        agent_config: AgentConfig,
+        agent_config: AgentHarnessState,
         registrations: CapabilityRegistrationRegistry | None = None,
         agent_definition: SessionDefinition | None = None,
         on_install: Callable[[], None] | None = None,
         reuse_listings: ListingReuse | None = None,
     ) -> None:
-        """Refresh a Workflow Session from AgentConfig through the Host boundary.
+        """Refresh a Workflow Session from AgentHarnessState through the Host boundary.
 
         `on_install` runs with the install, before the Session runs anything on it. With
         `reuse_listings`, the sources the active revision listed keep their saved listings
@@ -1022,7 +1025,7 @@ class WorkflowSessionHost:
         self,
         runtime: SessionRuntime,
         *,
-        agent_config: AgentConfig,
+        agent_config: AgentHarnessState,
         registrations: CapabilityRegistrationRegistry | None = None,
         on_install: Callable[[], None] | None = None,
         reuse_listings: ListingReuse | None = None,
@@ -1062,7 +1065,7 @@ class WorkflowSessionHost:
         runtime: SessionRuntime,
         state: RuntimeSessionState,
         *,
-        agent_config: AgentConfig,
+        agent_config: AgentHarnessState,
         registrations: CapabilityRegistrationRegistry | None,
         agent_definition: SessionDefinition | None,
         start_new_actions: bool = True,
@@ -1116,6 +1119,7 @@ class WorkflowSessionHost:
                 command_environment=self._command_environment,
                 large_output=self._large_output,
                 bash=self._bash,
+                catalogs=self._catalogs,
                 builtin_policy=self._resolve_builtin_tool_policy(agent_config),
                 bash_timeout=self._bash_timeout,
                 warnings=self._warnings,

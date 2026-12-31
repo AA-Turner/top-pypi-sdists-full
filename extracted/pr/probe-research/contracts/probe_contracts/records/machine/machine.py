@@ -44,7 +44,7 @@ class Machine(Record):
     held_reason: Annotated[str | None, FieldFacts("Why held", ValueType.TEXT, home=Column("held_reason", table="compute_targets"))] = None
     held_since: Annotated[datetime | None, FieldFacts("Held since", ValueType.TIME, home=Column("held_since", table="compute_targets"))] = None
     daemon_version: Annotated[str | None, FieldFacts("Probe version", ValueType.TEXT)] = None
-    last_report_at: Annotated[datetime | None, FieldFacts("Last heard", ValueType.TIME)] = None
+    last_report_at: Annotated[datetime | None, FieldFacts("Last report", ValueType.TIME)] = None
     enrolled_at: Annotated[datetime, FieldFacts("Registered", ValueType.TIME)]
     retired_at: Annotated[datetime | None, FieldFacts("Removed", ValueType.TIME)] = None
     labels: Annotated[dict, FieldFacts("Labels", ValueType.MAP)] = Field(default_factory=dict)

@@ -17,6 +17,8 @@ Adopting the enums for new code enables:
 import warnings
 from enum import Enum
 
+from tracebloc.compat.deprecation import REMOVED_IN
+
 
 class _StringEnum(str, Enum):
     """Base: ``str``-subclass enum whose ``str()`` / f-string is the value.
@@ -25,7 +27,7 @@ class _StringEnum(str, Enum):
     ``"Framework.PYTORCH"`` — breaking every error message and wire
     payload that interpolates the framework/category name. The
     override makes behavior consistent with plain string constants
-    across Python 3.9–3.12.
+    across Python 3.11 to 3.14.
     """
 
     def __str__(self) -> str:
@@ -113,7 +115,7 @@ TEXT_REGRESSION = TaskCategory.TEXT_REGRESSION
 # Categories whose datasets carry no classes: regression targets
 # (tabular and text regression, time-series forecasting) and the generative /
 # representation text tasks. Every surface that prints a dataset's
-# classes (``allClasses`` / ``trainingClasses`` / ``output_classes``)
+# classes (``allClasses`` / ``training_classes`` / ``output_classes``)
 # leaves them out for these. A tuple, not a set: ``in`` then compares by
 # equality, so a plain category string matches its enum member.
 CLASSLESS_CATEGORIES = (
@@ -140,16 +142,7 @@ TEXT_SEQUENCE_CATEGORIES = (
 )
 
 
-# Platform-canonical time-series defaults.
-# The backend Experiment model is the single source of truth for a no-touch
-# experiment's lookback window / forecast horizon. The SDK never *invents* a
-# plan value — link-time and reset_training_plan() leave an unset param as
-# None so `requests` drops it from the form payload and the backend default
-# applies. These constants exist only for the one place the SDK must build a
-# smoke-train batch before the plan reaches the backend (the TS upload
-# handlers): the fallback width mirrors the backend default so the model is
-# validated at the same shape it will train with.
-# --- Removed categories, importable for one more minor -------------------
+# --- Removed categories, importable until REMOVED_IN ---------------------
 # Both named a category no part of the platform implemented: absent from
 # data-ingestors' ingest schema and ModalitySpec registry, 0 files in the
 # engine, 0 in the model-zoo, and not in the backend's live task choices.
@@ -158,7 +151,7 @@ TEXT_SEQUENCE_CATEGORIES = (
 # dead, and three repos had already acted while the SDK was never told).
 #
 # They are off ``TaskCategory`` as of 1.2.0 so the list can be gated. The
-# module-level NAMES resolve for one more minor with a DeprecationWarning
+# module-level NAMES resolve until REMOVED_IN with a DeprecationWarning
 # rather than an ImportError, because
 # ``from tracebloc.utils.constants import INSTANCE_SEGMENTATION`` is public
 # API this project's SemVer covers — the same shape as the hf_token removal,
@@ -182,7 +175,7 @@ def __getattr__(name: str) -> str:
             f"tracebloc.utils.constants.{name} names a task category the "
             f"platform does not support and never implemented; it was removed "
             f"from TaskCategory in 1.2.0 and this alias will be "
-            f"removed in the next major. There is no replacement.",
+            f"removed in {REMOVED_IN}. There is no replacement.",
             DeprecationWarning,
             stacklevel=2,
         )
@@ -190,6 +183,15 @@ def __getattr__(name: str) -> str:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+# Platform-canonical time-series defaults.
+# The backend Experiment model is the single source of truth for a no-touch
+# experiment's lookback window / forecast horizon. The SDK never *invents* a
+# plan value — link-time and reset_training_plan() leave an unset param as
+# None so `requests` drops it from the form payload and the backend default
+# applies. These constants exist only for the one place the SDK must build a
+# smoke-train batch before the plan reaches the backend (the TS upload
+# handlers): the fallback width mirrors the backend default so the model is
+# validated at the same shape it will train with.
 TS_DEFAULT_SEQUENCE_LENGTH = 25
 TS_DEFAULT_FORECAST_HORIZON = 1
 
@@ -223,15 +225,11 @@ STANDARD = "standard"
 ADAPTIVE = "adaptive"
 CUSTOM = "custom"
 TYPE = "type"
-FUNCTION = "function"
 VALUE = "value"
 PRETRAINED_WEIGHTS_FILENAME = "pretrained_weights"
 TRAINED_WEIGHTS_FILENAME = "trained_weights"
 AVERAGED_WEIGHTS_PATH = "averaged"
-SUCCESS = "success"
 TORCH_HUB_PATTERN = "torch.hub"
-DNN = "fcn"
-ML = "ml"
 
 
 def missing_loss_message(category: str | None = None, model_type: str | None = None) -> str:

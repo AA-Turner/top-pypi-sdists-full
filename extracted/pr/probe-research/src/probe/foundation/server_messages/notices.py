@@ -7,12 +7,14 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from probe.generated.api_paths import CLIENT_MESSAGES
+
 from .server_messages import DOCS_URL_PREFIX, ServerMessage, parse_server_message
 
 #: On an authenticated answer that has notices for this client: the 16-hex revision of their set.
 NOTICES_HEADER = "X-Probe-Notices"
 #: Where the set is read when its revision changed (`app/capture/clients/messages/router.py`).
-MESSAGES_PATH = "/v1/client/messages"
+MESSAGES_PATH = CLIENT_MESSAGES
 _SET_REVISION = re.compile(r"[0-9a-f]{16}")
 #: The longest sentence a notice carries (contracts' `MAX_TEXT_LENGTH`).
 _MAX_TEXT = 500

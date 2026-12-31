@@ -573,21 +573,6 @@ async def open_policy_connection(
         diagnostic_timing["session_ready_at"] = clock()
         progress(_worker_allocated_line(session))
 
-        if session.data_plane is not None:
-            if transport != "auto":
-                raise ValueError(
-                    "session-scoped WebSocket compute requires transport='auto'"
-                )
-            connect_data_plane = getattr(client, "connect_data_plane", None)
-            if not callable(connect_data_plane):
-                raise RuntimeError("control-plane client cannot connect the assigned data plane")
-            selected_transport = await connect_data_plane(session)
-            selected_transport.mode = "wss_tunnel"
-            transport_reports = ModalTransportReports(
-                getattr(client, "report_transport", None), session.session_id, progress
-            )
-            quic_upgrade = await _start_modal_quic(session, selected_transport, transport_reports)
-
         async def quic_connect(ready_session: Session) -> Any:
             return await pin_connect(transport_connect, ready_session)
 
@@ -596,6 +581,45 @@ async def open_policy_connection(
             if connect is None:
                 raise errors.catalog("relay_unavailable")
             return await connect(ready_session)
+
+        if session.data_plane is not None:
+            if session.data_plane.transport == "control_plane_relay":
+                if transport == "quic":
+                    raise ValueError(
+                        "relay-backed sessions require transport='auto' or 'relay'"
+                    )
+                selected_transport = await relay_connect_for_session(session)
+                selected_transport.mode = getattr(selected_transport, "mode", "relay")
+                selected_transport.fallback_reason = None
+                selected_transport.primary_preflight_status = None
+                selected_transport.diagnostic_preflight_status = None
+                await _report_transport_best_effort(
+                    getattr(client, "report_transport", None),
+                    session.session_id,
+                    transport_protocol="relay",
+                    fallback_used=False,
+                    fallback_reason=None,
+                    primary_preflight_status=None,
+                    diagnostic_preflight_status=None,
+                )
+            else:
+                if transport != "auto":
+                    raise ValueError(
+                        "session-scoped WebSocket compute requires transport='auto'"
+                    )
+                connect_data_plane = getattr(client, "connect_data_plane", None)
+                if not callable(connect_data_plane):
+                    raise RuntimeError(
+                        "control-plane client cannot connect the assigned data plane"
+                    )
+                selected_transport = await connect_data_plane(session)
+                selected_transport.mode = "wss_tunnel"
+                transport_reports = ModalTransportReports(
+                    getattr(client, "report_transport", None), session.session_id, progress
+                )
+                quic_upgrade = await _start_modal_quic(
+                    session, selected_transport, transport_reports
+                )
 
         if selected_transport is not None:
             pass

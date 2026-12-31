@@ -6,6 +6,8 @@ import uuid
 from typing import Any
 from urllib.parse import quote
 
+from probe.generated.api_paths import CATALOG_CHECKPOINTS, CATALOG_DATASETS, SOURCES
+
 from ...sdk import errors
 from ...shared.reads.search_contract import EnvelopeState, EntityType
 
@@ -14,9 +16,9 @@ from ...shared.reads.search_contract import EnvelopeState, EntityType
 #: ref it was given, prefix kept. Only a dataset ref is checked here first (see
 #: `dataset_ref_problem`).
 _CATALOG_DETAIL_ROUTES: dict[str, str] = {
-    EntityType.DATASET.value: "/v1/catalog/datasets",
-    EntityType.SOURCE.value: "/v1/sources",
-    EntityType.CHECKPOINT.value: "/v1/catalog/checkpoints",
+    EntityType.DATASET.value: CATALOG_DATASETS,
+    EntityType.SOURCE.value: SOURCES,
+    EntityType.CHECKPOINT.value: CATALOG_CHECKPOINTS,
 }
 
 #: Set on a dataset entity whose ref named a version that does not exist: the

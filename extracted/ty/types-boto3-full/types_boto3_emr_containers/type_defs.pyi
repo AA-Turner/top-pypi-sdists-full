@@ -344,6 +344,7 @@ class ParametricCloudWatchMonitoringConfigurationTypeDef(TypedDict):
 
 class ParametricS3MonitoringConfigurationTypeDef(TypedDict):
     logUri: NotRequired[str]
+    encryptionKeyArn: NotRequired[str]
 
 class SchedulerStatusTypeDef(TypedDict):
     currentInQueueJobRuns: NotRequired[int]
@@ -585,6 +586,7 @@ class ParametricMonitoringConfigurationTypeDef(TypedDict):
         ParametricCloudWatchMonitoringConfigurationTypeDef
     ]
     s3MonitoringConfiguration: NotRequired[ParametricS3MonitoringConfigurationTypeDef]
+    managedLogs: NotRequired[ManagedLogsTypeDef]
 
 ContainerProviderTypeDef = TypedDict(
     "ContainerProviderTypeDef",

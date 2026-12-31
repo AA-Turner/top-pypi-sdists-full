@@ -2,7 +2,24 @@
 coding-agent sessions, their transcripts and ATIF export (twin: app/capture/sessions)."""
 
 from __future__ import annotations
-from ....generated.models import (
+
+from probe.generated.api_paths import (
+    SESSION,
+    SESSIONS,
+    SESSION_CREATED,
+    SESSION_DELETION,
+    SESSION_MEDIA_BY_SHA256,
+    SESSION_MEDIA_BY_SHA256_CONTENT,
+    SESSION_MESSAGES,
+    SESSION_RUN_ALERTS,
+    SESSION_SUBSCRIPTIONS,
+    SESSION_TRAJECTORY,
+    SESSION_TRANSCRIPT,
+    SESSION_UNDELETE,
+    SESSION_WORK,
+)
+
+from ....generated.sdk_models import (
     SessionCreatedOut,
     SessionListOut,
     SessionMediaOut,
@@ -11,6 +28,7 @@ from ....generated.models import (
     SessionTranscriptOut,
     SessionWorkOut,
 )
+from ..renamed import make_renamed
 from ..resource import Resource
 
 from ... import errors
@@ -42,24 +60,48 @@ class SessionsMixin:
             }.items()
             if value is not None
         }
-        return self.transport.get("/v1/sessions", params=filters or None)
+        return self.transport.get(SESSIONS, params=filters or None)
 
     def get_session_media(self, session_id: str, sha256: str, *, source: str | None = None) -> dict:
         """``GET /v1/sessions/{id}/media/{sha256}``: an image pasted into a session (a short-lived URL to it)."""
         filters = {"source": source} if source is not None else None
-        return self.transport.get(f"/v1/sessions/{session_id}/media/{sha256}", params=filters)
+        return self.transport.get(SESSION_MEDIA_BY_SHA256.format(session_id=session_id, sha256=sha256), params=filters)
 
     def download_session_media(self, session_id: str, sha256: str, *, source: str | None = None) -> bytes:
         """``GET /v1/sessions/{id}/media/{sha256}/content``: a keyed team's pasted image, its bytes (the URL
         `get_session_media` gives such a team; another team's URL is storage's own)."""
         filters = {"source": source} if source is not None else None
         return self.transport.request(
-            "GET", f"/v1/sessions/{session_id}/media/{sha256}/content", params=filters, idempotent=True
+            "GET", SESSION_MEDIA_BY_SHA256_CONTENT.format(session_id=session_id, sha256=sha256), params=filters, idempotent=True
         ).content
 
     def get_session_run_alerts(self, session_id: str) -> dict:
-        """``GET /v1/sessions/{id}/run-alerts``: the run alerts (crashed, stalled, finished) owed to a session."""
-        return self.transport.get(f"/v1/sessions/{session_id}/run-alerts")
+        """``GET /v1/sessions/{id}/run-alerts``: the alerts owed to a session: its runs', and what it is subscribed to
+        (``run_id`` is None for a machine's)."""
+        return self.transport.get(SESSION_RUN_ALERTS.format(session_id=session_id))
+
+    def subscribe(self, session_id: str, kind: str, subject_id: str, *, alerts: list[str] | None = None) -> dict:
+        """``POST /v1/sessions/{id}/subscriptions``: tell this chat what happens on a ``thread``, ``run``, ``project`` or
+        ``machine`` (``alerts``: only these kinds). Again changes the kinds alone, so it is safe to resend."""
+        body = {"kind": kind, "id": subject_id, "alerts": alerts}
+        return self.transport.request(
+            "POST", SESSION_SUBSCRIPTIONS.format(session_id=session_id), json_body=body, idempotent=True
+        ).json()
+
+    def list_subscriptions(self, session_id: str) -> dict:
+        """``GET /v1/sessions/{id}/subscriptions``: what this chat is subscribed to, oldest first."""
+        return self.transport.get(SESSION_SUBSCRIPTIONS.format(session_id=session_id))
+
+    def unsubscribe(self, session_id: str, kind: str, subject_id: str) -> dict:
+        """``DELETE /v1/sessions/{id}/subscriptions``: ``{"removed": False}`` when it was not subscribed."""
+        return self.transport.request(
+            "DELETE", SESSION_SUBSCRIPTIONS.format(session_id=session_id), params={"kind": kind, "id": subject_id}, idempotent=True
+        ).json()
+
+    # The old names, one release: each warns.
+    follow_alerts = make_renamed(subscribe, "follow_alerts")
+    list_followed_alerts = make_renamed(list_subscriptions, "list_followed_alerts")
+    stop_following_alerts = make_renamed(unsubscribe, "stop_following_alerts")
 
     def session_work(self, session_id: str, *, limit: int | None = None) -> dict:
         """``GET /v1/sessions/{id}/work`` — everything one captured session
@@ -71,7 +113,7 @@ class SessionsMixin:
         the existence check.
         """
         params = {"limit": limit} if limit is not None else None
-        return self.transport.get(f"/v1/sessions/{session_id}/work", params=params)
+        return self.transport.get(SESSION_WORK.format(session_id=session_id), params=params)
 
     def send_session_message(self, session_id: str, body: str) -> dict | None:
         """``POST /v1/sessions/{id}/messages`` — a message for a running session
@@ -84,7 +126,7 @@ class SessionsMixin:
         ...) and ``reachable``. Probe not answering: queued under its own key,
         sent once Probe is back and said once however often it is resent
         (None; outbox T9.20). A refusal raises."""
-        return self.send("POST", f"/v1/sessions/{session_id}/messages", {"body": body}, raise_permanent=True)
+        return self.send("POST", SESSION_MESSAGES.format(session_id=session_id), {"body": body}, raise_permanent=True)
 
     def delete_session(self, session_id: str, *, dry_run: bool = False) -> dict:
         """``DELETE /v1/sessions/{id}`` -- delete one of your captured sessions
@@ -100,7 +142,7 @@ class SessionsMixin:
         never seen."""
         resp = self.transport.request(
             "DELETE",
-            f"/v1/sessions/{session_id}",
+            SESSION.format(session_id=session_id),
             params={"dry_run": "true"} if dry_run else None,
             idempotent=True,
         )
@@ -109,19 +151,19 @@ class SessionsMixin:
     def undelete_session(self, session_id: str) -> dict:
         """``POST /v1/sessions/{id}/undelete`` -- undo ``delete_session`` while
         its window is open. 409 once the deletion has started."""
-        return self.transport.post(f"/v1/sessions/{session_id}/undelete", None, idempotent=True)
+        return self.transport.post(SESSION_UNDELETE.format(session_id=session_id), None, idempotent=True)
 
     def session_deletion(self, session_id: str) -> dict:
         """``GET /v1/sessions/{id}/deletion`` -- where your deletion of this
         session stands. 404 when you asked for none."""
-        return self.transport.get(f"/v1/sessions/{session_id}/deletion")
+        return self.transport.get(SESSION_DELETION.format(session_id=session_id))
 
     def session_created(self, session_id: str) -> dict:
         """``GET /v1/sessions/{id}/created`` — the ids of every project,
         experiment and run that session CREATED (research-os 0291), not merely
         touched: ``{session_id, project_ids, run_ids, truncated}``. An unknown
         well-formed id answers empty, as ``session_work`` does."""
-        return self.transport.get(f"/v1/sessions/{session_id}/created")
+        return self.transport.get(SESSION_CREATED.format(session_id=session_id))
 
     def session_transcript(self, session_id: str, *, source: str = DEFAULT_SESSION_SOURCE) -> dict:
         """``GET /v1/sessions/{id}/transcript`` — the complete normalized
@@ -134,7 +176,7 @@ class SessionsMixin:
         JSONL -- the capture pipeline strips bookkeeping payloads first.
         """
         return self.transport.get(
-            f"/v1/sessions/{session_id}/transcript", params={"source": source}
+            SESSION_TRANSCRIPT.format(session_id=session_id), params={"source": source}
         )
 
     def session_trajectory(
@@ -151,7 +193,7 @@ class SessionsMixin:
         next_step_from, trajectory}``. 404 with ``reason`` ``not_built`` means
         there is none to serve (still running, or too large); read the transcript."""
         return self.transport.get(
-            f"/v1/sessions/{session_id}/trajectory",
+            SESSION_TRAJECTORY.format(session_id=session_id),
             params={"source": source, "step_from": step_from, "step_limit": step_limit},
         )
 

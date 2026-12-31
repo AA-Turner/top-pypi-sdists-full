@@ -22,6 +22,7 @@ class LaunchZinnHubPriceList:
         casino_launch_minor (int):
         featured_minor (int):
         featured_days (int):
+        spotlight_7_minor (int): Seven days in the spotlight.
     """
 
     currency: str
@@ -32,6 +33,7 @@ class LaunchZinnHubPriceList:
     casino_launch_minor: int
     featured_minor: int
     featured_days: int
+    spotlight_7_minor: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -51,6 +53,8 @@ class LaunchZinnHubPriceList:
 
         featured_days = self.featured_days
 
+        spotlight_7_minor = self.spotlight_7_minor
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -63,6 +67,7 @@ class LaunchZinnHubPriceList:
                 "casino_launch_minor": casino_launch_minor,
                 "featured_minor": featured_minor,
                 "featured_days": featured_days,
+                "spotlight_7_minor": spotlight_7_minor,
             }
         )
 
@@ -87,6 +92,8 @@ class LaunchZinnHubPriceList:
 
         featured_days = d.pop("featured_days")
 
+        spotlight_7_minor = d.pop("spotlight_7_minor")
+
         launch_zinn_hub_price_list = cls(
             currency=currency,
             free=free,
@@ -96,6 +103,7 @@ class LaunchZinnHubPriceList:
             casino_launch_minor=casino_launch_minor,
             featured_minor=featured_minor,
             featured_days=featured_days,
+            spotlight_7_minor=spotlight_7_minor,
         )
 
         launch_zinn_hub_price_list.additional_properties = d

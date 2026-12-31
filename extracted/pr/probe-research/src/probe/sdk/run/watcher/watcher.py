@@ -20,7 +20,7 @@ all produce while the job is still alive. A vanished pid means the job is
 actually gone. Only one of those is worth waking somebody for, and until now
 they were indistinguishable.
 
-WHY THE EVIDENCE IS WRITTEN AS A SPAN. Spans are already client-writable,
+WHY THE EVIDENCE IS WRITTEN AS A EVENT. Events are already client-writable,
 already tenant-isolated, already attached to the run a reader opens. Findings
 are not: `run_findings` is written server-side, and giving a node process its
 own write door to that table is a larger claim than this phase needs. So the
@@ -84,12 +84,12 @@ def _tunable(name: str, fallback: float, env=None) -> float:
         return fallback
 
 
-#: The span this writes. Deliberately NOT `diagnostic`: that type carries a
+#: The event this writes. Deliberately NOT `diagnostic`: that type carries a
 #: scrubbed exception chain and `app/notifications/evidence.py` parses it as
 #: one. A node observation is not a traceback and must not be read as one.
-SPAN_TYPE = "node_event"
+EVENT_TYPE = "node_event"
 
-#: Span ids are minted by the CLIENT -- `SpanCreate.id` is required and has no
+#: Event ids are minted by the CLIENT -- `TimelineEventCreate.id` is required and has no
 #: default, so a payload without one is refused with a 422. That refusal is
 #: silent by design here (reporting is best-effort and swallows), which is the
 #: worst possible combination: every death would be noticed and none reported.
@@ -100,11 +100,11 @@ SPAN_TYPE = "node_event"
 #: idempotent. One process death is one event, and a watcher that somehow
 #: reports it twice -- a retry, an overlapping sweep -- must upsert the same
 #: row rather than leave two identical observations on the run.
-_SPAN_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_DNS, "probe.box.node-agent")
+_EVENT_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_DNS, "probe.box.node-agent")
 
 
-def _span_id(run_id: str, pid: object, event: str) -> str:
-    return str(uuid.uuid5(_SPAN_NAMESPACE, f"{run_id}:{pid}:{event}"))
+def _event_id(run_id: str, pid: object, event: str) -> str:
+    return str(uuid.uuid5(_EVENT_NAMESPACE, f"{run_id}:{pid}:{event}"))
 
 
 def _client_for(entry: dict[str, Any]):
@@ -155,7 +155,7 @@ def _load_own_key(entry: dict[str, Any]) -> dict | None:
 
 
 def _iso(epoch: float) -> str:
-    """A tz-aware ISO timestamp, which `SpanCreate` requires."""
+    """A tz-aware ISO timestamp, which `TimelineEventCreate` requires."""
     from datetime import datetime
     from probe.foundation.compat.compat import UTC
 
@@ -226,11 +226,11 @@ def report_vanished(entry: dict[str, Any], *, noticed_at: float | None = None, d
 
 
 def _send_note(client, death: Death) -> bool:
-    """The `process_vanished` span. Whether it needs no other try: stored, or refused for good."""
+    """The `process_vanished` event. Whether it needs no other try: stored, or refused for good."""
     from probe.sdk.routes import WriteOp, path_for
 
     try:
-        client.write("POST", path_for(WriteOp.SPANS, death.entry["run_id"]), _make_note(death), durable=False)
+        client.write("POST", path_for(WriteOp.TIMELINE_EVENTS, death.entry["run_id"]), _make_note(death), durable=False)
     except Exception as exc:  # noqa: BLE001
         logger.debug("box: note for %s not sent: %s", death.entry.get("run_id"), exc)
         return not _can_pass(exc)
@@ -240,19 +240,19 @@ def _send_note(client, death: Death) -> bool:
 def _make_note(death: Death) -> dict[str, Any]:
     entry, noticed = death.entry, death.noticed_at
     return {
-        "spans": [
+        "timeline_events": [
             {
-                "id": _span_id(entry["run_id"], entry.get("pid"), "process_vanished"),
-                "span_type": SPAN_TYPE,
+                "id": _event_id(entry["run_id"], entry.get("pid"), "process_vanished"),
+                "event_type": EVENT_TYPE,
                 "name": "process_vanished",
                 # CLOSED, and instantaneous. An observation has no
                 # duration -- the process was there and then was not --
                 # so both ends are the moment it was noticed.
                 #
                 # Leaving `ended_at` unset was the first shape and was
-                # wrong twice over: the span would sit open forever in
+                # wrong twice over: the event would sit open forever in
                 # the UI, and `app/notifications/evidence.py` reads
-                # OPEN spans to decide which phase a run died in. Only
+                # OPEN timeline events to decide which phase a run died in. Only
                 # the status saved it from rendering as "died inside
                 # node_event/process_vanished", which is one predicate
                 # away from being a lie in a crash email.
@@ -286,7 +286,7 @@ def _make_note(death: Death) -> dict[str, Any]:
 
 
 def _report_writer_gone(client, entry: dict[str, Any]) -> bool:
-    """SDK reliability 2.2: the same death, as a status report. The span above
+    """SDK reliability 2.2: the same death, as a status report. The event above
     explains it; this lets the server end a sole-writer run now instead of
     after the reaper's window. Only to a server that declares the route, and
     only when the entry names the writer (entries from older SDKs do not).

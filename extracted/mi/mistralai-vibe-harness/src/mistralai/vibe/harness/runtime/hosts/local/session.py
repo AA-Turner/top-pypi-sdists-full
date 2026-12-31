@@ -1,4 +1,4 @@
-"""Complete local Session host for AgentConfig-driven Runtime execution."""
+"""Complete local Session host for AgentHarnessState-driven Runtime execution."""
 
 import asyncio
 import functools
@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import JsonValue
 
-from ....app_server.session.models.configuration import AgentConfig, KeyedInstructions
+from ....app_server.session.models.configuration import AgentHarnessState, KeyedInstructions
 from ....core import protocol as core_protocol
 from ...agents.execution import AgentRuntimeBinding
 from ...capabilities import (
@@ -135,7 +135,7 @@ moves to during a Turn."""
 
 
 class LocalSessionHost:
-    """Open local Harness Sessions from serializable AgentConfig and live bindings.
+    """Open local Harness Sessions from serializable AgentHarnessState and live bindings.
 
     `completion_observation_context` gives the `model_attempt.*` events that `sink` receives
     safe attributes: one context for every Turn, or a factory keyed by Turn id.
@@ -167,6 +167,7 @@ class LocalSessionHost:
         command_environment: core_protocol.CommandEnvironment | None = None,
         large_output: core_protocol.LargeOutputPolicy | None = None,
         bash: core_protocol.BashSettings | None = None,
+        catalogs: core_protocol.CatalogPlacement | None = None,
         filesystem: FilesystemHandler | None = None,
         sink: ObservabilitySink | None = None,
         completion_observation_context: CompletionObservationContext | None = None,
@@ -228,6 +229,7 @@ class LocalSessionHost:
         )
         self._large_output = large_output or core_protocol.DisabledLargeOutputPolicy()
         self._bash = bash
+        self._catalogs = catalogs
         self._filesystem = filesystem
         self._turn_times = TurnTimes(self._determinism.time_unix_ms)
         # The Harness always records its API metrics next to the Host's own sink.
@@ -264,7 +266,7 @@ class LocalSessionHost:
     async def open(
         self,
         *,
-        agent_config: AgentConfig,
+        agent_config: AgentHarnessState,
         registrations: CapabilityRegistrationRegistry | None = None,
         initial_history: list[core_protocol.Message] | None = None,
         initial_history_entry_count: int = 0,
@@ -342,7 +344,7 @@ class LocalSessionHost:
         self,
         restored_state: RuntimeSessionState | None,
         *,
-        agent_config: AgentConfig,
+        agent_config: AgentHarnessState,
         registrations: CapabilityRegistrationRegistry | None,
         initial_history: list[core_protocol.Message] | None,
         initial_history_entry_count: int,
@@ -394,6 +396,7 @@ class LocalSessionHost:
             command_environment=self._command_environment,
             large_output=self._large_output,
             bash=self._bash,
+            catalogs=self._catalogs,
             builtin_policy=builtin_tool_policy,
             warnings=self._warnings,
             catalogue=catalogue.entry() if catalogue is not None else None,
@@ -584,7 +587,7 @@ class LocalSessionHost:
         self,
         runtime: SessionRuntime,
         *,
-        agent_config: AgentConfig,
+        agent_config: AgentHarnessState,
         registrations: CapabilityRegistrationRegistry | None = None,
         agent_definition: SessionDefinition | None = None,
         relocation: SessionRelocation | None = None,
@@ -592,7 +595,7 @@ class LocalSessionHost:
         context_messages: Sequence[ContextMessage] = (),
         agents: AgentRuntimeBinding | None = None,
     ) -> None:
-        """Refresh a local Session from AgentConfig through the Host boundary.
+        """Refresh a local Session from AgentHarnessState through the Host boundary.
 
         With `relocation`, the refresh also records the move in history. With `moved_tools`,
         the opened Session runs those built-in tools, that file system and that process gateway
@@ -632,7 +635,7 @@ class LocalSessionHost:
         self,
         runtime: SessionRuntime,
         *,
-        agent_config: AgentConfig,
+        agent_config: AgentHarnessState,
         registrations: CapabilityRegistrationRegistry | None,
         agent_definition: SessionDefinition | None,
         relocation: SessionRelocation | None,
@@ -690,6 +693,7 @@ class LocalSessionHost:
                 command_environment=self._command_environment,
                 large_output=self._large_output,
                 bash=self._bash,
+                catalogs=self._catalogs,
                 builtin_policy=self._resolve_builtin_tool_policy(agent_config),
                 warnings=self._warnings,
                 catalogue=catalogue.entry() if catalogue is not None else None,
@@ -757,7 +761,7 @@ class LocalSessionHost:
         self._warnings.emit_all(result.warnings)
         return result.snapshot
 
-    def _resolve_builtin_tool_policy(self, agent_config: AgentConfig) -> BuiltinToolPolicy:
+    def _resolve_builtin_tool_policy(self, agent_config: AgentHarnessState) -> BuiltinToolPolicy:
         return resolve_builtin_tool_policy(
             agent_config,
             runtime_builtin_tools=self._runtime_builtin_tools,

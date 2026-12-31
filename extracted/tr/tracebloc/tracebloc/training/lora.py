@@ -113,9 +113,12 @@ class LoraConfig:
     # --- Validators / setters (names mirror the facade's public methods) ---
 
     def enable_lora(self, lora_enable: bool = False) -> None:
-        """No accumulator interaction — matches pre-refactor behavior."""
+        """Turn LoRA on or off. Off clears a ``set_lora_parameters`` error: the
+        plan no longer uses those values, and that setter does nothing while off."""
         assert isinstance(lora_enable, bool), "lora_enable must be a boolean."
         self._lora_enable = lora_enable
+        if not lora_enable:
+            self._on_valid("set_lora_parameters")
 
     def set_lora_parameters(
         self,
@@ -158,6 +161,13 @@ class LoraConfig:
         except AssertionError as e:
             self._on_invalid("set_lora_parameters", str(e))
             return False
+
+    def restore(self, parameters: dict[str, Any]) -> None:
+        """Put back values :meth:`as_parameters_dict` returned earlier."""
+        self._lora_r = parameters["lora_r"]
+        self._lora_alpha = parameters["lora_alpha"]
+        self._lora_dropout = parameters["lora_dropout"]
+        self._q_lora = parameters["q_lora"]
 
     def as_parameters_dict(self) -> dict[str, Any]:
         """Pack the 4 tunable fields for downstream validation / HTTP."""

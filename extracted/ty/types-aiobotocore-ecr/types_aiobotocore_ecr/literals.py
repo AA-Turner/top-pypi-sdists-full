@@ -28,6 +28,7 @@ __all__ = (
     "DescribeImageScanFindingsPaginatorName",
     "DescribeImagesPaginatorName",
     "DescribePullThroughCacheRulesPaginatorName",
+    "DescribeReplicationBackfillResultsPaginatorName",
     "DescribeRepositoriesPaginatorName",
     "DescribeRepositoryCreationTemplatesPaginatorName",
     "ECRServiceName",
@@ -48,9 +49,12 @@ __all__ = (
     "LifecyclePolicyStorageClassType",
     "LifecyclePolicyTargetStorageClassType",
     "ListImagesPaginatorName",
+    "ListReplicationBackfillsPaginatorName",
     "PaginatorName",
     "RCTAppliedForType",
     "RegionName",
+    "ReplicationBackfillResultStatusType",
+    "ReplicationBackfillStatusType",
     "ReplicationStatusType",
     "RepositoryFilterTypeType",
     "ResourceServiceName",
@@ -74,6 +78,7 @@ ArtifactStatusType = Literal["ACTIVATING", "ACTIVE", "ARCHIVED"]
 DescribeImageScanFindingsPaginatorName = Literal["describe_image_scan_findings"]
 DescribeImagesPaginatorName = Literal["describe_images"]
 DescribePullThroughCacheRulesPaginatorName = Literal["describe_pull_through_cache_rules"]
+DescribeReplicationBackfillResultsPaginatorName = Literal["describe_replication_backfill_results"]
 DescribeRepositoriesPaginatorName = Literal["describe_repositories"]
 DescribeRepositoryCreationTemplatesPaginatorName = Literal["describe_repository_creation_templates"]
 EncryptionTypeType = Literal["AES256", "KMS", "KMS_DSSE"]
@@ -107,7 +112,12 @@ LifecyclePolicyPreviewStatusType = Literal["COMPLETE", "EXPIRED", "FAILED", "IN_
 LifecyclePolicyStorageClassType = Literal["ARCHIVE", "STANDARD"]
 LifecyclePolicyTargetStorageClassType = Literal["ARCHIVE"]
 ListImagesPaginatorName = Literal["list_images"]
+ListReplicationBackfillsPaginatorName = Literal["list_replication_backfills"]
 RCTAppliedForType = Literal["CREATE_ON_PUSH", "PULL_THROUGH_CACHE", "REPLICATION"]
+ReplicationBackfillResultStatusType = Literal["COMPLETE", "FAILED"]
+ReplicationBackfillStatusType = Literal[
+    "COMPLETE", "FAILED", "IN_PROGRESS", "PREPARING", "STOPPED", "STOPPING"
+]
 ReplicationStatusType = Literal["COMPLETE", "FAILED", "IN_PROGRESS"]
 RepositoryFilterTypeType = Literal["PREFIX_MATCH"]
 ScanFrequencyType = Literal["CONTINUOUS_SCAN", "MANUAL", "SCAN_ON_PUSH"]
@@ -117,6 +127,7 @@ ScanStatusType = Literal[
     "FAILED",
     "FINDINGS_UNAVAILABLE",
     "IMAGE_ARCHIVED",
+    "IMAGE_SIZE_EXCEEDED",
     "IN_PROGRESS",
     "LIMIT_EXCEEDED",
     "PENDING",
@@ -136,6 +147,7 @@ UpstreamRegistryType = Literal[
     "docker-hub",
     "ecr",
     "ecr-public",
+    "ecr-public-premium",
     "github-container-registry",
     "gitlab-container-registry",
     "k8s",
@@ -143,22 +155,28 @@ UpstreamRegistryType = Literal[
 ]
 ECRServiceName = Literal["ecr"]
 ServiceName = Literal[
+    "abuse-signal",
     "accessanalyzer",
     "account",
     "account-access",
+    "account-access-runtime",
     "acm",
     "acm-pca",
+    "agent-discovery",
     "agent-registry",
     "agent-registry-control",
     "aiops",
     "amp",
     "amplify",
     "amplifybackend",
+    "amplifygen3",
     "amplifyuibuilder",
     "apigateway",
     "apigatewaymanagementapi",
     "apigatewayv2",
+    "apiportal",
     "appconfig",
+    "appconfigcloudextension",
     "appconfigdata",
     "appfabric",
     "appflow",
@@ -168,18 +186,21 @@ ServiceName = Literal[
     "application-signals",
     "applicationcostprofiler",
     "appmesh",
+    "appmonetization",
     "apprunner",
     "appstream",
     "appsync",
     "arc-region-switch",
     "arc-zonal-shift",
     "artifact",
+    "assurance",
     "athena",
     "auditmanager",
     "autoscaling",
     "autoscaling-plans",
     "b2bi",
     "backup",
+    "backup-external",
     "backup-gateway",
     "backupsearch",
     "batch",
@@ -212,6 +233,7 @@ ServiceName = Literal[
     "cloud9",
     "cloudcontrol",
     "clouddirectory",
+    "cloudextensions",
     "cloudformation",
     "cloudfront",
     "cloudfront-keyvaluestore",
@@ -250,9 +272,14 @@ ServiceName = Literal[
     "connectcases",
     "connecthealth",
     "connectparticipant",
+    "connectscheduling",
+    "context",
+    "continuum",
     "controlcatalog",
     "controltower",
     "cost-optimization-hub",
+    "credentialbroker",
+    "credentialbroker-control",
     "cur",
     "customer-profiles",
     "databrew",
@@ -290,6 +317,7 @@ ServiceName = Literal[
     "elasticache",
     "elasticbeanstalk",
     "elb",
+    "elb-proxy",
     "elbv2",
     "elementalinference",
     "emr",
@@ -433,17 +461,21 @@ ServiceName = Literal[
     "odb",
     "omics",
     "opensearch",
+    "opensearchmemory",
     "opensearchserverless",
     "organizations",
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
+    "partnercentral-marketing",
     "partnercentral-revenue-measurement",
     "partnercentral-selling",
     "payment-cryptography",
     "payment-cryptography-data",
+    "payments",
     "pca-connector-ad",
     "pca-connector-scep",
     "pcs",
@@ -499,7 +531,9 @@ ServiceName = Literal[
     "sagemaker-a2i-runtime",
     "sagemaker-edge",
     "sagemaker-featurestore-runtime",
+    "sagemaker-gateway-runtime",
     "sagemaker-geospatial",
+    "sagemaker-inference-router-runtime",
     "sagemaker-metrics",
     "sagemaker-runtime",
     "sagemakerjobruntime",
@@ -539,6 +573,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -584,10 +619,12 @@ PaginatorName = Literal[
     "describe_image_scan_findings",
     "describe_images",
     "describe_pull_through_cache_rules",
+    "describe_replication_backfill_results",
     "describe_repositories",
     "describe_repository_creation_templates",
     "get_lifecycle_policy_preview",
     "list_images",
+    "list_replication_backfills",
 ]
 WaiterName = Literal["image_scan_complete", "lifecycle_policy_preview_complete"]
 RegionName = Literal[
@@ -621,6 +658,7 @@ RegionName = Literal[
     "me-south-1",
     "mx-central-1",
     "sa-east-1",
+    "sa-west-1",
     "us-east-1",
     "us-east-2",
     "us-west-1",

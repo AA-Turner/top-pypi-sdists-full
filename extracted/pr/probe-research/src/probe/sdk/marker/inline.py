@@ -7,7 +7,7 @@
 # track-work as written. Reachable from any state; any other switch move ends
 # it. The researcher moves it: a typed prompt, pi's `/probe` command or
 # `probe session state inline` from a terminal. The agent moves it with that same
-# command, in an auto chat or with `--directed`; the guard refuses it otherwise and
+# command, in an auto chat or with `--manual`; the guard refuses it otherwise and
 # ignores `inline` in a Skill call. The one automatic exception is a trusted daemon
 # model response with HTTP 429/code budget_exhausted (`inline_on_budget`): full
 # daemon becomes full inline, while read-only daemon stays read-only inline.
@@ -28,8 +28,11 @@
 #     <sid>.inline      {"from": "daemon" | "read-only" | "off", "since": <epoch s>}
 #                       (+ "mode": "full" | "read-only", "reason": "budget_exhausted"
 #                          for a confirmed quota handoff)
+#                       (+ "reason": "agent" when an auto chat's agent took it by itself, "daemon_down" when it
+#                          did over a Probe daemon that was down: `daemon/way_back.py` gives the chat back; and
+#                          "refused_key": the short hash of the daemon's key when a refusal is why, never the key)
 #                       (+ "until" once closed but not yet logged: see below)
-#     <sid>.inline-log  one {"since", "until", "from"} line per interval that ended
+#     <sid>.inline-log  one {"since", "until", "from"} (+ "reason") line per interval that ended
 #
 # The daemon skips the events stamped inside those intervals (`inline_intervals`):
 # the switch's own times, not the moment a worker noticed.
@@ -51,6 +54,13 @@ BUDGET_INLINE_REASON = "budget_exhausted"
 #: The marker `reason` of a stretch a headless chat opened at its start (`seed_started`, Q3 audit 12-13): its
 #: harness says no person is present, so nobody could type `/probe inline`.
 HEADLESS_INLINE_REASON = "headless"
+#: The marker `reason` of a stretch an auto chat's agent opened itself because its Probe daemon was down
+#: (`switch_to_inline`). It ends by itself (`end_agents_inline`), as the next one does.
+DAEMON_DOWN_INLINE_REASON = "daemon_down"
+#: The marker `reason` of any other stretch an auto chat's agent opened by itself: for one command the task required.
+#: A client that does not know it reads no reason, so the chat stays inline.
+AGENT_INLINE_REASON = "agent"
+INLINE_REASONS = (BUDGET_INLINE_REASON, HEADLESS_INLINE_REASON, DAEMON_DOWN_INLINE_REASON, AGENT_INLINE_REASON)
 INLINE_DISPLAY = INLINE_STATE_DISPLAY[STATE_FULL]
 #: The skills an inline agent records by (the main agent's versions), shipped as
 #: plain files in the lean plugin's `inline/` folder (`make sync-daemon-plugin`;
@@ -143,12 +153,20 @@ def _finite(value: object) -> "float | None":
 
 def inline_marker(session_id: str) -> "dict | None":
     """The marker (`{"from", "since"}`, plus `"until"` when closed but not yet
-    logged), or None. A malformed one is None."""
+    logged), or None. A malformed or unreadable one is None."""
+    try:
+        return _load_inline_marker(session_id)
+    except OSError:
+        return None
+
+
+def _load_inline_marker(session_id: str) -> "dict | None":
+    """`inline_marker`, raising OSError when a marker is there and cannot be read."""
     if not valid_session_id(session_id):
         return None
     try:
         data = json.loads(inline_path(session_id).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (FileNotFoundError, ValueError):
         return None
     if not isinstance(data, dict) or data.get("from") not in INLINE_FROM:
         return None
@@ -160,8 +178,10 @@ def inline_marker(session_id: str) -> "dict | None":
         if data["mode"] not in (STATE_FULL, STATE_READ_ONLY):
             return None
         marker["mode"] = data["mode"]
-    if data.get("reason") in (BUDGET_INLINE_REASON, HEADLESS_INLINE_REASON):
+    if data.get("reason") in INLINE_REASONS:
         marker["reason"] = data["reason"]
+    if isinstance(data.get("refused_key"), str):
+        marker["refused_key"] = data["refused_key"]
     if "until" in data:
         until = _finite(data.get("until"))
         if until is None or until < since:
@@ -174,12 +194,21 @@ def _open_marker(session_id: str, state: "str | None" = None) -> "dict | None":
     """The marker of the stretch the session is in now, or None: the state is
     the marker's mode (`full` by default), the session is the daemon's or no plugin
     marked it (`seed_inline`'s chat), and the marker is open (no `until`). One read of
-    each file; the guard asks before every call."""
+    each file; the guard asks before every call. One nobody can read is None."""
+    try:
+        return _load_open_marker(session_id, state)
+    except OSError:
+        return None
+
+
+def _load_open_marker(session_id: str, state: "str | None" = None) -> "dict | None":
+    """`_open_marker`, raising OSError when a marker is there and cannot be read: a caller that moves the switch or
+    rewrites the marker must not take that for none."""
     if state is None:
         state = session_state(session_id)
     if state not in (STATE_FULL, STATE_READ_ONLY) or session_profile(session_id) not in (RECORDER_DAEMON, None):
         return None
-    marker = inline_marker(session_id)
+    marker = _load_inline_marker(session_id)
     return marker if marker is not None and "until" not in marker and marker.get("mode", STATE_FULL) == state else None
 
 
@@ -197,7 +226,8 @@ def switch_to_inline(session_id: str, now: "float | None" = None, *, is_agent: b
     there was none), then `full`; a session already inline stays, though the researcher's move still
     makes the switch theirs (`_hand_switch_to_researcher`). A stretch closed earlier whose log could not be
     written is logged first, or nothing moves: overwriting its marker would hand that stretch back to
-    the daemon."""
+    the daemon. The agent's own move says so in the marker (`_load_agents_reason`), so it ends by itself; a
+    person's inline never does, or takes it back (`_keep_inline`)."""
     if not valid_session_id(session_id):
         return False
     if session_profile(session_id) != RECORDER_DAEMON:
@@ -208,7 +238,10 @@ def switch_to_inline(session_id: str, now: "float | None" = None, *, is_agent: b
         is_auto = is_auto_chat(session_id)
         if is_agent and not (is_auto or is_directed):
             return False
-        moved = _enter_inline_locked(session_id, now)
+        is_own = is_agent and is_auto and not is_directed
+        moved = _enter_inline_locked(session_id, now, _load_agents_reason(session_id) if is_own else None)
+        if moved and not is_own and not _keep_inline(session_id):
+            return False
         if moved and is_agent:
             save_agent_move(session_id, MOVED_TO_INLINE, is_auto=is_auto)
         elif moved:
@@ -216,8 +249,25 @@ def switch_to_inline(session_id: str, now: "float | None" = None, *, is_agent: b
     return moved
 
 
-def _enter_inline_locked(session_id: str, now: "float | None") -> bool:
-    """`switch_to_inline`'s move, with the session's `_StateLock` already held."""
+def _log_closed_stretch(session_id: str) -> bool:
+    """Log the stretch a marker was kept for (its log had failed, or the switch left it unread: `_get_left_at`), before a
+    new one overwrites it. False: that failed again, or the marker cannot be read, so it must stay: overwriting it would
+    hand its stretch back to the daemon."""
+    try:
+        marker = _load_inline_marker(session_id)
+    except OSError:
+        return False
+    if marker is None:
+        return True
+    is_left = "until" not in marker and session_state(session_id) != marker.get("mode", STATE_FULL)
+    ended = _get_left_at(session_id, marker) if is_left else marker.get("until")
+    return ended is None or _log_inline_interval(session_id, marker, ended)
+
+
+def _enter_inline_locked(session_id: str, now: "float | None", agents_reason: "dict | None" = None,
+                         left: "str | None" = None) -> bool:
+    """`switch_to_inline`'s move, with the session's `_StateLock` already held. `agents_reason`: `_load_agents_reason`'s
+    answer, for the new marker. `left`: the mode a stretch cut short began in (`heal_closed_full`)."""
     state = session_state(session_id)
     if is_inline(session_id, state) and state == STATE_FULL:
         return True
@@ -225,11 +275,12 @@ def _enter_inline_locked(session_id: str, now: "float | None") -> bool:
     if stale is not None and "until" not in stale and is_inline(session_id, state):
         if _close_inline(session_id, stale, now) is not False:
             return False
-    if stale is not None and "until" in stale and not _log_inline_interval(session_id, stale, stale["until"]):
+    if not _log_closed_stretch(session_id):
         return False
     at = time.time() if now is None else now
-    prior = state if state in INLINE_FROM else STATE_OFF
-    if not _publish_atomically(inline_path(session_id), json.dumps({"from": prior, "since": at}) + "\n"):
+    prior = left or (state if state in INLINE_FROM else STATE_OFF)
+    marker = {"from": prior, "since": at, **(agents_reason or {})}
+    if not _publish_atomically(inline_path(session_id), json.dumps(marker) + "\n"):
         return False
     if not _set_state_unlocked(session_id, STATE_FULL, at):
         _remove_inline_marker(session_id)
@@ -264,9 +315,8 @@ def seed_inline(session_id: str, default: "str | None" = None, now: "float | Non
         if session_profile(session_id) is not None:
             # A plugin did start it and its seed is still landing: the value that seed writes.
             return _seed_started_locked(session_id, seed_state(session_id, default), source)
-        stale = inline_marker(session_id)
-        if stale is not None and "until" in stale and not _log_inline_interval(session_id, stale, stale["until"]):
-            return False  # overwriting it would hand that stretch back to the daemon
+        if not _log_closed_stretch(session_id):
+            return False
         at = time.time() if now is None else now
         if not _publish_atomically(inline_path(session_id), json.dumps({"from": STATE_OFF, "since": at}) + "\n"):
             return set_session_state_if_absent(session_id, STATE_FULL, source=source)
@@ -312,13 +362,18 @@ _MTIME_TICK_S = 0.05
 
 
 def _is_closed_full(session_id: str, state: "str | None") -> bool:
-    return state == STATE_FULL and session_profile(session_id) == RECORDER_DAEMON and not is_inline(session_id, state)
+    """OSError while its marker cannot be read: it may well be inline, so nothing is healed."""
+    return (state == STATE_FULL and session_profile(session_id) == RECORDER_DAEMON
+            and _load_open_marker(session_id, state) is None)
 
 
 def _was_last_move_inline(session_id: str) -> bool:
-    """Did a manual stretch's closed marker end after `.state` was last written, and not in the future?"""
-    marker = inline_marker(session_id)
-    if marker is None or "until" not in marker or "reason" in marker or marker.get("mode", STATE_FULL) != STATE_FULL:
+    """Did a stretch somebody switched to (a person, or the agent: `_ENDING_REASONS`) end, by its closed
+    marker, after `.state` was last written, and not in the future?"""
+    marker = _load_inline_marker(session_id)
+    if marker is None or "until" not in marker or marker.get("mode", STATE_FULL) != STATE_FULL:
+        return False
+    if marker.get("reason", AGENT_INLINE_REASON) not in _ENDING_REASONS:
         return False
     try:
         written = state_path(session_id).stat().st_mtime
@@ -354,7 +409,9 @@ def heal_closed_full(session_id: str) -> "str | None":
             auto_move = _load_auto_move(session_id)
             was_default = state_source(session_id) == SOURCE_DEFAULT
             if _was_last_move_inline(session_id):
-                healed = STATE_FULL if _enter_inline_locked(session_id, None) else None
+                marker = _load_inline_marker(session_id) or {}
+                reason = {key: marker[key] for key in _ENDING_KEYS if key in marker}
+                healed = STATE_FULL if _enter_inline_locked(session_id, None, reason, marker.get("from")) else None
             else:
                 healed = _set_session_state_locked(session_id, STATE_DAEMON, None, explicit=False)
             if healed is None:
@@ -390,8 +447,7 @@ def inline_on_budget(session_id: str, expected_state: str, now: "float | None" =
             return False
         if is_inline(session_id, expected_state):
             return True
-        stale = inline_marker(session_id)
-        if stale is not None and "until" in stale and not _log_inline_interval(session_id, stale, stale["until"]):
+        if not _log_closed_stretch(session_id):
             return False
         target = STATE_FULL if expected_state == STATE_DAEMON else STATE_READ_ONLY
         # The handoff is the daemon's, never the person's: an auto chat stays the agent's (`is_auto_chat`).
@@ -436,9 +492,8 @@ def _seed_started_locked(session_id: str, state: str, source: "str | None") -> b
         return set_session_state_if_absent(session_id, state, source=source)
     if session_state(session_id) is not None:
         return False
-    stale = inline_marker(session_id)
-    if stale is not None and "until" in stale and not _log_inline_interval(session_id, stale, stale["until"]):
-        return False  # overwriting it would hand that stretch back to the daemon
+    if not _log_closed_stretch(session_id):
+        return False
     if not _publish_budget_marker(session_id, state, budget, None):
         return set_session_state_if_absent(session_id, state, source=source)
     if set_session_state_if_absent(session_id, budget, source=source):
@@ -494,9 +549,8 @@ def _open_headless_locked(session_id: str, from_state: str, mode: str, source: "
     first, as every inline move. Outside the daemon profile the state alone (no marker: nothing reserves it)."""
     if session_profile(session_id) != RECORDER_DAEMON:
         return set_session_state_if_absent(session_id, mode, source=source)
-    stale = inline_marker(session_id)
-    if stale is not None and "until" in stale and not _log_inline_interval(session_id, stale, stale["until"]):
-        return False  # overwriting it would hand that stretch back to the daemon
+    if not _log_closed_stretch(session_id):
+        return False
     marker = {"from": from_state if from_state in INLINE_FROM else STATE_OFF, "since": time.time(), "mode": mode,
               "reason": HEADLESS_INLINE_REASON}
     if not _publish_atomically(inline_path(session_id), json.dumps(marker) + "\n"):
@@ -540,13 +594,11 @@ def _get_sign_in_key() -> str:
     """Who is signed in, as the record keys it: the current context's name, server and a hash of its daemon
     credential (the machine key or `companion_token`, the one a refusal answered; else its token). A new sign-in under the same
     name, or another team, is another key. Read from the config on every side, never the token itself."""
-    import hashlib  # noqa: PLC0415 -- only when a record is written or exists, never on the status line's path
-
     data = _read_config()
     name = str(data.get("current_context") or "default")
     context = get_active_context(data) if isinstance(data.get("contexts"), dict) else {}
     token = load_daemon_key(context) or str(context.get("token") or "")
-    digest = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+    digest = _hash_key(token)
     return f"{name}|{context.get('base_url') or ''}|{digest}"
 
 
@@ -622,11 +674,21 @@ def _log_replaced_stretch(session_id: str, marker: "dict | None", now: "float | 
     its line landed; on False nothing on disk changed (unlike `_close_inline`), so the move can refuse cleanly."""
     if marker is None:
         return True
-    if "until" in marker:
-        return _log_inline_interval(session_id, marker, marker["until"])
-    if session_state(session_id) != marker.get("mode", STATE_FULL):
-        return True  # a crashed entry: the marker beside another state claims nothing
-    return _log_inline_interval(session_id, marker, now)
+    if "until" not in marker and session_state(session_id) != marker.get("mode", STATE_FULL):
+        left_at = _get_left_at(session_id, marker)
+        return left_at is None or _log_inline_interval(session_id, marker, left_at)
+    return _log_inline_interval(session_id, marker, marker.get("until", now))
+
+
+def _get_left_at(session_id: str, marker: dict) -> "float | None":
+    """For an open `marker` beside another state: when the switch left its stretch, a move that could not read the
+    marker (`_set_session_state_locked`). None for an entry that crashed before its switch moved: that claims
+    nothing."""
+    try:
+        moved = state_path(session_id).stat().st_mtime
+    except OSError:
+        return None
+    return moved if moved > marker["since"] else None
 
 
 def _load_inline_text(session_id: str) -> "str | None":
@@ -658,21 +720,27 @@ def _close_inline(session_id: str, marker: "dict | None", now: "float | None") -
         return False
     if "until" in marker:
         return not _log_inline_interval(session_id, marker, marker["until"])
+    until = time.time() if now is None else now
     if session_state(session_id) != marker.get("mode", STATE_FULL):
-        return False  # a crashed entry: the marker beside another state claims nothing
-    if _log_inline_interval(session_id, marker, now):
+        until = _get_left_at(session_id, marker)
+        if until is None:
+            return False
+    if _log_inline_interval(session_id, marker, until):
         return False
-    closed = {**marker, "until": time.time() if now is None else now}
+    closed = {**marker, "until": until}
     return True if _publish_atomically(inline_path(session_id), json.dumps(closed) + "\n") else None
 
 
 def _log_inline_interval(session_id: str, marker: dict, now: "float | None") -> bool:
-    """Append `{"since", "until", "from"}` to the interval log. True when the
+    """Append `{"since", "until", "from"}` (and the marker's `reason`) to the interval log. True when the
     whole line landed."""
     until = time.time() if now is None else now
     # A leading newline too: a row torn by an earlier short write stays on a line
     # of its own (unreadable, skipped) instead of swallowing this one.
-    data = ("\n" + json.dumps({"since": marker["since"], "until": until, "from": marker["from"]}) + "\n").encode("utf-8")
+    row = {"since": marker["since"], "until": until, "from": marker["from"]}
+    if "reason" in marker:
+        row["reason"] = marker["reason"]
+    data = ("\n" + json.dumps(row) + "\n").encode("utf-8")
     try:
         fd = os.open(str(inline_log_path(session_id)), os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
         try:
@@ -690,34 +758,14 @@ def _remove_inline_marker(session_id: str) -> None:
         pass
 
 
-def inline_intervals(session_id: str) -> "list[tuple[float, float | None]]":
-    """Every manual or trusted confirmed-quota inline stretch in this session,
-    `(since, until)` in epoch seconds, the open one first with `until` None. The
-    daemon leaves the events stamped inside them to the agent.
-
-    The OPEN one is read FIRST: leaving logs the interval before it moves the
-    state, so whichever side of a move this read lands on, the stretch is in one
-    of the two answers. A marker kept closed (its log failed) counts too."""
-    out: "list[tuple[float, float | None]]" = []
-    if not valid_session_id(session_id):
-        return out
-    marker = inline_marker(session_id)
-    if marker is not None and "until" not in marker:
-        if is_inline(session_id):
-            out.append((marker["since"], None))
-        else:
-            # Not inline (any more): a leave whose log failed closes the marker
-            # before it moves the state, so read it again; a logged leave is in
-            # the log, read below.
-            marker = inline_marker(session_id)
-            if marker is not None and "until" in marker:
-                out.append((marker["since"], marker["until"]))
-    elif marker is not None:
-        out.append((marker["since"], marker["until"]))
+def _load_inline_log(session_id: str) -> "list[dict]":
+    """Each well-formed row of the interval log, oldest first. One that is there and cannot be read raises OSError:
+    nobody knows then whether the chat was inline."""
     try:
-        lines = inline_log_path(session_id).read_text(encoding="utf-8").splitlines()
-    except OSError:
-        lines = []
+        lines = inline_log_path(session_id).read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        return []
+    rows = []
     for line in lines:
         try:
             row = json.loads(line)
@@ -726,8 +774,46 @@ def inline_intervals(session_id: str) -> "list[tuple[float, float | None]]":
         since = _finite(row.get("since")) if isinstance(row, dict) else None
         until = _finite(row.get("until")) if isinstance(row, dict) else None
         if since is not None and until is not None and since <= until:
-            out.append((since, until))
+            rows.append({**row, "since": since, "until": until})
+    return rows
+
+
+def inline_intervals(session_id: str) -> "list[tuple[float, float | None]]":
+    """Every manual or trusted confirmed-quota inline stretch in this session,
+    `(since, until)` in epoch seconds, the open one first with `until` None. The
+    daemon leaves the events stamped inside them to the agent.
+
+    The OPEN one is read FIRST: leaving logs the interval before it moves the
+    state, so whichever side of a move this read lands on, the stretch is in one
+    of the two answers. A marker kept closed (its log failed) or left unread (`_get_left_at`) counts too. OSError
+    when the marker or the log is there and cannot be read: unknown, never "none"."""
+    out: "list[tuple[float, float | None]]" = []
+    if not valid_session_id(session_id):
+        return out
+    marker = _load_inline_marker(session_id)
+    if marker is not None and "until" not in marker:
+        if _load_open_marker(session_id) is not None:
+            out.append((marker["since"], None))
+        else:
+            # Not inline (any more): a leave whose log failed closes the marker
+            # before it moves the state, so read it again; a logged leave is in
+            # the log, read below.
+            marker = _load_inline_marker(session_id)
+            if marker is not None:
+                until = marker["until"] if "until" in marker else _get_left_at(session_id, marker)
+                if until is not None:
+                    out.append((marker["since"], until))
+    elif marker is not None:
+        out.append((marker["since"], marker["until"]))
+    out += [(row["since"], row["until"]) for row in _load_inline_log(session_id)]
     return out
+
+
+def is_before_inline_end(session_id: str, at: float) -> bool:
+    """Does an inline stretch end after `at`, or go on now? What the daemon began or was asked at `at` is then not its
+    to do any more: the agent had the chat since, and was told what had no answer (O5, O7).
+    OSError when nobody can tell (`inline_intervals`)."""
+    return any(until is None or at < until for _since, until in inline_intervals(session_id))
 
 
 def inline_notice(

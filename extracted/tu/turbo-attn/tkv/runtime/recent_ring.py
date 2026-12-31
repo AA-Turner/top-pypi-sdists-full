@@ -99,6 +99,7 @@ class RingPlan:
         page_size: int | None = None,
         kv_budget_bytes: int | None = None,
         sibling_bytes: int = 0,
+        slots_only: bool = False,
     ) -> RingPlan | None:
         "Build the configured ring plan for an engine, or return None if unavailable."
         from tkv.config import tkv_flags
@@ -117,6 +118,15 @@ class RingPlan:
             )
         slot_keyed = page_size is not None and int(page_size) % CHUNK != 0
         policy = str(getattr(flags, "recent_ring_policy", "comb") or "comb")
+        # Without Q/K, a multi-token writer populates FIFO tags only. A
+        # one-token importance writer would see those chunks as free and
+        # overwrite live prompt rows. Use one layout from sizing to decode.
+        if slots_only and policy == "comb":
+            logger.warning(
+                "recent ring: slot-only staging cannot seed the importance pool; "
+                "using FIFO for both prompt and decode"
+            )
+            policy = "fifo"
         if slot_keyed and policy == "comb":
             logger.warning(
                 "recent ring: TKV_RECENT_RING_POLICY=comb requires page_size %% %d == 0; "

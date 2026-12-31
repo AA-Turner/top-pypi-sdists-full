@@ -16,6 +16,7 @@ from ....shared.reads.search_contract import (
     EnvelopeState,
     MissingMarker,
     NoteCatalogKind)
+from ....shared.reads.status_labels import add_total_labels
 from ...delivery.context import source_changed
 from probe.mcp.tools.shaping.cursors import _pack_cursor, _unpack_cursor
 from probe.mcp.tools.view import _supported_views
@@ -397,7 +398,7 @@ class BrowseListMixin:
             end = self._list_threads_page(
                 backend_cursor=backend_cursor, cursor=native_cursor, data=data, last_sent=last_sent, mode=mode,
                 page_size=page_size, people=people, scope=scope, project=project, experiment=experiment, run=run,
-                kind=kind, query=query, sent=sent, status=status,
+                query=query, sent=sent, status=status,
             )
             views_by_kind = set()
         elif mode is BrowseMode.BRANCHES:
@@ -591,7 +592,7 @@ class BrowseListMixin:
                 # The list's body is a bare array, so who `owner` matched rides the counts.
                 data.update(get_owner_echo(totals))
                 data["totals"] = (
-                    {k: v for k, v in totals.items() if k not in ("owner_matched", "unowned_count", "query_note")}
+                    add_total_labels({k: v for k, v in totals.items() if k not in ("owner_matched", "unowned_count", "query_note")})
                     if isinstance(totals, dict)
                     else totals
                 )

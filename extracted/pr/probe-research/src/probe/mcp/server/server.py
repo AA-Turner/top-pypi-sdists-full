@@ -41,7 +41,6 @@ from ...shared.reads.search_contract import (
     ToolCorpus,
     get_current_values)
 from ..generated.views import View
-from ...generated.threads.threads import ThreadKind
 from ..events import follow_events
 from ..tools.reads.samples import SamplesQuery, SamplesSort, SamplesView, SortDirection
 from ..tools.tools import ResearchReadService
@@ -273,7 +272,7 @@ def _register_browse_and_search(mcp, svc):
             CheckpointStored | None, Field(description=_BR_STORED_DOC)
         ] = None,
         provider: Annotated[SourceProvider | None, Field(description=_BR_PROVIDER_DOC)] = None,
-        kind: Annotated[SourceKind | ThreadKind | None, Field(description=_BR_KIND_DOC)] = None,
+        kind: Annotated[SourceKind | None, Field(description=_BR_KIND_DOC)] = None,
         # PLAIN `str`, with "" meaning absent -- never `str | None`. FastMCP
         # JSON-parses a string argument whose annotation is anything but `str`:
         # `query="null"` arrived as None and slipped past the tree's refusal, and
@@ -315,7 +314,7 @@ def _register_browse_and_search(mcp, svc):
         10. `sessions` - agent sessions, newest first: whose, when, work touched; `project` narrows
         11. `decisions` - why work changed, oldest first; `query` (any word), `since`, `until` narrow
         12. `plans` - each project's plan; `project`, `status` narrow
-        13. `threads` - open questions and what was tried; `project`, `run`, `status` narrow
+        13. `threads` - open questions and what people said; `project`, `run`, `status` narrow
 
         `owner` (who), `since` / `until` (when) and `order="recent"` (newest first) narrow every mode that lists work. Each mode REFUSES arguments it does not read.
 
@@ -479,19 +478,19 @@ def _register_browse_and_search(mcp, svc):
         6. `workspace_id` - (optional) scope both channels to one workspace
         7. `exclude_session` - (optional) your own session id, so a search cannot
            return the conversation making it - usually unnecessary
-        8. `verbose` - (default off) bool to include the response bookkeeping
-           (schema_version, as_of, scope, capability flags, a complete
-           completeness, a null next_cursor) - a debugging aid
+        8. `verbose` - (default off) include the response bookkeeping, a debugging aid
         9. `retrieval` - (default agentic) `direct`: vector + BM25 + pasted ids, no model; `keyword`: literal words
         10. `owner`, `since`, `until`, `sort` - (optional) who wrote it, when, and `sort="recent"` for newest first
 
         ### RESULTS:
-        Every result carries `why_matched`: `score` is a RANK, not a probability - `reason` (when present) is one line from the model that read the passage.
+        Results are LEADS, not answers. When a chat (`session`) matches, open it at the matching line, read what was asked and decided, follow what it names, then answer. A name match is not a complete list.
 
-        To open a result:
-        - a hit whose `entity_type` is listed in the response's `available_views` is an entity: `entity(refs=["<entity_type>:<id>"])` (a saved paper: `paper:<id>`)
-        - every other hit (`document`, `file`) is TERMINAL - entity has no route for it. `card.doc_id` is its address; `card.snippet` and `card.source_url` are the content
-        - the one exception: a transcript hit opens with `entity(refs=["session:<card.session_id>"], view="transcript")`
+        - a chat: `entity(refs=["session:<id>"], view="transcript", view_options={"start_line": <card.line>})`; with `matched: "command"`, add `"include_commands": true`; with no `line`, `{"grep": "<words>"}` finds it
+        - any other kind in `available_views`: `entity(refs=["<entity_type>:<id>"])`
+        - `document` and `file` do not open: `card.snippet` and `card.source_url` are the content
+        - `more_results`: the next found, past `top_k` too; `chats`: chats a filter left out. A line each, opened alike
+
+        `why_matched.score` is a RANK, not a probability.
         """
         with svc() as s:
             return s.search(
@@ -557,19 +556,20 @@ def _register_entity_and_metrics(mcp, svc):
         2. `view_options` - (optional) per-view options, listed below
 
         ### VIEW DESCRIPTIONS:
-        1. `trajectory` = the spans themselves (one rollout's whole tree: `rollout` = its span id)
+        1. `trajectory` = Timeline events (`rollout` = event ID for one rollout’s tree)
         2. `lineage` = `origin` + links in and out; runs add ancestry, projects/experiments children; catalog refs, the walk to sources
         3. `code` = the GitHub resolution at that grain
         4. `record` = the raw source record, any kind, pageable
 
         ### VIEW OPTION DESCRIPTIONS:
-        1. `grep` = transcript/content: literal, case-insensitive; `a|b` = either
+        1. `grep` = transcript/content: any line, commands too; literal; `a|b` = either
         2. `context_lines` = transcript/content: lines around each hit (max 20)
         3. `start_line` = transcript/content: read from line N; continue with `cursor`; `last_lines`: the last N
-        4. `field` = record only: a dotted field ("metadata.summary") or a path list
-        5. `requirement` = artifact versions only: ">=2"-style; versions are monotonic ints, not semver
-        6. `compare_to` = code: one `run:<ref>`; compare: one or a list
-        7. `trial` = diff on a run only (required): which trial; `path_prefix` narrows
+        4. `include_commands` = transcript: unfold the commands
+        5. `field` = record only: a dotted field ("metadata.summary") or a path list
+        6. `requirement` = artifact versions only: ">=2"-style; versions are monotonic ints, not semver
+        7. `compare_to` = code: one `run:<ref>`; compare: one or a list
+        8. `trial` = diff on a run only (required): which trial; `path_prefix` narrows
 
         ### CONSTRUCTED FORMS:
         - `artifact:<name>` for the shared-registry reuse check
@@ -578,7 +578,7 @@ def _register_entity_and_metrics(mcp, svc):
 
         ### FYI:
         `summary` = the dashboard's Summary tab (a project/experiment Overview page) as Markdown: person blocks quoted (the AI may not rewrite them), charts as placeholders; read back is RENDERED, not byte-identical. `markdown: null` = withheld from you, not empty.
-        `overview` = that page as saved HTML + chart data. Null HTML = unavailable. Follow `next_cursor`; a content change means restart. `notes` = hidden operational notes.
+        `overview` = that page as saved HTML + chart data. Null HTML = unavailable. `notes` = hidden operational notes.
         """
         if filters is not None:
             # Bound so it is never silently DROPPED: FastMCP builds its argument

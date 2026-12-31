@@ -12,7 +12,7 @@ import inspect
 import os
 import types
 import warnings
-from dataclasses import dataclass, field, is_dataclass
+from dataclasses import dataclass, field, is_dataclass, replace
 from enum import Enum
 from functools import cached_property, wraps
 from typing import Any, Callable, Optional, Union
@@ -169,6 +169,13 @@ class DeprecationWrapperInfo:
     pep702_message: Optional[str] = field(repr=False, default=None)
     source_file: Optional[str] = field(default=None, repr=False, compare=False)
     source_line: Optional[int] = field(default=None, repr=False, compare=False)
+    # Policy uses the wrapped API shape even when the report labels it as a class member.
+    _policy_api_types: tuple[str, ...] = field(default=(), repr=False, compare=False)
+    # Each distinct schedule of a deeper stacked layer, outermost first; the expiry and grace-window gates check these
+    # after ``deprecated_info`` (see :func:`_schedule_layers`).
+    _inner_schedules: tuple[DeprecationConfig, ...] = field(default=(), repr=False, compare=False)
+    # A generated constructor or state hook can serve several independent field migrations.
+    _field_aliases: tuple[str, ...] = field(default=(), repr=False, compare=False)
 
     def __post_init__(self) -> None:
         """Derive ``empty_deprecated_in`` from ``deprecated_info`` and keep ``api_type`` a plain string."""
@@ -446,7 +453,7 @@ def _scan_module_meta(mod: Any) -> DeprecationWrapperInfo:  # noqa: ANN401
     module_file = mod.__dict__.get("__file__")
     # A module has no callable name — its identity lives entirely in ``module``. Leave ``function``
     # empty (never a ``"(module)"`` sentinel): ``_format_report_symbol`` then renders just the module
-    # name, and ``_subject_noun`` picks the ``Module`` noun from ``api_type``, so no ``(module)`` label
+    # name, and ``_format_subject`` picks the ``Module`` noun from ``api_type``, so no ``(module)`` label
     # can leak into report rows or expiry error messages.
     return DeprecationWrapperInfo(
         function="",
@@ -633,38 +640,50 @@ def _format_report_symbol(info: DeprecationWrapperInfo) -> str:
 _SUBJECT_NOUNS: dict[str, str] = {_ApiType.MODULE: "Module", _ApiType.DATA: "Instance"}
 
 
-def _subject_noun(info: DeprecationWrapperInfo) -> str:
-    """Return the grammatical subject noun for a deprecated wrapper, driven by ``api_type``.
-
-    Centralises noun selection so error and report text says *Module* for a deprecated module, *Instance* for a
-    :func:`~deprecate.proxy.deprecated_instance` proxy (``api_type="data"`` -- the wrapped object is not called), and
-    *Callable* for everything else, instead of inlining ``info.function`` (which is empty for modules).
-
-    Examples:
-        >>> _subject_noun(DeprecationWrapperInfo(module="pkg", function="old"))
-        'Callable'
-        >>> _subject_noun(DeprecationWrapperInfo(module="pkg", function="", api_type=_ApiType.MODULE.value))
-        'Module'
-
-    """
-    return _SUBJECT_NOUNS.get(info.api_type, "Callable")
-
-
 def _format_subject(info: DeprecationWrapperInfo) -> str:
     """Return the backticked subject phrase used in expiry error messages.
 
-    Renders the noun from :func:`_subject_noun` (``Callable``, ``Instance`` or ``Module``) followed by the backtick-
-    quoted fully-qualified label from :func:`_format_report_symbol` — for example a callable subject reads *Callable*
-    then the quoted name, and a module subject reads *Module* then the quoted module path. Centralising this here means
-    no expiry site inlines ``info.function`` directly, so an empty or sentinel module label can never leak into the
-    text.
+    Renders the noun for the wrapper's ``api_type`` followed by the backtick-quoted fully-qualified label from
+    :func:`_format_report_symbol`. The noun is *Module* for a deprecated module, *Instance* for a
+    :func:`~deprecate.proxy.deprecated_instance` proxy (``api_type="data"`` -- the wrapped object is not called), and
+    *Callable* for everything else. Centralising this here means no expiry site inlines ``info.function`` directly
+    (which is empty for modules), so an empty or sentinel module label can never leak into the text.
 
     Examples:
         >>> _format_subject(DeprecationWrapperInfo(module="pkg", function="old"))
         'Callable `pkg.old`'
+        >>> _format_subject(DeprecationWrapperInfo(module="pkg", function="", api_type=_ApiType.MODULE.value))
+        'Module `pkg`'
 
     """
-    return f"{_subject_noun(info)} `{_format_report_symbol(info)}`"
+    noun = _SUBJECT_NOUNS.get(info.api_type, "Callable")
+    return f"{noun} `{_format_report_symbol(info)}`"
+
+
+def _schedule_layers(info: DeprecationWrapperInfo) -> list[tuple[DeprecationWrapperInfo, str]]:
+    """Return the wrapper's own schedule, then each inner schedule of a stacked layer, with the subject naming it.
+
+    An inner view is *info* with only ``deprecated_in`` and ``remove_in`` taken from that layer, so the schedule gates
+    judge it under the wrapper's own identity (and finding id) while every other setting stays the outer one.
+
+    Examples:
+        >>> inner = DeprecationConfig(deprecated_in="1.0", remove_in="2.0")
+        >>> info = DeprecationWrapperInfo(
+        ...     module="pkg",
+        ...     function="old",
+        ...     deprecated_info=DeprecationConfig(deprecated_in="3.0", remove_in="4.0"),
+        ...     _inner_schedules=(inner,),
+        ... )
+        >>> [(view.deprecated_info.remove_in, subject) for view, subject in _schedule_layers(info)]
+        [('4.0', 'Callable `pkg.old`'), ('2.0', 'Callable `pkg.old` (inner deprecation)')]
+
+    """
+    subject = _format_subject(info)
+    layers = [(info, subject)]
+    for config in info._inner_schedules:
+        schedule = replace(info.deprecated_info, deprecated_in=config.deprecated_in, remove_in=config.remove_in)
+        layers.append((replace(info, deprecated_info=schedule), f"{subject} (inner deprecation)"))
+    return layers
 
 
 #: Class-member ``api_type`` labels per member kind, as ``(plain, with args_mapping)``; a constructor is keyed by

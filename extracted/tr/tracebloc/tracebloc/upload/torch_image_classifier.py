@@ -5,6 +5,7 @@ from torch import optim
 from torch.utils.data import DataLoader
 
 from tracebloc.upload.torch_handler import TorchUploadHandler
+from tracebloc.upload.torch_smoke_loop import check_class_width
 from tracebloc.validation.pytorch_checks import smoke_batch_size
 from tracebloc.utils.device import (
     light_validation_setup,
@@ -75,6 +76,7 @@ class TorchImageClassifier(TorchUploadHandler):
             inputs, labels = data
             inputs, labels = inputs.to(device), labels.to(device)
             outputs = self.model(inputs)
+            check_class_width(outputs, self.classes)
             labels = torch.as_tensor(labels, dtype=torch.long)
             loss = self.loss(outputs, labels)
             if enforce_finite_loss:

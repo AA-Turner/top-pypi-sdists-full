@@ -1,7 +1,7 @@
 """Shared domain concepts as classes: the records and the vocabularies their fields use."""
 
-from .agent import ActionStatus, Agent, Template
-from .alert import Alert
+from .agent import ActionKind, ActionStatus, Agent, Template
+from .alert import Alert, AlertKind, SubjectKind
 from .checkpoint import Checkpoint
 from .cluster import Cluster
 from .command import (
@@ -63,7 +63,7 @@ from .edit import (
     ShiftStepArgs,
     ShiftTimeArgs,
 )
-from .experiment import Experiment, ExperimentOutcome
+from .experiment import Experiment, ExperimentOutcome, FieldSource
 from .field_facts import (
     OPEN_FIELD,
     PUBLIC_OPEN_FIELD,
@@ -74,13 +74,14 @@ from .field_facts import (
     ValueType,
     Worked,
     get_field_facts,
+    get_label,
 )
 from .file import AnchorLevel, Artifact, ArtifactKind, ArtifactStatus, File, FileDisk, FileStorage
-from .gpu import Gpu
+from .gpu import GPU_STATUS_WORDS, Gpu, GpuStatus
 from .integration import Integration, MirrorSource
 from .job import Job, JobPhase
 from .machine import Machine
-from .member import Member
+from .member import TEAM_ROLE_LABELS, Member, TeamRole
 from .message import Message, MessageState, SenderKind
 from .metric import Metric, MetricGoal, MetricNonFinite, MetricPoint
 from .note import Note, NoteKind
@@ -92,33 +93,53 @@ from .plan import (
     PlanLinkRole,
     PlanRecordKind,
     PlanStageStatus,
+    PlanStageType,
     PlanState,
     PlanStatusSource,
 )
 from .project import Project, ProjectKind
 from .records import Record
-from .relation import LineageEntityType, LineageRelation, Relation, RelationEnd, UseRole
+from .relation import (
+    LineageEntityType,
+    LineageProvenance,
+    LineageRelation,
+    Relation,
+    RelationEnd,
+    UseRole,
+)
 from .run import (
     ENDED_RUN_STATUSES,
+    ENDED_SILENCE_REASONS,
     FAILED_RUN_STATUSES,
+    NOTICE_SOURCE_NAMES,
     OPEN_RUN_STATUSES,
+    REOPENED_SILENCE_KEY,
     RUN_STATUS_GROUP_WORDS,
     RUN_STATUS_GROUPS,
+    SILENCE_REASON_GROUPS,
+    SILENCE_REASON_WORDS,
+    STALE_REASON,
     WAITING_AGAIN_STATUSES,
     WAITING_AGAIN_WORD,
+    NoticeSource,
     ParentRelation,
     Run,
     RunCounts,
     RunStatus,
     RunStatusGroup,
     RunType,
+    SilenceFacts,
+    SilenceReason,
+    count_run_groups,
+    get_run_status_group,
     get_run_status_word,
+    get_shown_silence_reason,
 )
 from .session import Session
-from .span import Span
 from .summary import Summary
-from .team import Team
+from .team import TIER_LABELS, Team, Tier
 from .thread import Thread
+from .timeline_event import TimelineEvent
 from .view import View
 
 __all__ = [
@@ -126,21 +147,32 @@ __all__ = [
     "COMMAND_ARGS",
     "EDIT_OP_ARGS",
     "ENDED_RUN_STATUSES",
+    "ENDED_SILENCE_REASONS",
     "FAILED_RUN_STATUSES",
+    "GPU_STATUS_WORDS",
+    "NOTICE_SOURCE_NAMES",
     "OPEN_FIELD",
     "OPEN_RUN_STATUSES",
     "PLAN_STAGE_KEY_PATTERN",
     "PUBLIC_OPEN_FIELD",
+    "REOPENED_SILENCE_KEY",
     "RUN_KINDS",
     "RUN_STATUS_GROUPS",
     "RUN_STATUS_GROUP_WORDS",
     "SAMPLE_KINDS",
+    "SILENCE_REASON_GROUPS",
+    "SILENCE_REASON_WORDS",
+    "STALE_REASON",
+    "TEAM_ROLE_LABELS",
+    "TIER_LABELS",
     "WAITING_AGAIN_STATUSES",
     "WAITING_AGAIN_WORD",
     "WATCH_SECONDS",
+    "ActionKind",
     "ActionStatus",
     "Agent",
     "Alert",
+    "AlertKind",
     "AnchorLevel",
     "Artifact",
     "ArtifactKind",
@@ -180,10 +212,12 @@ __all__ = [
     "Experiment",
     "ExperimentOutcome",
     "FieldFacts",
+    "FieldSource",
     "File",
     "FileDisk",
     "FileStorage",
     "Gpu",
+    "GpuStatus",
     "HideArgs",
     "IdentityStrength",
     "Integration",
@@ -191,6 +225,7 @@ __all__ = [
     "JobPhase",
     "Key",
     "LineageEntityType",
+    "LineageProvenance",
     "LineageRelation",
     "Machine",
     "Member",
@@ -204,6 +239,7 @@ __all__ = [
     "MoveSeriesArgs",
     "Note",
     "NoteKind",
+    "NoticeSource",
     "Pane",
     "Paper",
     "PaperLineageState",
@@ -213,6 +249,7 @@ __all__ = [
     "PlanLinkRole",
     "PlanRecordKind",
     "PlanStageStatus",
+    "PlanStageType",
     "PlanState",
     "PlanStatusSource",
     "Project",
@@ -240,20 +277,29 @@ __all__ = [
     "SetPassMarkArgs",
     "ShiftStepArgs",
     "ShiftTimeArgs",
+    "SilenceFacts",
+    "SilenceReason",
     "SourceKind",
     "SourceProvider",
-    "Span",
     "StopArgs",
+    "SubjectKind",
     "Summary",
     "Team",
+    "TeamRole",
     "Template",
     "Thread",
+    "Tier",
+    "TimelineEvent",
     "Unit",
     "UseRole",
     "ValueType",
     "View",
     "WatchArgs",
     "Worked",
+    "count_run_groups",
     "get_field_facts",
+    "get_label",
+    "get_run_status_group",
     "get_run_status_word",
+    "get_shown_silence_reason",
 ]

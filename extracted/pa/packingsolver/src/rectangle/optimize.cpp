@@ -17,6 +17,7 @@
 #include "onedimensional/trivial_bound.hpp"
 #include "algorithms/dichotomic_search.hpp"
 #include "algorithms/sequential_value_correction.hpp"
+#include "algorithms/equivalent_objective.hpp"
 #include "algorithms/column_generation.hpp"
 #include "algorithms/thread_pool.hpp"
 
@@ -971,6 +972,20 @@ packingsolver::rectangle::Output packingsolver::rectangle::optimize(
         return output;
     }
 
+    // Instances solved as instances of an equivalent objective (see
+    // 'equivalent_objective').
+    if (optimize_equivalent_objective<Instance, InstanceBuilder, Solution, OptimizeParameters, Output>(
+                instance,
+                parameters,
+                algorithm_formatter,
+                [](const Instance& equivalent_instance, const OptimizeParameters& equivalent_parameters)
+                {
+                    return packingsolver::rectangle::optimize(equivalent_instance, equivalent_parameters);
+                })) {
+        algorithm_formatter.end();
+        return output;
+    }
+
     // Select algorithms to run.
     double mean_number_of_items_in_bins
         = packingsolver::mean_number_of_items_in_bins(instance);
@@ -1025,6 +1040,10 @@ packingsolver::rectangle::Output packingsolver::rectangle::optimize(
         if (instance.objective() != Objective::Knapsack
                 && instance.objective() != Objective::Feasibility)
             use_bar_relaxation = false;
+        // With a single bin, the subproblem of the Benders decomposition of a
+        // 'Feasibility' instance is the instance itself.
+        if (instance.objective() == Objective::Feasibility)
+            use_benders_decomposition = false;
         // 'tree_search_packing_classes' only supports the 'Feasibility'
         // objective, with a single bin type used once, without defects,
         // fixed items, unloading constraints, weight constraints and
@@ -1096,14 +1115,14 @@ packingsolver::rectangle::Output packingsolver::rectangle::optimize(
         // Disable algorithms which are not available for this objective.
         use_tree_search_maximal_spaces = false;
         use_dichotomic_search = false;
-        use_benders_decomposition = false;
         use_benders_decomposition_contiguity = false;
         use_tree_search_packing_classes = false;
         use_bar_relaxation = false;
         // Automatic selection.
         if (!use_tree_search
                 && !use_sequential_value_correction
-                && !use_column_generation) {
+                && !use_column_generation
+                && !use_benders_decomposition) {
             if (mean_item_type_copies(instance)
                     > parameters.many_item_type_copies_factor
                     * mean_number_of_items_in_bins) {

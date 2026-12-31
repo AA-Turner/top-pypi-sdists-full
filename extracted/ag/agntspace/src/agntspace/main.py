@@ -2139,6 +2139,24 @@ async def lifespan(app: FastAPI):
     task_service = TaskService(vault, writer)
     trust_service = TrustService(vault, writer)
 
+    # Private folders (issue #595, 2026-12-27): the contract shipped before
+    # this date listed finances / health / companies / contacts, and none of
+    # them is a folder, so they kept nothing from cloud models. Once per
+    # vault, the defaults-sync owner renames or drops those names where they
+    # are still listed and still match nothing, logs a medium event naming
+    # the change, and leaves every other entry alone. The other processes
+    # re-read CONTRACT.md on its mtime.
+    if _process_mode.should_own_defaults_sync(_proc_mode):
+        try:
+            from agntspace.security.private_folders import repair_shipped_private_folders
+
+            await repair_shipped_private_folders(
+                paths=vault_paths, writer=writer, contract=contract,
+                activity_logger=activity_logger,
+            )
+        except Exception:
+            log.exception("private-folder repair failed; the contract is unchanged")
+
     # Focus sessions — deterministic user timer (no LLM anywhere). Lives on
     # agntspace.db via service-owned schema (ErrorLogger pattern). Session
     # completions append a task progress note + emit activity events, and
@@ -7818,7 +7836,7 @@ async def lifespan(app: FastAPI):
             register_outlook_calendar_cron,
         )
 
-        register_outlook_calendar_cron(cron, m365_calendar_sync)
+        await register_outlook_calendar_cron(cron, m365_calendar_sync)
         log.info("Outlook-calendar cron wired (outlook_calendar_sync job)")
     except Exception:
         log.exception(
@@ -7829,7 +7847,7 @@ async def lifespan(app: FastAPI):
     try:
         from agntspace.integrations.calendar_feeds import register_feed_refresh_cron
 
-        register_feed_refresh_cron(cron, calendar_feed_service)
+        await register_feed_refresh_cron(cron, calendar_feed_service)
         log.info("Calendar-feed refresh cron wired (calendar_feed_refresh job)")
     except Exception:
         log.exception(
@@ -9409,6 +9427,7 @@ async def lifespan(app: FastAPI):
                 kb=p.get("kb") or None,
                 polish=p.get("polish"),
                 keep_media=p.get("keep_media"),
+                keep_video=bool(p.get("keep_video")),
                 overwrite=bool(p.get("overwrite", False)),
                 on_conflict=str(p.get("on_conflict", "")),
                 job_key=str(p.get("url", "")),
@@ -11352,7 +11371,11 @@ async def lifespan(app: FastAPI):
     app.state.workflow_runs = WorkflowRunService(
         store=workflow_run_store, engine=workflow_run_engine, catalog=workflow_catalog,
         exists=_run_input_exists, activity=activity_logger,
+        remediation=getattr(app.state, "remediation_catalog", None),
+        costs=getattr(app.state, "cost_tracker", None),
     )
+    # WFL1-03: the agent's ambient `# Workflow Runs` block reads the same service.
+    agent._workflow_runs_service = app.state.workflow_runs  # noqa: SLF001
     if _process_mode.should_dispatch_jobs(_proc_mode):
         # Only the process that drains the queue puts back what a crash left
         # in line without a job; its call is pinned by a test.
@@ -13813,6 +13836,8 @@ def create_app() -> FastAPI:
     from agntspace.api.routes.routines import router as routines_router
     from agntspace.api.routes.run_command import router as run_command_router
     app.include_router(run_command_router, prefix="/api")
+    from agntspace.api.routes.rea import router as rea_router
+    app.include_router(rea_router, prefix="/api")
     from agntspace.api.routes.browser import router as browser_router
     app.include_router(browser_router, prefix="/api")
     app.include_router(routines_router, prefix="/api")

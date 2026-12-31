@@ -323,7 +323,8 @@ def _get_companion_fingerprints() -> set:
 def held_credentials(ops, *, here: "set[str] | frozenset[str]") -> list[dict]:
     """Which env or in-code credentials the queued ``ops`` wait for that nothing in ``here``
     (this shell's credentials, the stored login) holds: one entry per credential, most writes
-    first, with its writes' count and source, the account behind it when known (a stamp, else
+    first, with its writes' count and source, the variables of the keys they wait for
+    (`get_waiting_key_variables`) and their servers, the account behind it when known (a stamp, else
     `recorded_account`), the kind of its last refusal (`op_refusal`) and whether it was
     adopted (its writes then go out with the login; one still here says why it cannot).
     Unstamped ops and stored-login ops are left out: a re-login sends those."""
@@ -338,9 +339,11 @@ def held_credentials(ops, *, here: "set[str] | frozenset[str]") -> list[dict]:
         if fp in here:
             continue
         entry = found.setdefault(
-            fp, {"fingerprint": fp, "source": stamp.get("source"), "writes": 0, "refusal": None}
+            fp, {"fingerprint": fp, "source": stamp.get("source"), "writes": 0, "refusal": None, "variables": set(), "servers": set()}
         )
         entry["writes"] += 1
+        entry["variables"].update(get_waiting_key_variables(op["context"], is_ingest=op_credential(op)[1]))
+        entry["servers"].add(get_other_server(op["context"]))
         entry["has_ended_token"] = bool(entry.get("has_ended_token") or op.get(RUN_TOKEN_ENDED_KEY))
         if "account" not in entry and stamp_identity(stamp) is not None:
             entry["account"] = stamp_identity(stamp)
@@ -512,7 +515,7 @@ from probe.sdk.delivery.outbox.drain.accounts import (  # noqa: E402 -- pieces n
     recorded_account,
     recorded_scopes,
 )
-from probe.sdk.delivery.outbox.drain.credentials import CredentialSource, _identity_of, credential_fingerprint, op_credential, stamp_identity  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.outbox.drain.credentials import CredentialSource, _identity_of, credential_fingerprint, get_other_server, get_waiting_key_variables, op_credential, stamp_identity  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.holders import _holder_may_live, credential_holders  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.restores import RESTORE_FINGERPRINT, was_restored  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.lock import _take_drain_lock, holding_run_lock  # noqa: E402 -- pieces need each other; the front door loads this one first

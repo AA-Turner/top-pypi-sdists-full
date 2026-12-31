@@ -6,6 +6,8 @@ import atexit
 import contextlib
 import queue
 import threading
+from collections.abc import Callable
+from dataclasses import dataclass
 
 from probe.foundation.version.version import VERSION as _cli_version
 from probe.analytics import core as core
@@ -21,6 +23,23 @@ QUEUE_MAX = 256
 #: A record's callback, run once its batch was taken (PostHog's 2xx, or the service's `accepted`): a
 #: spooled record is cleared, or a report's window claimed, only then (C4, C5). Never sent.
 ON_SENT = "_on_sent"
+#: A record's own last look before it goes: False drops it (an error report, once the person said no).
+MAY_SEND = "_may_send"
+
+
+@dataclass
+class _Queued:
+    """One record of a batch, with its own two hooks (`ON_SENT`, `MAY_SEND`)."""
+
+    record: dict
+    on_sent: Callable[[], None] | None
+    may_send: Callable[[], bool] | None
+
+    def is_allowed(self) -> bool:
+        try:
+            return self.may_send is None or bool(self.may_send())
+        except Exception:
+            return False  # an answer that cannot be read is no yes
 
 
 class _Sender:
@@ -82,12 +101,13 @@ class _Sender:
                 else:
                     batch.append(nxt)
             if batch:
-                callbacks = [record.pop(ON_SENT) for record in batch if ON_SENT in record]
+                queued = [_Queued(record, record.pop(ON_SENT, None), record.pop(MAY_SEND, None)) for record in batch]
                 try:
                     # Send-time gate, as the plugin sender: a hosted --base-url over a self-host
                     # config must not ship self-host identity; gate the config the resolver reads.
-                    entries = self._entries(batch, machine) \
-                        if core.hosted_base_url(core.get_telemetry_base_url(core.read_cli_config())) else None
+                    is_hosted = core.hosted_base_url(core.get_telemetry_base_url(core.read_cli_config()))
+                    going, entries = self._load_going(queued, machine) if is_hosted else ([], None)
+                    callbacks = [item.on_sent for item in going if item.on_sent is not None]
                     # A batch carrying a callback is confirmed: sent, not only handed to the service (C4).
                     if entries and (self.transport(entries, should_confirm=True) if callbacks else self.transport(entries)):
                         for callback in callbacks:
@@ -97,6 +117,18 @@ class _Sender:
                     pass  # PostHog down costs the session nothing
             if has_seen_stop:
                 return
+
+    def _load_going(self, queued: list[_Queued], machine: str) -> tuple[list[_Queued], list[dict]]:
+        """The records that may go, and their entries. Asked again each time the entries are made, until none drops out:
+        making them can look the account up on the server, for seconds."""
+        going = [item for item in queued if item.is_allowed()]
+        while going:
+            entries = self._entries([item.record for item in going], machine)
+            left = [item for item in going if item.is_allowed()]
+            if len(left) == len(going):
+                return going, entries
+            going = left
+        return [], []
 
     def _entries(self, records: list[dict], machine: str) -> list[dict]:
         """Batch entries, honoring each record's emit-time identity_mode."""

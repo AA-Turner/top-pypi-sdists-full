@@ -7,14 +7,14 @@ import os
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import partialmethod
 from typing import (  # type: ignore[attr-defined]
     Generic,
-    Protocol,
     TypeVar,
     _GenericAlias,
 )
 
-from ._namespace import Namespace
+from ._namespace import Namespace, ValueSource, value_source
 from ._optionals import (
     _set_config_read_mode,
     _set_docstring_parse_options,
@@ -48,7 +48,7 @@ capture_typing_extension_shadows(_UnpackGenericAlias, "_UnpackGenericAlias", unp
 
 
 class _UnsetType:
-    """Sentinel class for unset argument values."""
+    """Sentinel for argument values that were not given, see ``unset_sentinel`` of :func:`.set_parsing_settings`."""
 
     _instance = None
     _SERIALIZED = "==UNSET=="
@@ -68,28 +68,20 @@ class _UnsetType:
 Unset = _UnsetType()
 
 
-class InstantiatorCallable(Protocol):
-    def __call__(self, class_type: type[ClassType], *args, **kwargs) -> ClassType:
-        pass  # pragma: no cover
-
-
-InstantiatorsDictType = dict[tuple[type, bool], InstantiatorCallable]
-InstantiatorsType = Sequence[tuple[InstantiatorCallable, type, bool]]
-
-
 parent_parser: ContextVar[ArgumentParser | None] = ContextVar("parent_parser", default=None)
 parser_capture: ContextVar[bool] = ContextVar("parser_capture", default=False)
 defaults_cache: ContextVar[Namespace | None] = ContextVar("defaults_cache", default=None)
 lenient_check: ContextVar[bool | str] = ContextVar("lenient_check", default=False)
 parsing_defaults: ContextVar[bool] = ContextVar("parsing_defaults", default=False)
 single_subcommand: ContextVar[bool] = ContextVar("single_subcommand", default=True)
-validating_defaults: ContextVar[bool] = ContextVar("validating_defaults", default=False)
+validating_values: ContextVar[bool] = ContextVar("validating_values", default=False)
+deferring_sub_defaults: ContextVar[bool] = ContextVar("deferring_sub_defaults", default=False)
 load_value_mode: ContextVar[str | None] = ContextVar("load_value_mode", default=None)
-class_instantiators: ContextVar[InstantiatorsDictType | None] = ContextVar("class_instantiators", default=None)
-scoped_class_instantiators: ContextVar[tuple | None] = ContextVar("scoped_class_instantiators", default=None)
-nested_links: ContextVar[list[dict]] = ContextVar("nested_links", default=[])
+nested_links: ContextVar[Sequence[dict]] = ContextVar("nested_links", default=())
 applied_instantiation_links: ContextVar[set | None] = ContextVar("applied_instantiation_links", default=None)
+scoped_class_instantiators: ContextVar[tuple | None] = ContextVar("scoped_class_instantiators", default=None)
 path_dump_preserve_relative: ContextVar[bool] = ContextVar("path_dump_preserve_relative", default=False)
+command_line_option: ContextVar[str | None] = ContextVar("command_line_option", default=None)
 
 
 parser_context_vars = {
@@ -99,13 +91,14 @@ parser_context_vars = {
     "lenient_check": lenient_check,
     "parsing_defaults": parsing_defaults,
     "single_subcommand": single_subcommand,
-    "validating_defaults": validating_defaults,
+    "validating_values": validating_values,
+    "deferring_sub_defaults": deferring_sub_defaults,
     "load_value_mode": load_value_mode,
-    "class_instantiators": class_instantiators,
-    "scoped_class_instantiators": scoped_class_instantiators,
     "nested_links": nested_links,
     "applied_instantiation_links": applied_instantiation_links,
+    "scoped_class_instantiators": scoped_class_instantiators,
     "path_dump_preserve_relative": path_dump_preserve_relative,
+    "command_line_option": command_line_option,
 }
 
 
@@ -121,6 +114,14 @@ def parser_context(**kwargs):
     finally:
         for context_var, token in context_var_tokens:
             context_var.reset(token)
+
+
+def command_line_source(action: argparse.Action, option_string: str | None = None) -> ValueSource:
+    """Returns the source of a value given as a command line argument, named as the option that was used."""
+    option = command_line_option.get() or option_string  # a nested parse refers to the option being parsed
+    if option is None:
+        option = max(action.option_strings, key=len) if action.option_strings else action.dest
+    return ValueSource("command line argument", option)
 
 
 class ImportDenied(ImportError, ValueError):
@@ -281,17 +282,20 @@ config_schema_key = "$schema"
 
 
 parsing_settings: dict = {
+    "allow_abbrev": False,
     "validate_defaults": False,
     "validate_subclass_spec_in_any": False,
-    "instantiate_subclass_spec_in_any": None,  # v5.0.0: change default to False
+    "instantiate_subclass_spec_in_any": False,
     "parse_optionals_as_positionals": False,
     "add_print_completion_argument": False,
     "stubs_resolver_allow_py_files": False,
     "omegaconf_absolute_to_relative_paths": False,
+    "config_include_enabled": False,
+    "paths_from_file_enabled": True,
+    "parse_attribute_doc_comments": False,
     "unset_sentinel": None,
     "yaml_alias_max_values": 10_000,
-    "import_path_verdicts": {entry: False for entry in default_import_path_denylist},
-    "import_paths_enforced": False,  # v5.0.0: change default to True
+    "import_path_verdicts": dict.fromkeys(default_import_path_denylist, False),
 }
 
 
@@ -325,7 +329,6 @@ def set_import_path_verdicts(denylist: list[str] | None, allowlist: list[str] | 
             else:
                 logger.debug(f"Import path {entry!r} changed to {state}")
     parsing_settings["import_path_verdicts"] = verdicts
-    parsing_settings["import_paths_enforced"] = True
 
 
 def denying_import_path_entry(path: str) -> str | None:
@@ -339,32 +342,38 @@ def denying_import_path_entry(path: str) -> str | None:
     return "*" if "*" in verdicts else None  # '*' is only accepted as a denylist entry
 
 
-def check_import_path(path: str) -> None:
-    """Fails or warns when an import path given as a value is denied."""
+def check_import_path(path: str, given: str | None = None) -> None:
+    """Fails when an import path given as a value is denied.
+
+    ``given`` is the path from the value when ``path`` is instead where the
+    resolved object is defined, so that the error names both.
+    """
     entry = denying_import_path_entry(path)
     if entry is None:
         return
+    subject = f"'{given}' resolves to '{path}', which" if given else f"Importing '{path}'"
     message = (
-        f"Importing '{path}' is not allowed, denied by the {entry!r} entry of the import path denylist. "
-        "Add the import path to import_path_allowlist in set_parsing_settings to allow it."
+        f"{subject} is not allowed, denied by the {entry!r} entry of the import path denylist. "
+        f"Add '{path}' to import_path_allowlist in set_parsing_settings to allow it."
     )
-    if get_parsing_setting("import_paths_enforced"):
-        raise ImportDenied(message)
-    from ._deprecated import import_paths_not_enforced
+    raise ImportDenied(message)
 
-    import_paths_not_enforced(path, message)
+
+def invalid_env_var_bool_message(name: str, value: str) -> str:
+    return f"Invalid boolean value for environment variable {name}: {value!r}, expected 'true' or 'false'"
 
 
 def get_env_var_bool(name: str) -> bool:
     raw_value = os.getenv(name, "")
     value = raw_value.lower()
     if value not in {"true", "false", ""}:
-        raise ValueError(f"Invalid boolean value for environment variable {name}: {raw_value}")
+        raise ValueError(invalid_env_var_bool_message(name, raw_value))
     return value == "true"
 
 
 def set_parsing_settings(
     *,
+    allow_abbrev: bool | None = None,
     validate_defaults: bool | None = None,
     validate_subclass_spec_in_any: bool | None = None,
     instantiate_subclass_spec_in_any: bool | None = None,
@@ -372,10 +381,13 @@ def set_parsing_settings(
     config_read_mode_fsspec_enabled: bool | None = None,
     docstring_parse_style: "docstring_parser.DocstringStyle | None" = None,
     docstring_parse_attribute_docstrings: bool | None = None,
+    parse_attribute_doc_comments: bool | None = None,
     parse_optionals_as_positionals: bool | None = None,
     add_print_completion_argument: bool | None = None,
     stubs_resolver_allow_py_files: bool | None = None,
     omegaconf_absolute_to_relative_paths: bool | None = None,
+    config_include_enabled: bool | None = None,
+    paths_from_file_enabled: bool | None = None,
     unset_sentinel: bool | None = None,
     subclasses_disabled: list[type | Callable[[type], bool]] | None = None,
     subclasses_enabled: list[type | str] | None = None,
@@ -383,61 +395,77 @@ def set_parsing_settings(
     import_path_allowlist: list[str] | None = None,
     yaml_alias_max_values: int | None = None,
 ) -> None:
-    """
-    Modify global parser settings that affect parser creation and parsing behavior.
+    """Modifies global settings that affect parser creation and parsing behavior.
+
+    Settings given as ``None`` are left unchanged.
 
     Args:
+        allow_abbrev: Whether parsers accept abbreviated long options, e.g.
+            ``--max`` for ``--max_epochs``. Default is ``False``, unlike
+            argparse. Parsers given ``allow_abbrev`` take precedence, and the
+            ``JSONARGPARSE_ALLOW_ABBREV`` environment variable over this.
         validate_defaults: Whether default values must be valid according to the
-            argument type. The default is ``False``, meaning no default
-            validation, like in argparse.
-        validate_subclass_spec_in_any: If ``True``, when a value for a type that
+            argument type. Defaults are always validated to normalize them, but
+            with the default ``False`` an invalid default is kept as is, like
+            in argparse.
+        validate_subclass_spec_in_any: If ``True``, a value that looks like a
+            subclass spec, i.e. a dict with a ``class_path`` key, for a type that
             accepts any value, i.e. ``Any``, ``object``, ``Unvalidated<...>`` or
-            a dict that doesn't validate its values, looks like a subclass spec
-            (i.e. a dict with a ``class_path`` key), it is required to be a
-            valid one, otherwise the parsing fails. For dicts the spec is only
-            validated, since the value is kept as a dict. Validating imports the
-            class. With the default ``False``, an invalid spec is kept as is.
+            a dict that doesn't validate its values, must be a valid spec,
+            otherwise the parsing fails. For dicts the spec is only validated,
+            since the value is kept as a dict. Validating imports the class.
+            With the default ``False``, an invalid spec is kept as is.
         instantiate_subclass_spec_in_any: Whether ``instantiate`` builds the
             class when a value for a type that accepts any value, i.e. ``Any``,
             ``object`` or ``Unvalidated<...>``, is a subclass spec. If ``True``,
             the spec must be valid, as with ``validate_subclass_spec_in_any``.
-            If ``False``, the value is kept as given, which the code that
-            receives it can instantiate itself if desired. With both settings
-            ``False``, a ``class_path`` in these values is not even imported.
-            Currently the default instantiates valid specs and emits a
-            deprecation warning, since from v5.0.0 the default will be
-            ``False``. Enabling it is discouraged because it means that any
-            class can be instantiated, so only do it for trusted configs.
+            If ``False``, the default, the value is kept as given, which the
+            code that receives it can instantiate itself if desired. With both
+            settings ``False``, a ``class_path`` in these values is not even
+            imported. Enabling it is discouraged because it means that any class can be
+            instantiated, so only do it for trusted configs.
         config_read_mode_urls_enabled: Whether to read config files from URLs
-            using requests package. Default is ``False``.
+            using the requests package. Default is ``False``.
         config_read_mode_fsspec_enabled: Whether to read config files from
             fsspec supported file systems. Default is ``False``.
         docstring_parse_style: The docstring style to expect. Default is
             ``DocstringStyle.AUTO``.
         docstring_parse_attribute_docstrings: Whether to parse attribute
             docstrings (slower). Default is ``False``.
-        parse_optionals_as_positionals: If ``True``, the parser will take extra
-            positional command line arguments as values for optional arguments.
-            This means that optional arguments can be given by name
-            ``--key=value`` as usual, but also as positional. The extra
-            positionals are applied to optionals in the order that they were
-            added to the parser. By default, this is ``False``.
+        parse_attribute_doc_comments: Whether to take descriptions from Sphinx
+            style ``#:`` comments of class attributes (slower). Default is
+            ``False``.
+        parse_optionals_as_positionals: If ``True``, extra positional command
+            line arguments are taken as values for optional arguments, in the
+            order that the optionals were added to the parser. So optionals can
+            be given as ``--key=value`` and also as positionals. Default is
+            ``False``.
         add_print_completion_argument: If ``True``, top-level parsers
             automatically include a ``--print_completion`` argument. Its
             accepted values are ``jsonschema`` and, when ``shtab`` is installed,
-            one ``shtab-*`` value per supported shell.
+            one ``shtab-*`` value per supported shell. Default is ``False``. The
+            ``JSONARGPARSE_ADD_PRINT_COMPLETION_ARGUMENT`` environment variable
+            takes precedence over this.
         stubs_resolver_allow_py_files: Whether the stubs resolver should search
-            in ``.py`` files in addition to ``.pyi`` files.
+            in ``.py`` files in addition to ``.pyi`` files. Default is ``False``.
         omegaconf_absolute_to_relative_paths: If ``True``, when loading configs
             with ``omegaconf+`` parser mode, absolute interpolation paths are
             converted to relative. This is only intended for backward
             compatibility with ``omegaconf`` parser mode.
-        unset_sentinel: If ``True``, parsers will use the :obj:`.Unset` sentinel
-            for arguments that have not been given a value (instead of
-            ``None``). This allows distinguishing between ``None`` as an
-            explicitly given value and an argument that was not provided at
-            all. If ``False``, uses ``None`` (the default, argparse-compatible
-            behavior) unless overridden by ``argument_default``.
+        config_include_enabled: If ``True``, configs accept an ``__include__``
+            key to be composed from other configs, see :ref:`including-configs`.
+            The ``jsonschema`` completion type then accepts the key and requires
+            no keys in configs, since these can be partial. Default is
+            ``False``.
+        paths_from_file_enabled: Whether the ``:from`` suffix can read a list
+            of paths from a file or stdin, see :ref:`parsing-paths`. Default is
+            ``True``. Disable it when a file named by an untrusted config could
+            expose content, see :ref:`security`.
+        unset_sentinel: If ``True``, arguments without a default get the
+            :obj:`.Unset` sentinel instead of ``None``, which distinguishes a
+            ``None`` given explicitly from a value not given at all. Default is
+            ``False``, i.e. ``None`` like in argparse. Either way,
+            ``argument_default`` takes precedence.
         subclasses_disabled: List of types or functions, so that when parsing
             only the exact type hints (not their subclasses) are accepted.
             Descendants of the configured types are also disabled. Functions
@@ -465,56 +493,30 @@ def set_parsing_settings(
             directly are not counted. Above the limit loading fails, which
             protects from small configs that expand to huge sizes. Default is
             ``10_000``.
+
+    Raises:
+        ValueError: If a setting is given an invalid value.
+        ImportError: If a setting requires a package that is not installed.
     """
-    # validate_defaults
-    if isinstance(validate_defaults, bool):
-        parsing_settings["validate_defaults"] = validate_defaults
-    elif validate_defaults is not None:
-        raise ValueError(f"validate_defaults must be a boolean, but got {validate_defaults}.")
-    # validate_subclass_spec_in_any
-    if isinstance(validate_subclass_spec_in_any, bool):
-        parsing_settings["validate_subclass_spec_in_any"] = validate_subclass_spec_in_any
-    elif validate_subclass_spec_in_any is not None:
-        raise ValueError(f"validate_subclass_spec_in_any must be a boolean, but got {validate_subclass_spec_in_any}.")
-    # instantiate_subclass_spec_in_any
-    if isinstance(instantiate_subclass_spec_in_any, bool):
-        parsing_settings["instantiate_subclass_spec_in_any"] = instantiate_subclass_spec_in_any
-    elif instantiate_subclass_spec_in_any is not None:
-        raise ValueError(
-            f"instantiate_subclass_spec_in_any must be a boolean, but got {instantiate_subclass_spec_in_any}."
-        )
-    # config_read_mode
-    if config_read_mode_urls_enabled is not None:
-        _set_config_read_mode(urls_enabled=config_read_mode_urls_enabled)
-    if config_read_mode_fsspec_enabled is not None:
-        _set_config_read_mode(fsspec_enabled=config_read_mode_fsspec_enabled)
-    # docstring_parse
-    if docstring_parse_style is not None:
-        _set_docstring_parse_options(style=docstring_parse_style)
-    if docstring_parse_attribute_docstrings is not None:
-        _set_docstring_parse_options(attribute_docstrings=docstring_parse_attribute_docstrings)
-    # parse_optionals_as_positionals
-    if isinstance(parse_optionals_as_positionals, bool):
-        parsing_settings["parse_optionals_as_positionals"] = parse_optionals_as_positionals
-    elif parse_optionals_as_positionals is not None:
-        raise ValueError(f"parse_optionals_as_positionals must be a boolean, but got {parse_optionals_as_positionals}.")
-    # add_print_completion_argument
-    if isinstance(add_print_completion_argument, bool):
-        parsing_settings["add_print_completion_argument"] = add_print_completion_argument
-    elif add_print_completion_argument is not None:
-        raise ValueError(f"add_print_completion_argument must be a boolean, but got {add_print_completion_argument}.")
-    # stubs resolver
-    if isinstance(stubs_resolver_allow_py_files, bool):
-        parsing_settings["stubs_resolver_allow_py_files"] = stubs_resolver_allow_py_files
-    elif stubs_resolver_allow_py_files is not None:
-        raise ValueError(f"stubs_resolver_allow_py_files must be a boolean, but got {stubs_resolver_allow_py_files}.")
-    # omegaconf_absolute_to_relative_paths
-    if isinstance(omegaconf_absolute_to_relative_paths, bool):
-        parsing_settings["omegaconf_absolute_to_relative_paths"] = omegaconf_absolute_to_relative_paths
-    elif omegaconf_absolute_to_relative_paths is not None:
-        raise ValueError(
-            f"omegaconf_absolute_to_relative_paths must be a boolean, but got {omegaconf_absolute_to_relative_paths}."
-        )
+    # boolean settings
+    bool_settings = {
+        "allow_abbrev": allow_abbrev,
+        "validate_defaults": validate_defaults,
+        "validate_subclass_spec_in_any": validate_subclass_spec_in_any,
+        "instantiate_subclass_spec_in_any": instantiate_subclass_spec_in_any,
+        "parse_optionals_as_positionals": parse_optionals_as_positionals,
+        "add_print_completion_argument": add_print_completion_argument,
+        "stubs_resolver_allow_py_files": stubs_resolver_allow_py_files,
+        "omegaconf_absolute_to_relative_paths": omegaconf_absolute_to_relative_paths,
+        "config_include_enabled": config_include_enabled,
+        "paths_from_file_enabled": paths_from_file_enabled,
+        "parse_attribute_doc_comments": parse_attribute_doc_comments,
+    }
+    for name, value in bool_settings.items():
+        if isinstance(value, bool):
+            parsing_settings[name] = value
+        elif value is not None:
+            raise ValueError(f"{name} must be a boolean, but got {value}.")
     # unset_sentinel
     if isinstance(unset_sentinel, bool):
         parsing_settings["unset_sentinel"] = Unset if unset_sentinel else None
@@ -526,6 +528,16 @@ def set_parsing_settings(
         if not isinstance(max_values, int) or isinstance(max_values, bool) or max_values < 0:
             raise ValueError(f"yaml_alias_max_values must be a non-negative integer, but got {max_values}.")
         parsing_settings["yaml_alias_max_values"] = max_values
+    # config_read_mode
+    _set_config_read_mode(
+        urls_enabled=config_read_mode_urls_enabled,
+        fsspec_enabled=config_read_mode_fsspec_enabled,
+    )
+    # docstring_parse
+    if docstring_parse_style is not None:
+        _set_docstring_parse_options(style=docstring_parse_style)
+    if docstring_parse_attribute_docstrings is not None:
+        _set_docstring_parse_options(attribute_docstrings=docstring_parse_attribute_docstrings)
     # import paths
     if import_path_denylist is not None or import_path_allowlist is not None:
         set_import_path_verdicts(import_path_denylist, import_path_allowlist)
@@ -537,37 +549,45 @@ def set_parsing_settings(
         )
 
 
+parsing_settings_env_vars = {
+    "allow_abbrev": "JSONARGPARSE_ALLOW_ABBREV",
+    "add_print_completion_argument": "JSONARGPARSE_ADD_PRINT_COMPLETION_ARGUMENT",
+}
+
+
 def get_parsing_setting(name: str):
     if name not in parsing_settings:
         raise ValueError(f"Unknown parsing setting {name}.")
-    if name == "add_print_completion_argument":
-        var_name = "JSONARGPARSE_ADD_PRINT_COMPLETION_ARGUMENT"
-        if var_name in os.environ:
-            return get_env_var_bool(var_name)
+    var_name = parsing_settings_env_vars.get(name)
+    if var_name and var_name in os.environ:
+        return get_env_var_bool(var_name)
     return parsing_settings[name]
 
 
-def validate_default(container: ActionsContainer, action: argparse.Action):
-    if (
-        action.default is get_parsing_setting("unset_sentinel")
-        or not get_parsing_setting("validate_defaults")
-        or not hasattr(action, "_check_type")
-    ):
+def validate_default(container: ActionsContainer, action: argparse.Action, logger: logging.Logger) -> None:
+    if action.default is get_parsing_setting("unset_sentinel") or not hasattr(action, "_check_type"):
         return
-    try:
-        from ._core import ArgumentGroup
+    from ._core import ArgumentGroup
+    from ._typehints import ActionTypeHint, normalize_default_value
 
-        if isinstance(container, ArgumentGroup):
-            container = container.parser
-        with parser_context(parent_parser=container, validating_defaults=True):
-            default = action.default
+    default = action.default
+    if isinstance(action, ActionTypeHint):
+        default = normalize_default_value(action, default)
+    if isinstance(container, ArgumentGroup):
+        container = container.parser
+    try:
+        with parser_context(parent_parser=container):
             action.default = None
             action.default = action._check_type_(default)  # type: ignore[attr-defined]
     except Exception as ex:
-        raise ValueError(f"Default value is not valid: {ex}") from ex
+        action.default = default
+        msg = f"Default value is not valid: {ex}"
+        if get_parsing_setting("validate_defaults"):
+            raise ValueError(msg) from ex
+        logger.debug(msg)
 
 
-def get_optionals_as_positionals_actions(parser, include_positionals=False):
+def get_optionals_as_positionals_actions(parser):
     from jsonargparse._actions import ActionConfigFile, ActionFail, _ActionConfigLoad, filter_non_parsing_actions
     from jsonargparse._completions import PrintCompletionAction
     from jsonargparse._typehints import ActionTypeHint
@@ -580,7 +600,7 @@ def get_optionals_as_positionals_actions(parser, include_positionals=False):
             continue
         if action.nargs not in {1, None}:
             continue
-        if not include_positionals and action.option_strings == []:
+        if action.option_strings == []:
             continue
         actions.append(action)
 
@@ -614,6 +634,17 @@ def is_instance(obj, class_or_tuple) -> bool:
     return isinstance(obj, class_or_tuple)
 
 
+def cast_int(value) -> int:
+    """Converts to int, for strings inferring the base from the prefix, so leading zeros are an error."""
+    if not isinstance(value, str):
+        return int(value)
+    try:
+        return int(value, 0)
+    except ValueError:
+        int(value)  # only leading zeros are valid here, otherwise fails with the normal message
+        raise ValueError(f"int with leading zeros not allowed: {value!r}") from None
+
+
 def is_final_class(cls) -> bool:
     """Checks whether a class is final, i.e. decorated with ``typing.final``."""
     return getattr(cls, "__final__", False)
@@ -640,6 +671,13 @@ def get_generic_origins(class_or_tuple):
     if isinstance(class_or_tuple, tuple):
         return tuple(get_generic_origin(cls) for cls in class_or_tuple)
     return get_generic_origin(class_or_tuple)
+
+
+def get_partial_method(value) -> partialmethod | None:
+    """The partialmethod given, or the one that created a method obtained from a class, e.g. ``Class.partial``."""
+    if inspect.isfunction(value):
+        value = getattr(value, "__partialmethod__", getattr(value, "_partialmethod", None))  # python<3.13
+    return value if isinstance(value, partialmethod) else None
 
 
 def get_unsubscripted_alias_origin(typehint):
@@ -783,12 +821,12 @@ class LoggerProperty:
 
     @property
     def logger(self) -> logging.Logger:
-        """The logger property for the class.
+        """Logger for debug and error messages.
 
         :getter: Returns the current logger.
-        :setter: Sets the given logging.Logger as logger or sets the default logger
-                 if given True/str(logger name)/dict(name, level), or disables logging
-                 if given False.
+        :setter: Sets a ``logging.Logger``, or a default logger given ``True``, a
+                 name ``str`` or a ``dict`` with ``name`` and ``level``, or
+                 disables logging given ``False``.
 
         Raises:
             ValueError: If an invalid logger value is given.
@@ -797,11 +835,6 @@ class LoggerProperty:
 
     @logger.setter
     def logger(self, logger: bool | str | dict | logging.Logger):
-        if logger is None:
-            from ._deprecated import deprecation_warning, logger_property_none_message
-
-            deprecation_warning((LoggerProperty.logger, None), logger_property_none_message, stacklevel=6)
-            logger = False
         if not logger and debug_mode_active():
             logger = {"level": "DEBUG"}
         self._logger = parse_logger(logger, type(self).__name__)
@@ -821,7 +854,11 @@ class Action(LoggerProperty, argparse.Action):
         if not hasattr(self, "_check_type_kwargs"):
             self._check_type_kwargs = set(inspect.signature(self._check_type).parameters)
         kwargs = {k: v for k, v in kwargs.items() if k in self._check_type_kwargs}
-        return self._check_type(value, **kwargs)
+        token = value_source.set(None)  # adapting a value does not change where it came from
+        try:
+            return self._check_type(value, **kwargs)
+        finally:
+            value_source.reset(token)
 
 
 class NonParsingAction(Action):

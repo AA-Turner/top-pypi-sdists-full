@@ -134,9 +134,12 @@ def window_build_counts() -> dict[tuple, int]:
 def _one_launch(
     q, kv_cache, block_table, cu_q, cu_k, *, k_bound, num_splits, min_q, requant, in_loop,
     head_dim, k_bit_width, v_bit_width, learnable_sink=None, lse_out=None, ancestor_mask=None,
-    window_size_left=None, min_prefix=0, **kw,
+    window_size_left=None, min_prefix=0, k_pick=None, **kw,
 ):  # fmt: skip
-    """One launch over a batch: its build, its split count, and the kernel."""
+    """One launch over a batch: its build, its split count, and the kernel.
+
+    ``k_bound`` is the most keys a sequence may hold whenever the launch runs; ``k_pick`` (None:
+    the bound) is the length its build and split count are chosen for."""
     num_seqs = int(block_table.shape[0])
     num_kv_heads = kw["num_kv_heads"]
     # On the fresh-diagonal seam a build that does not pre-decode attends the
@@ -152,7 +155,8 @@ def _one_launch(
     # A ragged verify launch (``tkv.kernels.verify_shape``) picks its build and
     # split for the speculating rows' own batch; the kernel still walks the
     # live batch's bound.
-    pick_seqs, pick_q, pick_k = num_seqs, int(q.shape[0]), k_bound
+    pick_seqs, pick_q = num_seqs, int(q.shape[0])
+    pick_k = k_bound if k_pick is None else min(int(k_pick), int(k_bound))
     # Inside a declared scope every attention launch is a verify launch; a
     # ragged one on this route carries its one-token rows at their real
     # length, so the declared block is matched against the batch's widest row.
@@ -161,7 +165,7 @@ def _one_launch(
         declared = None
     if declared is not None:
         pick_seqs, pick_q = declared.num_seqs, declared.num_seqs * declared.block_m
-        pick_k = declared.max_seqlen_k or k_bound
+        pick_k = declared.max_seqlen_k or pick_k
         batch_kw["min_query_len"] = declared.block_m
         if declared.min_prefix >= 0:
             batch_kw["min_prefix"] = declared.min_prefix
@@ -206,7 +210,7 @@ def served_int8_launch(
     q, kv_cache, block_table, cu_q, cu_k, *, k_bound, num_splits, q_lens=None, kv_lens=None,
     min_q=None, decode_rows=None,
     vq_mode_k=False, vq_mode_v=False, k_bit_width, v_bit_width, head_dim, out=None,
-    lse_out=None, fresh_cached_len=None, fresh_off=None, block_sparse=None, **kw,
+    lse_out=None, fresh_cached_len=None, fresh_off=None, block_sparse=None, k_pick=None, **kw,
 ):  # fmt: skip
     """The int8 prefill for one served call: one launch, or a mixed step's
     runs (:func:`mixed_runs`) into the one ``out``. ``q_lens`` is the step's
@@ -259,7 +263,7 @@ def served_int8_launch(
         )  # fmt: skip
     requant = ti8.requant_side(k_bit_width, vq_mode_k) or ti8.requant_side(v_bit_width, vq_mode_v)
     common = dict(
-        k_bound=k_bound, num_splits=num_splits, requant=requant, head_dim=head_dim,
+        k_bound=k_bound, k_pick=k_pick, num_splits=num_splits, requant=requant, head_dim=head_dim,
         k_bit_width=k_bit_width, v_bit_width=v_bit_width, vq_mode_k=vq_mode_k,
         vq_mode_v=vq_mode_v, **kw,
     )  # fmt: skip

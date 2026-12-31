@@ -50,12 +50,14 @@ from coord.drive_queue import (
     BoardView,
     ExistingPrMatch,
     IssueFacts,
+    MergedPrMatch,
     ProbeResult,
     QueueEntry,
     QueueError,
     add_preflight_notice,
     build_board_view,
     classify_unreachable_wait_cause,
+    closed_or_merged_add_refusal,
     conventional_branch_patterns,
     describe_unreachable_wait,
     detect_unreachable_waits,
@@ -90,6 +92,7 @@ from coord.drive_queue import (
     unreachable_wait_remedy_command,
     validate_enqueue,
 )
+from coord.commands.drive_queue import _merged_pr_match as _REAL_MERGED_PR_MATCH
 from coord.branch_model import StackPrereqFacts
 from coord.entry_truth import (
     NEXT_ACTION_ESCALATE,
@@ -1640,6 +1643,151 @@ class TestOrderOnlyAfterCliFlag:
 
         assert listed.exit_code == 0, listed.output
         assert f"after={REPO}#3200(order-only)" in listed.output
+
+
+# ── #4513: `add` on a closed (or already-merged) issue, end to end ─────────
+#
+# quadraui#4023: `coord drive-queue add quadraui 4023` ran minutes after PR
+# #4042 merged and the issue closed — `add` accepted it, leaving a fresh
+# `waiting` row with nothing left to drive. Drives the real CLI (per this
+# repo's CLAUDE.md black-box rule) rather than `closed_or_merged_add_
+# refusal` alone, so a broken wire-up between the live reads and the pure
+# decision fails here too.
+
+
+class TestClosedOrMergedAddRefusalCli:
+    @pytest.fixture(autouse=True)
+    def _real_merged_pr_match(self, monkeypatch):
+        """Undo conftest's autouse "no merged PR" default so these tests
+        drive the real probe, with only its `gh` leaves mocked."""
+        monkeypatch.setattr(
+            "coord.commands.drive_queue._merged_pr_match", _REAL_MERGED_PR_MATCH
+        )
+
+    @pytest.fixture
+    def cli(self, tmp_path: Path):
+        config_path = _launch_argv_config(tmp_path)
+
+        def run(*args: str):
+            from click.testing import CliRunner
+
+            from coord.cli import main
+
+            return CliRunner().invoke(
+                main, ["drive-queue", *args, "--config", str(config_path)]
+            )
+
+        return run
+
+    def test_refuses_a_freshly_closed_issue_and_queues_no_row(
+        self, cli, coord_db, monkeypatch,
+    ):
+        # The stale-cache gate (#4365) needs a reason to spend a live read
+        # at all — a merged `type=work` row is exactly the shape the real
+        # incident left behind seconds before the re-add.
+        _insert_assignment_leg(
+            coord_db, assignment_id="a-4513-merged", issue_number=4023,
+            status="merged", assignment_type="work",
+        )
+        monkeypatch.setattr(
+            "coord.github_ops.get_issue",
+            lambda *a, **k: {
+                "number": 4023, "title": "t", "body": "", "state": "CLOSED",
+                "milestone": None, "labels": [], "stateReason": "",
+            },
+        )
+        monkeypatch.setattr(
+            "coord.claim.list_matching_remote_branches", lambda *a, **k: [],
+        )
+
+        result = cli("add", REPO, "4023")
+
+        assert result.exit_code != 0
+        assert "4023" in result.output
+        assert "closed" in result.output
+        from coord.state import list_drive_queue  # noqa: PLC0415
+
+        rows = entries_from_rows(list_drive_queue())
+        assert entry_key(REPO, 4023) not in {e.key for e in rows}
+
+    def test_an_open_issue_with_an_already_merged_branch_is_not_refused(
+        self, cli, coord_db, monkeypatch,
+    ):
+        """#4513 review: the issue itself reads OPEN — a merged PR on an
+        old `issue-{N}-*` branch alone must NOT refuse. Without
+        `issue_closed`, this is exactly the shape `coord drive-queue
+        remove` + `add` leaves behind on a reopened issue (the old work
+        branch's PR still reads MERGED), and also an operator re-adding a
+        still-open `merged-partial` issue to drive its own remainder —
+        both legitimate adds that a standalone merged-PR refusal would
+        permanently block."""
+        monkeypatch.setattr(
+            "coord.claim.list_matching_remote_branches",
+            lambda *a, **k: ["issue-4023-fix"],
+        )
+        monkeypatch.setattr(
+            "coord.github_ops.find_latest_pr_for_branch",
+            lambda *a, **k: {
+                "number": 4042,
+                "url": "https://github.com/example/quadraui/pull/4042",
+                "state": "MERGED",
+            },
+        )
+
+        result = cli("add", REPO, "4023")
+
+        assert result.exit_code == 0, result.output
+        from coord.state import list_drive_queue  # noqa: PLC0415
+
+        rows = entries_from_rows(list_drive_queue())
+        assert entry_key(REPO, 4023) in {e.key for e in rows}
+
+    def test_a_reopened_issue_requeued_after_remove_succeeds_despite_the_old_merged_pr(
+        self, cli, coord_db, monkeypatch,
+    ):
+        """#4513 review, the exact #4365 requeue remedy: `coord drive-queue
+        remove` then `add` on a reopened issue. After `remove`, `previous`
+        is `None`, so the #4513 guard runs again; the OLD work branch's PR
+        still reads MERGED even though the issue is open (reopened) again.
+        That combination must not permanently refuse the documented
+        remedy."""
+        _insert_assignment_leg(
+            coord_db, assignment_id="a-4513-merged", issue_number=4023,
+            status="merged", assignment_type="work",
+        )
+        monkeypatch.setattr(
+            "coord.github_ops.get_issue",
+            lambda *a, **k: {
+                "number": 4023, "title": "t", "body": "", "state": "OPEN",
+                "milestone": None, "labels": [], "stateReason": "reopened",
+            },
+        )
+        monkeypatch.setattr(
+            "coord.claim.list_matching_remote_branches",
+            lambda *a, **k: ["issue-4023-fix"],
+        )
+        monkeypatch.setattr(
+            "coord.github_ops.find_latest_pr_for_branch",
+            lambda *a, **k: {
+                "number": 4042,
+                "url": "https://github.com/example/quadraui/pull/4042",
+                "state": "MERGED",
+            },
+        )
+
+        first_add = cli("add", REPO, "4023")
+        assert first_add.exit_code == 0, first_add.output
+
+        remove_result = cli("remove", REPO, "4023")
+        assert remove_result.exit_code == 0, remove_result.output
+
+        result = cli("add", REPO, "4023")
+
+        assert result.exit_code == 0, result.output
+        from coord.state import list_drive_queue  # noqa: PLC0415
+
+        rows = entries_from_rows(list_drive_queue())
+        assert entry_key(REPO, 4023) in {e.key for e in rows}
 
 
 # ── compute_leg_counts: per-issue assignment leg counts (#3060) ─────────────
@@ -10063,6 +10211,39 @@ def test_a_parked_triage_pending_entry_resumes_once_the_verdict_posts():
     assert reconcile.updates["attempts"] == 0
 
 
+def test_a_size_triage_pending_park_resumes_on_verdict_even_with_a_blocked_after_prereq():
+    """#4509 regression: reproduces the quadraui#4026 incident's full entry
+    shape through `plan_tick` — a size-triage-pending park chained `after=`
+    a pre-req that is itself `blocked` (the exact shape the board-doctor's
+    generic rules read as `blocked-on-prereq`). `plan_tick`'s own #3971
+    branch still resumes it the moment `size_triage_pending` reads cleared:
+    `_reconcile_parked_after`'s #4380 self-heal declines for ANY size-
+    triage-pending park before that branch is even reached (its own
+    `is_size_triage_pending_reason` guard, independent of `after=` at all),
+    so a blocked (or any other unsatisfied) pre-req can never stop this
+    resume. This is the tick-side half of #4509: the predicate the ordinary
+    tick and the board-doctor backstop share already gives the right answer
+    for this exact state."""
+    dep_key = entry_key(REPO, 4020)
+    entries = [
+        entry(4020, position=0, state=STATE_BLOCKED, attempts=1),
+        entry(
+            4026, position=1, after=(dep_key,), state=STATE_PARKED,
+            attempts=0, last_reason=TRIAGE_PENDING_REFUSAL,
+        ),
+    ]
+    plan = plan_tick(
+        entries, board(), capacity=2,
+        size_triage_pending={entry_key(REPO, 4026): False},
+    )
+    reconcile = next(
+        r for r in plan.reconciles if r.key == entry_key(REPO, 4026)
+    )
+    assert reconcile.outcome == "resumed"
+    assert reconcile.updates["state"] == STATE_WAITING
+    assert reconcile.updates["attempts"] == 0
+
+
 # ── #4004: a Work dispatch refused by the live credential/health probe is
 # RE-EVALUABLE, not permanent (#1844) ────────────────────────────────────────
 #
@@ -12092,6 +12273,149 @@ def test_existing_pr_relaunch_remedy_still_refuses_fix_forward_when_red_with_mis
     assert remedy is not None
     assert "coord merge --only" not in remedy["command_or_action"]
     assert remedy["command_or_action"] == merge_plan_inspect_command("quadraui")
+
+
+# ── #4513: `closed_or_merged_add_refusal` — refuse `add` for an issue that
+# is already closed, or whose own branch's PR already merged. Sits beside
+# the #2377 open-PR guard above, but answers a different question: that one
+# guards relaunching OVER live work; this one guards there being nothing
+# left to queue at all. ──────────────────────────────────────────────────
+
+
+def test_closed_or_merged_add_refusal_is_none_when_open_and_unmerged():
+    """The ordinary case — neither signal fired — lets `add` proceed."""
+    assert closed_or_merged_add_refusal(
+        "quadraui", 4023, issue_closed=False, merged_pr=None,
+    ) is None
+
+
+def test_closed_or_merged_add_refusal_refuses_a_closed_issue():
+    reason = closed_or_merged_add_refusal(
+        "quadraui", 4023, issue_closed=True, merged_pr=None,
+    )
+    assert reason is not None
+    assert "quadraui#4023" in reason
+    assert "closed" in reason
+
+
+def test_closed_or_merged_add_refusal_is_none_for_a_merged_branch_on_an_open_issue():
+    """#4513 review: a merged PR alone, on an issue that still reads OPEN,
+    must never refuse — that is exactly the shape left behind by `coord
+    drive-queue remove` + `add` on a reopened issue, and by re-adding a
+    still-open `merged-partial` issue to drive its own remainder. Only
+    `issue_closed` can trigger a refusal; `merged_pr` just names the PR
+    in that message."""
+    match = MergedPrMatch(
+        number=4042, branch="issue-4023-fix",
+        url="https://github.com/example/quadraui/pull/4042",
+    )
+    reason = closed_or_merged_add_refusal(
+        "quadraui", 4023, issue_closed=False, merged_pr=match,
+    )
+    assert reason is None
+
+
+def test_closed_or_merged_add_refusal_folds_a_merged_pr_into_the_closed_message():
+    """Both signals fired at once (the ordinary shape — the merge itself
+    closed the issue): one message, not two separate reasons."""
+    match = MergedPrMatch(
+        number=4042, branch="issue-4023-fix",
+        url="https://github.com/example/quadraui/pull/4042",
+    )
+    reason = closed_or_merged_add_refusal(
+        "quadraui", 4023, issue_closed=True, merged_pr=match,
+    )
+    assert reason is not None
+    assert "closed" in reason
+    assert "4042" in reason
+
+
+# ── #4513: `_merged_pr_match` — the live read behind `closed_or_merged_
+# add_refusal`'s `merged_pr` argument. Mirrors `_missing_required_gates`'
+# own monkeypatch style below: the config load and the two `gh` reads are
+# each pinned independently rather than invoking a real `gh`. ─────────────
+
+
+def test_merged_pr_match_finds_an_already_merged_pr(monkeypatch):
+    _merged_pr_match = _REAL_MERGED_PR_MATCH
+
+    monkeypatch.setattr(
+        "coord.commands._common._load_config",
+        lambda *a, **k: SimpleNamespace(
+            repo=lambda name: SimpleNamespace(github="example/quadraui", default_branch="main"),
+        ),
+    )
+    monkeypatch.setattr(
+        "coord.claim.list_matching_remote_branches",
+        lambda repo_github, issue: ["issue-4023-fix"],
+    )
+    monkeypatch.setattr(
+        "coord.github_ops.find_latest_pr_for_branch",
+        lambda repo_github, branch: {
+            "number": 4042,
+            "url": "https://github.com/example/quadraui/pull/4042",
+            "state": "MERGED",
+        },
+    )
+
+    match = _merged_pr_match(Path("/dev/null"), "quadraui", 4023)
+    assert match is not None
+    assert match.number == 4042
+    assert match.branch == "issue-4023-fix"
+
+
+def test_merged_pr_match_is_none_for_a_still_open_pr(monkeypatch):
+    _merged_pr_match = _REAL_MERGED_PR_MATCH
+
+    monkeypatch.setattr(
+        "coord.commands._common._load_config",
+        lambda *a, **k: SimpleNamespace(
+            repo=lambda name: SimpleNamespace(github="example/quadraui", default_branch="main"),
+        ),
+    )
+    monkeypatch.setattr(
+        "coord.claim.list_matching_remote_branches",
+        lambda repo_github, issue: ["issue-4023-fix"],
+    )
+    monkeypatch.setattr(
+        "coord.github_ops.find_latest_pr_for_branch",
+        lambda repo_github, branch: {
+            "number": 4042,
+            "url": "https://github.com/example/quadraui/pull/4042",
+            "state": "OPEN",
+        },
+    )
+
+    assert _merged_pr_match(Path("/dev/null"), "quadraui", 4023) is None
+
+
+def test_merged_pr_match_fails_open_on_an_unresolvable_repo(monkeypatch):
+    _merged_pr_match = _REAL_MERGED_PR_MATCH
+
+    monkeypatch.setattr(
+        "coord.commands._common._load_config",
+        lambda *a, **k: SimpleNamespace(repo=lambda name: None),
+    )
+
+    assert _merged_pr_match(Path("/dev/null"), "quadraui", 4023) is None
+
+
+def test_merged_pr_match_fails_open_on_a_gh_error(monkeypatch):
+    _merged_pr_match = _REAL_MERGED_PR_MATCH
+
+    monkeypatch.setattr(
+        "coord.commands._common._load_config",
+        lambda *a, **k: SimpleNamespace(
+            repo=lambda name: SimpleNamespace(github="example/quadraui", default_branch="main"),
+        ),
+    )
+
+    def _boom(*a, **k):
+        raise RuntimeError("gh unreachable")
+
+    monkeypatch.setattr("coord.claim.list_matching_remote_branches", _boom)
+
+    assert _merged_pr_match(Path("/dev/null"), "quadraui", 4023) is None
 
 
 # ── #3539: `_missing_required_gates` — the live read `_existing_pr_match`

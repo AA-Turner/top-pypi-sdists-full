@@ -100,7 +100,8 @@ class Optimizer(base.Base):
 
         Parameters
         ----------
-            w (dict): A dictionary of weight parameters. The weights are modified in-place.
+        w
+            A dictionary of weight parameters. The weights are modified in-place.
 
         Returns
         -------
@@ -114,6 +115,12 @@ class Optimizer(base.Base):
 
     def _step_with_vector(self, w: VectorLike, g: VectorLike) -> VectorLike:
         raise NotImplementedError
+
+    @typing.overload
+    def step(self, w: DictLike, g: dict[base.typing.FeatureName, typing.Any]) -> DictLike: ...
+
+    @typing.overload
+    def step(self, w: DictLike | VectorLike, g: DictLike | VectorLike) -> DictLike | VectorLike: ...
 
     def step(self, w: DictLike | VectorLike, g: DictLike | VectorLike) -> DictLike | VectorLike:
         """Update a weight vector given a gradient.

@@ -94,6 +94,11 @@ fn is_valid_r1c1_identifier(name: &str, next_char: Option<char>) -> bool {
     utils::is_valid_identifier(name) || next_char != Some('[')
 }
 
+/// A character that can be part of an identifier (see `consume_identifier`)
+fn is_identifier_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '.'
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub enum LexerMode {
     A1,
@@ -183,6 +188,14 @@ impl<'a> Lexer<'a> {
             return Err(self.set_error(&format!("Error, expected {tk:?}"), self.position));
         }
         Ok(())
+    }
+
+    /// True if a space follows what was read so far. Between two references
+    /// that space is the intersection operator.
+    pub fn has_whitespace_ahead(&self) -> bool {
+        self.chars
+            .get(self.position)
+            .is_some_and(|c| c.is_whitespace())
     }
 
     /// Checks the next token without advancing position
@@ -337,10 +350,12 @@ impl<'a> Lexer<'a> {
                             let position = self.position;
                             self.position -= 1;
                             let name = self.consume_identifier();
-                            let position_indent = self.position;
 
                             let peek_char = self.peek_char();
-                            let next_char_is_colon = self.peek_char() == Some(':');
+                            // `C : D` is the column range `C:D`
+                            let colon_ahead =
+                                self.chars.get(self.skip_whitespace_from(self.position))
+                                    == Some(&':');
 
                             if peek_char == Some('!') {
                                 // reference
@@ -356,14 +371,14 @@ impl<'a> Lexer<'a> {
                             } else if name_upper == self.language.booleans.r#false {
                                 return TokenType::Boolean(false);
                             }
-                            if self.peek_char() == Some('(') {
+                            if peek_char == Some('(') {
                                 return TokenType::Ident(name);
                             }
                             if self.mode == LexerMode::A1 {
                                 let parsed_reference = utils::parse_reference_a1(&name_upper);
                                 if parsed_reference.is_some()
                                     || (utils::is_valid_column(name_upper.trim_start_matches('$'))
-                                        && next_char_is_colon)
+                                        && colon_ahead)
                                 {
                                     self.position = position - 1;
                                     match self.consume_range_a1() {
@@ -385,19 +400,6 @@ impl<'a> Lexer<'a> {
                                             }
                                         }
                                         Err(error) => {
-                                            // This could be the range operator: ":"
-                                            if let Some(r) = parsed_reference {
-                                                if next_char_is_colon {
-                                                    self.position = position_indent;
-                                                    return TokenType::Reference {
-                                                        sheet: None,
-                                                        row: r.row,
-                                                        column: r.column,
-                                                        absolute_column: r.absolute_column,
-                                                        absolute_row: r.absolute_row,
-                                                    };
-                                                }
-                                            }
                                             self.position = self.len;
                                             return TokenType::Illegal(error);
                                         }
@@ -456,18 +458,6 @@ impl<'a> Lexer<'a> {
                                         }
                                     }
                                     Err(error) => {
-                                        self.position = position - 1;
-                                        if let Ok(r) = self.consume_reference_r1c1() {
-                                            if self.peek_char() == Some(':') {
-                                                return TokenType::Reference {
-                                                    sheet: None,
-                                                    row: r.row,
-                                                    column: r.column,
-                                                    absolute_column: r.absolute_column,
-                                                    absolute_row: r.absolute_row,
-                                                };
-                                            }
-                                        }
                                         self.position = pos;
 
                                         if is_valid_r1c1_identifier(&name, self.peek_char()) {
@@ -708,49 +698,56 @@ impl<'a> Lexer<'a> {
         Ok(chars)
     }
 
-    // Reads an error from the input stream
+    // Reads an error from the input stream, the `#` already consumed.
+    // Errors are case-insensitive, like booleans and function names: `#n/a`
+    // is `#N/A`.
     fn consume_error(&mut self) -> TokenType {
         let errors = &self.language.errors;
-        let rest_of_formula: String = self.chars[self.position - 1..self.len].iter().collect();
-        if rest_of_formula.starts_with(&errors.r#ref) {
-            self.position += errors.r#ref.chars().count() - 1;
-            return TokenType::Error(Error::REF);
-        } else if rest_of_formula.starts_with(&errors.name) {
-            self.position += errors.name.chars().count() - 1;
-            return TokenType::Error(Error::NAME);
-        } else if rest_of_formula.starts_with(&errors.value) {
-            self.position += errors.value.chars().count() - 1;
-            return TokenType::Error(Error::VALUE);
-        } else if rest_of_formula.starts_with(&errors.div) {
-            self.position += errors.div.chars().count() - 1;
-            return TokenType::Error(Error::DIV);
-        } else if rest_of_formula.starts_with(&errors.na) {
-            self.position += errors.na.chars().count() - 1;
-            return TokenType::Error(Error::NA);
-        } else if rest_of_formula.starts_with(&errors.num) {
-            self.position += errors.num.chars().count() - 1;
-            return TokenType::Error(Error::NUM);
-        } else if rest_of_formula.starts_with(&errors.error) {
-            self.position += errors.error.chars().count() - 1;
-            return TokenType::Error(Error::ERROR);
-        } else if rest_of_formula.starts_with(&errors.nimpl) {
-            self.position += errors.nimpl.chars().count() - 1;
-            return TokenType::Error(Error::NIMPL);
-        } else if rest_of_formula.starts_with(&errors.spill) {
-            self.position += errors.spill.chars().count() - 1;
-            return TokenType::Error(Error::SPILL);
-        } else if rest_of_formula.starts_with(&errors.calc) {
-            self.position += errors.calc.chars().count() - 1;
-            return TokenType::Error(Error::CALC);
-        } else if rest_of_formula.starts_with(&errors.null) {
-            self.position += errors.null.chars().count() - 1;
-            return TokenType::Error(Error::NULL);
-        } else if rest_of_formula.starts_with(&errors.circ) {
-            self.position += errors.circ.chars().count() - 1;
-            return TokenType::Error(Error::CIRC);
+        let start = self.position - 1;
+        let candidates = [
+            (&errors.r#ref, Error::REF),
+            (&errors.name, Error::NAME),
+            (&errors.value, Error::VALUE),
+            (&errors.div, Error::DIV),
+            (&errors.na, Error::NA),
+            (&errors.num, Error::NUM),
+            (&errors.error, Error::ERROR),
+            (&errors.nimpl, Error::NIMPL),
+            (&errors.spill, Error::SPILL),
+            (&errors.calc, Error::CALC),
+            (&errors.null, Error::NULL),
+            (&errors.circ, Error::CIRC),
+        ];
+        for (text, error) in candidates {
+            if let Some(end) = self.match_ignore_case(start, text) {
+                self.position = end;
+                return TokenType::Error(error);
+            }
         }
         // If it is not an error it _might_ be a spill operator.
         TokenType::Spill
+    }
+
+    // If the input at `start` is `text`, ignoring case, returns the position
+    // right after it.
+    fn match_ignore_case(&self, start: usize, text: &str) -> Option<usize> {
+        let mut position = start;
+        for expected in text.chars() {
+            let found = *self.chars.get(position)?;
+            if !found.to_lowercase().eq(expected.to_lowercase()) {
+                return None;
+            }
+            position += 1;
+        }
+        Some(position)
+    }
+
+    // The first position at or after `position` that is not whitespace
+    fn skip_whitespace_from(&self, mut position: usize) -> usize {
+        while position < self.len && self.chars[position].is_whitespace() {
+            position += 1;
+        }
+        position
     }
 
     fn consume_whitespace(&mut self) {
@@ -794,6 +791,15 @@ impl<'a> Lexer<'a> {
     }
 
     fn consume_range(&mut self, sheet: Option<String>) -> TokenType {
+        let start = self.position;
+        // `Sheet1!#REF!`: Excel writes this when the cells are deleted
+        if sheet.is_some() && self.peek_char() == Some('#') {
+            self.position += 1;
+            return match self.consume_error() {
+                TokenType::Error(Error::REF) => TokenType::Error(Error::REF),
+                _ => TokenType::Illegal(self.set_error("Invalid reference or identifier", start)),
+            };
+        }
         let m = if self.mode == LexerMode::A1 {
             self.consume_range_a1()
         } else {
@@ -801,6 +807,13 @@ impl<'a> Lexer<'a> {
         };
         match m {
             Ok(ParsedRange { left, right }) => {
+                // `Sheet1!Q1_Total`: the reference is only the start of a
+                // longer identifier, a defined name
+                if sheet.is_some() && self.peek_char().is_some_and(is_identifier_char) {
+                    if let Some(sheet) = sheet {
+                        return self.consume_qualified_identifier(sheet, start, None);
+                    }
+                }
                 if let Some(right) = right {
                     TokenType::Range { sheet, left, right }
                 } else {
@@ -813,7 +826,38 @@ impl<'a> Lexer<'a> {
                     }
                 }
             }
-            Err(error) => TokenType::Illegal(error),
+            Err(error) => match sheet {
+                // `Sheet1!Name` is not a reference, but could be a defined name
+                Some(sheet) => self.consume_qualified_identifier(sheet, start, Some(error)),
+                None => TokenType::Illegal(error),
+            },
         }
+    }
+
+    /// What follows `Sheet1!` when it is not a complete reference: a defined
+    /// name qualified with a sheet (`Sheet1!MyName`), or else an error (the
+    /// original one if there was one).
+    fn consume_qualified_identifier(
+        &mut self,
+        sheet: String,
+        position: usize,
+        error: Option<LexerError>,
+    ) -> TokenType {
+        self.position = position;
+        let name = self.consume_identifier();
+        let is_valid = match self.mode {
+            LexerMode::A1 => utils::is_valid_a1_identifier(&name),
+            LexerMode::R1C1 => {
+                let next_char = self.peek_char();
+                is_valid_r1c1_identifier(&name, next_char)
+            }
+        };
+        if !name.is_empty() && is_valid {
+            return TokenType::QualifiedIdent { sheet, name };
+        }
+        let error =
+            error.unwrap_or_else(|| self.set_error("Invalid reference or identifier", position));
+        self.position = self.len;
+        TokenType::Illegal(error)
     }
 }

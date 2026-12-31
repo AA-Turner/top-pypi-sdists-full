@@ -5,7 +5,8 @@ import hashlib
 import json
 import os
 import stat
-from collections.abc import Collection
+import tempfile
+from collections.abc import Callable, Collection
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +17,7 @@ from ..state_root import (
     open_managed_state_root,
     open_private_directory,
     open_user_state_root,
+    replace_file,
     secure_posix_directory,
 )
 from .protocol import (
@@ -86,18 +88,27 @@ def resolve_state_directory(
 
 def atomic_write_json(path: Path, value: JsonObject) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    temporary: Path | None = None
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.{os.getpid()}.",
+            suffix=".tmp",
+            delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
             json.dump(value, stream, ensure_ascii=True, separators=(",", ":"), sort_keys=True)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
+        replace_file(temporary, path)
+        temporary = None
         _chmod_private(path, 0o600)
     finally:
-        with contextlib.suppress(FileNotFoundError):
-            temporary.unlink()
+        if temporary is not None:
+            with contextlib.suppress(OSError):
+                temporary.unlink()
 
 
 def read_json(path: Path) -> JsonObject:
@@ -302,7 +313,12 @@ class ProcessStore:
             position += len(chunk)
         return b"".join(chunks), segments[-1].end
 
-    def prune_terminal_output(self, protected_process_ids: Collection[str]) -> int:
+    def prune_terminal_output(
+        self,
+        protected_process_ids: Collection[str],
+        *,
+        on_progress: Callable[[], None] | None = None,
+    ) -> int:
         """Remove the oldest terminal output until the Session fits its output budget."""
         candidates: list[tuple[int, str]] = []
         stored_bytes = 0
@@ -317,6 +333,8 @@ class ProcessStore:
             ):
                 continue
             files = self._output_files(process_id)
+            if on_progress is not None:
+                on_progress()
             process_bytes = sum(segment.size for segment in files)
             if not process_bytes:
                 continue
@@ -328,6 +346,8 @@ class ProcessStore:
             if stored_bytes - removed <= self._terminal_output_budget_bytes:
                 break
             removed += self._discard_process_output(process_id)
+            if on_progress is not None:
+                on_progress()
         return removed
 
     def _discard_process_output(self, process_id: str) -> int:
@@ -403,7 +423,7 @@ class ProcessStore:
     def _legacy_output_path(self, process_id: str) -> Path:
         return self.directory / f"output-{_process_digest(process_id)}.bin"
 
-    def recover(self) -> None:
+    def recover(self, *, on_progress: Callable[[], None] | None = None) -> None:
         changed = False
         records = self._mapping("processes")
         receipts = self._mapping("receipts")
@@ -464,13 +484,19 @@ class ProcessStore:
 
         if changed:
             self.save()
+            if on_progress is not None:
+                on_progress()
         elif records and self._completed_without_output(records):
             return
         for process_id in list(records):
-            with contextlib.suppress(OSError, ProcessProtocolError):
+            try:
                 self._bound_legacy_output(process_id)
+            except (OSError, ProcessProtocolError):
+                continue
+            if on_progress is not None:
+                on_progress()
         with contextlib.suppress(OSError, ProcessProtocolError):
-            self.prune_terminal_output(())
+            self.prune_terminal_output((), on_progress=on_progress)
 
     def _completed_without_output(self, records: JsonObject) -> bool:
         # Only the server writes output. It records completion after draining the last byte.
@@ -536,7 +562,7 @@ class ProcessStore:
                     remaining -= len(chunk)
             # Terminal-output cleanup removes the oldest output first, so keep the log's age.
             os.utime(temporary, ns=(segment.modified_ns, segment.modified_ns))
-            os.replace(temporary, path)
+            replace_file(temporary, path)
         except BaseException:
             with contextlib.suppress(OSError):
                 temporary.unlink(missing_ok=True)

@@ -45,7 +45,7 @@ class PointGroup(NamedTuple):
     values: dict[str, float]
     dimensions: dict[str, Any]
     labels: dict[str, Any]
-    span_id: str | None
+    timeline_event_id: str | None
     agg: str | None
 
 
@@ -211,7 +211,7 @@ def _build_model(
         wall_clock=wall_clock,
         dimensions=group.dimensions,
         labels=group.labels or None,
-        span_id=group.span_id,
+        timeline_event_id=group.timeline_event_id,
         agg=group.agg,
     )
 

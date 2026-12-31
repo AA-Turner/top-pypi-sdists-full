@@ -10,6 +10,13 @@ from typing import Any
 from urllib.parse import quote
 
 from probe.foundation.compat.compat import StrEnum
+from probe.generated.api_paths import (
+    PLANS,
+    PROJECT_PLAN,
+    PROJECT_PLAN_LINKS,
+    PROJECT_PLAN_STAGE_RECORDS,
+    PROJECT_PLAN_STAGE_UPDATES,
+)
 
 from .... import errors
 from ....errors import CapabilityUnavailable
@@ -65,7 +72,7 @@ class PlansMixin:
 
     def get_plan(self, project_id: str) -> dict[str, Any]:
         """``GET /v1/projects/{ref}/plan``: ``{plan, stages}``; ``{plan: None, stages: []}`` before any save."""
-        return self.transport.get(f"/v1/projects/{_quote(project_id)}/plan") or {
+        return self.transport.get(PROJECT_PLAN.format(project_ref=_quote(project_id))) or {
             "plan": None,
             "stages": [],
         }
@@ -89,7 +96,7 @@ class PlansMixin:
         }
         sent = {name: value for name, value in filters.items() if value is not None}
         try:
-            answer = self.transport.get("/v1/plans", params=sent or None)
+            answer = self.transport.get(PLANS, params=sent or None)
         except errors.NotFoundError as exc:
             if errors.is_route_absent(exc):
                 raise PlanListUnavailable() from None
@@ -102,7 +109,7 @@ class PlansMixin:
         """``GET /v1/projects/{ref}/plan/stages/{key}/records``: ``{records, next_cursor}``, one page of a stage's
         records, oldest first. Start from the stage's ``records_cursor``."""
         return self.transport.get(
-            f"/v1/projects/{_quote(project_id)}/plan/stages/{_quote(stage)}/records",
+            PROJECT_PLAN_STAGE_RECORDS.format(project_ref=_quote(project_id), stage_key=_quote(stage)),
             params={"cursor": cursor} if cursor else None,
         ) or {"records": [], "next_cursor": None}
 
@@ -111,8 +118,8 @@ class PlansMixin:
         ``can_queue``: a send Probe did not answer is queued (`Client.write`) and None returned; sent later, an
         older base than the plan's then is refused (409), never written over it (outbox T9.13)."""
         if can_queue:
-            return self.write("PUT", f"/v1/projects/{_quote(project_id)}/plan", dict(body))
-        return self.transport.put(f"/v1/projects/{_quote(project_id)}/plan", dict(body))
+            return self.write("PUT", PROJECT_PLAN.format(project_ref=_quote(project_id)), dict(body))
+        return self.transport.put(PROJECT_PLAN.format(project_ref=_quote(project_id)), dict(body))
 
     def set_plan_link(
         self,
@@ -131,11 +138,11 @@ class PlansMixin:
         if should_remove:
             body["remove"] = True
         if can_queue:
-            answer = self.write("PUT", f"/v1/projects/{_quote(project_id)}/plan/links", body)
+            answer = self.write("PUT", PROJECT_PLAN_LINKS.format(project_ref=_quote(project_id)), body)
             if answer is None:
                 return None
         else:
-            answer = self.transport.put(f"/v1/projects/{_quote(project_id)}/plan/links", body) or {}
+            answer = self.transport.put(PROJECT_PLAN_LINKS.format(project_ref=_quote(project_id)), body) or {}
         return {} if _is_elided(answer) else answer
 
     def add_plan_update(
@@ -161,13 +168,13 @@ class PlansMixin:
         if criterion is not None:
             body["criterion"] = criterion
         if can_queue:
-            answer = self.write("POST", f"/v1/projects/{_quote(project_id)}/plan/stages/{_quote(stage)}/updates", body)
+            answer = self.write("POST", PROJECT_PLAN_STAGE_UPDATES.format(project_ref=_quote(project_id), stage_key=_quote(stage)), body)
             if answer is None:
                 return None
         else:
             answer = (
                 self.transport.post(
-                    f"/v1/projects/{_quote(project_id)}/plan/stages/{_quote(stage)}/updates", body
+                    PROJECT_PLAN_STAGE_UPDATES.format(project_ref=_quote(project_id), stage_key=_quote(stage)), body
                 )
                 or {}
             )

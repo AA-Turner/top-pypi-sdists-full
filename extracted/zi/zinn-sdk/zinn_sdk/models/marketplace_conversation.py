@@ -23,6 +23,7 @@ class MarketplaceConversation:
             policy leans: hardest on `presales`, where nothing is paid and there is nothing to lose by leaving.
         is_buyer (bool):
         unread (int):
+        blocked_by_me (bool): Whether your own organization blocks the other side. The reverse is never told.
         subject (str | Unset):
         sale_id (None | Unset | UUID):
         listing_id (None | Unset | UUID):
@@ -38,6 +39,7 @@ class MarketplaceConversation:
     context: MarketplaceConversationContext
     is_buyer: bool
     unread: int
+    blocked_by_me: bool
     subject: str | Unset = UNSET
     sale_id: None | Unset | UUID = UNSET
     listing_id: None | Unset | UUID = UNSET
@@ -54,6 +56,8 @@ class MarketplaceConversation:
         is_buyer = self.is_buyer
 
         unread = self.unread
+
+        blocked_by_me = self.blocked_by_me
 
         subject = self.subject
 
@@ -101,6 +105,7 @@ class MarketplaceConversation:
                 "context": context,
                 "is_buyer": is_buyer,
                 "unread": unread,
+                "blocked_by_me": blocked_by_me,
             }
         )
         if subject is not UNSET:
@@ -128,6 +133,8 @@ class MarketplaceConversation:
         is_buyer = d.pop("is_buyer")
 
         unread = d.pop("unread")
+
+        blocked_by_me = d.pop("blocked_by_me")
 
         subject = d.pop("subject", UNSET)
 
@@ -205,6 +212,7 @@ class MarketplaceConversation:
             context=context,
             is_buyer=is_buyer,
             unread=unread,
+            blocked_by_me=blocked_by_me,
             subject=subject,
             sale_id=sale_id,
             listing_id=listing_id,

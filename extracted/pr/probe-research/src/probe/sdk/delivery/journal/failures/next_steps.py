@@ -9,8 +9,8 @@ from pathlib import Path
 
 from probe.sdk.delivery.journal.artifact_names.artifact_names import get_artifact_name, get_name_refusal
 
-#: The `probe outbox` repairs the main agent's guard lets it run (`guards.DAEMON_PROFILE_ALLOWED`; a test compares
-#: them). Every other one is refused to it, `--directed` or not, so the researcher types it.
+#: The `probe outbox` repairs an agent runs in every mode (`guards.PROBE_UPKEEP`; a test compares them). Every other one
+#: needs the researcher's yes, so its line is worded for them.
 AGENT_REPAIRS = frozenset({"retry", "drain", "watch"})
 
 
@@ -135,8 +135,8 @@ def _describe_held_step(op: dict, repairs: Repairs) -> str:
         return f"fix the page and push it again, then {line('discard')}; or {line('retry')} sends this one as it is"
     if _is_superseded_by_its_close(op):
         body = op.get("body")
-        if isinstance(body, dict) and "spans" in body:  # the server keeps an end it already has
-            return f"{line('retry')} sends its spans, and an end Probe already has is kept; {line('discard')} drops them"
+        if isinstance(body, dict) and "timeline_events" in body:  # the server keeps an end it already has
+            return f"{line('retry')} sends its timeline_events, and an end Probe already has is kept; {line('discard')} drops them"
         return (f"check the run's status in Probe first, since a resend sets it to {body['status']!r}: then "
                 f"{line('retry')} sends it; {line('discard')} drops it")
     return f"{line('retry')} sends it again; {line('discard')} drops it"

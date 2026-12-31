@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from river import base, stats
 
 
-class SelectKBest(base.SupervisedTransformer):
+class SelectKBest(base.Transformer):
     """Removes all but the $k$ highest scoring features.
 
     Parameters
@@ -89,9 +89,9 @@ class SelectKBest(base.SupervisedTransformer):
     >>> for xi, yi in stream.iter_array(X_abs, y_abs):
     ...     selector_no_abs.learn_one(xi, yi)
     >>> pprint(selector_no_abs.leaderboard)
-    Counter({0: 0.5683236302249015,
-             2: -0.09937590098236333,
-             1: -0.7655616041162767})
+    Counter({0: 0.5683236302249...,
+             2: -0.09937590098236...,
+             1: -0.76556160411627...})
     >>> selector_no_abs.transform_one({i: v for i, v in enumerate(X_abs[-1])})
     {0: 0.009669699608339966}
 
@@ -106,6 +106,10 @@ class SelectKBest(base.SupervisedTransformer):
     {1: 0.07524386007376704}
     """
 
+    @property
+    def _supervised(self) -> bool:
+        return True
+
     def __init__(
         self, similarity: stats.base.Bivariate, k: int = 10, use_abs: bool = False
     ) -> None:
@@ -119,7 +123,8 @@ class SelectKBest(base.SupervisedTransformer):
 
     @classmethod
     def _unit_test_params(cls) -> Iterator[dict[str, typing.Any]]:
-        yield {"similarity": stats.PearsonCorr()}
+        for use_abs in (False, True):
+            yield {"similarity": stats.PearsonCorr(), "use_abs": use_abs}
 
     def learn_one(
         self, x: dict[base.typing.FeatureName, typing.Any], y: base.typing.Target

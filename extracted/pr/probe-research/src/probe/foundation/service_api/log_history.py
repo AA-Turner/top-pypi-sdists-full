@@ -9,11 +9,13 @@ import os
 import time
 from pathlib import Path
 
+from probe.generated.units import BYTES_PER_KIB, BYTES_PER_MIB
+
 #: The log is cut over at start once it passes this.
-MAX_LOG_BYTES = 256 * 1024
+MAX_LOG_BYTES = 256 * BYTES_PER_KIB
 #: Backups kept: the newest this many, and of those only as many as fit in MAX_HISTORY_BYTES.
 KEEP_BACKUPS = 5
-MAX_HISTORY_BYTES = 20 * 1024 * 1024
+MAX_HISTORY_BYTES = 20 * BYTES_PER_MIB
 #: The one backup older releases wrote: read while it is the only one, pruned like the others.
 LEGACY_SUFFIX = ".1"
 

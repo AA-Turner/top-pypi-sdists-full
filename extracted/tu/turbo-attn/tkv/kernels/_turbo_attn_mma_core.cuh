@@ -329,11 +329,22 @@ __device__ __forceinline__ float build_q_frags(const float* q_row_g, uint32_t* s
 // same order, in a body one group long, for code run too seldom to stay in
 // the instruction cache, whose first run is fetched from L2 or DRAM line by
 // line.
-template <int D, int QTerms, typename T = __half, bool Rolled = false, typename AF, typename QF>
-__device__ __forceinline__ void score_tree_a(AF&& af, QF&& qf, float (&sum)[4], float (&err)[4])
+//
+// low(j, res) runs after group j's mmas and may add products of lower order
+// than K's hi term times Q's (a K carried in several terms) to res, the
+// accumulator of the mid + lo terms.
+struct NoLowTerms {
+    __device__ __forceinline__ void operator()(int, float (&)[4]) const {}
+};
+template <int D, int QTerms, typename T = __half, bool Rolled = false, typename AF, typename QF,
+          typename Low = NoLowTerms>
+__device__ __forceinline__ void score_tree_a(AF&& af, QF&& qf, float (&sum)[4], float (&err)[4],
+                                             Low&& low = Low{})
 {
     constexpr int kChunks = D / 8;
     static_assert(D % 32 == 0, "the chunk tree takes groups of four chunks");
+    static_assert(!Rolled || std::is_same_v<std::decay_t<Low>, NoLowTerms>,
+                  "a rolled tree builds group j + 1's fragments before low(j) reads group j's");
     // An fp32 Q's mid + lo terms, both chunks of a pair per mma.
     float res[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     if constexpr (TQ_MMA_FAST) {
@@ -353,6 +364,7 @@ __device__ __forceinline__ void score_tree_a(AF&& af, QF&& qf, float (&sum)[4], 
                              qf(2 * kChunks + c + 1));
                 }
             }
+            low(j, res);
         };
         if constexpr (Rolled) {
             // Group j + 1's fragments are built before group j's mmas issue,
@@ -408,6 +420,7 @@ __device__ __forceinline__ void score_tree_a(AF&& af, QF&& qf, float (&sum)[4], 
                          qf(2 * kChunks + c + 1));
             }
         }
+        low(j, res);
         #pragma unroll
         for (int i = 0; i < 4; ++i) {
             float e;

@@ -48,6 +48,7 @@ from typing import TYPE_CHECKING, Any, Mapping, Protocol, TextIO, cast
 
 from termcolor import colored
 
+from .api.idempotent_create import post_create
 from .api.responses import error_code, error_text, extract_error_message
 from .console.logger import say
 from .exceptions import APIError, InferenceRefusedError
@@ -85,9 +86,11 @@ WEIGHTS_SOURCE_LABELS = {
 #: platform decides the weights and the run kind itself.
 NOT_SENT = frozenset({"message", "pre_trained_weights", "run_kind"})
 
-#: The gateway statuses that mean the platform did not answer the request,
-#: which may still have reached it.
-NO_ANSWER_STATUSES = frozenset({502, 504})
+#: What a start the platform neither confirmed nor refused in time means.
+MAY_EXIST = (
+    "The platform did not answer the inference request, so the run may have "
+    "started. Check My Submissions before starting another"
+)
 
 #: What a 5xx without the platform's own reason means: like a 2xx without an
 #: id, the run may have started, so a retry could spend another daily run.
@@ -248,10 +251,12 @@ def run_inference(client: TraceblocClient, dataset_id: str, **kwargs: Any) -> st
     ``kwargs`` are :func:`inference_request`'s. Raises
     :class:`InferenceRefusedError` on a refusal (printed first, in red),
     :class:`APIError` on a transport failure, a malformed 2xx answer, or no
-    answer from the platform (:data:`NO_ANSWER`).
+    answer from the platform (:data:`MAY_EXIST`, :data:`NO_ANSWER`). An
+    unanswered start is asked for again without starting a second run
+    (:func:`~tracebloc.api.idempotent_create.post_create`).
     """
     request = inference_request(dataset_id, **kwargs)
-    response = client.post(INFERENCE_START_PATH, json=request, raise_on_error=False)
+    response = post_create(client, INFERENCE_START_PATH, may_exist=MAY_EXIST, json=request)
     if 200 <= response.status_code < 300:
         body = _accepted_body(response)
         key = body.get("experiment_key")
@@ -262,9 +267,7 @@ def run_inference(client: TraceblocClient, dataset_id: str, **kwargs: Any) -> st
         _print_started(key, body)
         return key
     body = _refusal_body(response)
-    if response.status_code in NO_ANSWER_STATUSES or (
-        response.status_code >= 500 and not _platform_reason(body)
-    ):
+    if response.status_code >= 500 and not _platform_reason(body):
         raise APIError(
             response.status_code, NO_ANSWER.format(status=response.status_code)
         )
@@ -398,8 +401,8 @@ def user_run_inference(
             client, an ended use case, ...). A refused run uses none of the
             daily count.
         APIError: A network failure, a malformed answer, or no answer from
-            the platform (a gateway 502/504, a 5xx without its reason): the
-            run may have started, so check My Submissions before retrying.
+            the platform within about three minutes: the run may have
+            started, so check My Submissions before retrying.
     """
     _check_run_arguments(model, template, name, data_type)
     user = cast(InferenceUser, self)  # the public signature keeps `self` unannotated (API snapshot)

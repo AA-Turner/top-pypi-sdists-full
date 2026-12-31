@@ -30,9 +30,14 @@ class ContainerAppCreate:
         health_path (str | Unset):
         volume (bool | Unset):
         custom_domains (list[str] | Unset):
-        git_url (str | Unset): The repository you will build next with `createContainerBuild`. Its git website is asked
-            first, and the request is refused with 400 before the app exists when the repository cannot be read, is empty or
-            has no such branch. This field stores and builds nothing.
+        git_url (str | Unset): The repository to host. Its git website is asked first, and the request is refused with
+            400 before the app exists when the repository cannot be read, is empty or has no such branch. Named together
+            with `dockerfile`, its first build starts by itself, once; the same request to `createContainerBuild` within 2
+            minutes answers with that build. Without `dockerfile`, send `createContainerBuild` next: we start the build with
+            `zinn:auto` only when that request has not arrived after 2 minutes.
+        dockerfile (str | Unset): How to build `git_url` - a path in the repository, or `zinn:auto`.
+        image (str | Unset): A container image to run instead of a repository. Its first release starts by itself, once;
+            the same request to the deploy call within 2 minutes answers with that release.
         git_ref (str | Unset): The branch, tag or commit to look for in `git_url`; without it, the main branch.
         env (ContainerAppCreateEnv | Unset):
         source (ContainerAppCreateSource | Unset): How the app came to exist. The dashboard sends `readme_button` when
@@ -49,6 +54,8 @@ class ContainerAppCreate:
     volume: bool | Unset = UNSET
     custom_domains: list[str] | Unset = UNSET
     git_url: str | Unset = UNSET
+    dockerfile: str | Unset = UNSET
+    image: str | Unset = UNSET
     git_ref: str | Unset = UNSET
     env: ContainerAppCreateEnv | Unset = UNSET
     source: ContainerAppCreateSource | Unset = UNSET
@@ -74,6 +81,10 @@ class ContainerAppCreate:
             custom_domains = self.custom_domains
 
         git_url = self.git_url
+
+        dockerfile = self.dockerfile
+
+        image = self.image
 
         git_ref = self.git_ref
 
@@ -107,6 +118,10 @@ class ContainerAppCreate:
             field_dict["custom_domains"] = custom_domains
         if git_url is not UNSET:
             field_dict["git_url"] = git_url
+        if dockerfile is not UNSET:
+            field_dict["dockerfile"] = dockerfile
+        if image is not UNSET:
+            field_dict["image"] = image
         if git_ref is not UNSET:
             field_dict["git_ref"] = git_ref
         if env is not UNSET:
@@ -139,6 +154,10 @@ class ContainerAppCreate:
 
         git_url = d.pop("git_url", UNSET)
 
+        dockerfile = d.pop("dockerfile", UNSET)
+
+        image = d.pop("image", UNSET)
+
         git_ref = d.pop("git_ref", UNSET)
 
         _env = d.pop("env", UNSET)
@@ -165,6 +184,8 @@ class ContainerAppCreate:
             volume=volume,
             custom_domains=custom_domains,
             git_url=git_url,
+            dockerfile=dockerfile,
+            image=image,
             git_ref=git_ref,
             env=env,
             source=source,

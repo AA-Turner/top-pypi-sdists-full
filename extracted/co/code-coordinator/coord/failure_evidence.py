@@ -177,6 +177,12 @@ def _collect_error_blocks(log: str) -> list[tuple[int, str]]:
             or _PYTEST_FAILED_RE.match(line)
             or _PYTEST_E_LINE_RE.match(line)
             or _CARGO_STAGE_MARKER_RE.match(line)
+            # #4473 (review non-blocking): a pure ratchet failure has no
+            # rustc/pytest error block of its own — without this, `errors`
+            # stays empty and a fix briefing names the stage but quotes no
+            # line explaining the bound it crossed.
+            or _LOC_RATCHET_ROW_RE.match(line)
+            or _RATCHET_RE.search(line)
         ):
             blocks.append((offsets[i], line))
             i += 1
@@ -457,6 +463,108 @@ def format_evidence_block(evidence: FailureEvidence) -> str:
         "--- end extracted failure evidence ---",
     ]
     return "\n".join(lines)
+
+
+def render_persisted_test_output(
+    raw_evidence: Mapping[str, object] | None, context: str
+) -> str:
+    """#4473: the text to persist to a leg's ``test_output`` store —
+    structured evidence first (when the daemon has it), the raw log tail
+    that preceded the ``SMOKE:`` marker second.
+
+    *raw_evidence* is a plain-runner leg's own ``FailureEvidence.to_dict()``
+    (`coord.agent.PlainRunnerVerdict.failure_evidence`, exposed on the
+    agent's ``/status`` wire and reachable here as
+    ``entry.get("failure_evidence")`` in `coord.notify`), extracted from the
+    FULL pre-truncation log on the WORKER machine. *context* is whatever
+    :func:`coord.progress._extract_smoke_verdict_from_text` captured as the
+    text preceding the marker — itself truncated a SECOND time
+    (`coord.revalidate._tail`, 4000 chars) independently of
+    `coord.agent._tail_text`'s own 8000-char splice, which can drop the
+    evidence block entirely when the kept tail is long (#4473: this is
+    exactly how a tripped ratchet buried in the omitted middle of a
+    multi-stage log reached a fix briefing as nothing but
+    ``"headless smoke: exit=1"``).
+
+    Rendering *raw_evidence* here, on the daemon side, at verdict-recording
+    time — rather than trusting it survived two independent re-truncations
+    of the log text — means the diagnosis reaches `test_output` even when
+    *context* itself did not carry it. Returns *context* unchanged when
+    *raw_evidence* is empty/absent, or when its rendered block is already
+    present in *context* verbatim (the common case: a short log needs no
+    splicing at all, so duplicating it here would just double the text a
+    fix worker has to read).
+    """
+    evidence = FailureEvidence.from_dict(raw_evidence) if raw_evidence else FailureEvidence()
+    block = format_evidence_block(evidence)
+    if not block or block in context:
+        return context
+    separator = "\n\n" if context.strip() else ""
+    return f"{block}{separator}{context}"
+
+
+#: The delimiters `format_evidence_block` wraps its output in — matched
+#: here, verbatim, rather than re-deriving the block from scratch.
+_RENDERED_EVIDENCE_BLOCK_RE = re.compile(
+    r"--- extracted failure evidence \(full log, before truncation\) ---\n"
+    r".*?\n"
+    r"--- end extracted failure evidence ---",
+    re.DOTALL,
+)
+
+
+def extract_rendered_evidence_block(text: str) -> str | None:
+    """The already-rendered :func:`format_evidence_block` output embedded
+    verbatim in *text*, when present — `None` otherwise.
+
+    `extract_failure_evidence` is written to scan a RAW log for failure
+    markers (`FAILED STAGES (stage order, first is likely root):`, a ratchet
+    line, a rustc/pytest error block, …). Running it again over text that is
+    already a RENDERED block (`format_evidence_block`'s own
+    "failed stages (order, first likely root): …" / "signals: …" summary
+    lines) mis-parses it: the rendered wording never matches the raw-log
+    regexes, so re-extraction silently returns an empty record (#4473 fan-
+    out composition). Pulling the block back out verbatim instead of
+    re-deriving it sidesteps that mismatch — a caller composing evidence
+    from text that may itself already be a rendered block (e.g.
+    `coord.smoke._write_fanout_failure_evidence` reading a leg's persisted
+    `test_output`) should prefer this over calling `extract_failure_evidence`
+    on it directly.
+    """
+    match = _RENDERED_EVIDENCE_BLOCK_RE.search(text)
+    return match.group(0) if match else None
+
+
+#: #4473: text short/uninformative enough that handing it to a fix worker
+#: as "test output" is actively misleading — a bare exit-code reason, not a
+#: diagnosis. Matched against the WHOLE (stripped) string, so a real
+#: evidence block or CI story that happens to mention "headless smoke"
+#: somewhere mid-text is never caught by this.
+_BARE_SMOKE_REASON_RE = re.compile(
+    r"^headless smoke"
+    r"(?:\s*:\s*exit=-?\d+)?"
+    r"(?:\s+reported\s+SMOKE:\s*(?:fail(?:ed|ure)?|pass(?:ed)?))?"
+    r"\.?$",
+    re.IGNORECASE,
+)
+
+
+def is_bare_test_output(text: str | None) -> bool:
+    """#4473: True when *text* is empty, whitespace-only, or matches the
+    bare ``"headless smoke[: exit=N]"`` exit-code shape — i.e. a caller
+    about to hand *text* to a fix worker as "test output" would actually
+    be handing over a placeholder.
+
+    Deliberately does NOT also flag "merely short" text: a genuine Test-
+    stage failure reason can be a one-liner too (a plain assertion message,
+    a one-sentence CI/acceptance/UAT write-up) and must never be treated as
+    uninformative just because it is brief — only the SPECIFIC placeholder
+    shape coordinator code itself emits is ever caught here.
+    """
+    stripped = (text or "").strip()
+    if not stripped:
+        return True
+    return bool(_BARE_SMOKE_REASON_RE.match(stripped))
 
 
 # ── Failure fingerprinting ───────────────────────────────────────────────

@@ -10,9 +10,24 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from probe.generated.metric_names import (
+    HW_DISK_AVAILABLE_BYTES,
+    HW_GPU_MEMORY_USED_BYTES,
+    HW_GPU_POWER_WATTS,
+    HW_GPU_TEMP,
+    HW_GPU_UTILIZATION,
+    HW_MEM_AVAILABLE_BYTES,
+    HW_NET_RECV_BYTES_RATE,
+    HW_NET_SENT_BYTES_RATE,
+    HW_PROCESS_CPU_SECONDS_RATE,
+    HW_PROCESS_CPU_THROTTLED_PERIODS_RATE,
+    HW_PROCESS_MEMORY_WORKING_SET_BYTES,
+)
+from probe.generated.units import BYTES_PER_MIB
+
 
 #: DCGM reports framebuffer memory in MiB; the `hw/` keys say bytes.
-MIB = 1024 * 1024
+MIB = BYTES_PER_MIB
 
 
 @dataclass
@@ -32,7 +47,7 @@ class Mapped:
 _DEFAULT: dict[str, dict] = {
     # --- DCGM-exporter (NVIDIA fleet) ---
     "DCGM_FI_DEV_GPU_UTIL": {
-        "key": "hw/gpu/utilization",
+        "key": HW_GPU_UTILIZATION,
         "coord_labels": {"gpu": "gpu"},
         "int_coords": ("gpu",),
         "kind": "gauge",
@@ -40,7 +55,7 @@ _DEFAULT: dict[str, dict] = {
         "companions": ("min",),
     },
     "DCGM_FI_DEV_FB_USED": {
-        "key": "hw/gpu/memory_used_bytes",
+        "key": HW_GPU_MEMORY_USED_BYTES,
         "coord_labels": {"gpu": "gpu"},
         "int_coords": ("gpu",),
         "kind": "gauge",
@@ -48,14 +63,14 @@ _DEFAULT: dict[str, dict] = {
         "scale": MIB,  # dcgm-exporter: "Framebuffer memory used (in MiB)"; NVML gives bytes
     },
     "DCGM_FI_DEV_GPU_TEMP": {
-        "key": "hw/gpu/temp",
+        "key": HW_GPU_TEMP,
         "coord_labels": {"gpu": "gpu"},
         "int_coords": ("gpu",),
         "kind": "gauge",
         "agg": "max",
     },
     "DCGM_FI_DEV_POWER_USAGE": {
-        "key": "hw/gpu/powerWatts",
+        "key": HW_GPU_POWER_WATTS,
         "coord_labels": {"gpu": "gpu"},
         "int_coords": ("gpu",),
         "kind": "gauge",
@@ -63,42 +78,42 @@ _DEFAULT: dict[str, dict] = {
     },
     # --- node_exporter (host) ---
     "node_memory_MemAvailable_bytes": {
-        "key": "hw/mem/available_bytes",
+        "key": HW_MEM_AVAILABLE_BYTES,
         "kind": "gauge",
         # min: pressure is the LOWEST headroom in the window ('last' is not in SERVER_AGGS).
         "agg": "min",
     },
     "node_network_transmit_bytes_total": {
-        "key": "hw/net/sent_bytes_rate",
+        "key": HW_NET_SENT_BYTES_RATE,
         "coord_labels": {"device": "nic"},
         "kind": "counter",
         "agg": "mean",
     },
     "node_network_receive_bytes_total": {
-        "key": "hw/net/recv_bytes_rate",
+        "key": HW_NET_RECV_BYTES_RATE,
         "coord_labels": {"device": "nic"},
         "kind": "counter",
         "agg": "mean",
     },
     "node_filesystem_avail_bytes": {
-        "key": "hw/disk/available_bytes",
+        "key": HW_DISK_AVAILABLE_BYTES,
         "coord_labels": {"mountpoint": "mount"},
         "kind": "gauge",
         "agg": "min",  # lowest headroom; 'last' is not server-legal
     },
     # --- cAdvisor / kubelet (container-quota truth psutil cannot see) ---
     "container_cpu_usage_seconds_total": {
-        "key": "hw/proc/cpu_seconds_rate",
+        "key": HW_PROCESS_CPU_SECONDS_RATE,
         "kind": "counter",
         "agg": "mean",
     },
     "container_memory_working_set_bytes": {
-        "key": "hw/proc/memory_working_set_bytes",
+        "key": HW_PROCESS_MEMORY_WORKING_SET_BYTES,
         "kind": "gauge",
         "agg": "max",
     },
     "container_cpu_cfs_throttled_periods_total": {
-        "key": "hw/proc/cpu_throttled_periods_rate",
+        "key": HW_PROCESS_CPU_THROTTLED_PERIODS_RATE,
         "kind": "counter",
         "agg": "mean",
     },

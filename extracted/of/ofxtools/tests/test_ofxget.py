@@ -5,7 +5,10 @@ import argparse
 import collections
 import concurrent.futures
 import json
+import os
 import socket
+import subprocess
+import sys
 import tempfile
 import typing
 import unittest
@@ -27,7 +30,7 @@ import test_models_msgsets
 import test_models_signup
 
 # local imports
-from ofxtools import Parser, header, models, utils
+from ofxtools import Parser, config, header, models, utils
 from ofxtools.Client import (
     CcStmtEndRq,
     CcStmtRq,
@@ -777,7 +780,7 @@ class MkServerCfgTestCase(unittest.TestCase):
 
     def testMkservercfg(self):
         with (
-            patch("ofxtools.scripts.ofxget.USERCFG", new=ConfigParser()),
+            patch("ofxtools.scripts.ofxget.USERCFG", new=ofxget.UserConfig()),
             patch("ofxtools.Client.OFXClient.uuid", return_value="DEADBEEF"),
         ):
             # Must have "server" arg
@@ -1054,6 +1057,76 @@ class WriteConfigTestCase(unittest.TestCase):
         cfg.read(self.path)
         self.assertEqual(cfg["otherfi"]["url"], "https://other.example.com")
         self.assertEqual(cfg["myfi"]["url"], "https://ofx.example.com")
+
+    def writeOver(self, old, **kwargs):
+        """Write args over an existing config; return what's then read back"""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(old)
+        ofxget.write_config(self.args(**kwargs))
+        cfg = ofxget.UserConfig()
+        cfg.read(self.path)
+        return ofxget.read_config(cfg, "myfi")
+
+    def testWriteConfigReplacesWithDefault(self):
+        """Values equal to the defaults replace different ones already in the file"""
+        old = "[myfi]\nversion = 102\npretty = true\nunclosedelements = true\n"
+        cfg = self.writeOver(old, version=203, pretty=False, unclosedelements=False)
+        self.assertEqual(cfg["version"], 203)
+        self.assertIs(cfg["pretty"], False)
+        self.assertIs(cfg["unclosedelements"], False)
+
+        # Likewise for a value set for all servers
+        cfg = self.writeOver("[DEFAULT]\nversion = 102\n", version=203)
+        self.assertEqual(cfg["version"], 203)
+
+    def testWriteConfigReplacesWithLibraryDefault(self):
+        """The same, for a default that comes from the library's fi.cfg"""
+        libcfg = ofxget.LibraryConfig()
+        libcfg.read_string("[myfi]\nversion = 103\n")
+        with patch.object(ofxget, "LIBCFG", libcfg):
+            cfg = self.writeOver("[myfi]\nversion = 220\n", version=103)
+        self.assertEqual(cfg["version"], 103)
+
+    def testWriteConfigReplacesClientuid(self):
+        """The global CLIENTUID replaces a different one set for the server"""
+        old = "[DEFAULT]\nclientuid = GLOBAL\n[myfi]\nclientuid = MINE\n"
+        cfg = self.writeOver(old, clientuid="GLOBAL")
+        self.assertEqual(cfg["clientuid"], "GLOBAL")
+
+    def testWriteConfigOmitsDefaults(self):
+        """Values equal to the defaults aren't added to the file"""
+        old = "[DEFAULT]\nclientuid = GLOBAL\n[myfi]\nuser = porkypig\n"
+        cfg = self.writeOver(old, user="porkypig", clientuid="GLOBAL")
+        self.assertEqual(
+            cfg,
+            {
+                "clientuid": "GLOBAL",
+                "user": "porkypig",
+                "url": "https://ofx.example.com",
+            },
+        )
+        self.assertEqual(self.path.read_text().count("clientuid"), 1)
+
+    def testWriteConfigComparesParsedValues(self):
+        """A value spelled differently in the file isn't a different value"""
+        old = "[DEFAULT]\nclientuid = GLOBAL\npretty = no\n[myfi]\nuser = porkypig\n"
+        cfg = self.writeOver(old, user="porkypig", clientuid="GLOBAL", pretty=False)
+        self.assertIs(cfg["pretty"], False)
+        # Not copied to the server's section, which still follows [DEFAULT]
+        self.assertEqual(self.path.read_text().count("pretty"), 1)
+
+    def testWriteConfigScan(self):
+        """A scan's best format replaces all of an older one"""
+        v1 = {"versions": [], "formats": []}
+        v2 = {"versions": [203, 220], "formats": [{"pretty": False}]}
+        best = ofxget._best_scan_format((v1, v2, {}))
+        old = "[myfi]\nversion = 102\npretty = true\nunclosedelements = true\n"
+        # scan_profile() puts the best format before the merged args
+        merged = {"version": 102, "pretty": True, "unclosedelements": True}
+        cfg = self.writeOver(old, **{**merged, **best})
+        self.assertEqual(cfg["version"], 220)
+        self.assertIs(cfg["pretty"], False)
+        self.assertIs(cfg["unclosedelements"], False)
 
     def testWriteConfigDryrun(self):
         with self.assertWarns(SyntaxWarning):
@@ -1512,6 +1585,97 @@ class SavePasswdTestCase(unittest.TestCase):
         fake_keyring.set_password.assert_called_once_with(
             "ofxtools", "myserver", "t0ps3kr1t"
         )
+
+
+class RedactedTestCase(unittest.TestCase):
+    def test_redacted(self):
+        args = {"user": "alice", "password": "s3cr3t", "verbose": 2}
+        self.assertEqual(
+            ofxget._redacted(args), {"user": "alice", "password": "***", "verbose": 2}
+        )
+        self.assertEqual(args["password"], "s3cr3t")  # A copy; args is unchanged
+        # No password to hide
+        self.assertEqual(ofxget._redacted({"password": ""}), {"password": ""})
+        self.assertEqual(ofxget._redacted({"user": "alice"}), {"user": "alice"})
+
+
+class OutputStreamsTestCase(unittest.TestCase):
+    """Run ofxget itself: the log goes to stderr, and never has the password."""
+
+    PASSWORD = "s3cr3t-PASSWORD"
+
+    def run_ofxget(self, *args):
+        with tempfile.TemporaryDirectory() as home:
+            env = dict(os.environ)
+            for var in ("HOME", "USERPROFILE", "APPDATA"):
+                env[var] = home
+            env["XDG_CONFIG_HOME"] = os.path.join(home, ".config")
+            env["XDG_CACHE_HOME"] = os.path.join(home, ".cache")
+            env["XDG_DATA_HOME"] = os.path.join(home, ".local", "share")
+            return subprocess.run(
+                [sys.executable, "-m", "ofxtools.scripts.ofxget", *args],
+                capture_output=True,
+                text=True,
+                env=env,
+                cwd=home,
+                timeout=60,
+                check=True,
+            )
+
+    def test_stmt_dryrun_verbose(self):
+        result = self.run_ofxget(
+            "stmt",
+            "--url", "https://example.invalid/ofx",
+            "--org", "X",
+            "--fid", "1",
+            "--bankid", "123456789",
+            "--user", "alice",
+            "--password", self.PASSWORD,
+            "--checking", "111",
+            "--dryrun",
+            "--skipprofile",
+            "--nokeyring",
+            "-vv",
+        )  # fmt: skip
+        # stdout is just the OFX request; the log is on stderr
+        self.assertTrue(result.stdout.startswith("<?xml"), result.stdout[:200])
+        self.assertNotIn("[DEBUG]", result.stdout)
+        self.assertIn("[DEBUG]", result.stderr)
+        self.assertIn("'password': '***'", result.stderr)
+        self.assertNotIn(self.PASSWORD, result.stdout + result.stderr)
+
+
+class LoggingConfigTestCase(unittest.TestCase):
+    def configure(self, saved):
+        """Run configure_logging() with saved as the user's config file."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "logging.json"
+            if saved is not None:
+                path.write_text(json.dumps(saved))
+            with (
+                patch("ofxtools.config.LOGCONFIGPATH", path),
+                patch("logging.config.dictConfig") as dictConfig,
+            ):
+                config.configure_logging()
+            return dictConfig.call_args.args[0], json.loads(path.read_text())
+
+    def test_default_logs_to_stderr(self):
+        used, saved = self.configure(None)
+        self.assertEqual(used["handlers"]["console"]["stream"], "ext://sys.stderr")
+        self.assertEqual(saved, config.DEFAULTLOGCONFIG)
+
+    def test_old_default_replaced(self):
+        # A config file saved by an earlier version, logging to stdout
+        used, saved = self.configure(config._STDOUT_LOGCONFIG)
+        self.assertEqual(used["handlers"]["console"]["stream"], "ext://sys.stderr")
+        self.assertEqual(saved, config.DEFAULTLOGCONFIG)
+
+    def test_customized_config_kept(self):
+        custom = json.loads(json.dumps(config._STDOUT_LOGCONFIG))
+        custom["loggers"][""]["level"] = "INFO"
+        used, saved = self.configure(custom)
+        self.assertEqual(used, custom)
+        self.assertEqual(saved, custom)
 
 
 class MainTestCase(unittest.TestCase):

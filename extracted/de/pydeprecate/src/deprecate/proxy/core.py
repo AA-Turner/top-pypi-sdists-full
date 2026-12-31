@@ -1,17 +1,16 @@
 """Run deprecation proxies with their original public import and serialization identities.
 
 This module owns proxy construction, runtime state, attribute and call forwarding, warning rendering, and copy/pickle
-reconstruction. Decoration-time mapping and target resolution live in :mod:`deprecate.proxy.resolve`; optional protocol
-forwarders are registered here and by :mod:`deprecate.proxy.dunders` when the package is imported, and each proxy is
-allocated as a cached subclass carrying only the ones its wrapped object supports.
+reconstruction of the proxies themselves; instances of a class deprecated in place pickle through
+:mod:`deprecate.proxy.pickling`. Decoration-time mapping and target resolution live in :mod:`deprecate.proxy.resolve`;
+optional protocol forwarders are registered here and by :mod:`deprecate.proxy.dunders` when the package is imported, and
+each proxy is allocated as a cached subclass carrying only the ones its wrapped object supports.
 
 """
 
 import contextlib
 import copy
-import copyreg
 import functools
-import importlib
 import inspect
 import sys
 import threading
@@ -53,7 +52,7 @@ from deprecate.proxy.resolve import (
     _resolve_proxy_target,
     _validate_attrs_mapping,
 )
-from deprecate.utils import _remap_kwargs, _SigFacts, _signature_facts
+from deprecate.utils import _is_dunder, _remap_kwargs, _SigFacts, _signature_facts
 
 __all__: list[str] = []
 
@@ -80,19 +79,224 @@ _MUTATING_METHOD_NAMES = frozenset(
 )
 
 
-def _is_dunder(name: str) -> bool:
-    """Return whether *name* is a dunder attribute name (``__x__``) — introspection machinery, not user API.
-
-    Example:
-        >>> _is_dunder("__wrapped__"), _is_dunder("_private"), _is_dunder("__mangled")
-        (True, False, False)
-
-    """
-    return name.startswith("__") and name.endswith("__")
-
-
 #: Default of :meth:`_DeprecatedProxy.__new__`'s *obj*: copy and pickle reconstruction allocate without a source.
 _NO_SOURCE: Any = object()
+
+
+class _AttributeOperation:
+    """Share routing decisions only between the probes and forwarding steps of one attribute operation."""
+
+    def __init__(self) -> None:
+        """Start with no decisions, including for a re-entrant operation on the same proxy."""
+        self.mutating = False
+        self._decisions: dict[int, Union[tuple[Any, bool], AttributeError]] = {}
+        #: The latest lookup or deletion that failed: the error's id, then the object and name it was raised for. The
+        #: error itself is not kept, because its traceback refers back to this operation.
+        self._failure: Optional[tuple[int, Any, str]] = None
+        #: Fields found or missing so far, by the object's id and the name. A computed value may answer only once, and
+        #: every layer of the route has to act on the same answer.
+        self._fields: dict[tuple[int, str], bool] = {}
+
+    def activation(self, proxy: "_DeprecatedProxy") -> tuple[Any, bool]:
+        """Choose each layer's active object once, without hashing or comparing the proxy."""
+        key = id(proxy)
+        if key not in self._decisions:
+            try:
+                self._decisions[key] = proxy._activation()
+            except AttributeError as error:
+                # The missing-field check must propagate a failed flag lookup without retrying it.
+                self._decisions[key] = error
+                raise
+        decision = self._decisions[key]
+        if isinstance(decision, AttributeError):
+            raise decision
+        return decision
+
+    def _fail(self, error: AttributeError, obj: Any, name: str) -> AttributeError:  # noqa: ANN401
+        """Remember which object raised *error*, so an outer warn-only layer can tell absence from refusal."""
+        self._failure = (id(error), obj, name)
+        return error
+
+    def is_missing(self, error: AttributeError, *, deleting: bool = False) -> bool:
+        """Return whether *error* means that the object at the end of the route has no such field.
+
+        Any other ``AttributeError`` is a refusal or a failure to keep: a property without a deleter, a getter or a
+        ``skip_if`` that raises, a custom ``__delattr__``, or a read-only layer.
+
+        """
+        failure, self._failure = self._failure, None
+        if failure is None or failure[0] != id(error):
+            return False
+        _, obj, name = failure
+        return not (_holds_field(obj=obj, name=name) or (deleting and _owns_deletion(obj=obj)))
+
+    def has(self, obj: Any, name: str) -> bool:  # noqa: ANN401
+        """Return whether a write of *name* belongs to *obj*, without warning or spending any layer's budget.
+
+        A fatal layer that deprecates *name* counts as having it: the write must reach that layer and be refused there,
+        before anything behind it runs.
+
+        """
+        if not issubclass(type(obj), _DeprecatedProxy) or name == "__deprecated__":
+            key = (id(obj), name)
+            if key not in self._fields:
+                # a descriptor is not read; a computed value is, because a write can shadow it
+                self._fields[key] = _holds_field(obj=obj, name=name) or hasattr(obj, name)
+            return self._fields[key]
+        # A proxy answers its own attributes first on a read, so a write of such a name belongs to it as well.
+        if _holds_field(obj=obj, name=name):
+            return True
+        active, live = self.activation(obj)
+        mapping = obj._cfg.attrs_mapping
+        if not live or not mapping or name not in mapping:
+            return self.has(active, name)
+        if _resolve_as_exception(obj._dep.as_exception):
+            return True
+        redirect = mapping[name]
+        if redirect is not None:
+            return self.has(active, redirect)
+        source = obj._cfg.obj
+        return self.has(active, name) or (active is not source and self.has(source, name))
+
+    def read(self, obj: Any, name: str) -> Any:  # noqa: ANN401
+        """Read through an inner proxy while giving its own attributes normal lookup priority."""
+        if not issubclass(type(obj), _DeprecatedProxy):
+            try:
+                return getattr(obj, name)
+            except AttributeError as error:
+                self._fail(error, obj, name)
+                raise
+        # A redirect to __class__ follows the active chain too.
+        if name == "__class__":
+            return obj._reported_class(self)
+        # A regular getattr would start a fresh operation when the proxy needs to forward the name.
+        try:
+            return object.__getattribute__(obj, name)
+        except AttributeError as error:
+            # the proxy's own marker was deleted, and it never forwards that name
+            if name == "__deprecated__":
+                self._fail(error, obj, name)
+                raise
+        return obj._read_attribute(name, self)
+
+    def delete(self, obj: Any, name: str) -> None:  # noqa: ANN401
+        """Delete through every layer's policy, trying each object instead of predicting what it holds."""
+        # A redirect can name a proxy's own marker. Let its metadata handler perform that deletion.
+        if issubclass(type(obj), _DeprecatedProxy) and name != "__deprecated__":
+            obj._delete_attribute(name, self)
+            return
+        try:
+            delattr(obj, name)
+        except AttributeError as error:
+            self._fail(error, obj, name)
+            raise
+
+    def warning_owner(self, obj: Any, name: str) -> Any:  # noqa: ANN401
+        """Name the reachable destination without activating a layer behind a guard or a proxy property."""
+        seen: set[int] = set()
+        while issubclass(type(obj), _DeprecatedProxy) and id(obj) not in seen:
+            seen.add(id(obj))
+            # Reads have already selected their layers. Writes warn before passing through the next guard.
+            if not self.mutating:
+                decision = self._decisions.get(id(obj))
+                if not isinstance(decision, tuple):
+                    break
+                obj = decision[0]
+                continue
+            if name == "__deprecated__":
+                break
+            active, live = self.activation(obj)
+            if live:
+                mapping = obj._cfg.attrs_mapping or {}
+                if obj._cfg.read_only or (name in mapping and _resolve_as_exception(obj._dep.as_exception)):
+                    break
+                name = mapping.get(name) or name
+            obj = active
+        return type(obj) if issubclass(type(obj), _DeprecatedProxy) else obj
+
+    def callable_name(self, proxy: "_DeprecatedProxy") -> tuple[str, str]:
+        """Name the object a callable proxy serves in this operation, without asking any ``skip_if`` again."""
+        active = self.warning_owner(proxy, "")
+        # Looking into a partial could run foreign code, such as the condition of a proxy inside it. Name a partial,
+        # like an unresolved chain, by its type.
+        by_type = issubclass(type(active), (functools.partial, _DeprecatedProxy))
+        return _callable_display_name(type(active) if by_type else active)
+
+    def destination(self, proxy: "_DeprecatedProxy", name: str) -> tuple[Any, str]:
+        """Run the guards and warnings of every layer a write passes, and return the object and name it ends at."""
+        owner: Any = proxy
+        # One proxy can be reached under two names, so only the same proxy under the same name closes a cycle.
+        seen: set[tuple[int, str]] = set()
+        # A redirect can name a proxy's own marker. Let its metadata handler perform that mutation.
+        while issubclass(type(owner), _DeprecatedProxy) and name != "__deprecated__":
+            if (id(owner), name) in seen:
+                raise RecursionError("cyclic proxy attribute destination")
+            seen.add((id(owner), name))
+            owner, name = owner._write_destination(name, self)
+        return owner, name
+
+
+def _owns_deletion(obj: Any) -> bool:  # noqa: ANN401
+    """Return whether *obj* is no proxy and deletes attributes through a ``__delattr__`` written in Python.
+
+    A built-in C-level ``__delattr__`` slot, as on ``object``, ``type``, ``threading.local`` or ``SimpleNamespace``
+    before Python 3.12, is ordinary attribute removal rather than a replacement's own deletion rule.
+
+    Examples:
+        >>> from types import SimpleNamespace
+        >>> class Guarded:
+        ...     def __delattr__(self, name):
+        ...         pass
+        >>> _owns_deletion(SimpleNamespace()), _owns_deletion(Guarded())
+        (False, True)
+
+    """
+    if issubclass(type(obj), _DeprecatedProxy):
+        return False
+    # the deleter Python actually calls: the first ``__delattr__`` along the type's MRO
+    deleter = inspect.getattr_static(obj=type(obj), attr="__delattr__")
+    # its nominal type, so a ``__class__`` getter of a callable deleter never runs
+    return not issubclass(type(deleter), types.WrapperDescriptorType)
+
+
+def _holds_field(obj: Any, name: str) -> bool:  # noqa: ANN401
+    """Return whether *obj* itself holds *name* as a stored value or descriptor, without running a user getter.
+
+    An unassigned ``__slots__`` field holds no value yet and counts as missing.
+
+    Examples:
+        >>> from types import SimpleNamespace
+        >>> class Slotted:
+        ...     __slots__ = ("size",)
+        >>> _holds_field(Slotted(), "size"), _holds_field(Slotted, "size")
+        (False, True)
+        >>> _holds_field(SimpleNamespace(size=1), "size")
+        True
+
+    """
+    try:
+        attr = inspect.getattr_static(obj=obj, attr=name)
+    except AttributeError:
+        # A shadowed __dict__ hides stored values from getattr_static. Read only the original storage
+        # descriptor, never a subclass property or dynamic attribute hook.
+        for base in type.__dict__["__mro__"].__get__(type(obj)):
+            storage = type.__dict__["__dict__"].__get__(base).get("__dict__")
+            if issubclass(type(storage), (types.GetSetDescriptorType, types.MemberDescriptorType)):
+                return name in storage.__get__(obj, type(obj))
+        return False
+    # A slot descriptor of the instance's own class reads the slot without running user code. One stored in the instance
+    # under another name is an ordinary value.
+    if (
+        issubclass(type(attr), types.MemberDescriptorType)
+        and issubclass(type(obj), attr.__objclass__)
+        and inspect.getattr_static(type(obj), name, None) is attr
+    ):
+        try:
+            attr.__get__(obj, type(obj))
+        except AttributeError:
+            # an unassigned slot holds no value yet
+            return False
+    return True
 
 
 def _read_call_facts(obj: Any) -> _SigFacts:  # noqa: ANN401
@@ -188,7 +392,8 @@ class _DeprecatedProxy:
     underlying object — or to an optional *target* replacement — while emitting a configurable :class:`FutureWarning`.
 
     In *read-only* mode any attempt to mutate the proxied object via ``__setitem__``, ``__delitem__``, or
-    ``__setattr__`` raises :class:`AttributeError`, unless ``skip_if`` is active. Writes never warn.
+    ``__setattr__`` raises :class:`AttributeError`, unless ``skip_if`` is active. Only writes and deletions of names
+    listed in ``attrs_mapping`` warn, before they run.
 
     Use :func:`~deprecate.proxy.deprecated_instance` or :func:`~deprecate.proxy.deprecated_class` to create
     instances rather than instantiating this class directly.
@@ -548,7 +753,7 @@ class _DeprecatedProxy:
         here (through :meth:`_activation`) and nowhere else in the operation, and the returned pair carries the
         decision to the operation itself and to :meth:`_deliver`. A ``skip_if`` callable that changes its answer
         between calls therefore cannot serve one object and warn about another, and it is not paid for twice. Calls
-        (``__call__``) and writes (``__setattr__``, ``__setitem__`` and their deletes) still check ``skip_if`` on their
+        (``__call__``) and item writes (``__setitem__`` and ``__delitem__``) still check ``skip_if`` on their
         own before reaching the forwarding helpers, so they may consult it more than once.
 
         This is the single place that refuses a fatal deprecation ahead of the operation. Proxy operations with an
@@ -583,7 +788,7 @@ class _DeprecatedProxy:
             self._refuse_fatal(arg_name)
         return active, live
 
-    def _refuse_fatal(self, arg_name: Optional[str] = None) -> None:
+    def _refuse_fatal(self, arg_name: Optional[str] = None, *, route: Optional[_AttributeOperation] = None) -> None:
         """Raise ``DeprecatedError`` when this live deprecation is fatal; otherwise do nothing.
 
         Raises:
@@ -593,11 +798,13 @@ class _DeprecatedProxy:
         """
         dep = self._dep
         if _resolve_as_exception(dep.as_exception):
-            msg = _build_proxy_warn_msg(self, arg_name, dep, self._cfg)
+            msg = _build_proxy_warn_msg(self, arg_name, dep, self._cfg, route=route)
             if msg is not None:
                 raise DeprecatedError(msg)
 
-    def _deliver(self, live: bool, *, arg_name: Optional[str] = None) -> None:
+    def _deliver(
+        self, live: bool, *, arg_name: Optional[str] = None, route: Optional[_AttributeOperation] = None
+    ) -> None:
         """Emit the deprecation warning for an operation whose gate returned *live*, if the warn budget allows.
 
         Re-evaluates neither ``skip_if`` nor the fatal switch: *live* is the decision the operation was gated on.
@@ -605,6 +812,7 @@ class _DeprecatedProxy:
         Args:
             live: The second element of the pair returned by :meth:`_gate` or :meth:`_activation`.
             arg_name: Per-argument tracking key, as for :meth:`_warn`.
+            route: Decisions of the attribute operation, reused when naming the target.
 
         """
         # Every delivery is a data-producing use of the deprecated object — structural probes (``__eq__``, ordering,
@@ -613,7 +821,7 @@ class _DeprecatedProxy:
             return
         cfg = self._cfg
         stream = cfg.stream
-        if not stream:
+        if stream is None:
             return
         # Lock-free precheck, as in ``_emit_call_warning``: once this key's budget is spent the claim below refuses
         # anyway, so a use past the budget skips building the message and walking ``_proxy_source_path``.  The
@@ -624,7 +832,7 @@ class _DeprecatedProxy:
             return
         # Build the message before taking the lock: attrs_mapping miss returns None (no warning, no budget spent),
         # and message building is pure CPU work with no IO.
-        msg = _build_proxy_warn_msg(self, arg_name, self._dep, cfg)
+        msg = _build_proxy_warn_msg(self, arg_name, self._dep, cfg, route=route)
         if msg is None:
             return
         # One budget for every deprecation path: the proxy-wide counter is the callable-level ``warned_calls``; a
@@ -660,11 +868,9 @@ class _DeprecatedProxy:
     ) -> None:
         """Deliver the warning for an operation that already acquired something, releasing it if delivery raises.
 
-        Python never runs the release half of a protocol (``__exit__``, closing an unused coroutine) when the acquiring
-        call itself raises, so the proxy does it: on a delivery error, ``release(*release_args, *sys.exc_info())`` runs
-        and the delivery error is then re-raised unchanged, whatever *release* returns. Context entry passes
-        :func:`_exit_acquired`; ``__anext__`` and ``__await__`` pass :func:`_close_abandoned`. ``__aenter__`` repeats
-        the same steps inline, because its release (``__aexit__``) has to be awaited.
+        Async iteration and awaiting pass :func:`~deprecate.proxy.dunders._close_abandoned` to close an unused
+        coroutine before re-raising the delivery error. Context entry handles cleanup in the forwarding methods
+        so nested proxies can identify the caller that made the entry.
 
         Args:
             live: The decision the operation was gated on, as for :meth:`_deliver`.
@@ -758,6 +964,10 @@ class _DeprecatedProxy:
         wrapped so that calling them raises :class:`AttributeError` instead of mutating the underlying object.
 
         """
+        return self._read_attribute(name, _AttributeOperation())
+
+    def _read_attribute(self, name: str, route: _AttributeOperation) -> Any:  # noqa: ANN401
+        """Forward a missing name using the same decisions as any enclosing field check."""
         # ``__deprecated__`` is proxy metadata (see ``__setattr__``); reaching here means it was deleted from the
         # proxy, so report it missing instead of falling through to the wrapped object's own marker.
         if name == "__deprecated__":
@@ -770,11 +980,11 @@ class _DeprecatedProxy:
         except AttributeError:
             raise AttributeError(name) from None
         # One ``skip_if`` decision serves the lookup and its warning.
-        active, live = self._activation()
+        active, live = route.activation(self)
         # skip_if active — deprecation machinery inactive: serve the wrapped source directly, with no
         # warning, no attrs_mapping redirect, and no read-only mutator guard.
         if not live:
-            return getattr(active, name)
+            return route.read(active, name)
         attrs_mapping = cfg.attrs_mapping
         if attrs_mapping is not None:
             if name in attrs_mapping:
@@ -782,21 +992,21 @@ class _DeprecatedProxy:
                 # resolve first, as below: a failed lookup raises without warning or burning this name's budget.
                 arg_name = f"__attr__:{name}"
                 self._refuse_fatal(arg_name)
-                attr_name, attr = self._resolve_mapped_attr(attrs_mapping, name, active)
-                self._deliver(live, arg_name=arg_name)
+                attr_name, attr = self._resolve_mapped_attr(attrs_mapping, name, active, route)
+                self._deliver(live, arg_name=arg_name, route=route)
                 return self._guard_read_only_mutator(attr, attr_name)
             # Not a deprecated attr — silent passthrough, no warning.
-            attr = getattr(active, name)
+            attr = route.read(active, name)
             return self._guard_read_only_mutator(attr, name)
         # Resolve first so a missing attribute raises without warning or burning the warn budget.
-        attr = getattr(active, name)
+        attr = route.read(active, name)
         # ARGS_REMAP deprecates constructor argument names only; attribute access is unrelated
         # to the deprecated call signature and must not emit a spurious global warning.
         # Dunder reads are silent machinery — see the docstring above.
         if self._dep.target is not TargetMode.ARGS_REMAP and not _is_dunder(name):
             # A plain read resolves first, so a fatal deprecation is refused only once the lookup has succeeded.
-            self._refuse_fatal()
-            self._deliver(live)
+            self._refuse_fatal(route=route)
+            self._deliver(live, route=route)
         return self._guard_read_only_mutator(attr, name)
 
     def _resolve_mapped_attr(
@@ -804,6 +1014,7 @@ class _DeprecatedProxy:
         attrs_mapping: dict[str, Optional[str]],
         name: str,
         active: Any,  # noqa: ANN401
+        route: _AttributeOperation,
     ) -> tuple[str, Any]:
         """Look up the attribute a deprecated ``attrs_mapping`` alias reads, returning its resolved name and value.
 
@@ -816,13 +1027,55 @@ class _DeprecatedProxy:
         """
         redirect = attrs_mapping[name]
         if redirect is not None:
-            return redirect, getattr(active, redirect)
+            return redirect, route.read(active, redirect)
         try:
-            return name, getattr(active, name)
-        except AttributeError:
-            # Attribute absent from target — fall back to source. Covers the "being-removed" pattern where
-            # the deprecated attribute still lives on the old class but was dropped from the new target.
-            return name, getattr(self._cfg.obj, name)
+            return name, route.read(active, name)
+        except AttributeError as error:
+            # A descriptor can raise AttributeError from its getter. Preserve that error and never retry
+            # on the very same object, even if a dynamic attribute disappeared during the lookup.
+            if active is self._cfg.obj or not route.is_missing(error):
+                raise
+            return name, route.read(self._cfg.obj, name)
+
+    def _admit_mutation(self, name: str, operation: str, route: _AttributeOperation) -> tuple[Any, str, bool]:
+        """Apply this layer's read-only, fatal and warning policy to one write or deletion.
+
+        Returns:
+            The active object, the name there, and whether the wrapped source is the fallback when *name* is missing.
+
+        """
+        route.mutating = True
+        active, live = route.activation(self)
+        if not live:
+            return active, name, False
+        self._check_read_only(operation=f"{operation} attribute '{name}'")
+        mapping = self._cfg.attrs_mapping
+        if mapping is None or name not in mapping:
+            return active, name, False
+        arg_name = f"__attr__:{name}"
+        self._refuse_fatal(arg_name=arg_name)
+        self._deliver(live=live, arg_name=arg_name, route=route)
+        redirect = mapping[name]
+        if redirect is not None:
+            return active, redirect, False
+        return active, name, active is not self._cfg.obj
+
+    def _write_destination(self, name: str, route: _AttributeOperation) -> tuple[Any, str]:
+        """Choose the next owner of a write: an object accepts a new field, so a fallback needs a check first."""
+        active, name, falls_back = self._admit_mutation(name, "Setting", route)
+        if falls_back and not route.has(active, name):
+            return self._cfg.obj, name
+        return active, name
+
+    def _delete_attribute(self, name: str, route: _AttributeOperation) -> None:
+        """Delete *name* where this layer serves it, then from the wrapped source only if it was missing there."""
+        active, name, falls_back = self._admit_mutation(name, "Deleting", route)
+        try:
+            route.delete(active, name)
+        except AttributeError as error:
+            if not falls_back or not route.is_missing(error, deleting=True):
+                raise
+            route.delete(self._cfg.obj, name)
 
     def __setattr__(self, name: str, value: Any) -> None:  # noqa: ANN401
         """Forward attribute mutation to the active object, raising in read-only mode.
@@ -841,26 +1094,8 @@ class _DeprecatedProxy:
         if name == "__deprecated__":
             object.__setattr__(self, name, value)
             return
-        # skip_if active — write straight to the wrapped source; no warning, redirect, or read-only guard.
-        if self._shall_skip():
-            setattr(self._cfg.obj, name, value)
-            return
-        self._check_read_only(f"Setting attribute '{name}'")
-        attrs_mapping = self._cfg.attrs_mapping
-        if attrs_mapping is not None and name in attrs_mapping:
-            self._warn(arg_name=f"__attr__:{name}")
-            redirect = attrs_mapping[name]
-            active = self._get_active()
-            attr_name = redirect if redirect is not None else name
-            if redirect is None:
-                # "Being-removed" pattern: attribute may live only on the source class.
-                # Mirror the __getattr__ fallback: prefer active, fall back to source.
-                owner = active if hasattr(active, attr_name) else self._cfg.obj
-                setattr(owner, attr_name, value)
-                return
-            setattr(active, attr_name, value)
-            return
-        setattr(self._get_active(), name, value)
+        owner, attr_name = _AttributeOperation().destination(self, name)
+        setattr(owner, attr_name, value)
 
     def __delattr__(self, name: str) -> None:
         """Forward attribute deletion to the active object, raising in read-only mode.
@@ -876,28 +1111,7 @@ class _DeprecatedProxy:
         if name == "__deprecated__":
             object.__delattr__(self, name)
             return
-        # skip_if active — delete straight on the wrapped source; no warning, redirect, or read-only guard.
-        if self._shall_skip():
-            delattr(self._cfg.obj, name)
-            return
-        self._check_read_only(f"Deleting attribute '{name}'")
-        attrs_mapping = self._cfg.attrs_mapping
-        if attrs_mapping is not None and name in attrs_mapping:
-            self._warn(arg_name=f"__attr__:{name}")
-            redirect = attrs_mapping[name]
-            active = self._get_active()
-            attr_name = redirect if redirect is not None else name
-            if redirect is None:
-                # "Being-removed" pattern: attribute may live only on the source class.
-                # Mirror the __getattr__ fallback so delete behaviour is symmetric.
-                try:
-                    delattr(active, attr_name)
-                except AttributeError:
-                    delattr(self._cfg.obj, attr_name)
-                return
-            delattr(active, attr_name)
-            return
-        delattr(self._get_active(), name)
+        _AttributeOperation().delete(self, name)
 
     # ------------------------------------------------------------------
     # Subscript access
@@ -1158,10 +1372,11 @@ class _DeprecatedProxy:
             the wrapped class is serialised by reference; if the module-level name was replaced by the
             proxy (the typical usage), pickle cannot resolve the reference and raises
             :class:`~pickle.PicklingError`.  This applies to the class alias itself only: instances of
-            a class deprecated in place pickle through the reducer :func:`_register_class_instance_reducer`
-            installs, unless the class defines or inherits a ``__reduce_ex__`` of its own (every
-            :class:`~enum.Enum` does, so in-place deprecated Enum members still raise). A custom
-            ``__reduce__`` does not opt out: a reduction that names the class is rebuilt through the
+            a class deprecated in place pickle through the reducer
+            :func:`~deprecate.proxy.pickling._register_class_instance_reducer`
+            installs, including members that use the standard by-value :class:`~enum.Enum` reducer. Classes with
+            a custom ``__reduce_ex__`` at decoration keep their own reduction. It can fail if it names the hidden class.
+            A custom ``__reduce__`` does not opt out: a reduction that names the class is rebuilt through the
             same reducer, and one that names another callable passes through unchanged.
 
         """
@@ -1193,8 +1408,15 @@ class _DeprecatedProxy:
         transparency is provided by ``__instancecheck__``/``__subclasscheck__`` instead.
 
         """
+        return self._reported_class()
+
+    def _reported_class(self, route: Optional[_AttributeOperation] = None) -> type:
+        """Resolve the proxy's class using any decisions already made by an enclosing attribute lookup."""
         # An audit reads the configuration statically, so it never runs a user's ``skip_if`` condition.
-        active = _get_static_attr_owner(_DeprecatedProxy, self) if _STATIC_TYPE_VIEW.get() else _innermost_active(self)
+        if _STATIC_TYPE_VIEW.get():
+            active = _get_static_attr_owner(_DeprecatedProxy, self)
+        else:
+            active = _innermost_active(self, route=route)
         if issubclass(type(active), _DeprecatedProxy) or isinstance(active, type):
             return type(self)
         return type(active)
@@ -1297,6 +1519,8 @@ def _proxy_call_with_positional_split(
     args: tuple[Any, ...],
     mapped_kwargs: dict[str, Any],
     keyword_overflow: Optional[dict[str, Any]] = None,
+    *,
+    name: str,
 ) -> Any:  # noqa: ANN401
     """Invoke *ctor*, forwarding kwargs bound to POSITIONAL_ONLY constructor params positionally.
 
@@ -1308,12 +1532,14 @@ def _proxy_call_with_positional_split(
 
     *keyword_overflow* holds caller keywords named like a positional-only parameter of a *ctor* that declares
     ``**kwargs`` (see ``deprecate._dispatch._take_keyword_overflow``); they skip the split and reach *ctor* as keywords.
+    One of them clashing with a remapped keyword raises the duplicate-keyword ``TypeError``, prefixed with *name*, the
+    proxy's display name.
 
     Example:
         >>> facts = _CallFacts(target_positional_only=frozenset({"a"}), target_positional_only_order=("a", "b"))
-        >>> _proxy_call_with_positional_split(lambda *a, **k: (a, k), facts, (), {"a": 1, "b": 2})
+        >>> _proxy_call_with_positional_split(lambda *a, **k: (a, k), facts, (), {"a": 1, "b": 2}, name="f")
         ((1,), {'b': 2})
-        >>> _proxy_call_with_positional_split(lambda *a, **k: (a, k), _CallFacts(), (), {"a": 1})
+        >>> _proxy_call_with_positional_split(lambda *a, **k: (a, k), _CallFacts(), (), {"a": 1}, name="f")
         ((), {'a': 1})
 
     """
@@ -1322,8 +1548,8 @@ def _proxy_call_with_positional_split(
         pos_args, kw_args = _split_positional_only_kwargs(
             facts.target_positional_only_order, mapped_kwargs, facts.target_positional_only, consumed=len(args)
         )
-        return ctor(*args, *pos_args, **_merge_keyword_overflow(kw_args, overflow))
-    return ctor(*args, **_merge_keyword_overflow(mapped_kwargs, overflow))
+        return ctor(*args, *pos_args, **_merge_keyword_overflow(kw_args=kw_args, overflow=overflow, source_name=name))
+    return ctor(*args, **_merge_keyword_overflow(kw_args=mapped_kwargs, overflow=overflow, source_name=name))
 
 
 def _restore_pep702_marker(
@@ -1398,19 +1624,6 @@ def _reconstruct_proxy(
     return proxy
 
 
-# ------------------------------------------------------------------
-# Pickle support for instances of a class deprecated in place
-#
-# ``@deprecated_class`` without a replacement class rebinds the class's module-level name to the proxy. The instances
-# are ordinary objects of the wrapped class, but pickle saves their class by reference and refuses it, because
-# ``module.<qualname>`` is now the proxy, not the class. A ``copyreg`` reducer, keyed on the exact class, swaps that
-# class reference for ``(module, qualname)`` and a rebuild helper that resolves the published proxy back to the class.
-# ------------------------------------------------------------------
-
-#: Marks a qualname part missing from its namespace while resolving a published class.
-_UNRESOLVED = object()
-
-
 def _innermost_source(obj: Any) -> Any:  # noqa: ANN401
     """Return the object a (possibly stacked) proxy chain wraps, read without any attribute access that warns.
 
@@ -1477,7 +1690,7 @@ def _static_type_view(func: _AuditFn) -> _AuditFn:
     return cast(_AuditFn, wrapper)
 
 
-def _innermost_active(obj: Any) -> Any:  # noqa: ANN401
+def _innermost_active(obj: Any, *, route: Optional[_AttributeOperation] = None) -> Any:  # noqa: ANN401
     """Resolve a live proxy chain silently, honoring each layer's ``skip_if`` decision.
 
     A cycle or a proxy awaiting copy/unpickle initialization is returned unresolved; type-check callers can reject
@@ -1497,201 +1710,9 @@ def _innermost_active(obj: Any) -> Any:  # noqa: ANN401
         state = object.__getattribute__(obj, "__dict__")
         if "_DeprecatedProxy__config" not in state or "__deprecation_config__" not in state:
             break
-        obj = obj._get_active()
+        # A mapped class lookup and a later warning can visit the same layer.
+        obj = obj._get_active() if route is None else route.activation(obj)[0]
     return obj
-
-
-def _published_object(root: Any, qualname: str) -> Any:  # noqa: ANN401
-    """Return what *qualname* names under *root*, or :data:`_UNRESOLVED` when a part is missing or *root* is ``None``.
-
-    Walks the namespaces (``__dict__``) rather than ``getattr`` so no lookup goes through a proxy's warning
-    ``__getattr__`` or a deprecated module's attribute hook. A proxy met on the way (a nested class inside a deprecated
-    host) is unwrapped to its class first; the last part is returned as found, so the caller can tell the class itself
-    from a proxy that took over its name.
-
-    Example:
-        >>> inner = types.SimpleNamespace(leaf=1)
-        >>> _published_object(types.SimpleNamespace(inner=inner), "inner.leaf")
-        1
-        >>> _published_object(inner, "missing") is _UNRESOLVED
-        True
-
-    """
-    found = root
-    for part in qualname.split("."):
-        namespace = getattr(_innermost_source(found), "__dict__", None)
-        found = _UNRESOLVED if namespace is None else namespace.get(part, _UNRESOLVED)
-        if found is _UNRESOLVED:
-            break
-    return found
-
-
-def _resolve_class(module: str, qualname: str) -> type:
-    """Import *module* and return the class published as *qualname*, unwrapping the proxy that holds its name.
-
-    Only a class whose name a deprecation proxy holds is returned, the mirror of the condition
-    :func:`_reduce_class_instance` checks before it writes a payload naming these helpers. Any other class is refused,
-    so a restricted ``Unpickler`` that admits the rebuild helpers does not thereby admit every importable class (such
-    as ``subprocess.Popen``): a payload can reach only classes deprecated in place. The module is still imported
-    before the check, as pickle's own ``find_class`` would import it.
-
-    Raises:
-        AttributeError: When *module* no longer defines a class at *qualname*, or when the class there is not held by
-            a deprecation proxy, so no payload written by :func:`_reduce_class_instance` can name it.
-
-    """
-    published = _published_object(importlib.import_module(module), qualname)
-    cls = _innermost_source(published)
-    if not isinstance(cls, type):
-        raise AttributeError(f"Cannot rebuild the pickled instance: `{module}.{qualname}` no longer names a class.")
-    if not isinstance(published, _DeprecatedProxy):
-        raise AttributeError(
-            f"Cannot rebuild the pickled instance: `{module}.{qualname}` is not a class deprecated in place, so"
-            " pyDeprecate's rebuild helpers refuse it; only instances of a class whose name a deprecation proxy holds"
-            " are pickled through them."
-        )
-    return cls
-
-
-def _rebuild_class_instance(module: str, qualname: str, *args: Any) -> Any:  # noqa: ANN401
-    """Recreate an instance of a class deprecated in place, without a deprecation warning.
-
-    The pickle counterpart of :func:`copyreg.__newobj__`: *module* and *qualname* replace the class reference, which
-    pickle cannot save while the proxy holds the class's name.  The import path of this function is stored in every
-    such payload, so it is part of the pickle compatibility contract.
-
-    Args:
-        module: ``__module__`` of the wrapped class.
-        qualname: ``__qualname__`` of the wrapped class.
-        args: Positional arguments for ``__new__`` (from ``__getnewargs__``).
-
-    """
-    cls = _resolve_class(module, qualname)
-    return cls.__new__(cls, *args)
-
-
-def _rebuild_class_instance_ex(module: str, qualname: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:  # noqa: ANN401
-    """Recreate an instance whose ``__new__`` takes keyword arguments, without a deprecation warning.
-
-    The pickle counterpart of :func:`copyreg.__newobj_ex__`, used when the class defines ``__getnewargs_ex__``; see
-    :func:`_rebuild_class_instance`.  Its import path is part of the pickle compatibility contract.
-
-    Args:
-        module: ``__module__`` of the wrapped class.
-        qualname: ``__qualname__`` of the wrapped class.
-        args: Positional arguments for ``__new__``.
-        kwargs: Keyword arguments for ``__new__``.
-
-    """
-    cls = _resolve_class(module, qualname)
-    return cls.__new__(cls, *args, **kwargs)
-
-
-def _rebuild_class_call(module: str, qualname: str, *args: Any) -> Any:  # noqa: ANN401
-    """Recreate an instance by calling its class, as a ``__reduce__`` that names the class itself asks.
-
-    The counterpart of a reduction whose callable is the class, the shape :class:`BaseException` and
-    :class:`collections.OrderedDict` return; see :func:`_rebuild_class_instance`.  The class is called directly rather
-    than through the proxy, so no deprecation warning fires.  Its import path is part of the pickle compatibility
-    contract.
-
-    Args:
-        module: ``__module__`` of the wrapped class.
-        qualname: ``__qualname__`` of the wrapped class.
-        args: Positional arguments for the class call.
-
-    """
-    return _resolve_class(module, qualname)(*args)
-
-
-#: The default ``__newobj__`` constructors mapped to the helpers that rebuild a class deprecated in place. Look a
-#: reduction's callable up by identity, never by key: the callable a ``__reduce__`` returns may be unhashable.
-_REBUILDERS: dict[Any, Callable[..., Any]] = {
-    copyreg.__newobj__: _rebuild_class_instance,  # type: ignore[attr-defined]  # public in CPython, absent from typeshed
-    copyreg.__newobj_ex__: _rebuild_class_instance_ex,  # type: ignore[attr-defined]  # public in CPython, absent from typeshed
-}
-
-
-def _reduce_class_instance(obj: Any) -> Union[str, tuple[Any, ...]]:  # noqa: ANN401
-    """Reduce an instance of a class deprecated in place so pickle need not save its class by reference.
-
-    Registered in :data:`copyreg.dispatch_table`, so it receives no protocol and always starts from the default
-    protocol-2 reduction, which every pickle protocol loads.  The class's published name is resolved lazily, at pickle
-    time:
-
-    - it is the class itself (the alias form ``Alias = deprecated_class(...)(Cls)``): the default reduction, unchanged;
-    - it is a proxy over this very class: the same reduction with the class reference replaced by a rebuild helper,
-      both for the default ``__newobj__`` form and for a ``__reduce__`` (own or inherited, as from
-      :class:`BaseException`) whose callable is the class itself or the proxy over it (``return (Cls, args)`` written
-      in the class body reads the module-level name, which holds the proxy by then);
-    - anything else (missing module, a local class, a name rebound to another object): the default reduction, so
-      pickle raises its own error instead of loading an instance of the wrong class.
-
-    A class that gained its own ``__reduce_ex__`` after registration gets that method's result back unchanged, because
-    the dispatch table would otherwise hide it from pickle and copy. Any other reduction (a ``__newobj__`` naming
-    another class, a callable that is not the class) passes through unchanged.
-    ``copy.copy`` and ``copy.deepcopy`` consult the same dispatch table and rebuild through the same tuple, which yields
-    the same object as the default reduction would.  A reducer cannot tell a copy from a pickle, so each copy pays the
-    published-name walk here and the import plus walk in the rebuild helper, about a microsecond more per copy. That
-    cost is accepted on purpose: caching the resolved class would need invalidating whenever the module rebinds the
-    name, extra state for an operation on a class that is on its way out.
-
-    """
-    cls = type(obj)
-    if cls.__reduce_ex__ is not object.__reduce_ex__:
-        return cast("Union[str, tuple[Any, ...]]", obj.__reduce_ex__(2))
-    reduced = object.__reduce_ex__(obj, 2)
-    if not isinstance(reduced, tuple):
-        return reduced
-    # The callable is matched by identity, never hashed: a ``__reduce__`` may return an unhashable callable object.
-    newobj_rebuild = next((helper for newobj, helper in _REBUILDERS.items() if newobj is reduced[0]), None)
-    # A hand-written ``__reduce__`` that names the class by its module-level name gets the proxy holding that name.
-    if _innermost_source(reduced[0]) is cls:
-        rebuild, args = _rebuild_class_call, reduced[1]
-    elif newobj_rebuild is not None and reduced[1][0] is cls:
-        rebuild, args = newobj_rebuild, reduced[1][1:]
-    else:
-        return reduced
-    published = _published_object(sys.modules.get(cls.__module__), cls.__qualname__)
-    if published is cls or _innermost_source(published) is not cls:
-        return reduced
-    return (rebuild, (cls.__module__, cls.__qualname__, *args), *reduced[2:])
-
-
-def _register_class_instance_reducer(proxy: _DeprecatedProxy) -> None:
-    """Make instances of the class *proxy* deprecates in place picklable, unless the class decides ``__reduce_ex__``.
-
-    Registers :func:`_reduce_class_instance` for the wrapped class in :data:`copyreg.dispatch_table`. Skipped when the
-    proxy is stacked over another proxy (the inner one registered already), when it redirects to a replacement class
-    (instances are the target's, which pickles by its own name), when the class defines or inherits its own
-    ``__reduce_ex__`` (every :class:`~enum.Enum` does; its own protocol keeps deciding), and when a reducer is already
-    registered for it (never replace the caller's). Dispatch is keyed on the exact class, so subclasses are unaffected.
-
-    Also skipped for a class that cannot be hashed (its metaclass sets ``__hash__ = None``, which defining ``__eq__``
-    without ``__hash__`` does implicitly): it cannot key the table, and registering it would abort the decoration with
-    ``TypeError`` although the deprecation does not need the reducer. Instances of such a class were never picklable or
-    copyable anyway, since ``pickle`` and ``copy`` hash ``type(obj)`` to find a reducer.
-
-    Also skipped for a class defined inside a function (``<locals>`` in its ``__qualname__``): no module attribute can
-    ever publish that name, so the reducer would always fall back to the default reduction and pickle would refuse the
-    instance anyway, while the process-global table would keep every such class alive after its last user dropped it.
-    The ``<locals>`` marker is the only check available here: the decorator runs before the module binds the class's
-    name, so a lookup in :data:`sys.modules` would miss every ordinary module-level class too. A class the table does
-    hold stays alive for the life of the process, which costs nothing extra for a class its module keeps anyway. Two
-    cases the marker misses are still retained after their module lets go: a class built by :func:`type` inside a
-    factory under a plain qualified name, and the old class of a module that was reloaded. ``copy.copy`` and
-    ``copy.deepcopy`` of the instances then run through the reducer too, a small accepted slowdown described in
-    :func:`_reduce_class_instance`.
-
-    """
-    source = proxy._cfg.obj
-    if not isinstance(source, type) or proxy._unskipped_active() is not source:
-        return
-    if source.__reduce_ex__ is not object.__reduce_ex__ or "<locals>" in source.__qualname__:
-        return
-    # An unhashable class cannot key the table; skip it rather than let the decoration fail (see the docstring).
-    with contextlib.suppress(TypeError):
-        copyreg.dispatch_table.setdefault(source, _reduce_class_instance)
 
 
 def _proxy_call_global(
@@ -1784,11 +1805,12 @@ def _proxy_call_mapped(
     elif not cfg.args_extra:
         return active(*args, **kwargs)
     # A rewritten call holds such keywords out of the split, as the ``@deprecated`` dispatcher does, so the called
-    # object still binds them to its ``**kwargs``.
-    kwargs, keyword_overflow = _take_keyword_overflow(cfg.facts.source_keyword_overflow, mapping, kwargs)
+    # object still binds them to its ``**kwargs``. An empty mapping renames nothing, so its name is held out too.
+    renamed = {old: new for old, new in mapping.items() if new != ""}
+    kwargs, keyword_overflow = _take_keyword_overflow(cfg.facts.source_keyword_overflow, renamed, kwargs)
     mapped_kwargs = _remap_call_kwargs(proxy, dep, args, kwargs)
     mapped_kwargs = proxy._merge_args_extra(mapped_kwargs)
-    return _proxy_call_with_positional_split(active, cfg.facts, args, mapped_kwargs, keyword_overflow)
+    return _proxy_call_with_positional_split(active, cfg.facts, args, mapped_kwargs, keyword_overflow, name=dep.name)
 
 
 def _proxy_source_path(obj: Any, name: str) -> str:  # noqa: ANN401
@@ -1832,6 +1854,8 @@ def _build_proxy_warn_msg(
     arg_name: Optional[str],
     dep: DeprecationConfig,
     cfg: _ProxyConfig,
+    *,
+    route: Optional[_AttributeOperation] = None,
 ) -> Optional[str]:
     """Build the warning message string for a proxy warning emission.
 
@@ -1873,7 +1897,13 @@ def _build_proxy_warn_msg(
             )
         owner = dep.name
         if _is_replacement_target(target):
-            target_owner = _get_static_attr_owner(_DeprecatedProxy, target)
+            # An inner proxy that is skipped serves its source. Name the object this operation reaches, by the same
+            # decisions, or the configured one when the caller has made none.
+            target_owner = (
+                _get_static_attr_owner(_DeprecatedProxy, target)
+                if route is None
+                else route.warning_owner(target, new_attr)
+            )
             # Callable instances and partials may have no __name__; resolve their display name without proxy access.
             owner = (
                 _callable_display_name(target_owner)[0]
@@ -1890,7 +1920,10 @@ def _build_proxy_warn_msg(
         )
     if callable(target):
         # ``functools.partial`` and callable-instance targets carry no ``__name__``; the helper names them.
-        target_name, target_path = _callable_display_name(target)
+        if route is not None and issubclass(type(target), _DeprecatedProxy):
+            target_name, target_path = route.callable_name(target)
+        else:
+            target_name, target_path = _callable_display_name(target)
         return _format_deprecation_message(
             custom_template or TEMPLATE_WARNING_CALLABLE,
             dep.name,
@@ -1978,9 +2011,6 @@ _DeprecatedProxy.__module__ = "deprecate.proxy"
 _BindingDeprecatedProxy.__module__ = "deprecate.proxy"
 _reconstruct_proxy.__module__ = "deprecate.proxy"
 _restore_pep702_marker.__module__ = "deprecate.proxy"
-_rebuild_class_instance.__module__ = "deprecate.proxy"
-_rebuild_class_instance_ex.__module__ = "deprecate.proxy"
-_rebuild_class_call.__module__ = "deprecate.proxy"
 
 # The proxy classes' methods keep the same module identity as their classes.
 for _class in (_DeprecatedProxy, _BindingDeprecatedProxy):

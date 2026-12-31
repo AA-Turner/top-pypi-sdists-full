@@ -37,6 +37,7 @@ class AttackSeedGroup(SeedGroup):
     next_message, etc.) is inherited from SeedGroup.
     """
 
+    continue_final_assistant_message: bool = False
     adversarial_prompts: AdversarialPrompts | None = None
 
     def _check_invariants(self) -> None:
@@ -184,6 +185,27 @@ class AttackSeedGroup(SeedGroup):
             ValueError: If preserving prompt placement combines conflicting roles at
                 the same sequence.
         """
+        return self._merge_technique(technique=technique, deep_copy=True)
+
+    def _merge_technique(self, *, technique: AttackTechniqueSeedGroup, deep_copy: bool) -> AttackSeedGroup:
+        """
+        Merge technique seeds into a new group, as ``with_technique`` describes.
+
+        Args:
+            technique (AttackTechniqueSeedGroup): A validated technique whose seeds will be merged.
+            deep_copy (bool): Whether each merged seed gets its own copy of nested values, such as metadata,
+                so the result is independent of this group and the technique. Pass False only to inspect the
+                merge: the result then shares those values and must not be changed or sent.
+
+        Returns:
+            AttackSeedGroup: A new group with the merged seeds.
+
+        Raises:
+            ValueError: If the technique contains a SeedSimulatedConversation whose
+                sequence range overlaps with existing prompt sequences.
+            ValueError: If preserving prompt placement combines conflicting roles at
+                the same sequence.
+        """
         # Pre-merge compatibility check with a clear error message
         if not self.is_compatible_with_technique(technique=technique):
             sim = technique.simulated_conversation_config
@@ -196,8 +218,21 @@ class AttackSeedGroup(SeedGroup):
                 f"overlapping the simulated conversation range are incompatible."
             )
 
-        base_seeds = [copy.deepcopy(seed) for seed in self.seeds]
-        technique_seeds = [copy.deepcopy(seed) for seed in technique.seeds]
+        if technique.continue_final_assistant_message and (self.prompts or self.has_simulated_conversation):
+            raise ValueError("Assistant continuation accepts objective-only seed groups.")
+
+        # The merge only reassigns seed fields, so a shallow copy keeps both inputs unchanged.
+        copy_seed = copy.deepcopy if deep_copy else copy.copy
+        base_seeds = [copy_seed(seed) for seed in self.seeds]
+        if technique.continue_final_assistant_message:
+            # This user turn is prepared through the normal history converter path.
+            base_seeds.append(SeedPrompt(value=self.objective.value, data_type="text", role="user"))
+        technique_seeds = [copy_seed(seed) for seed in technique.seeds]
+        if technique.continue_final_assistant_message:
+            # User objective and assistant prefix are two separate turns even if
+            # both input prompts started with the default sequence number (zero).
+            prefix = next(seed for seed in technique_seeds if isinstance(seed, SeedPrompt))
+            prefix.sequence = max(seed.sequence for seed in base_seeds if isinstance(seed, SeedPrompt)) + 1
         idx = technique.insertion_index
         merged_seeds = (
             base_seeds + technique_seeds if idx is None else base_seeds[:idx] + technique_seeds + base_seeds[idx:]
@@ -231,7 +266,10 @@ class AttackSeedGroup(SeedGroup):
                 SeedPrompt(value=self.objective.value, data_type="text", role="user", sequence=next_seq)
             )
 
-        return AttackSeedGroup(seeds=merged_seeds)
+        return AttackSeedGroup(
+            seeds=merged_seeds,
+            continue_final_assistant_message=technique.continue_final_assistant_message,
+        )
 
     @staticmethod
     def _normalize_prompt_sequences(

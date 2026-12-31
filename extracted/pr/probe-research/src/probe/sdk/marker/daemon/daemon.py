@@ -69,7 +69,7 @@ DAEMON_FIXES = {
     "expired": _RESTART_FIX,
     "error": _RESTART_FIX,
     "unauthorized": (
-        f"approve a new key with `{PROBE_LAUNCHER} install --yes --json --who-records daemon --directed`, then type "
+        f"approve a new key with `{PROBE_LAUNCHER} install --yes --json --who-records daemon --manual`, then type "
         "`/probe on`"),
     "gateway": "none needed, it retries by itself once its model answers",
     "disk_full": "free disk space, then it retries by itself",
@@ -88,15 +88,18 @@ DAEMON_STOPPED_TEXT = (
     "Probe daemon is fixed."
 )
 #: The line the agent ends its reply with, as written (D4: at most 260 characters without `{waiting}`).
+DAEMON_FOOTER_FIX = " Fix: {fix}."
 DAEMON_FOOTER_FILED = (
-    "The Probe daemon is {reason}, so I switched this chat to inline and filed its runs myself. Fix: {fix}.")
+    "The Probe daemon is {reason}, so I switched this chat to inline and filed its runs myself." + DAEMON_FOOTER_FIX)
 DAEMON_FOOTER_RECORDING = (
-    "The Probe daemon is {reason}, so I switched this chat to inline and record it myself. Fix: {fix}.")
+    "The Probe daemon is {reason}, so I switched this chat to inline and record it myself." + DAEMON_FOOTER_FIX)
 DAEMON_FOOTER_WAITING = (
     "The Probe daemon is {reason}, so this chat's runs wait here ({waiting}). Fix: {fix}, or type `/probe inline` "
     "to have me file them.")
 #: A switched chat's way back, after its fix; left off a fix that already ends with it.
 PROBE_ON_TAIL = ", then type `/probe on`"
+#: ...and in its place, where the chat goes back to `on` at a later message (`will_return_by_itself`).
+RETURNS_BY_ITSELF = " It goes back by itself."
 #: The agent's text (Q3, D7): an auto chat whose Probe daemon needs a person switches to inline itself and files the
 #: runs (D14); a manual chat tells the researcher the fix and `/probe inline`, never asking or switching. Each hands
 #: over the footer as written: told to say the fix in their own words, agents left it out (filing gate, 3 of 12).
@@ -148,7 +151,7 @@ def get_daemon_down_fix(reason: "str | None", session_id: "str | None" = None) -
         return DAEMON_WINDOWS_FIX
     if session_id and can_probe_on_restart(session_id, reason):
         return PROBE_ON_RESTART_FIX
-    return DAEMON_FIXES.get(reason or "", _RESTART_FIX)
+    return rewrite_manual_flag(DAEMON_FIXES.get(reason or "", _RESTART_FIX))
 
 
 def describe_waiting_runs(names: "list[str]") -> str:
@@ -175,14 +178,20 @@ def _drop_handback(text: str) -> str:
 
 def make_daemon_down_footer(reason: "str | None", names: "list[str]", is_switched: bool,
                             session_id: "str | None" = None) -> str:
-    """The line the agent ends its reply with (D4): switched to inline (`/probe on` after the fix), or its runs wait."""
+    """The line the agent ends its reply with (D4): switched to inline (the way back after the fix: by itself, or
+    `/probe on`), or its runs wait."""
     fix = get_daemon_down_fix(reason, session_id)
     words, waiting = get_daemon_words(reason), describe_waiting_runs(names)
     if not is_switched:
         return DAEMON_FOOTER_WAITING.format(reason=words, waiting=waiting, fix=fix)
+    template = DAEMON_FOOTER_FILED if names else DAEMON_FOOTER_RECORDING
+    if session_id and will_return_by_itself(session_id, reason):
+        if fix == PROBE_ON_RESTART_FIX:  # the return asks for the restart itself: nothing is left to fix
+            template, fix = template.replace(DAEMON_FOOTER_FIX, ""), ""
+        return template.format(reason=words, fix=fix.replace(PROBE_ON_TAIL, "")) + RETURNS_BY_ITSELF
     if "`/probe on`" not in fix and os.name != "nt":  # `/probe on` after the fix, unless it is that or none comes (B6)
         fix += PROBE_ON_TAIL
-    return (DAEMON_FOOTER_FILED if names else DAEMON_FOOTER_RECORDING).format(reason=words, fix=fix)
+    return template.format(reason=words, fix=fix)
 
 
 def make_daemon_down_agent_text(reason: "str | None", names: "list[str]", is_auto: bool,
@@ -382,6 +391,19 @@ def companion_key_held(config: "dict | None" = None) -> bool:
     agent the daemon records. Reads the same file the CLI and the tap do.
     """
     return bool(load_daemon_key(get_active_context(config)))
+
+
+def _hash_key(key: str) -> str:
+    """The short hash a file may name a key by, never the key itself."""
+    import hashlib  # noqa: PLC0415 -- only when a record is written or exists, never on the status line's path
+
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+
+
+def get_daemon_key_id() -> str:
+    """`_hash_key` of the key the daemon works with now (`companion_key_held`), "" without one."""
+    key = load_daemon_key(get_active_context(None))
+    return _hash_key(key) if key else ""
 
 
 LEASE_SUFFIX = ".writer"
@@ -657,10 +679,15 @@ def can_probe_on_restart(session_id: str, reason: "str | None") -> bool:
         return False
     if reason == "expired":
         return not _is_recorded_now(session_id) or _is_lease_pid_gone(session_id)
-    stamp = read_worker_stamp(session_id)
-    is_stuck_starting = (stamp is not None and stamp["state"] == WORKER_STARTING  # one read: a crash meanwhile is not stuck
-                         and time.time() - stamp["at"] > DAEMON_START_GRACE_S)
-    return reason != DAEMON_NOT_STARTED or not is_stuck_starting or not _is_recorded_now(session_id)
+    return reason != DAEMON_NOT_STARTED or not _is_stuck_starting(session_id)
+
+
+def _is_stuck_starting(session_id: str) -> bool:
+    """For a chat with no lease from its last launch: was that launch past DAEMON_START_GRACE_S ago, with the chat still
+    recorded? Its worker may still run, stuck."""
+    stamp = read_worker_stamp(session_id)  # one read: a crash meanwhile is not stuck
+    return (stamp is not None and stamp["state"] == WORKER_STARTING
+            and time.time() - stamp["at"] > DAEMON_START_GRACE_S and _is_recorded_now(session_id))
 
 
 def _list_service_folders() -> "list[Path] | None":

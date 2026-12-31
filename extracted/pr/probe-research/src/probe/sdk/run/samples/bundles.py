@@ -13,6 +13,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from probe.generated.units import BYTES_PER_MIB
+
 from ....generated.samples import BundleKind
 
 
@@ -27,10 +29,10 @@ TEXT_ARTIFACT_KIND = get_artifact_kind("text")
 
 
 #: A bundle past this starts a new part: the upload door inspects at most 64 MiB.
-BUNDLE_MAX_BYTES = 32 * 1024 * 1024
+BUNDLE_MAX_BYTES = 32 * BYTES_PER_MIB
 #: The most one sample file (a bundle, a spilled text) may hold: the server's `TRACKING_FILE_CAPS[SAMPLE]`
 #: (`app/accounts/billing/storage_class.py`) refuses a bigger one at presign (413) or confirm (409), N4.
-SAMPLE_FILE_MAX_BYTES = 72 * 1024 * 1024
+SAMPLE_FILE_MAX_BYTES = 72 * BYTES_PER_MIB
 
 
 class SampleFileTooLarge(ValueError):
@@ -72,7 +74,7 @@ class Bundle:
         """sha256 of the file as written."""
         digest = hashlib.sha256()
         with open(self.path, "rb") as handle:
-            for block in iter(lambda: handle.read(1 << 20), b""):
+            for block in iter(lambda: handle.read(BYTES_PER_MIB), b""):
                 digest.update(block)
         return digest.hexdigest()
 

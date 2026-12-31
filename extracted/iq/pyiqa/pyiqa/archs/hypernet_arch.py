@@ -1,4 +1,4 @@
-r"""HyperNet Metric
+r"""HyperNet metric.
 
 @InProceedings{hyperiqa,
     author = {Su, Shaolin and Yan, Qingsen and Zhu, Yu and Zhang, Cheng and Ge, Xin and Sun, Jinqiu and Zhang, Yanning},
@@ -55,6 +55,7 @@ class HyperNet(nn.Module):
         pretrained_model_path=None,
         default_mean=[0.485, 0.456, 0.406],
         default_std=[0.229, 0.224, 0.225],
+        backbone_pretrain=True,
     ):
         """Initialize the hyper net and configure its layers, parameters, and optional pretrained state.
 
@@ -65,10 +66,17 @@ class HyperNet(nn.Module):
             pretrained_model_path: Optional local checkpoint path; ``None`` selects the implementation default.
             default_mean: Per-channel input normalization means.
             default_std: Per-channel input normalization standard deviations.
+            backbone_pretrain: Whether to initialize the timm backbone from pretrained weights when
+                no full HyperNet checkpoint is loaded.
         """
         super(HyperNet, self).__init__()
+        # Full HyperNet checkpoints overwrite the backbone via strict loading, so
+        # avoid fetching timm backbone weights when loading a full checkpoint.
+        use_backbone_pretrain = (
+            backbone_pretrain and not pretrained and pretrained_model_path is None
+        )
         self.base_model = timm.create_model(
-            base_model_name, pretrained=True, features_only=True
+            base_model_name, pretrained=use_backbone_pretrain, features_only=True
         )
 
         lda_out_channels = 16
@@ -232,4 +240,4 @@ class HyperNet(nn.Module):
             results = self.forward_patch(crops)
             results = results.reshape(b, self.num_crop, -1).mean(dim=1)
 
-        return results.unsqueeze(-1)
+        return results

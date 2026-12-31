@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ofxtools
-Version: 1.5.0
+Version: 1.6.0
 Summary: Library for working with Open Financial Exchange (OFX) data
 Author-email: Christopher Singley <csingley@gmail.com>
 License-Expression: GPL-3.0-only
@@ -8,6 +8,7 @@ Project-URL: Homepage, https://github.com/csingley/ofxtools
 Project-URL: Documentation, https://ofxtools.readthedocs.io/
 Project-URL: Source, https://github.com/csingley/ofxtools
 Project-URL: Bug Tracker, https://github.com/csingley/ofxtools/issues
+Project-URL: Changelog, https://github.com/csingley/ofxtools/blob/master/CHANGELOG.md
 Keywords: ofx,Open Financial Exchange
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
@@ -30,10 +31,12 @@ Classifier: Programming Language :: Python :: 3.15
 Requires-Python: >=3.11
 Description-Content-Type: text/x-rst
 License-File: LICENSE
+Requires-Dist: tzdata; sys_platform == "win32"
 Provides-Extra: net
 Requires-Dist: requests; extra == "net"
 Provides-Extra: dev
 Requires-Dist: pytest; extra == "dev"
+Requires-Dist: hypothesis; extra == "dev"
 Requires-Dist: pytest-cov; extra == "dev"
 Requires-Dist: coverage; extra == "dev"
 Requires-Dist: coveralls; extra == "dev"

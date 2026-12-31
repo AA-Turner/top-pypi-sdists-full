@@ -107,7 +107,9 @@ def sync_detailed(
     permission the caller does not (`more_privileged`), **403** if the *role being granted* holds one
     (`role_not_grantable` — this is what stops any holder of the key promoting themselves to `owner`),
     and **409** for the org's last owner (`last_owner`). An unknown role is a **422**, never a 403, so a
-    typo is distinguishable from a permission you lack.
+    typo is distinguishable from a permission you lack. An API key gives a role only while the person
+    who made it still holds every permission in that role, and some roles are given only by a signed-in
+    person (403).
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -157,7 +159,9 @@ def sync(
     permission the caller does not (`more_privileged`), **403** if the *role being granted* holds one
     (`role_not_grantable` — this is what stops any holder of the key promoting themselves to `owner`),
     and **409** for the org's last owner (`last_owner`). An unknown role is a **422**, never a 403, so a
-    typo is distinguishable from a permission you lack.
+    typo is distinguishable from a permission you lack. An API key gives a role only while the person
+    who made it still holds every permission in that role, and some roles are given only by a signed-in
+    person (403).
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -202,7 +206,9 @@ async def asyncio_detailed(
     permission the caller does not (`more_privileged`), **403** if the *role being granted* holds one
     (`role_not_grantable` — this is what stops any holder of the key promoting themselves to `owner`),
     and **409** for the org's last owner (`last_owner`). An unknown role is a **422**, never a 403, so a
-    typo is distinguishable from a permission you lack.
+    typo is distinguishable from a permission you lack. An API key gives a role only while the person
+    who made it still holds every permission in that role, and some roles are given only by a signed-in
+    person (403).
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -250,7 +256,9 @@ async def asyncio(
     permission the caller does not (`more_privileged`), **403** if the *role being granted* holds one
     (`role_not_grantable` — this is what stops any holder of the key promoting themselves to `owner`),
     and **409** for the org's last owner (`last_owner`). An unknown role is a **422**, never a 403, so a
-    typo is distinguishable from a permission you lack.
+    typo is distinguishable from a permission you lack. An API key gives a role only while the person
+    who made it still holds every permission in that role, and some roles are given only by a signed-in
+    person (403).
 
     Args:
         org_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

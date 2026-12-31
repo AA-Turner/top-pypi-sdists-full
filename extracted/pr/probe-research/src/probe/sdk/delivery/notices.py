@@ -29,6 +29,7 @@ from .journal.failures.dead_letters import cap_causes, count_cause, get_refusal_
 # Importing it here, at ordinary module load time (well before any close can
 # run), keeps the module already imported by the time exit teardown starts.
 from probe import analytics as _telemetry
+from probe.generated.units import SECONDS_PER_MINUTE
 
 #: A dead-letter record's flag for a refusal of what the caller sent (`settle`'s record) -> the
 #: `sdk.delivery.summary` count of it, spelled as `outbox.drained` spells it.
@@ -203,7 +204,7 @@ def _minutes_since(stamp: object) -> int | None:
         then = datetime.fromisoformat(str(stamp))
         if then.tzinfo is None:
             then = then.replace(tzinfo=timezone.utc)
-        return max(0, int((datetime.now(timezone.utc) - then).total_seconds() // 60))
+        return max(0, int((datetime.now(timezone.utc) - then).total_seconds() // SECONDS_PER_MINUTE))
     except (TypeError, ValueError):
         return None
 

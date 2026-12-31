@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, JsonValue, model_validator
 
 from ....compat import StrEnum
+from ....units import BYTES_PER_MIB
 from ..outcome import SampleSplit
 from ..provenance import Sha256
 from ..turns import Message, SourceValueType, ToolDefinition, check_tools
@@ -16,7 +17,7 @@ from ..turns import Message, SourceValueType, ToolDefinition, check_tools
 EvidenceKey = Annotated[str, Field(min_length=1, max_length=512)]
 Count = Annotated[int, Field(ge=0)]
 Seconds = Annotated[FiniteFloat, Field(ge=0)]
-MAX_EVIDENCE_BYTES = 8 * 1024 * 1024
+MAX_EVIDENCE_BYTES = 8 * BYTES_PER_MIB
 MAX_EVIDENCE_NODES = 32_768
 
 

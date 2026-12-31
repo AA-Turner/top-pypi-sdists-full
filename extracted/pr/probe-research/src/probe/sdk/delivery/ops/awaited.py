@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING, Any, Callable, Iterator, NoReturn
 
 from probe.foundation.compat.compat import StrEnum
 from probe.foundation.idempotency import read_path
+from probe.generated.api_paths import EDGES, PROJECTS
+from probe.generated.units import SECONDS_PER_WEEK
 
 from ... import errors
 from ...routes import UNPLACED_PROJECT
@@ -52,15 +54,15 @@ SCOPE_BODY_FIELDS = (
 )
 _FIELD_KINDS = {"to_project_id": PROJECT, "experiment_id": EXPERIMENT}
 #: `lineage add`'s route: an end of type `project` may be a slug as typed (`_resolve_queued_edge_ends`).
-EDGES_PATH = "/v1/edges"
+EDGES_PATH = EDGES
 _EDGE_ENDS = ("source", "target")
 #: `decision add`'s route: a target of type `experiment` is an id or a slug the route resolves.
 _DECISIONS = re.compile(r"^/v1/projects/[^/]+/decisions$")
 #: The paths whose path or body may name a project or experiment slug: every other route is never read for one.
-_NAMING_PREFIXES = ("/v1/projects", "/v1/workspaces/", "/v1/threads/")
+_NAMING_PREFIXES = (PROJECTS, "/v1/workspaces/", "/v1/threads/")
 #: How long a settled create's entry is kept beside the queue for writes still bound to it: past a day's transient
 #: budget and a day's dead-letter retry with days spare, as a key's life is (`KEY_TTL_SECONDS`).
-SETTLED_ENTRY_SECONDS = 7 * 24 * 3600
+SETTLED_ENTRY_SECONDS = SECONDS_PER_WEEK
 #: Where a write whose create was refused, discarded or lost says why.
 _NEVER_MADE = "was never created"
 

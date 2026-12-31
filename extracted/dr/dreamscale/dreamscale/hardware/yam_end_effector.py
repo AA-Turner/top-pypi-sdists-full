@@ -25,6 +25,8 @@ from dreamscale.policy.runtime.contract import RuntimeContract
 
 from .yam_native import YamHardwareError, _validate_limits, check_native_pin
 
+# Machine-level roundoff in a solve, never a real joint error.
+ROUNDOFF_RAD = 1e-12
 
 class ArmKinematics(Protocol):
     def fk(self, joints: np.ndarray) -> np.ndarray: ...
@@ -271,7 +273,7 @@ class I2rtKinematics:
         full = _vector(coordinates, len(self._reference), "native kinematic coordinates")
         # A zero-velocity QP constraint can leave machine-level roundoff. This
         # absolute bound admits that only; the site cannot depend on these axes.
-        if not np.allclose(full[6:], self._reference[6:], rtol=0, atol=1e-12):
+        if not np.allclose(full[6:], self._reference[6:], rtol=0, atol=ROUNDOFF_RAD):
             raise YamHardwareError("Native solver changed an uncontrolled gripper coordinate.")
         return full
 
@@ -298,7 +300,13 @@ class I2rtKinematics:
             raise YamHardwareError("Native IK must report convergence explicitly.")
         full = self._checked_coordinates(coordinates)
         self._require_configuration(full)
-        return bool(success), full[:6].copy()
+        # A joint on its limit can come back past it by roundoff (6e-17 rad at most in 20,000
+        # solves), which the rig's strict check refuses. Anything larger is left for it to refuse.
+        joints = full[:6].copy()
+        inside = np.clip(joints, *self.solver._configuration.model.jnt_range[:6].T)
+        roundoff = np.abs(joints - inside) <= ROUNDOFF_RAD
+        joints[roundoff] = inside[roundoff]
+        return bool(success), joints
 
 
 class YamEndEffectorAdapter:
@@ -614,12 +622,16 @@ class YamEndEffectorAdapter:
 class JointExecutionPolicy:
     """Preserve the remote pose contract; adapt predictions before joint smoothing."""
 
-    def __init__(self, policy, rig, adapter, policy_contract, on_conversion=None):
+    def __init__(
+        self, policy, rig, adapter, policy_contract, on_conversion=None,
+        *, error_type=YamHardwareError, label="YAM",
+    ):
         self.remote, self.rig, self.adapter = policy, rig, adapter
+        self._error_type, self._label = error_type, label
         self.execution_contract = adapter.execution_contract(policy_contract)
         self.last_run_result = None
         if on_conversion is not None and not callable(on_conversion):
-            raise YamHardwareError("Cartesian conversion recording requires a callable.")
+            raise self._error_type("Cartesian conversion recording requires a callable.")
         self.on_conversion = on_conversion
         self._limits_bound = False
 
@@ -684,9 +696,9 @@ class JointExecutionPolicy:
         return await self._convert(await self.remote.predict(observation, **kwargs))
 
     async def _predict_chunk_with_queue_depth(self, observation, **kwargs):
-        # RTC references would now be joint14 while the model is pose20. Never send them.
+        # RTC references would now be in joint space while the model acts in poses. Never send them.
         if kwargs.get("rtc_context") is not None and kwargs["rtc_context"].enabled:
-            raise YamHardwareError("Cartesian YAM adapters require rtc='off'.")
+            raise self._error_type(f"Cartesian {self._label} adapters require rtc='off'.")
         predictor = getattr(self.remote, "_predict_chunk_with_queue_depth", None)
         if predictor is None:
             chunk = await self.remote.predict(

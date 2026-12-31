@@ -5,10 +5,15 @@ from collections.abc import Callable
 from typing import Any
 
 from ._actions import ActionConfigFile, _ActionPrintConfig, remove_actions
-from ._common import InstantiatorsType, parser_context
+from ._common import parser_context
 from ._core import ArgumentParser
-from ._deprecated import deprecation_warning_cli_return_parser, get_implicit_auto_cli_components
-from ._instantiation import get_class_instantiator, get_class_instantiators, validate_instantiators
+from ._instantiation import (
+    InstantiatorsType,
+    bind_call,
+    get_call_arguments,
+    get_class_instantiator,
+    validate_instantiators,
+)
 from ._namespace import Namespace, dict_to_namespace
 from ._optionals import get_doc_short_description
 from ._signatures import FailUntyped
@@ -22,13 +27,8 @@ DictComponentsType = dict[str, "ComponentType | DictComponentsType"]
 ComponentsType = ComponentType | list[ComponentType] | DictComponentsType | None
 
 
-def CLI(*args, **kwargs):
-    """Alias of :func:`auto_cli`."""
-    return auto_cli(*args, _stacklevel=3, **kwargs)
-
-
 def auto_cli(
-    components: ComponentsType = None,
+    components: ComponentsType,
     args: list[str] | None = None,
     config_help: str = default_config_option_help,
     set_defaults: dict[str, Any] | None = None,
@@ -42,11 +42,10 @@ def auto_cli(
 ):
     """Simple creation of command line interfaces.
 
-    Previously called ``jsonargparse.CLI``, renamed to follow the standard of functions in lowercase.
+    Previously named ``jsonargparse.CLI``.
 
     Creates an argument parser from one or more functions/classes, parses
-    arguments and runs one of the functions or class methods depending on what
-    was parsed.
+    arguments and runs the function or class method selected by them.
 
     Inspired by `Fire <https://pypi.org/project/fire/>`__, though with
     fundamental differences: arguments are derived from type hints and
@@ -54,9 +53,10 @@ def auto_cli(
     return values are not printed, they are given back to the caller.
 
     Args:
-        components: One or more functions/classes to include in the command line interface.
+        components: One or more functions/classes to include in the command line interface, a dict for
+            subcommands with custom names, possibly nested.
         args: List of arguments to parse or ``None`` to use ``sys.argv``.
-        config_help: Help string for config file option in help.
+        config_help: Help of the ``--config`` option.
         set_defaults: Dictionary of values to override components defaults.
         as_positional: Whether to add required parameters as positional arguments.
         return_instance: Whether class components should be instantiated directly and returned,
@@ -69,13 +69,10 @@ def auto_cli(
 
     Returns:
         The value returned by the executed function or class method.
+
+    Raises:
+        ValueError: If ``components`` is empty or includes something that is not a class or function.
     """
-    return_parser = kwargs.pop("return_parser", False)
-    stacklevel = kwargs.pop("_stacklevel", 2)
-
-    if components is None:
-        components = get_implicit_auto_cli_components(stacklevel)
-
     if isinstance(components, list) and len(components) == 1:
         components = components[0]
 
@@ -102,9 +99,6 @@ def auto_cli(
         _add_component_to_parser(components, parser, as_positional, return_instance, fail_untyped, config_help)
         if set_defaults is not None:
             parser.set_defaults(set_defaults)
-        if return_parser:
-            deprecation_warning_cli_return_parser(stacklevel)
-            return parser
         cfg = parser.parse_args(args)
         with parser_context(scoped_class_instantiators=scoped):
             init = parser.instantiate(cfg)
@@ -117,9 +111,6 @@ def auto_cli(
 
     if set_defaults is not None:
         parser.set_defaults(set_defaults)
-    if return_parser:
-        deprecation_warning_cli_return_parser(stacklevel)
-        return parser
     cfg = parser.parse_args(args)
     with parser_context(scoped_class_instantiators=scoped):
         init = parser.instantiate(cfg)
@@ -132,11 +123,16 @@ def auto_cli(
         else:
             break
     component = components_ns[subcommand]
+    for name in subcommand.split("."):
+        parser = parser._subcommands_action._name_parser_map[name]  # type: ignore[union-attr]
     return _run_component(component, init.get(subcommand), parser, scoped)
 
 
+CLI = auto_cli
+
+
 def auto_parser(*args, **kwargs) -> ArgumentParser:
-    """Same as :func:`.auto_cli`, but returns the parser, doesn't parse arguments or run.
+    """Same as :func:`.auto_cli`, but returns the parser without parsing arguments or running.
 
     This is a shorthand for ``capture_parser(lambda: auto_cli(*args, **kwargs))``.
     """
@@ -222,24 +218,31 @@ def _add_component_to_parser(
     return added_args
 
 
-def _class_instantiator(parser: ArgumentParser, scoped: tuple | None):
-    with parser_context(class_instantiators=get_class_instantiators(parser, scoped)):
-        return get_class_instantiator()
+def _get_call_values(cfg: Namespace) -> dict:
+    return dict(cfg.items(branches=True, nested=False))
 
 
-def _run_component(component, cfg, parser: ArgumentParser, scoped: tuple | None):
+def _class_instantiator(component, scoped: tuple | None):
+    with parser_context(scoped_class_instantiators=scoped):
+        return get_class_instantiator(component)
+
+
+def _run_component(component, cfg, parser, scoped: tuple | None):
     cfg.pop("config", None)
     subcommand = cfg.pop("subcommand")
     if inspect.isclass(component) and subcommand:
         subcommand_cfg = cfg.pop(subcommand, {})
         subcommand_cfg.pop("config", None)
-        component_obj = _class_instantiator(parser, scoped)(component, **cfg)
+        instantiator = _class_instantiator(component, scoped)
+        component_obj = bind_call(instantiator, parser._call_layouts[None], _get_call_values(cfg))()
         if isinstance(getattr(component, subcommand), property):
             return getattr(component_obj, subcommand)
         component = getattr(component_obj, subcommand)
+        parser = parser._subcommands_action._name_parser_map[subcommand]
         cfg = subcommand_cfg
+    args, kwargs = get_call_arguments(parser._call_layouts[None], _get_call_values(cfg), component)
     if inspect.iscoroutinefunction(component):
-        return __import__("asyncio").run(component(**cfg))
+        return __import__("asyncio").run(component(*args, **kwargs))
     if inspect.isclass(component):
-        return _class_instantiator(parser, scoped)(component, **cfg)
-    return component(**cfg)
+        return _class_instantiator(component, scoped)(*args, **kwargs)
+    return component(*args, **kwargs)

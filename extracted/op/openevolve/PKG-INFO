@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: openevolve
-Version: 0.4.2
+Version: 0.4.3
 Summary: Open-source implementation of AlphaEvolve: an evolutionary coding agent that uses LLMs to discover and optimize algorithms.
 Author: codelion
 License: Apache-2.0
@@ -32,6 +32,7 @@ Requires-Dist: tqdm>=4.64.0
 Requires-Dist: flask
 Requires-Dist: dacite>=1.9.2
 Requires-Dist: cloudpickle>=2.0.0
+Requires-Dist: psutil>=5.9.6
 Provides-Extra: alphaevolve-env
 Requires-Dist: python-dotenv<2,>=1.0; extra == "alphaevolve-env"
 Provides-Extra: dev

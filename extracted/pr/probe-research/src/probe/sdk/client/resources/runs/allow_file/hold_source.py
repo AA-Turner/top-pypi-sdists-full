@@ -11,6 +11,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from probe.generated.api_paths import EXECUTION_RECORD
+from probe.generated.units import BYTES_PER_MIB
+
 from ......generated.code_state import SNAPSHOT_ID_KEY
 from ......generated.held_outputs import find_skips, make_unswept_rows
 from ..... import errors
@@ -43,7 +46,7 @@ class LocalFile:
             raise errors.BadArgument(f"{full} is not a regular file (a link or a folder)", argument="path")
         digest, size = hashlib.sha256(), 0
         with open(full, "rb") as fh:
-            for chunk in iter(lambda: fh.read(1 << 20), b""):
+            for chunk in iter(lambda: fh.read(BYTES_PER_MIB), b""):
                 digest.update(chunk)
                 size += len(chunk)
         return cls(root, rel, digest.hexdigest(), size, "100755" if info.st_mode & stat.S_IXUSR else "100644")
@@ -146,7 +149,7 @@ class RunRecords:
         """The `code` section of the execution record; empty when the run has none."""
         if self._code is None:
             ref = self._get_record_ref()
-            record = self._client.transport.get(f"/v1/execution-records/{ref}") if ref is not None else None
+            record = self._client.transport.get(EXECUTION_RECORD.format(content_hash=ref)) if ref is not None else None
             self._code = (record or {}).get("code") or {}
         return self._code
 

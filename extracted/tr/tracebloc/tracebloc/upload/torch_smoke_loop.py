@@ -16,6 +16,7 @@ A handler whose training differs in kind overrides ``_smoke_train`` and can
 still run its batches through ``_smoke_epoch``.
 """
 
+import warnings
 from collections.abc import Callable, Iterable
 from typing import Any
 
@@ -26,6 +27,7 @@ from tracebloc.utils.constants import PYTORCH_FRAMEWORK, TRAINED_WEIGHTS_FILENAM
 from tracebloc.utils.device import light_validation_setup
 from tracebloc.utils.errors import format_exception
 from tracebloc.utils.model_params import get_model_parameters
+from tracebloc.utils.warnings_once import warnings_once
 from tracebloc.validation.pytorch_checks import smoke_batches
 
 NOT_SUPPORTED_TEMPLATE = (
@@ -58,6 +60,7 @@ class TorchSmokeLoop:
     #: ``_smoke_optimizer`` moves the model to ``self.device`` before setup.
     _smoke_to_device = False
 
+    @warnings_once()
     def small_training_loop(
         self, weight_filename: str, custom_loss: bool = False, criterion: Any = None
     ) -> None:
@@ -139,6 +142,9 @@ def probe_flat_input(model: Any, num_feature_points: int, task: str, tip: str = 
     """One no-grad forward on a ``(1, num_feature_points)`` input; a model that
     cannot take it, or answers 0-D or over 2-D, fails as a ``ValueError``.
 
+    The forward runs in eval mode, because ``BatchNorm1d`` refuses one row in
+    train mode, and every module gets its own mode back.
+
     ``task`` names the prediction in the messages; ``tip`` closes the
     hard-coded-input-size message.
     """
@@ -148,7 +154,9 @@ def probe_flat_input(model: Any, num_feature_points: int, task: str, tip: str = 
         f"Error: {{error}}. Please ensure your model accepts input of shape "
         f"(batch_size, num_feature_points)."
     )
+    modes = {module: module.training for module in model.modules()}
     try:
+        model.eval()
         with torch.no_grad():
             dummy_output: torch.Tensor = model(dummy_input)
         # Validate output shape - should be (1, output_dim) or (1,)
@@ -177,6 +185,9 @@ def probe_flat_input(model: Any, num_feature_points: int, task: str, tip: str = 
         raise ValueError(generic.format(error=format_exception(e))) from e
     except Exception as e:
         raise ValueError(generic.format(error=format_exception(e))) from e
+    finally:
+        for module, training in modes.items():
+            module.training = training
 
 
 def check_flat_batch(inputs: torch.Tensor, num_feature_points: int) -> None:
@@ -200,4 +211,34 @@ def check_flat_output(outputs: torch.Tensor, models: str, task: str) -> None:
         raise ValueError(
             f"Model output has {outputs.dim()} dimensions. Expected 1D or 2D for {task}. "
             f"Got shape: {outputs.shape}"
+        )
+
+
+def check_class_width(outputs: Any, classes: Any, *, binary_one_output: bool = False) -> None:
+    """Refuse class scores ``(batch, width, ...)`` narrower than the declared
+    ``output_classes``: the rule the engine applies when it trains. It trains a
+    wider head too, so that one passes with a warning.
+
+    ``binary_one_output`` accepts one output for two classes. An output with no
+    class axis, or a model with no declared count, is left to the loss.
+    """
+    if not classes or not torch.is_tensor(outputs) or outputs.dim() < 2:
+        return
+    width, declared = outputs.shape[1], int(classes)
+    if binary_one_output and declared == 2 and width == 1:
+        return
+    if width < declared:
+        raise ValueError(
+            f"The model has {width} output(s) per prediction but declares "
+            f"output_classes={declared}. Give the head one output per class, "
+            f"or correct output_classes."
+        )
+    if width > declared:
+        warnings.warn(
+            f"The model has {width} outputs per prediction but declares "
+            f"output_classes={declared}. It is accepted and trains as it is. "
+            f"If you did not mean this, give the head one output per class, "
+            f"or correct output_classes.",
+            UserWarning,
+            stacklevel=2,
         )

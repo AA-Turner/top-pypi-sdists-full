@@ -127,6 +127,7 @@ def build_volatile_suffix(
     finance_summary: dict | None = None,
     portfolio_summary: dict | None = None,
     focus_summary: dict | None = None,
+    workflow_runs: dict | None = None,
     active_goals: list[dict] | None = None,
     open_loops_text: str | None = None,
     calendar_snapshot: dict | None = None,
@@ -194,6 +195,10 @@ def build_volatile_suffix(
     _focus_block = render_focus_block(focus_summary)
     if _focus_block:
         volatile.append(_focus_block)
+
+    _runs_block = render_workflow_runs_block(workflow_runs)
+    if _runs_block:
+        volatile.append(_runs_block)
 
     _cal_block = render_calendar_block(calendar_snapshot)
     if _cal_block:
@@ -517,6 +522,55 @@ def render_calendar_block(calendar_snapshot: dict | None) -> str:
         "unprompted on the day."
     )
     return "# Calendar\n\n" + header + "\n\n" + "\n".join(lines)
+
+
+def render_workflow_runs_block(workflow_runs: dict | None) -> str:
+    """Render the per-turn ``# Workflow Runs`` block (WFL1-03).
+
+    Shared by the cloud volatile suffix and both local paths. The dict comes
+    from ``WorkflowRunService.attention()``: runs still going and runs that
+    failed lately, each with the same standing the run page shows, so "where is
+    my run?" never needs a guess. Renders nothing when no run needs attention.
+    """
+    if not isinstance(workflow_runs, dict):
+        return ""
+    items = [i for i in workflow_runs.get("items") or [] if isinstance(i, dict)]
+    if not items:
+        return ""
+    try:
+        total = int(workflow_runs.get("total") or len(items))
+    except (TypeError, ValueError):
+        total = len(items)
+    lines = [
+        "Live from the stored workflow runs: the source of truth for where each "
+        "run is. NEVER estimate a run's progress or say it finished from memory; "
+        "call `get_workflow_run` and read its `standing` for anything this block "
+        "does not answer.",
+        "",
+    ]
+    for item in items:
+        counts = item.get("counts") if isinstance(item.get("counts"), dict) else {}
+        steps_total = int(counts.get("total") or 0)
+        passed = int(counts.get("passed") or 0)
+        at = item.get("at") if isinstance(item.get("at"), dict) else None
+        nxt = item.get("next") if isinstance(item.get("next"), dict) else {}
+        where = f"step {at.get('number')} of {steps_total} ({at.get('label')})" if at and at.get("number") else ""
+        status = str(item.get("status") or "")
+        if status == "failed":
+            state = f"failed at {where}; it can be retried from there" if where else "failed"
+        elif nxt.get("action") == "deciding":
+            state = "choosing its next step"
+        elif status == "queued" and not where:
+            state = "waiting to start"
+        else:
+            state = f"{status} at {where}" if where else status
+        lines.append(
+            f"- **{item.get('workflow_name') or '?'}** (`{item.get('id') or '?'}`): {state}; "
+            f"{passed} of {steps_total} steps done"
+        )
+    if total > len(items):
+        lines.append(f"- and {total - len(items)} more; call `list_workflow_runs` for them.")
+    return "# Workflow Runs\n\n" + "\n".join(lines)
 
 
 def render_focus_block(focus_summary: dict | None) -> str:
@@ -978,6 +1032,7 @@ def build_system_prompt(
     finance_summary: dict | None = None,
     portfolio_summary: dict | None = None,
     focus_summary: dict | None = None,
+    workflow_runs: dict | None = None,
     active_goals: list[dict] | None = None,
     open_loops_text: str | None = None,
     calendar_snapshot: dict | None = None,
@@ -1005,6 +1060,7 @@ def build_system_prompt(
             finance_summary=finance_summary,
             portfolio_summary=portfolio_summary,
             focus_summary=focus_summary,
+            workflow_runs=workflow_runs,
             active_goals=active_goals,
             open_loops_text=open_loops_text,
             calendar_snapshot=calendar_snapshot,
@@ -1029,6 +1085,7 @@ def build_system_prompt(
         finance_summary=finance_summary,
         portfolio_summary=portfolio_summary,
         focus_summary=focus_summary,
+        workflow_runs=workflow_runs,
         active_goals=active_goals,
         open_loops_text=open_loops_text,
         calendar_snapshot=calendar_snapshot,
@@ -1347,6 +1404,7 @@ def _build_local_prompt(
     finance_summary: dict | None = None,
     portfolio_summary: dict | None = None,
     focus_summary: dict | None = None,
+    workflow_runs: dict | None = None,
     active_goals: list[dict] | None = None,
     open_loops_text: str | None = None,
     calendar_snapshot: dict | None = None,
@@ -1440,6 +1498,13 @@ def _build_local_prompt(
     focus_block = render_focus_block(focus_summary)
     if focus_block:
         parts.append(focus_block)
+
+    # 5b-ii-a. Workflow runs (WFL1-03) — same block as cloud mode (nothing
+    # going and no recent failure → skipped). A weak local model is the likeliest
+    # to say a run finished because the user asked about it.
+    runs_block = render_workflow_runs_block(workflow_runs)
+    if runs_block:
+        parts.append(runs_block)
 
     # 5b-iii. Calendar — same block as cloud mode (empty window → skipped).
     # A weak local model is the most likely to invent a plausible schedule, and

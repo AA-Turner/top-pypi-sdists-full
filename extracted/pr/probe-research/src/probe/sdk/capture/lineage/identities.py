@@ -8,16 +8,18 @@ import sys
 import threading
 import time
 from typing import Any
-FULL_HASH_MAX_BYTES = 1 << 30
+
+from probe.generated.units import BYTES_PER_GIB, BYTES_PER_MIB
+FULL_HASH_MAX_BYTES = BYTES_PER_GIB
 #: Row counts from the hashing read (C9, R27): newline-terminated records,
 #: a final unterminated line counted; csv/tsv without their header line.
 ROW_COUNTED_SUFFIXES = (".jsonl", ".ndjson", ".csv", ".tsv", ".txt")
 _HEADED_SUFFIXES = (".csv", ".tsv")
 #: `num_rows` read from the footer, only when pyarrow is already imported.
 PARQUET_SUFFIX = ".parquet"
-RUN_HASH_BUDGET_BYTES = 10 * (1 << 30)
+RUN_HASH_BUDGET_BYTES = 10 * BYTES_PER_GIB
 EDGE_BYTES = 4 << 20
-_CHUNK = 1 << 20
+_CHUNK = BYTES_PER_MIB
 
 
 class _HashCache:

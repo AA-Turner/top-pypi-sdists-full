@@ -64,8 +64,15 @@ def gaussian_contribution(x: torch.Tensor, sigma: float = 2.0) -> torch.Tensor:
 def discrete_kernel(
     kernel: str, scale: float, antialiasing: bool = True
 ) -> torch.Tensor:
-    """
-    For downsampling with integer scale only.
+    """Create a discrete resampling kernel for integer-scale downsampling.
+
+    Args:
+        kernel (str): Kernel name; only ``'cubic'`` is supported.
+        scale (float): Downsampling scale factor.
+        antialiasing (bool): Widen the kernel when downsampling. Default: True.
+
+    Returns:
+        torch.Tensor: Two-dimensional normalized kernel.
     """
     downsampling_factor = int(1 / scale)
     if kernel == 'cubic':
@@ -96,8 +103,8 @@ def discrete_kernel(
 def reflect_padding(
     x: torch.Tensor, dim: int, pad_pre: int, pad_post: int
 ) -> torch.Tensor:
-    """
-    Apply reflect padding to the given Tensor.
+    """Apply reflect padding to the given tensor.
+
     Note that it is slightly different from the PyTorch functional.pad,
     where boundary elements are used only once.
     Instead, we follow the MATLAB implementation
@@ -105,6 +112,15 @@ def reflect_padding(
     For example,
     [a, b, c, d] would become [b, a, b, c, d, c] with the PyTorch implementation,
     while our implementation yields [a, a, b, c, d, d].
+
+    Args:
+        x (torch.Tensor): Input tensor of shape ``(B, C, H, W)``.
+        dim (int): Spatial dimension to pad (height ``-2``/``2`` or width otherwise).
+        pad_pre (int): Number of elements to pad before the dimension.
+        pad_post (int): Number of elements to pad after the dimension.
+
+    Returns:
+        torch.Tensor: Padded tensor.
     """
     b, c, h, w = x.size()
     if dim == 2 or dim == -2:
@@ -269,6 +285,7 @@ def resize_1d(
     sigma: float = 2.0,
     padding_type: str = 'reflect',
     antialiasing: bool = True,
+    matlab_coordinates: bool = False,
 ) -> torch.Tensor:
     """Resize a tensor along one spatial dimension using a separable kernel.
 
@@ -283,6 +300,8 @@ def resize_1d(
         sigma (float): Standard deviation for a Gaussian kernel.
         padding_type (str): Boundary extension mode; currently ``'reflect'``.
         antialiasing (bool): Widen the filter when downsampling.
+        matlab_coordinates (bool): Use MATLAB pixel-center coordinates instead of
+            half-pixel centers. Default: False.
 
     Returns:
         torch.Tensor: Resampled tensor with ``size`` elements along ``dim``.
@@ -316,7 +335,11 @@ def resize_1d(
             dtype=x.dtype,
             device=x.device,
         )
-        pos = (pos + 0.5) / scale - 0.5
+        if matlab_coordinates:
+            # Compute one-based pixel centers before converting to zero-based.
+            pos = (pos + 1) / scale + 0.5 * (1 - 1 / scale) - 1
+        else:
+            pos = (pos + 0.5) / scale - 0.5
         base = pos.floor() - (kernel_size // 2) + 1
         dist = pos - base
         weight = get_weight(
@@ -457,3 +480,31 @@ def imresize(
     x = reshape_output(x, b, c)
     x = cast_output(x, dtype)
     return x
+
+
+def live_half_scale(img):
+    """Antialiased bicubic 0.5x resize without a float32 intermediate."""
+    for dim in (-2, -1):
+        img = resize_1d(img, dim, (img.size(dim) + 1) // 2, scale=0.5)
+    return img
+
+
+def imresize_uint8(img, *, scale=None, sizes=None):
+    """Bicubic imresize on 0..255 samples, rounding after each separable pass.
+
+    Keep an explicit scale for odd dimensions. When given a target size,
+    MATLAB processes the smaller scale factor first.
+    """
+    b, c, h, w = img.shape
+    if (scale is None) == (sizes is None):
+        raise ValueError('Specify either scale or sizes.')
+    if sizes is None:
+        sizes = (math.ceil(h * scale), math.ceil(w * scale))
+        scales = (scale, scale)
+    else:
+        scales = (sizes[0] / h, sizes[1] / w)
+    img = img.reshape(b * c, 1, h, w)
+    for axis in sorted((-2, -1), key=scales.__getitem__):
+        img = resize_1d(img, axis, sizes[axis], scales[axis], matlab_coordinates=True)
+        img = (img - img.detach() + (img + 0.5).floor()).clamp(0, 255)
+    return img.reshape(b, c, *sizes)

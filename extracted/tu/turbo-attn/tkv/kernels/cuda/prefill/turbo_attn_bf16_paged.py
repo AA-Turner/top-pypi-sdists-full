@@ -10,7 +10,7 @@ import torch
 from tkv.kernels import _devmod, cuda_prefill_split_combine
 from tkv.kernels._jit_common import compile_kernel, ensure_cuda_home
 from tkv.kernels.cuda.prefill.arch_support import prefill_arch_refusal, prefill_arch_supported
-from tkv.kernels.cuda.prefill.bf16_stored import DECODE_BUILD, StoredRows, unsupported_reason
+from tkv.kernels.cuda.prefill.bf16_stored import StoredRows, decode_build, unsupported_reason
 from tkv.kernels.cuda.prefill.split_scratch import get_split_scratch
 from tkv.kernels.cuda.prefill.tree_mask import tree_mask_3d
 from tkv.rel_bias import RelBias, is_logits_form, prepare_rel_bias, require_rel_bias_alone
@@ -112,7 +112,7 @@ def _get_module(
     sc = int(bool(softcap))
     al = int(bool(alibi))
     rb = int(relbias_mode)
-    build = DECODE_BUILD if kv_fmt == KV_FMT_STORED else ()
+    build = decode_build(int(head_dim)) if kv_fmt == KV_FMT_STORED else ()
     key = (
         int(head_dim),
         int(kv_fmt),

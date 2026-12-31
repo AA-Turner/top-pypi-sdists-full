@@ -10,8 +10,10 @@ from __future__ import annotations
 import ast
 import atexit
 import json
+import os
 import shutil
 import tempfile
+import time
 import zipfile
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -42,6 +44,7 @@ from tracebloc.convert.owncode.checkpoint import (
     refuse_no_source,
     strip,
 )
+from tracebloc.convert.owncode.constructor_values import constructor_values, unrecorded
 from tracebloc.convert.owncode.generate import returns_structure
 from tracebloc.convert.owncode.head import last_head
 from tracebloc.convert.owncode.model_class import ClassIndex, choose
@@ -52,60 +55,51 @@ from tracebloc.convert.owncode.source_tree import (
     SKIPPED_DIRS,
     SourceTree,
 )
+from tracebloc.convert.weights_choice import choice_note, ranked
 from tracebloc.utils.constants import Framework
-
-#: Bytes extracted from a ``.zip`` before it is refused as too large.
-ZIP_LIMIT = 4 * 1024**3
+from tracebloc.utils.zip_limit import OVER_ZIP_LIMIT, over_zip_limit
 
 
 def _extract(path: Path) -> Path:
     target = Path(tempfile.mkdtemp(prefix="tracebloc-owncode-"))
     atexit.register(shutil.rmtree, target, ignore_errors=True)
     with zipfile.ZipFile(path) as archive:
-        if sum(info.file_size for info in archive.infolist()) > ZIP_LIMIT:
-            raise refuse_no_source(path.name, "unpacks to more than 4 GiB")
+        if over_zip_limit(archive):
+            raise refuse_no_source(path.name, OVER_ZIP_LIMIT)
         for info in archive.infolist():
             destination = (target / info.filename).resolve()
             if not destination.is_relative_to(target.resolve()):
                 raise refuse_no_source(
                     path.name, f"has an entry outside it ({info.filename})"
                 )
-        archive.extractall(target)
+        for info in archive.infolist():
+            _keep_date(info, Path(archive.extract(info, target)))
     entries = [p for p in target.iterdir() if not p.name.startswith((".", "__MACOSX"))]
     return entries[0] if len(entries) == 1 and entries[0].is_dir() else target
 
 
-def _modified(path: Path) -> float:
-    """Modification time; a file that cannot be statted sorts last, so ``load``
-    refuses it like any unreadable candidate."""
+def _keep_date(info: zipfile.ZipInfo, extracted: Path) -> None:
+    """Give an extracted file the date the ``.zip`` stores for it, as ``extract``
+    does not: "the newest" must mean what it means in the folder. A date that is
+    none counts as the oldest."""
+    if info.is_dir():
+        return
     try:
-        return path.stat().st_mtime
-    except OSError:
-        return float("-inf")
+        stored = time.mktime((*info.date_time, 0, 0, -1))
+        os.utime(extracted, (stored, stored))
+    except (OverflowError, ValueError, OSError):
+        os.utime(extracted, (0, 0))
 
 
 def _beside(root: Path) -> list[Path]:
     """A lone ``.py``'s weights: the files beside it, never below it."""
-    return _ranked(
+    return ranked(
         sorted(p for p in root.iterdir() if p.is_file() and p.suffix in WEIGHT_SUFFIXES)
     )
 
 
 def _checkpoint_files(root: Path, tree: SourceTree) -> list[Path]:
-    return _ranked(tree.files(WEIGHT_SUFFIXES, skipped=SKIPPED_DIRS - RUN_DIRS))
-
-
-def _ranked(files: list[Path]) -> list[Path]:
-    best = [p for p in files if p.name.startswith("best")]
-    last = [p for p in files if p.name.startswith("last")]
-    rest = sorted(
-        (p for p in files if p not in best and p not in last),
-        key=_modified,
-        reverse=True,
-    )
-    # Every candidate, in the order tried: one that cannot be read gives way
-    # to the next.
-    return [*best, *last, *rest]
+    return ranked(tree.files(WEIGHT_SUFFIXES, skipped=SKIPPED_DIRS - RUN_DIRS))
 
 
 def is_remote_code(root: Path) -> bool:
@@ -160,10 +154,7 @@ def read_checkpoint(
             else:
                 tried.append(error.message)
             continue
-        others = [p.relative_to(root).as_posix() for p in files if p is not chosen]
-        notes: list[str] = []
-        if others:
-            notes.append(f"weights read from {relative}, not {', '.join(others)}")
+        notes = choice_note(chosen, files, root)
         if skipped:
             notes.append(
                 f"{', '.join(skipped)} holds pickled Python objects, which are "
@@ -262,18 +253,8 @@ def class_state(
     forward = methods.get("forward")
     returned = returned_layers(forward)
     class_count, layer = args.class_count_parameter(init, returned, methods)
-    values: dict[str, SourcedValue] = {}
-    defaults: dict[str, SourcedValue] = {}
-    for param in params:
-        value = (known or {}).get(param.name) or sources.first([param.name])
-        if value is not None:
-            values[param.name] = value
-            continue
-        has_default, default = args.default_value(param)
-        if has_default:
-            defaults[param.name] = SourcedValue(
-                default, Provenance(ValueSource.DEFAULT, f"{model.name}.__init__")
-            )
+    chosen = constructor_values(params, sources, model.name, class_count, known)
+    values, defaults = chosen.values, chosen.defaults
     trained = _trained_rows(weights, layer)  # only a layer the count sizes
     default = defaults.get(class_count or "")
     # The weights' count is recorded where the constructor would build another.
@@ -285,6 +266,8 @@ def class_state(
     ):
         values[class_count] = trained
         defaults.pop(class_count, None)
+    if known is not None:
+        chosen.notes += unrecorded(params, known, values, class_count)
     return {
         "tree": tree,
         "roots": ((model.module.name, model.name),),
@@ -298,7 +281,7 @@ def class_state(
         "forward_required": forward_required(forward),
         "weights": weights,
         "found": found,
-        "notes": notes,
+        "notes": [*notes, *chosen.notes],
         "stem": stem,
         "proof": proof,
         "entry_detail": model.module.relative,

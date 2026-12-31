@@ -1,6 +1,6 @@
 """The Message record."""
 
 from .message import Message
-from .vocabulary import MessageState, SenderKind
+from .vocabulary import MAX_MESSAGE_CHARS, MessageState, SenderKind
 
-__all__ = ["Message", "MessageState", "SenderKind"]
+__all__ = ["MAX_MESSAGE_CHARS", "Message", "MessageState", "SenderKind"]

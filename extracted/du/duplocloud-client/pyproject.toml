@@ -3,7 +3,8 @@ name = "duplocloud-client"
 description = "Command line Client for interacting with Duplocloud portals."
 readme = "README.md"
 dynamic = ["version"]
-requires-python = ">=3.10.0"
+requires-python = ">=3.11"
+license = "MIT"
 keywords = [
   "duplocloud",
   "duplo", 
@@ -12,7 +13,11 @@ keywords = [
 ]
 classifiers = [
   "Programming Language :: Python :: 3",
-  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
   "Operating System :: OS Independent"
 ]
 authors = [
@@ -21,13 +26,20 @@ authors = [
 maintainers = [
 { name = "Kelly", email = "kelly@duplocloud.net" }
 ]
+# Floors sit at the oldest release free of known CVEs, so an install into
+# an existing environment cannot keep a vulnerable copy. urllib3 and certifi
+# come in through requests; they are listed only to raise their floors
+# (urllib3 2.8.0 fixes three CVEs, certifi 2026.10.18 drops a CA root whose
+# intermediates had compromised keys).
 dependencies = [
-  "requests>=2.22.0",
+  "requests>=2.33.0",
+  "urllib3>=2.8.0",
+  "certifi>=2026.10.18",
   "cachetools>=5.2.0",
   "jmespath>=1.0.1",
   "pyyaml>=6.0.1",
   "jsonpatch>=1.33",
-  "pyjwt>=2.8.0",
+  "pyjwt>=2.15.0",
   "jsonpointer>=2.4"
 ]
 [project.optional-dependencies]
@@ -40,14 +52,11 @@ build = [
   "pyinstaller",
   "toml",
   "semver",
-  "GitPython",
+  "GitPython>=3.2.1",
   "Jinja2"
 ]
 test = [
-  # pytest-black 0.6.0 (latest) uses the legacy pytest_collect_file(path=...)
-  # hook signature that pytest 9.1 removed, which crashes plugin registration.
-  # Pin below 9.1 until pytest-black/pytest-isort are dropped in favor of ruff.
-  "pytest<9.1",
+  "pytest",
   "ruff",
   "pip-audit",
   "pytest-cov",
@@ -63,16 +72,15 @@ aws = [
 ]
 docs = [
   "mkdocs",
-  "mkdocs-material",
-  "mkdocstrings[python]<1.0",
-  "mkdocstrings-python<2.0"
+  "mkdocs-material>=9.7.7",
+  "mkdocstrings[python]>=1.0.7",
+  "mkdocstrings-python",
+  "pymdown-extensions>=12.2"
 ]
 [build-system]
 requires = [
-  "setuptools>=42",
-  "setuptools_scm[toml]>=6.2",
-  "wheel",
-  "build"
+  "setuptools>=84.1.0",
+  "setuptools_scm[toml]>=8"
 ]
 build-backend = "setuptools.build_meta"
 
@@ -112,6 +120,7 @@ markers = [
   "secret: mark a test as a secret resource test",
   "ingress: mark a test as an ingress resource test",
   "job: mark a test as a job resource test",
+  "service: mark a test as a service resource test",
   "cronjob: mark a test as a cronjob resource test",
   "lambda_: mark a test as a lambda resource test",
   "rds: mark a test as an rds resource test",
@@ -119,7 +128,8 @@ markers = [
   "cloudfront: mark a test as a cloudfront resource test",
   "awssecret: mark a test as an aws secret resource test",
   "jit: mark a test as a jit resource test",
-  "ecr: mark a test as an ecr resource test"
+  "ecr: mark a test as an ecr resource test",
+  "helpdesk: mark a test as an AI HelpDesk test (no infra/tenant lifecycle; needs a helpdesk-enabled portal or a standalone helpdesk via DUPLO_HELPDESK_HOST/DUPLO_HELPDESK_TOKEN)"
 ]
 
 [tool.coverage.run]
@@ -132,10 +142,18 @@ omit = [
 
 [tool.ruff]
 exclude = [
-  "**/*_test.py", 
+  "**/*_test.py",
   "**/test_*.py",
   "src/tests/*"
 ]
+
+[tool.ruff.lint]
+# Pin the rule set explicitly. ruff's implicit default expands over time
+# (0.16 turned on B/UP/I/PL/RUF/DTZ/... by default), which silently breaks
+# CI on a version bump. Selecting the historical E/F default keeps linting
+# stable; broaden this deliberately rather than inheriting ruff's defaults.
+# S is flake8-bandit, the security rule set.
+select = ["E4", "E7", "E9", "F", "S"]
 
 [tool.setuptools_scm]
 
@@ -171,6 +189,34 @@ configmap = "duplo_resource.configmap:DuploConfigMap"
 workspace = "duplo_resource.workspace:DuploWorkspace"
 agent = "duplo_resource.agent:DuploAgent"
 ticket = "duplo_resource.ticket:DuploTicket"
+environment = "duplo_resource.environment:DuploEnvironment"
+resource_group = "duplo_resource.resource_group:DuploResourceGroup"
+appservice = "duplo_resource.appservice:DuploAppService"
+hd_lambda = "duplo_resource.hd_lambda:DuploHelpdeskLambda"
+scope = "duplo_resource.helpdesk_admin:DuploHelpdeskScope"
+provider = "duplo_resource.helpdesk_admin:DuploHelpdeskProvider"
+hd_user = "duplo_resource.helpdesk_admin:DuploHelpdeskUser"
+persona = "duplo_resource.helpdesk_admin:DuploHelpdeskPersona"
+skill = "duplo_resource.helpdesk_admin:DuploHelpdeskSkill"
+mcp_server = "duplo_resource.helpdesk_admin:DuploHelpdeskMcpServer"
+permission_set = "duplo_resource.helpdesk_admin:DuploHelpdeskPermissionSet"
+quota = "duplo_resource.helpdesk_admin:DuploHelpdeskQuota"
+quota_mapping = "duplo_resource.helpdesk_admin:DuploHelpdeskQuotaMapping"
+command_policy = "duplo_resource.helpdesk_admin:DuploHelpdeskCommandPolicy"
+command_policy_mapping = "duplo_resource.helpdesk_admin:DuploHelpdeskCommandPolicyMapping"
+hd_configmap = "duplo_resource.helpdesk_k8s:DuploHelpdeskConfigMap"
+hd_secret = "duplo_resource.helpdesk_k8s:DuploHelpdeskSecret"
+hd_cronjob = "duplo_resource.helpdesk_k8s:DuploHelpdeskCronJob"
+hd_job = "duplo_resource.helpdesk_k8s:DuploHelpdeskJob"
+hd_ingress = "duplo_resource.helpdesk_k8s:DuploHelpdeskIngress"
+hd_pvc = "duplo_resource.helpdesk_k8s:DuploHelpdeskPvc"
+resource_quota = "duplo_resource.helpdesk_k8s:DuploHelpdeskResourceQuota"
+hd_storageclass = "duplo_resource.helpdesk_k8s:DuploHelpdeskStorageClass"
+namespace = "duplo_resource.helpdesk_k8s:DuploHelpdeskNamespace"
+helm_release = "duplo_resource.helpdesk_k8s:DuploHelmRelease"
+helm_repository = "duplo_resource.helpdesk_k8s:DuploHelmRepository"
+k8s_credentials = "duplo_resource.helpdesk_k8s:DuploK8sCredentials"
+aws_credentials = "duplo_resource.helpdesk_aws:DuploAwsCredentials"
 hosts = "duplo_resource.hosts:DuploHosts"
 ingress = "duplo_resource.ingress:DuploIngress"
 rds = "duplo_resource.rds:DuploRDS"
@@ -187,11 +233,13 @@ argo_wf = "duplo_resource.argo_wf:DuploArgoWorkflow"
 argo_wf_template = "duplo_resource.argo_wf:DuploArgoWorkflowTemplate"
 cache = "duplo_resource.cache:DuploCache"
 cloud_resource = "duplo_resource.cloud_resource:DuploCloudResource"
+config = "duplo_resource.config:DuploConfigResource"
 ecr = "duplo_resource.ecr:DuploECR"
 
 [project.entry-points."clients.duplocloud.net"]
 duplo = "duplocloud.client:DuploAPI"
 argo_wf = "duplo_resource.argo_client:DuploArgoClient"
+helpdesk = "duplo_resource.helpdesk_client:DuploHelpdeskClient"
 
 [project.entry-points."formats.duplocloud.net"]
 json = "duplocloud.formats:tojson"

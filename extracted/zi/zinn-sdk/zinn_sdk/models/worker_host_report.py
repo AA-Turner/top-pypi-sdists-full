@@ -25,6 +25,8 @@ class WorkerHostReport:
             reported as zero — a box whose /proc read failed is not a box with no load.
         mem_pct (int | None | Unset):
         disk_pct (int | None | Unset):
+        disk_total_mb (int | None | Unset): Size of the root disk in MiB, as the machine states it.
+        disk_used_mb (int | None | Unset): Used on the root disk in MiB, system included.
         components (list[WorkerHostComponent] | Unset):
         panels (list[WorkerHostPanel] | Unset):
     """
@@ -32,6 +34,8 @@ class WorkerHostReport:
     cpu_pct: int | None | Unset = UNSET
     mem_pct: int | None | Unset = UNSET
     disk_pct: int | None | Unset = UNSET
+    disk_total_mb: int | None | Unset = UNSET
+    disk_used_mb: int | None | Unset = UNSET
     components: list[WorkerHostComponent] | Unset = UNSET
     panels: list[WorkerHostPanel] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -54,6 +58,18 @@ class WorkerHostReport:
             disk_pct = UNSET
         else:
             disk_pct = self.disk_pct
+
+        disk_total_mb: int | None | Unset
+        if isinstance(self.disk_total_mb, Unset):
+            disk_total_mb = UNSET
+        else:
+            disk_total_mb = self.disk_total_mb
+
+        disk_used_mb: int | None | Unset
+        if isinstance(self.disk_used_mb, Unset):
+            disk_used_mb = UNSET
+        else:
+            disk_used_mb = self.disk_used_mb
 
         components: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.components, Unset):
@@ -78,6 +94,10 @@ class WorkerHostReport:
             field_dict["mem_pct"] = mem_pct
         if disk_pct is not UNSET:
             field_dict["disk_pct"] = disk_pct
+        if disk_total_mb is not UNSET:
+            field_dict["disk_total_mb"] = disk_total_mb
+        if disk_used_mb is not UNSET:
+            field_dict["disk_used_mb"] = disk_used_mb
         if components is not UNSET:
             field_dict["components"] = components
         if panels is not UNSET:
@@ -119,6 +139,24 @@ class WorkerHostReport:
 
         disk_pct = _parse_disk_pct(d.pop("disk_pct", UNSET))
 
+        def _parse_disk_total_mb(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        disk_total_mb = _parse_disk_total_mb(d.pop("disk_total_mb", UNSET))
+
+        def _parse_disk_used_mb(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        disk_used_mb = _parse_disk_used_mb(d.pop("disk_used_mb", UNSET))
+
         _components = d.pop("components", UNSET)
         components: list[WorkerHostComponent] | Unset = UNSET
         if _components is not UNSET:
@@ -141,6 +179,8 @@ class WorkerHostReport:
             cpu_pct=cpu_pct,
             mem_pct=mem_pct,
             disk_pct=disk_pct,
+            disk_total_mb=disk_total_mb,
+            disk_used_mb=disk_used_mb,
             components=components,
             panels=panels,
         )

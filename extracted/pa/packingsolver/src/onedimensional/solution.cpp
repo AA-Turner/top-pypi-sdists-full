@@ -139,7 +139,7 @@ void Solution::update_indicators(
     // Update the leftover value, the net cost and the refunds of the
     // leftovers of the bins containing items.
     bin.leftover_value = instance().leftover_value(bin.bin_type_id, bin.end);
-    Profit leftover_refund = instance().leftover_refund(bin.bin_type_id, bin.leftover_value);
+    Profit leftover_refund = instance().leftover_refund(bin.leftover_value);
     net_cost_ += bin.copies * (bin_type.cost - leftover_refund);
     if (!bin.items.empty())
         leftover_refund_ += bin.copies * leftover_refund;
@@ -171,6 +171,18 @@ void Solution::update_indicators(
         }
     }
 
+    // Update number_of_infeasible_bin_copies_min_: the mandatory bins of the
+    // variable-sized bin packing objectives.
+    this->number_of_infeasible_bin_copies_min_ = 0;
+    if (is_variable_sized_bin_packing(instance().objective())) {
+        for (BinTypeId bin_type_id = 0;
+                bin_type_id < instance().number_of_bin_types();
+                ++bin_type_id) {
+            if (bin_copies_[bin_type_id] < instance().bin_type(bin_type_id).copies_min)
+                this->number_of_infeasible_bin_copies_min_++;
+        }
+    }
+
     // Update number_of_infeasible_item_copies_min_.
     this->number_of_infeasible_item_copies_min_ = 0;
     for (ItemTypeId item_type_id = 0;
@@ -192,7 +204,8 @@ void Solution::update_indicators(
         && resource_feasible_
         && eligibility_feasible_
         && callback_feasible_
-        && (number_of_infeasible_item_copies_min_ == 0);
+        && (number_of_infeasible_item_copies_min_ == 0)
+        && (number_of_infeasible_bin_copies_min_ == 0);
 }
 
 void Solution::append_bin(
@@ -281,7 +294,11 @@ bool Solution::operator<(const Solution& solution) const
         return strictly_lesser_cost(solution.net_cost(), net_cost());
     } case Objective::VariableSizedBinPackingCuttingCost: {
         // The cost of the bins plus the cost of the distinct patterns.
-        return strictly_lesser_cost(solution.cutting_cost(), cutting_cost());
+        return strictly_lesser_cutting_cost(
+                solution.cost(),
+                solution.pattern_cost(),
+                cost(),
+                pattern_cost());
     } default: {
         std::stringstream ss;
         ss << FUNC_SIGNATURE << ": "

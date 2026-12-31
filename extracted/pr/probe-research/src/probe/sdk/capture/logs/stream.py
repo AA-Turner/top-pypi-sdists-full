@@ -100,6 +100,8 @@ from typing import Any, Callable
 from probe.foundation.compat.compat import StrEnum
 from probe.foundation.durable import durable
 from probe.foundation.process_rank import read_process_rank
+from probe.generated.api_paths import RUN_LOG_CHUNKS
+from probe.generated.units import BYTES_PER_KIB, BYTES_PER_MIB
 
 from ... import errors
 from ...keep_secrets import KEEP_SECRETS_ENV, get_keep_reason
@@ -114,16 +116,16 @@ DEFAULT_INTERVAL_SECONDS = 15.0
 MIN_INTERVAL_SECONDS = 1.0
 #: A partial line held back for its newline, and a private key block held
 #: back for its END line, at most.
-MAX_PARTIAL_LINE_BYTES = 64 * 1024
-MAX_PEM_HOLD_BYTES = 16 * 1024
+MAX_PARTIAL_LINE_BYTES = 64 * BYTES_PER_KIB
+MAX_PEM_HOLD_BYTES = 16 * BYTES_PER_KIB
 #: Raw bytes one POST covers, one wake-up ships, and the last pass ships.
-MAX_CHUNK_RAW_BYTES = 256 * 1024
-PASS_RAW_BYTES = 256 * 1024
-FINAL_RAW_BYTES = 1024 * 1024
+MAX_CHUNK_RAW_BYTES = 256 * BYTES_PER_KIB
+PASS_RAW_BYTES = 256 * BYTES_PER_KIB
+FINAL_RAW_BYTES = BYTES_PER_MIB
 #: Unsent output past which a wake-up skips to the newest ``PASS_RAW_BYTES``.
-MAX_BACKLOG_BYTES = 1024 * 1024
+MAX_BACKLOG_BYTES = BYTES_PER_MIB
 #: Raw bytes with no text to show (Probe's own request lines) held before they are sent alone.
-MAX_HELD_RAW_BYTES = 256 * 1024
+MAX_HELD_RAW_BYTES = 256 * BYTES_PER_KIB
 #: How long opening a run may wait to learn whether the server takes a live log.
 FEATURE_CHECK_SECONDS = 2.0
 #: What a close gives the last lines: at most this, and at most
@@ -138,7 +140,7 @@ STOP_GRACE_SECONDS = 0.5
 _TOKEN_RUN = re.compile(rb"[A-Za-z0-9+/=_.~-]*")
 #: ...unless the run is longer than this -- past the gate's longest opaque
 #: value (a 16 KiB base64 run) -- and it is withheld instead.
-MAX_TOKEN_RUN_BYTES = 20 * 1024
+MAX_TOKEN_RUN_BYTES = 20 * BYTES_PER_KIB
 #: The text before a forced cut that the next chunk is redacted with.
 SEAM_CONTEXT_CHARS = 1024
 #: One POST, the transport's own retries and Retry-After waits included, and
@@ -770,7 +772,7 @@ class LogStreamer:
                 # until apply stores the chunk (~1.7 s at the C0 drill), one in-flight slot each.
                 response = self.client.transport.request(
                     "POST",
-                    f"/v1/runs/{self.run_id}/log-chunks",
+                    RUN_LOG_CHUNKS.format(run_ref=self.run_id),
                     json_body=body,
                     idempotent=True,
                     timeout=POST_TIMEOUT_SECONDS,

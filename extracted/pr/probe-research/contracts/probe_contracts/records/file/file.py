@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Annotated, ClassVar
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import AliasChoices, Field
 
 from ...compat import StrEnum
 from ..field_facts import OPEN_FIELD, Column, FieldFacts, Key, Unit, ValueType, Worked
@@ -60,7 +60,7 @@ class File(Record):
     shared_folder_id: Annotated[UUID | None, FieldFacts("Shared folder", ValueType.LINK)] = None
     #: 0184. The paper this file belongs to, when a paper is its anchor.
     paper_id: Annotated[UUID | None, FieldFacts("Paper", ValueType.LINK)] = None
-    span_id: Annotated[UUID | None, FieldFacts("Span", ValueType.LINK, is_public=True)] = None
+    timeline_event_id: Annotated[UUID | None, FieldFacts("Timeline event", ValueType.LINK, is_public=True, home=Column("span_id"))] = Field(None, validation_alias=AliasChoices("timeline_event_id", "span_id"))
     step_index: Annotated[int | None, FieldFacts("Step", ValueType.NUMBER, unit=Unit.STEP, is_public=True)] = None
     # Below-run coordinate key (0059); NULL when registered without coords.
     dims_hash: Annotated[str | None, FieldFacts("Label key", ValueType.TEXT, is_public=True, public_cut="app.runs.telemetry.metric_store.variant_order:KeyedOrder.get_rank")] = None
@@ -70,10 +70,10 @@ class File(Record):
     path: Annotated[str, FieldFacts("Path", ValueType.TEXT, is_public=True)] = ""
     # Optional dataset label and path of a concrete file within its capture root.
     display_name: Annotated[str | None, FieldFacts("Given name", ValueType.NAME)] = None
-    file_path: Annotated[str | None, FieldFacts("Path in its folder", ValueType.TEXT)] = None
-    uri: Annotated[str | None, FieldFacts("Address", ValueType.LINK)] = None
-    content_hash: Annotated[str | None, FieldFacts("Fingerprint", ValueType.TEXT, is_public=True)] = None
-    content_type: Annotated[str | None, FieldFacts("Type", ValueType.TEXT, is_public=True)] = None
+    file_path: Annotated[str | None, FieldFacts("File path", ValueType.TEXT)] = None
+    uri: Annotated[str | None, FieldFacts("Location", ValueType.LINK)] = None
+    content_hash: Annotated[str | None, FieldFacts("Content hash", ValueType.TEXT, is_public=True)] = None
+    content_type: Annotated[str | None, FieldFacts("Format", ValueType.TEXT, is_public=True)] = None
     size_bytes: Annotated[int | None, FieldFacts("Size", ValueType.NUMBER, unit=Unit.BYTE, is_public=True)] = None
     is_reference: Annotated[bool, FieldFacts("Kept elsewhere", ValueType.YES_NO, is_public=True)]
     meta: Annotated[dict, OPEN_FIELD] = Field(default_factory=dict)
@@ -95,12 +95,12 @@ class File(Record):
     tags: Annotated[list[str], FieldFacts("Tags", ValueType.TEXT, is_list=True)] = Field(default_factory=list)
     deleted_at: Annotated[datetime | None, FieldFacts("Deleted", ValueType.TIME)] = None
     # Keys of `meta` our code reads.
-    host: Annotated[str | None, FieldFacts("Machine", ValueType.LINK, home=Key("meta", "host"))] = None
+    host: Annotated[str | None, FieldFacts("Host", ValueType.LINK, home=Key("meta", "host"))] = None
     local_path: Annotated[str | None, FieldFacts("Saved from", ValueType.TEXT, home=Key("meta", "local_path"))] = None
     capture: Annotated[str | None, FieldFacts("Found by", ValueType.CHOICE, home=Key("meta", "capture"))] = None
     written_during_run: Annotated[bool | None, FieldFacts("Written by the run", ValueType.YES_NO, home=Key("meta", "written_during_run"))] = None
     upload: Annotated[str | None, FieldFacts("Upload", ValueType.CHOICE, home=Key("meta", "upload"))] = None
-    kind_label: Annotated[str | None, FieldFacts("Kind as named", ValueType.TEXT, home=Key("meta", "kind_label"))] = None
+    kind_label: Annotated[str | None, FieldFacts("Kind as named", ValueType.TEXT, is_public=True, home=Key("meta", "kind_label"))] = None
     source_sha256: Annotated[str | None, FieldFacts("Fingerprint before cleaning", ValueType.TEXT, home=Key("meta", "source_sha256"))] = None
     written_during_run_stated: Annotated[bool | None, FieldFacts("The run said it wrote it", ValueType.YES_NO, home=Key("meta", "written_during_run_stated"))] = None
     disk_read_at: Annotated[str | None, FieldFacts("Read from disk", ValueType.TIME, home=Key("meta", "disk_read_at"))] = None
@@ -114,6 +114,8 @@ class File(Record):
     replaces_hash: Annotated[dict | None, FieldFacts("Fingerprint it shares", ValueType.BLOCK, home=Key("meta", "replaces_hash"))] = None
     source_path: Annotated[str | None, FieldFacts("Copied from", ValueType.TEXT, home=Key("meta", "source_path"))] = None
     preview_of: Annotated[str | None, FieldFacts("Preview of", ValueType.LINK, home=Key("meta", "preview_of"))] = None
+    # The route that shows it, or one version of it.
+    preview_path: Annotated[str | None, FieldFacts("Preview", ValueType.LINK, home=Worked("app.files.artifacts.preview:get_preview_path"))] = None
     origin_run_id: Annotated[str | None, FieldFacts("Run it came from", ValueType.LINK, home=Key("meta", "origin_run_id"))] = None
     backfill: Annotated[dict | None, FieldFacts("Copied from another tool", ValueType.BLOCK, home=Key("meta", "backfill"))] = None
     wandb_file: Annotated[str | None, FieldFacts("Name in W&B", ValueType.TEXT, home=Key("meta", "wandb_file"))] = None

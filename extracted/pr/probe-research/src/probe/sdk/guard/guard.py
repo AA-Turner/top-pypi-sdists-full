@@ -283,7 +283,7 @@ def _call_fallback(fallback: Callable[..., Any] | None, *args: Any, **kwargs: An
         return None
 
 
-#: The guard of the SDK's own entry points: `probe.*` writes, `Run`, `SpanHandle`, context managers, exit hooks.
+#: The guard of the SDK's own entry points: `probe.*` writes, `Run`, `TimelineEventHandle`, context managers, exit hooks.
 SDK_GUARD = Guard("sdk", subject="Probe", cost="that call recorded nothing", should_obey_strict=True)
 
 

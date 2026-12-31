@@ -46,6 +46,16 @@ from ...completion.profile.stream_guard import (
     should_retry_stall,
 )
 from ...completion.provider import CompletionProvider
+from ...completion.retry import (
+    COMPLETION_MAX_ATTEMPTS,
+    COMPLETION_MAX_HTTP_500_ATTEMPTS,
+    Http500Streak,
+    failure_after_retries,
+    http_500_streak,
+    http_500_streak_failure,
+    rerun_delay_seconds,
+    runs_again,
+)
 from ...completion.retry_notices import ModelCallRetry, ModelCallRetryReporter
 from ...completion.route_catalogue import (
     CompactionRoute,
@@ -59,6 +69,7 @@ from ...completion.structured_output import (
     agent_request_response_format,
     name_refused_output_type,
 )
+from ...logging import get_logger
 from ...observability import (
     CompletionObservationContext,
     ModelAttemptProgress,
@@ -94,6 +105,8 @@ from ...session.state import PendingAction, PendingLLMAction
 from ...task_ownership import wait_for_owned_task
 from ...tools.handler import BuiltinToolHandler, FilesystemHandler
 from ._stream_usage import ObservedStreams
+
+logger = get_logger(__name__)
 
 
 async def _record_billed_usage(record: Coroutine[object, object, None]) -> None:
@@ -133,14 +146,14 @@ def _estimated_usage(
 
 def _finished_hook(
     attempt: "_ModelAttempt",
-    record: Callable[[CompletionUsage | None], Awaitable[None]] | None,
-) -> Callable[[CompletionUsage | None], Awaitable[None]]:
+    record: Callable[[CompletionUsage | None, bool], Awaitable[None]] | None,
+) -> Callable[[CompletionUsage | None, bool], Awaitable[None]]:
     """Report a provider call's usage to the attempt, then to `record` (the budget's)."""
 
-    async def finished(usage: CompletionUsage | None) -> None:
+    async def finished(usage: CompletionUsage | None, final: bool) -> None:
         attempt.record_finished(usage)
         if record is not None:
-            await record(usage)
+            await record(usage, final)
 
     return finished
 
@@ -163,41 +176,44 @@ def _builtin_tool_result_reporter(
 
 
 class _ModelAttempt:
-    """Report one model attempt to the sink: its start, then exactly one end.
+    """Watch one model attempt, and report it to the sink: its start, then exactly one end.
 
     An attempt is one `execute_observed_completion` call, its retries from the start
     included; a stall retry is a new attempt. The shared `ModelAttemptProgress` decides
-    how it ends, as on the Workflow host. Without a sink nothing is recorded.
+    how it ends, and counts its provider calls, as on the Workflow host. Without a sink
+    nothing is reported.
     """
 
     def __init__(self, sink: ObservabilitySink | None, started: ModelAttemptStarted) -> None:
         self._sink = sink
-        self._progress = ModelAttemptProgress(started) if sink is not None else None
+        self._progress = ModelAttemptProgress(started)
         if sink is not None:
             sink.emit(started)
 
+    @property
+    def provider_calls(self) -> int:
+        """The provider calls the attempt made, its retries in the call included."""
+        return self._progress.calls
+
     def watch(self, provider: CompletionProvider) -> CompletionProvider:
-        """Return `provider` with each of its calls recorded; as it is when nothing records."""
-        if self._progress is None:
-            return provider
+        """Return `provider` with each of its calls recorded."""
         # The local host has no activity retry: a close failure after a completed call must
         # not fail the Turn, so it is logged, never raised.
         return ProgressWatchedProvider(provider, self._progress, close_errors="log")
 
     def record_finished(self, usage: CompletionUsage | None) -> None:
-        if self._progress is not None:
-            self._progress.record_finished(usage)
+        self._progress.record_finished(usage)
 
     def finished(self, outcome: CompletionExecutionResult) -> None:
-        if self._sink is not None and self._progress is not None:
+        if self._sink is not None:
             self._sink.emit(self._progress.finished(outcome))
 
     def cancelled(self) -> None:
-        if self._sink is not None and self._progress is not None:
+        if self._sink is not None:
             self._sink.emit(self._progress.cancelled())
 
     def raised(self) -> None:
-        if self._sink is not None and self._progress is not None:
+        if self._sink is not None:
             self._sink.emit(self._progress.raised())
 
 
@@ -240,21 +256,25 @@ class _ActionCompletionOutput(RestartableCompletionDeltaPublisher, ModelCallRetr
             await self._publisher.publish_model_retry(self._action, retry)
 
     def stall_ends_call(self) -> bool:
-        """Whether a stall ends the call: no retry is left, or one could not continue.
+        """Whether a stall ends the call: no retry is left, or one could not continue."""
+        return not self._stall_retry_left() or self.cannot_continue_shown_output()
 
-        A retry cannot continue output shown live, unless a restart handed it back to the
-        publisher; a muted publisher still shows the failed attempt's output. A tool call
-        entry alone does not end the call where the publisher can restart: the retry
-        completes it when it makes the call, and closes it when it does not.
+    def cannot_continue_shown_output(self) -> bool:
+        """Whether a new attempt of the call could not continue the output shown live.
+
+        It cannot continue text, nor any output a publisher that cannot restart shows: a muted
+        publisher still shows the failed attempt's output. A tool call entry alone does not stop
+        a new attempt where the publisher can restart: the publisher hands it back, and the new
+        attempt completes it when it makes the call, and closes it when it does not.
         """
-        if not self._stall_retry_left() or self._published_text:
+        if self._published_text:
             return True
         return self._published and not isinstance(
             self._publisher, RestartableActionLiveOutputPublisher
         )
 
-    def hand_back_stalled_attempt(self) -> None:
-        """Before the stall's retry: hand the tool call entries this attempt showed back."""
+    def hand_back_attempt(self) -> None:
+        """Before the call runs again: hand the tool call entries this attempt showed back."""
         if self._published:
             self.restart()
 
@@ -519,7 +539,8 @@ class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionR
         assert config is not None
         reported: list[CompletionUsage | None] = []
 
-        async def record(usage: CompletionUsage | None) -> None:
+        # The budget records every usage, final or not: a cut-off call's was billed too.
+        async def record(usage: CompletionUsage | None, _final: bool) -> None:
             reported.append(usage)
             if usage is not None:
                 await _record_billed_usage(budget.record(usage, config))
@@ -538,7 +559,7 @@ class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionR
         request: CompletionRequestVariant,
         live_output: ActionLiveOutputPublisher,
         route: "_CompletionRoute",
-        on_finished: Callable[[CompletionUsage | None], Awaitable[None]] | None,
+        on_finished: Callable[[CompletionUsage | None, bool], Awaitable[None]] | None,
         observation_context: ObservationContext | None,
     ) -> CompletionExecutionResult:
         policy = self._completion_policy or DEFAULT_COMPLETION_REQUEST_POLICY
@@ -547,9 +568,9 @@ class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionR
         async with sleep_epoch_scope(
             policy.max_time_with_sleep_seconds, policy.retry_seconds_after_sleep
         ) as sleeps:
-            # A stall starts a new attempt, not a new admitted call.
+            # A stall or rerun starts a new attempt, not a new admitted call.
             if not self._elapsed_targets:
-                return await self._retry_stalled_completion(
+                return await self._run_completion_with_retries(
                     pending, request, live_output, route, on_finished, observation_context, sleeps
                 )
             session_id = self._elapsed_session_id
@@ -560,7 +581,7 @@ class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionR
             started_ns = time.monotonic_ns()
             outcome: _CompletionOutcome = "failed"
             try:
-                result = await self._retry_stalled_completion(
+                result = await self._run_completion_with_retries(
                     pending,
                     request,
                     live_output,
@@ -592,13 +613,13 @@ class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionR
                 for target in self._elapsed_targets:
                     target.emit(event)
 
-    async def _retry_stalled_completion(
+    async def _run_completion_with_retries(
         self,
         pending: PendingLLMAction,
         request: CompletionRequestVariant,
         live_output: ActionLiveOutputPublisher,
         route: "_CompletionRoute",
-        on_finished: Callable[[CompletionUsage | None], Awaitable[None]] | None,
+        on_finished: Callable[[CompletionUsage | None, bool], Awaitable[None]] | None,
         observation_context: ObservationContext | None,
         sleeps: SleepEpoch,
     ) -> CompletionExecutionResult:
@@ -606,17 +627,29 @@ class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionR
         provider, provider_name, model = route.provider, route.provider_name, route.model
         session_id = self._session_id
         stall_retries = 0
+        # The runs of the call after a temporary failure (`runs_again`), counted against
+        # `COMPLETION_MAX_ATTEMPTS`; a stall's own retry does not count.
+        run = 1
+        # Each attempt of the call, stall retries included, as the Workflow host counts every
+        # attempt of the call: the wait before a run, the HTTP 500s in a row and the last
+        # failure's message read it.
+        attempt_number = 1
         seen_sleeps = sleeps.observe()
 
-        def stall_retry_left() -> bool:
-            # A sleep of the machine may have silenced the stream: it gives the retry back.
-            nonlocal seen_sleeps, stall_retries
+        def give_retries_back_after_sleep() -> None:
+            # A sleep of the machine may have silenced the stream, or cut the network: it gives
+            # the stall's retry and the runs back, as at every retry layer of the call.
+            nonlocal seen_sleeps, stall_retries, run
             if (now_sleeps := sleeps.observe()) != seen_sleeps:
-                seen_sleeps, stall_retries = now_sleeps, 0
+                seen_sleeps, stall_retries, run = now_sleeps, 0, 1
+
+        def stall_retry_left() -> bool:
+            give_retries_back_after_sleep()
             return should_retry_stall(stall_retries)
 
         # Every provider call of this action gets its own attempt number, stream retries included.
         attempts = itertools.count(1)
+        http_500s: Http500Streak | None = None
         while True:
             attempt = _ModelAttempt(
                 self._sink,
@@ -654,8 +687,9 @@ class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionR
             except StreamStalledError:
                 attempt.raised()
                 # The stall gets its own retry here, with a new request.
-                output.hand_back_stalled_attempt()
+                output.hand_back_attempt()
                 stall_retries += 1
+                attempt_number += 1
                 continue
             except asyncio.CancelledError:
                 attempt.cancelled()
@@ -664,6 +698,48 @@ class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionR
                 attempt.raised()
                 raise
             attempt.finished(outcome)
+            if isinstance(outcome, CompletionExecutionFailed) and runs_again(
+                outcome.failure,
+                cannot_continue_shown_output=output.cannot_continue_shown_output(),
+                provider_calls=attempt.provider_calls,
+            ):
+                http_500s = http_500_streak(outcome.failure, http_500s, attempt_number)
+                stopped = http_500_streak_failure(
+                    outcome.failure, http_500s, COMPLETION_MAX_HTTP_500_ATTEMPTS
+                )
+                give_retries_back_after_sleep()
+                if stopped is not None:
+                    logger.warning(
+                        "Model provider failed the call with HTTP 500 on attempts in a row; not"
+                        " running it again",
+                        action_id=action.action_id,
+                        model=model,
+                        attempts=http_500s.attempts if http_500s is not None else None,
+                    )
+                    outcome = CompletionExecutionFailed(failure=stopped)
+                elif run < COMPLETION_MAX_ATTEMPTS:
+                    logger.warning(
+                        "Running the model call again after a temporary failure",
+                        action_id=action.action_id,
+                        attempt=attempt_number + 1,
+                        error=outcome.failure.message,
+                    )
+                    output.hand_back_attempt()
+                    await asyncio.sleep(
+                        rerun_delay_seconds(
+                            attempt_number,
+                            (
+                                self._completion_policy or DEFAULT_COMPLETION_REQUEST_POLICY
+                            ).temporary_failure_retry_delay_seconds,
+                        )
+                    )
+                    run += 1
+                    attempt_number += 1
+                    continue
+            if isinstance(outcome, CompletionExecutionFailed):
+                outcome = CompletionExecutionFailed(
+                    failure=failure_after_retries(outcome.failure, attempt_number)
+                )
             return outcome
 
     def prepare_completion_route(
@@ -675,7 +751,7 @@ class DirectActionExecutor(ActionExecutor, PendingLLMActionExecutor, CompletionR
     ) -> Callable[[], None]:
         if self._completion_factory is None:
             raise ValueError(
-                "refresh cannot change AgentConfig completion on this Host; "
+                "refresh cannot change AgentHarnessState completion on this Host; "
                 "open a new Session to use another completion route"
             )
         completion = self._completion_factory(config, catalogue)

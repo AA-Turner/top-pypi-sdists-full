@@ -203,18 +203,16 @@ def arch_set(cflags: list[str]) -> tuple[int, ...]:
 
 
 def _arch_tag(archs: tuple[int, ...]) -> str:
-    return "sm" + "_".join(str(a) for a in archs) if archs else "noarch"
+    from tkv.kernels.artifact_format import format_arch_tag
+
+    return format_arch_tag(archs)
 
 
 def _parse_arch_tag(tag: str) -> set[int] | None:
-    if tag == "noarch":
-        return set()
-    if not tag.startswith("sm"):
-        return None
-    try:
-        return {int(a) for a in tag[2:].split("_")}
-    except ValueError:
-        return None
+    from tkv.kernels.artifact_format import parse_arch_tag
+
+    parsed = parse_arch_tag(tag)
+    return None if parsed is None else set(parsed)
 
 
 #: A generation directory listing this long is reused for up to

@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import Literal, TypeAlias, Unpack
 
+from onnx_asr.models.cohere import CohereTranscribe
 from onnx_asr.models.firered import FireRedVad
 from onnx_asr.models.gigaam import GigaamMultilingualV2Rnnt, GigaamV2Ctc, GigaamV2Rnnt, GigaamV4Ctc, GigaamV4E2eCtc
 from onnx_asr.models.gigaam_vad import GigaamVad
@@ -11,13 +12,16 @@ from onnx_asr.models.kaldi import KaldiTransducer
 from onnx_asr.models.marblenet import MarbleNetVad
 from onnx_asr.models.nemo import NemoConformerAED, NemoConformerCtc, NemoConformerRnnt, NemoConformerTdt
 from onnx_asr.models.pyannote import PyAnnoteVad
+from onnx_asr.models.qwen import Qwen3Asr
+from onnx_asr.models.sensevoice import SenseVoice
 from onnx_asr.models.silero import SileroVad
 from onnx_asr.models.ten import TenVad
+from onnx_asr.models.tinyasr import TinyAsr
 from onnx_asr.models.tone import TOneCtc
 from onnx_asr.models.wav2vec2 import Wav2Vec2Ctc
 from onnx_asr.models.wespeaker import WespeakerEmbeddings
 from onnx_asr.models.whisper import WhisperHf, WhisperOrt
-from onnx_asr.resolver import ModelSpec, Resolver, ResolverOptions
+from onnx_asr.resolver import FilePattern, ModelSpec, OptionalFile, Resolver, ResolverOptions
 
 AsrNames = Literal[
     "gigaam-v2-ctc",
@@ -41,6 +45,7 @@ AsrNames = Literal[
     "nemo-parakeet-tdt-0.6b-v2",
     "nemo-parakeet-tdt-0.6b-v3",
     "nemo-canary-1b-v2",
+    "nemo-canary-1b-v2-timestamps",
     "oruk/orukeet",
     "alphacep/vosk-model-ru",
     "alphacep/vosk-model-small-ru",
@@ -51,12 +56,18 @@ AsrNames = Literal[
 """Supported ASR model names (can be automatically downloaded from the Hugging Face)."""
 
 AsrTypeNames = Literal[
+    "cohere-transcribe-2",
     "kaldi-rnnt",
+    "lite-whisper",
     "nemo-conformer-ctc",
     "nemo-conformer-rnnt",
     "nemo-conformer-tdt",
     "nemo-conformer-aed",
+    "qwen3-asr",
+    "qwen3-asr-timestamps",
+    "sensevoice",
     "t-one-ctc",
+    "tinyasr",
     "vosk",
     "wav2vec2-ctc",
     "whisper-ort",
@@ -79,12 +90,16 @@ VadTypeNames = Literal["pyannote"]
 """Supported VAD model types."""
 
 AsrTypes: TypeAlias = (
-    GigaamV2Ctc
+    CohereTranscribe
+    | GigaamV2Ctc
     | GigaamV2Rnnt
     | KaldiTransducer
     | NemoConformerCtc
     | NemoConformerRnnt
     | NemoConformerAED
+    | Qwen3Asr
+    | SenseVoice
+    | TinyAsr
     | TOneCtc
     | Wav2Vec2Ctc
     | WhisperHf
@@ -93,8 +108,10 @@ AsrTypes: TypeAlias = (
 VadTypes: TypeAlias = SileroVad | PyAnnoteVad | GigaamVad | MarbleNetVad | FireRedVad | TenVad
 
 
-def _file_patterns(onnx_stems: Mapping[str, str], **other_files: str) -> Callable[[str | None], Mapping[str, str]]:
-    def patterns(quantization: str | None) -> Mapping[str, str]:
+def _file_patterns(
+    onnx_stems: Mapping[str, str], **other_files: FilePattern
+) -> Callable[[str | None], Mapping[str, FilePattern]]:
+    def patterns(quantization: str | None) -> Mapping[str, FilePattern]:
         suffix = "?" + quantization if quantization else ""
         return {role: f"{stem}{suffix}.onnx" for role, stem in onnx_stems.items()} | other_files
 
@@ -104,7 +121,7 @@ def _file_patterns(onnx_stems: Mapping[str, str], **other_files: str) -> Callabl
 def _gigaam_specs() -> dict[str, ModelSpec[AsrTypes]]:
     def rnnt_files(
         prefix: str, *, vocab: str, decoder_joint_prefix: str | None = None
-    ) -> Callable[[str | None], Mapping[str, str]]:
+    ) -> Callable[[str | None], Mapping[str, FilePattern]]:
         decoder_joint_prefix = decoder_joint_prefix or prefix
         return _file_patterns(
             {
@@ -186,9 +203,9 @@ _NEMO_TRANSDUCER_FILES = _file_patterns(
 def _nemo_specs() -> dict[str, ModelSpec[AsrTypes]]:
     ctc = ModelSpec(NemoConformerCtc, _CTC_FILES)
     rnnt = ModelSpec(NemoConformerRnnt, _NEMO_TRANSDUCER_FILES)
-    aed = ModelSpec(
-        NemoConformerAED, _file_patterns({"encoder": "encoder-model", "decoder": "decoder-model"}, vocab="vocab.txt")
-    )
+    aed_files = {"encoder": "encoder-model", "decoder": "decoder-model"}
+    aed = ModelSpec(NemoConformerAED, _file_patterns(aed_files, vocab="vocab.txt"))
+    canary = replace(aed, repo_id="istupakov/canary-1b-v2-onnx")
     tdt = ModelSpec(NemoConformerTdt, _NEMO_TRANSDUCER_FILES)
 
     return {
@@ -198,7 +215,10 @@ def _nemo_specs() -> dict[str, ModelSpec[AsrTypes]]:
         "nemo-parakeet-rnnt-0.6b": replace(rnnt, repo_id="istupakov/parakeet-rnnt-0.6b-onnx"),
         "nemo-parakeet-tdt-0.6b-v2": replace(tdt, repo_id="istupakov/parakeet-tdt-0.6b-v2-onnx"),
         "nemo-parakeet-tdt-0.6b-v3": replace(tdt, repo_id="istupakov/parakeet-tdt-0.6b-v3-onnx"),
-        "nemo-canary-1b-v2": replace(aed, repo_id="istupakov/canary-1b-v2-onnx"),
+        "nemo-canary-1b-v2": canary,
+        "nemo-canary-1b-v2-timestamps": replace(
+            canary, file_patterns=_file_patterns({**aed_files, "alignment": "alignment-model"}, vocab="vocab.txt")
+        ),
         "nemo-conformer-ctc": ctc,
         "nemo-conformer-rnnt": rnnt,
         "nemo-conformer-tdt": tdt,
@@ -210,9 +230,24 @@ _KALDI_RNNT = ModelSpec(
     KaldiTransducer,
     _file_patterns({"encoder": "*/encoder", "decoder": "*/decoder", "joiner": "*/joiner"}, vocab="*/tokens.txt"),
 )
+_TINYASR = ModelSpec(
+    TinyAsr,
+    _file_patterns(
+        {"encoder": "encoder", "decoder": "decoder", "joiner": "joiner"}, tokens="tokens.json", config="config.json"
+    ),
+)
 _T_ONE_CTC = ModelSpec(TOneCtc, _file_patterns({"model": "model"}))
 _WHISPER_ORT = ModelSpec(
     WhisperOrt, _file_patterns({"model": "whisper-*_beamsearch"}, vocab="vocab.json", added_tokens="added_tokens.json")
+)
+_WHISPER_HF = ModelSpec(
+    WhisperHf,
+    _file_patterns(
+        {"encoder": "**/encoder_model", "decoder": "**/decoder_model_merged"},
+        vocab="vocab.json",
+        added_tokens="added_tokens.json",
+        generation_config=OptionalFile("generation_config.json"),
+    ),
 )
 _ORUKEET = ModelSpec(
     NemoConformerTdt,
@@ -222,28 +257,45 @@ _ORUKEET = ModelSpec(
     quantization="int8",
 )
 
+_QWEN_FILES = {"encoder": "encoder-model", "decoder": "decoder-model"}
+
 _ASR_MODELS: Mapping[str, ModelSpec[AsrTypes]] = {
     **_gigaam_specs(),
     **_nemo_specs(),
     "oruk/orukeet": _ORUKEET,
+    "tinyasr": _TINYASR,
     "kaldi-rnnt": _KALDI_RNNT,
     "vosk": _KALDI_RNNT,
     "alphacep/vosk-model-ru": _KALDI_RNNT,
     "alphacep/vosk-model-small-ru": _KALDI_RNNT,
     "alphacep/vosk-model-tajik": _KALDI_RNNT,
+    "cohere-transcribe-2": ModelSpec(
+        CohereTranscribe,
+        _file_patterns(
+            {"encoder": "encoder-model", "decoder": "decoder-model"},
+            vocab="vocab.txt",
+            config="config.json",
+            alignment="alignment.json",
+        ),
+    ),
+    "qwen3-asr": ModelSpec(Qwen3Asr, _file_patterns(_QWEN_FILES, vocab="vocab.txt", config="config.json")),
+    "qwen3-asr-timestamps": ModelSpec(
+        Qwen3Asr,
+        _file_patterns(
+            {**_QWEN_FILES, "alignment": "alignment-model"},
+            vocab="vocab.txt",
+            config="config.json",
+            alignment_config="alignment.json",
+        ),
+    ),
+    "sensevoice": ModelSpec(SenseVoice, _file_patterns({"model": "model"}, vocab="vocab.txt", config="config.json")),
     "t-one-ctc": _T_ONE_CTC,
     "t-tech/t-one": _T_ONE_CTC,
     "wav2vec2-ctc": ModelSpec(Wav2Vec2Ctc, _CTC_FILES),
     "whisper-base": replace(_WHISPER_ORT, repo_id="istupakov/whisper-base-onnx"),
     "whisper-ort": _WHISPER_ORT,
-    "whisper": ModelSpec(
-        WhisperHf,
-        _file_patterns(
-            {"encoder": "**/encoder_model", "decoder": "**/decoder_model_merged"},
-            vocab="vocab.json",
-            added_tokens="added_tokens.json",
-        ),
-    ),
+    "whisper": _WHISPER_HF,
+    "lite-whisper": _WHISPER_HF,
 }
 
 _SILERO_VAD = ModelSpec(SileroVad, _file_patterns({"model": "silero_vad"}), repo_id="istupakov/silero-vad-onnx")

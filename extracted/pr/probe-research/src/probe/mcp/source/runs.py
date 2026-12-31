@@ -1,9 +1,11 @@
-"""run reads: lists and pages, the bundle, spans, metrics and series, files, code, reproduction."""
+"""run reads: lists and pages, the bundle, timeline_events, metrics and series, files, code, reproduction."""
 
 from __future__ import annotations
 import base64
 from dataclasses import dataclass
 from typing import Any
+
+from probe.generated.api_paths import RUNS_FAILURES, RUN_SANDBOX_STATE_DIFF
 from ...sdk.reads import nonfinite
 from ...sdk.values.run_command_words import CommandListPart
 from ...sdk.client.resources.runs.metrics import SOURCE_READ_CONTRACT
@@ -62,11 +64,11 @@ class RunReadsMixin:
 
     # -- reads the SDK already had, which the MCP simply never surfaced --------
 
-    def run_spans(self, run_id: str, **filters: Any) -> list[dict]:
-        """The trajectory itself. The run bundle carries span_type COUNTS only, so
+    def run_timeline_events(self, run_id: str, **filters: Any) -> list[dict]:
+        """The trajectory itself. The run bundle carries event_type COUNTS only, so
         before this an agent could see that 500 rollouts happened and not one of
         what they did."""
-        return self.client.run_spans(run_id, **filters)
+        return self.client.run_timeline_events(run_id, **filters)
 
     def run_series_page(self, run_id: str, *, limit: int, search: str | None = None, kind: str | None = None) -> Page:
         """The first `limit` rows of a run's catalog (or of its keys containing `search`); `next_cursor` says
@@ -155,7 +157,7 @@ class RunReadsMixin:
         if cursor:
             parameters["cursor"] = cursor
         return self.client.transport.get(
-            f"/v1/runs/{run_id}/sandbox-state/diff", params=parameters
+            RUN_SANDBOX_STATE_DIFF.format(run_ref=run_id), params=parameters
         )
 
     def run_list(
@@ -208,7 +210,7 @@ class RunReadsMixin:
         people: PeopleFilters = PeopleFilters(),
         name_query: str | None = None,
     ) -> dict:
-        """``GET /v1/runs/counts``: `{total, by_status}` for the same filter as `run_list` (the client's own
+        """``GET /v1/runs/counts``: `{total, by_status, quiet_counts}` for the same filter as `run_list` (the client's own
         query builder, so both count one set). Raises on an API without the route (404) or a count past its
         bound (503); the caller marks it."""
         return self.client.count_runs(
@@ -227,7 +229,7 @@ class RunReadsMixin:
 
     def run_failures(self, run_ids: list[str]) -> list[dict]:
         """``GET /v1/runs/failures``: why each named failed/crashed run failed (at most 20)."""
-        answer = self.client.transport.get("/v1/runs/failures", params={"ids": ",".join(run_ids)})
+        answer = self.client.transport.get(RUNS_FAILURES, params={"ids": ",".join(run_ids)})
         return list((answer or {}).get("failures") or [])
 
     @staticmethod

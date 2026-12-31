@@ -134,7 +134,7 @@ class LocalHostActivities(LocalHostCalls):
 
     async def create(self, request: LocalHostCreateRequest) -> LocalHostCreateResult:
         async with self._worker.running():
-            return await call_activity(_local_host_create, request)
+            return await uncarried(call_activity(_local_host_create, request))
 
     async def execute(
         self, request: LocalHostExecuteRequest, *, at_most_once: bool
@@ -166,7 +166,12 @@ class LocalHostActivities(LocalHostCalls):
 
 @workflows.activity(name="vibe_harness_local_host_create", sticky_to_worker=True)
 async def _local_host_create(request: LocalHostCreateRequest) -> LocalHostCreateResult:
-    return await create_local_host_workspace(request)
+    try:
+        return await create_local_host_workspace(request)
+    except ApplicationFailure as failure:
+        if (raised := activity_failure(failure)) is None:
+            raise
+        raise raised  # noqa: B904
 
 
 @sealable_activity(
@@ -214,7 +219,12 @@ async def _local_host_read_file(request: LocalHostReadFileRequest) -> SandboxRea
 
 @workflows.activity(name="vibe_harness_local_host_delete", sticky_to_worker=True)
 async def _local_host_delete(request: LocalHostDeleteRequest) -> None:
-    await delete_local_host(request)
+    try:
+        await delete_local_host(request)
+    except ApplicationFailure as failure:
+        if (raised := activity_failure(failure)) is None:
+            raise
+        raise raised  # noqa: B904
 
 
 @sealable_activity(name="vibe_harness_local_host_write_files", sticky_to_worker=True)

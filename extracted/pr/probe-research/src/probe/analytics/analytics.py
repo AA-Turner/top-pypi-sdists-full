@@ -101,6 +101,7 @@ class TelemetryContext:
         *,
         identity_mode: str | None = None,
         on_sent: Callable[[], None] | None = None,
+        may_send: Callable[[], bool] | None = None,
         event_uuid: str | None = None,
         timestamp: str | None = None,
         **props,
@@ -111,6 +112,7 @@ class TelemetryContext:
         forgotten kwarg never mislabels an authenticated event. Pass it only to pin
         a mode the caller knows better than the config. `on_sent` runs on the
         sender's thread once the batch holding it was taken (`sender.ON_SENT`);
+        `may_send` there right before it goes (`sender.MAY_SEND`);
         `event_uuid` is the entry's own `uuid` (a resend counts once; PostHog also
         compares the day of its `timestamp`, so a record about a past day passes its own).
         """
@@ -152,6 +154,8 @@ class TelemetryContext:
                 record["identity"] = self.pinned_identity
             if on_sent is not None:
                 record[sender.ON_SENT] = on_sent
+            if may_send is not None:
+                record[sender.MAY_SEND] = may_send
             if event_uuid is not None:
                 record["uuid"] = event_uuid
             sender._ensure_sender().put(record)

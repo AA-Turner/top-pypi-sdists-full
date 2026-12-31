@@ -98,6 +98,7 @@ Usage::
         SearchRoutingProfilesPaginator,
         SearchRulesPaginator,
         SearchSecurityProfilesPaginator,
+        SearchTaskTemplatesPaginator,
         SearchTestCasesPaginator,
         SearchUserHierarchyGroupsPaginator,
         SearchUsersPaginator,
@@ -196,6 +197,7 @@ Usage::
     search_routing_profiles_paginator: SearchRoutingProfilesPaginator = client.get_paginator("search_routing_profiles")
     search_rules_paginator: SearchRulesPaginator = client.get_paginator("search_rules")
     search_security_profiles_paginator: SearchSecurityProfilesPaginator = client.get_paginator("search_security_profiles")
+    search_task_templates_paginator: SearchTaskTemplatesPaginator = client.get_paginator("search_task_templates")
     search_test_cases_paginator: SearchTestCasesPaginator = client.get_paginator("search_test_cases")
     search_user_hierarchy_groups_paginator: SearchUserHierarchyGroupsPaginator = client.get_paginator("search_user_hierarchy_groups")
     search_users_paginator: SearchUsersPaginator = client.get_paginator("search_users")
@@ -294,6 +296,7 @@ from .paginator import (
     SearchRoutingProfilesPaginator,
     SearchRulesPaginator,
     SearchSecurityProfilesPaginator,
+    SearchTaskTemplatesPaginator,
     SearchTestCasesPaginator,
     SearchUserHierarchyGroupsPaginator,
     SearchUsersPaginator,
@@ -394,6 +397,7 @@ __all__ = (
     "SearchRoutingProfilesPaginator",
     "SearchRulesPaginator",
     "SearchSecurityProfilesPaginator",
+    "SearchTaskTemplatesPaginator",
     "SearchTestCasesPaginator",
     "SearchUserHierarchyGroupsPaginator",
     "SearchUsersPaginator",

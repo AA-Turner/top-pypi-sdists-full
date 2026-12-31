@@ -1,10 +1,11 @@
 """Retry configuration and stream-open exhaustion errors."""
 
 import json
+import os
 from enum import StrEnum
 from typing import Annotated, Final, Self
 
-from pydantic import Field, JsonValue, model_validator
+from pydantic import ConfigDict, Field, JsonValue, TypeAdapter, model_validator
 
 from ...session_values import EXPERIMENTAL
 from ..model import RuntimeModel
@@ -183,6 +184,87 @@ def failure_after_retries(failure: CompletionFailure, attempts: int) -> Completi
         return failure
     return failure.model_copy(
         update={"message": retried_failure_message(failure.message, attempts)}
+    )
+
+
+# The quota service names the caller's own rate limit this way; other 429s mean no model capacity.
+CALLER_RATE_LIMITED_REASON = "rate_limited"
+
+
+def _agents_sdk_int_setting(name: str, *, ge: int, default: int) -> int:
+    """Read the setting `name` as the Agents SDK does: in any casing, and of two casings the
+    last one in the environment counts. Unset or empty, it is `default`."""
+    return TypeAdapter(Annotated[int, Field(ge=ge)], config=ConfigDict(title=name)).validate_python(
+        {key.upper(): value for key, value in os.environ.items()}.get(name) or default
+    )
+
+
+# The runs of one model call that a host allows after the failures `runs_again` accepts; a
+# stall's own retry comes on top of it. The Agents SDK declares the variable
+# (`AppSettings.completion_max_attempts`); it is read on import, because the Workflow host's
+# activity retry policy is fixed then.
+COMPLETION_MAX_ATTEMPTS_ENV = "AGENTS_SDK_COMPLETION_MAX_ATTEMPTS"
+COMPLETION_MAX_ATTEMPTS = _agents_sdk_int_setting(COMPLETION_MAX_ATTEMPTS_ENV, ge=1, default=3)
+# The runs in a row the provider may fail with HTTP 500 before the call stops being run again
+# (`http_500_streak_failure`), even with budget left: a 500 that a request keeps getting, as
+# for a revived Session the provider cannot take, would otherwise spend the whole budget. The
+# Agents SDK declares the variable (`AppSettings.completion_max_http_500_attempts`); 0 turns
+# the check off.
+COMPLETION_MAX_HTTP_500_ATTEMPTS_ENV = "AGENTS_SDK_COMPLETION_MAX_HTTP_500_ATTEMPTS"
+COMPLETION_MAX_HTTP_500_ATTEMPTS = _agents_sdk_int_setting(
+    COMPLETION_MAX_HTTP_500_ATTEMPTS_ENV, ge=0, default=3
+)
+
+
+# The waits before a call runs again follow the retry policy of the Workflow host's completion
+# activity: doubled each time, with no jitter, and never above its maximum interval, 100 s (100
+# times its 1 s initial interval), which also caps a wait the activity asks for. Both hosts wait
+# this way: the Workflow host asks its activity retry for each wait.
+_RERUN_BACKOFF_COEFFICIENT: Final = 2.0
+_RERUN_MAX_DELAY_SECONDS: Final = 100.0
+# Past the cap for any first wait the policy allows, and far from a float's overflow.
+_RERUN_MAX_DOUBLINGS: Final = 30
+
+
+def rerun_delay_seconds(attempt: int, first_delay_seconds: float) -> float:
+    """The wait before a call runs again after its attempt `attempt`, from 1, stall retries
+    counted, every attempt of the call as on the Workflow host; the first wait is
+    `first_delay_seconds`.
+
+    No host reads a Retry-After here: a rate limit whose stream-open retries waited for one is
+    not run again (`runs_again`), and an error record inside a stream carries none.
+    """
+    # The exponent stops growing past the cap, so a large budget never overflows a float.
+    doublings = min(attempt - 1, _RERUN_MAX_DOUBLINGS)
+    return min(
+        first_delay_seconds * _RERUN_BACKOFF_COEFFICIENT**doublings, _RERUN_MAX_DELAY_SECONDS
+    )
+
+
+def runs_again(
+    failure: CompletionFailure, *, cannot_continue_shown_output: bool, provider_calls: int
+) -> bool:
+    """Whether a host runs a model call that failed with `failure` again, from the start, while
+    `COMPLETION_MAX_ATTEMPTS` lasts. Both hosts follow it: the Workflow host through its activity
+    retries, the local host in its own loop.
+
+    Only a temporary failure runs again, and not when a retry could not help or would wait
+    twice: a timeout is the call deadline's or a stall's, each bounded already; the caller's own
+    rate limit; a rate limit whose Retry-After waits the stream-open retries already spent; a
+    call that spent the agent's total wait. A call is not run again either when a new run could
+    not continue the output it showed live (`cannot_continue_shown_output`), as for text, or
+    when it made other than one provider call (`provider_calls`): a retry in the call spent the
+    retries of its run.
+    """
+    details = failure.details if isinstance(failure.details, dict) else {}
+    return (
+        failure.retryable
+        and failure.kind != "timeout"
+        and details.get("reason") != CALLER_RATE_LIMITED_REASON
+        and not (failure.status_code == 429 and "retry_after_seconds" in details)
+        and details.get(RETRY_STOPPED_BY) != RetryStopReason.MAX_TOTAL_WAIT
+        and not cannot_continue_shown_output
+        and provider_calls == 1
     )
 
 

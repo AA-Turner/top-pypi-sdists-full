@@ -166,12 +166,32 @@ def get_qsa_mod(arch: str = "sm_89") -> Any | None:
     return capi.qsa_mod_load(fb)
 
 
-def bind_bf16_variant(path: str) -> Any | None:
+class _NativeVariant:
+    """Zero-libtorch device-module handle backed by standalone libtkv.so + _tkv_capi.
+
+    Exposes the same callable/metadata surface as a ``tkv_launch_host`` bound variant.
+    If a legacy C++ binder (``_tkv_layer.h`` or ``_prefill_bind.h``) explicitly reads
+    ``._module``, it lazily resolves the torch-side adapter handle on demand so direct
+    prefill calls never trigger ``tkv_launch_host`` JIT.
+    """
+
+    def __init__(self, *, _lazy_module=None, **attrs: Any) -> None:
+        self.__dict__.update(attrs)
+        self._lazy_module_fn = _lazy_module
+
+    def __getattr__(self, name: str) -> Any:
+        if name == "_module" and self._lazy_module_fn is not None:
+            mod = self._lazy_module_fn()
+            self.__dict__["_module"] = mod
+            return mod
+        raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
+
+
+def bind_bf16_variant(path: str, *, _lazy_module=None) -> Any | None:
     """Bind a bf16 prefill device fatbin via standalone libtkv.so (zero launch_host JIT)."""
     capi = load_capi()
     if capi is None or not hasattr(capi, "prefill_bf16_mod_load"):
         return None
-    import types
 
     mod_holder: list[Any] = [None]
 
@@ -243,7 +263,51 @@ def bind_bf16_variant(path: str) -> Any | None:
             if (ancestor_mask is not None and ancestor_mask.size(0) == num_seqs)
             else 0
         )
-        capi.attn_prefill_bf16(
+        codec_cfg: dict[str, Any] | None = None
+        if meta["kv_fmt"] == 3:
+            kn_eb = k_norm.element_size() if k_norm is not None else 0
+            vn_eb = v_norm.element_size() if v_norm is not None else 0
+            fk_eb = fresh_k.element_size() if fresh_k is not None else 0
+            codec_cfg = {
+                "k_norm": k_norm,
+                "v_norm": v_norm,
+                "k_norm_page_bytes": int(k_norm.stride(0) * kn_eb)
+                if (k_norm is not None and is_paged)
+                else 0,
+                "k_norm_tok_bytes": int(k_norm.stride(1 if is_paged else 0) * kn_eb)
+                if k_norm is not None
+                else 0,
+                "k_norm_head_bytes": int(k_norm.stride(2 if is_paged else 1) * kn_eb)
+                if k_norm is not None
+                else 0,
+                "v_norm_page_bytes": int(v_norm.stride(0) * vn_eb)
+                if (v_norm is not None and is_paged)
+                else 0,
+                "v_norm_tok_bytes": int(v_norm.stride(1 if is_paged else 0) * vn_eb)
+                if v_norm is not None
+                else 0,
+                "v_norm_head_bytes": int(v_norm.stride(2 if is_paged else 1) * vn_eb)
+                if v_norm is not None
+                else 0,
+                "k_lut": k_lut,
+                "v_lut": v_lut,
+                "k_tab_host": k_tab.detach().to(device="cpu", dtype=torch.int64).tolist()
+                if k_tab is not None
+                else None,
+                "v_tab_host": v_tab.detach().to(device="cpu", dtype=torch.int64).tolist()
+                if v_tab is not None
+                else None,
+                "fresh_k": fresh_k,
+                "fresh_v": fresh_v,
+                "fresh_tok_bytes": int(fresh_k.stride(0) * fk_eb) if fresh_k is not None else 0,
+                "fresh_head_bytes": int(fresh_k.stride(1) * fk_eb) if fresh_k is not None else 0,
+                "cached_len": cached_len,
+                "fresh_off": fresh_off,
+                "keys_out": keys_out,
+                "values_out": values_out,
+                "decode_rows": int(keys_out.size(0)) if keys_out is not None else 0,
+            }
+        call_args = (
             mod,
             q,
             k,
@@ -292,6 +356,10 @@ def bind_bf16_variant(path: str) -> Any | None:
             int(key_count),
             torch.cuda.current_stream(q.device).cuda_stream,
         )
+        if codec_cfg is not None:
+            capi.attn_prefill_bf16(*call_args, codec_cfg)
+        else:
+            capi.attn_prefill_bf16(*call_args)
 
     def preload():
         _ready()
@@ -300,7 +368,8 @@ def bind_bf16_variant(path: str) -> Any | None:
     def meta():
         return capi.prefill_bf16_get_meta(_ready())
 
-    return types.SimpleNamespace(
+    return _NativeVariant(
+        _lazy_module=_lazy_module,
         __file__=path,
         _native_libtkv=True,
         _ready=_ready,
@@ -310,12 +379,11 @@ def bind_bf16_variant(path: str) -> Any | None:
     )
 
 
-def bind_prefill_int8_variant(path: str) -> Any | None:
+def bind_prefill_int8_variant(path: str, *, _lazy_module=None) -> Any | None:
     """Bind an int8 prefill device fatbin via standalone libtkv.so (zero launch_host JIT)."""
     capi = load_capi()
     if capi is None or not hasattr(capi, "prefill_int8_mod_load"):
         return None
-    import types
 
     mod_holder: list[Any] = [None]
 
@@ -509,7 +577,8 @@ def bind_prefill_int8_variant(path: str) -> Any | None:
     def meta():
         return capi.prefill_int8_get_meta(_ready())
 
-    return types.SimpleNamespace(
+    return _NativeVariant(
+        _lazy_module=_lazy_module,
         __file__=path,
         _native_libtkv=True,
         _ready=_ready,

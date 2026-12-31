@@ -209,10 +209,11 @@ def start_service(paths) -> "float | None":
     python = None
     try:
         with open(paths.runtime_path(), encoding="utf-8") as handle:
-            python = json.load(handle).get("python")
-    except (OSError, ValueError, AttributeError):
+            python = paths.find_this_machines_python(json.load(handle).get("python"))
+    except (OSError, ValueError, AttributeError, TypeError):
         pass
-    if not (isinstance(python, str) and os.path.isabs(python) and os.access(python, os.X_OK)):
+    if not (isinstance(python, str) and os.path.isabs(python) and os.access(python, os.X_OK)
+            and paths.has_its_probe(python)):
         fallback = str(paths.fallback_python())
         python = fallback if os.access(fallback, os.X_OK) else None
     if python is None or not _touch(stamp, now):

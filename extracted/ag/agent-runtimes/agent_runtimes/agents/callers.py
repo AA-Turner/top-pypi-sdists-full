@@ -49,7 +49,7 @@ import re
 import secrets
 import time
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Dict, Mapping, Optional, Set, Tuple
+from typing import Any, Awaitable, Callable, Dict, Mapping, Optional, Tuple
 
 import httpx
 import jwt
@@ -133,6 +133,9 @@ class Caller:
     #: For an attached agent: when its token ends (epoch seconds), past
     #: which it is in its session no more; 0 for anybody else.
     expires_at: float = 0.0
+    #: For an attached agent: the thumbprint of the machine key its token is
+    #: bound to (RFC 7638); ``""`` for anybody else.
+    key: str = ""
 
 
 LOCAL = Caller(kind="local")
@@ -233,6 +236,20 @@ def is_host_token(claims: Dict[str, Any]) -> bool:
     return audience == AGENT_HOST_AUDIENCE or (
         isinstance(audience, list) and AGENT_HOST_AUDIENCE in audience
     )
+
+
+#: Said to a token of one session (an attached agent's) sent as a bearer token.
+SESSION_TOKEN_AS_BEARER = (
+    "An attached token is presented with a proof by its machine key "
+    "(`Authorization: DPoP`), never as a bearer token: run `agent sessions "
+    "attach` from a current release."
+)
+
+
+def is_session_token(claims: Dict[str, Any]) -> bool:
+    """Whether a token is one ai-agents signs for a single session."""
+    audience = claims.get("aud")
+    return isinstance(audience, str) and audience.startswith("urn:datalayer:session:")
 
 
 def is_embed_token(claims: Dict[str, Any]) -> bool:
@@ -358,34 +375,6 @@ class CallerVerifier:
     def forget(self) -> None:
         self._verified.clear()
 
-    def forget_attached(self, session: str, agent_uid: str) -> Set[str]:
-        """
-        Forget what is remembered of an attached agent's tokens in a session,
-        as its invite is revoked (`sessions.attached.revoke`): the next
-        request with one asks ai-agents again.
-
-        Parameters
-        ----------
-        session : str
-            The session's address.
-        agent_uid : str
-            The attached agent.
-
-        Returns
-        -------
-        set of str
-            The invites the forgotten tokens stood on.
-        """
-        address, agent = str(session).upper(), str(agent_uid).upper()
-        gone = [
-            key
-            for key, (caller, _) in self._verified.items()
-            if caller.kind == "attached"
-            and caller.uid == agent
-            and str(caller.session).upper() == address
-        ]
-        return {self._verified.pop(key)[0].visit for key in gone}
-
     async def verify(self, token: str, agentspec_uid: str = "") -> Caller:
         """The caller a token is, or `CallerRefused`."""
         from agent_runtimes.agents.principal import a_deployment_is_served
@@ -394,6 +383,10 @@ class CallerVerifier:
         claims = _unverified_claims(token)
         if not claims:
             raise CallerRefused(401, "The token is not one this platform issues.")
+        if is_session_token(claims):
+            # An attached agent's token is no bearer token: it lets in with a
+            # proof by its machine key only, checked by the route it reaches.
+            raise CallerRefused(401, SESSION_TOKEN_AS_BEARER)
         visitor = is_anonymous_audience(claims)
         # A visitor is answered by the runtime that serves the deployment at
         # the address their token names, which its owner keeps running: nowhere
@@ -555,20 +548,6 @@ class CallerVerifier:
                 f"ai-agents could not verify the host token ({response.status_code}).",
             )
         said = response.json()
-        if "attached" in said:
-            # A person's own agent, invited into one session: no
-            # host, no deployment, no person (`sessions.attached`).
-            from agent_runtimes.sessions.attached import attached_caller
-
-            fields = attached_caller(said)
-            if fields is None:
-                raise CallerRefused(401, "The attached token names no session.")
-            attached = Caller(**fields)
-            lifetime = min(
-                HOST_CACHE_SECONDS, max(0.0, float(said.get("expires_in") or 0))
-            )
-            self._remember(key, attached, self._clock() + lifetime)
-            return attached
         from agent_runtimes.sessions.channels import channel_caller
 
         # A place a session declared: it names no person, only the session
@@ -775,16 +754,29 @@ def runtime_owner_uid() -> str:
     one it holds for them (``DATALAYER_USER_TOKEN``), then the one it calls
     ai-inference with (`models.offered.give_inference_token`), which every
     assigned runtime is given, with or without an agent. A principal's own
-    token names nobody. Last, on an Agent Substrate actor (a Kagent agent's
+    token names nobody. A runtime started on a person's machine
+    (`sessions.agents.runtime_locality`) is nobody's by any of these: it is
+    the account's whose key it was started with (``DATALAYER_API_KEY``, what
+    it calls the platform with), so that the person signed in on a page of
+    that machine proves it is theirs with their own token, and nobody else
+    does. Last, on an Agent Substrate actor (a Kagent agent's
     runtime, given none of these: its credentials are put in at egress), the
     account IAM said holds its reservation (:func:`owner_by_reservation`).
     """
     named = (os.environ.get("DATALAYER_USER_UID") or "").strip()
     if named:
         return named
+    from agent_runtimes.sessions.addresses import LOCAL as ON_A_MACHINE
+    from agent_runtimes.sessions.agents import runtime_locality
+
     for held in (
         (os.environ.get("DATALAYER_USER_TOKEN") or "").strip(),
         _given_inference_token(),
+        # Never on a Datalayer runtime: what a pod is given as its key is
+        # not who it is assigned to.
+        (os.environ.get("DATALAYER_API_KEY") or "").strip()
+        if runtime_locality() == ON_A_MACHINE
+        else "",
     ):
         claims = _unverified_claims(held) if held else {}
         if not claims:

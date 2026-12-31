@@ -110,6 +110,7 @@ def _forget_idle_refusals(status: dict, queue: Path) -> None:
             return
     status[StatusField.REFUSED_FINGERPRINTS] = {}
     status.pop(StatusField.SCOPE_REFUSED_FINGERPRINTS, None)
+    status.pop(StatusField.REFUSED_KEY_VARIABLES, None)
     status[StatusField.AUTH_BLOCKED_SINCE] = None
     status[StatusField.HELD] = 0
     status[StatusField.CLOSE_HELD] = 0
@@ -305,11 +306,15 @@ class StatusFileMixin:
             status[StatusField.OLDEST_AWAITED] = awaited
         if previous.get(StatusField.SCOPE_REFUSED_FINGERPRINTS):
             status[StatusField.SCOPE_REFUSED_FINGERPRINTS] = previous[StatusField.SCOPE_REFUSED_FINGERPRINTS]
+        if previous.get(StatusField.REFUSED_KEY_VARIABLES):
+            status[StatusField.REFUSED_KEY_VARIABLES] = previous[StatusField.REFUSED_KEY_VARIABLES]
         if _status_count(previous.get(StatusField.SCOPE_HELD)) > 0:
             status[StatusField.SCOPE_HELD] = _status_count(previous.get(StatusField.SCOPE_HELD))
         status.update(extra)
         if not status.get(StatusField.SCOPE_REFUSED_FINGERPRINTS):
             status.pop(StatusField.SCOPE_REFUSED_FINGERPRINTS, None)
+        if not status.get(StatusField.REFUSED_KEY_VARIABLES):
+            status.pop(StatusField.REFUSED_KEY_VARIABLES, None)
         if _status_count(status.get(StatusField.SCOPE_HELD)) <= 0:
             status.pop(StatusField.SCOPE_HELD, None)
         # scanning disabled: if recount or extra:
@@ -477,6 +482,12 @@ class StatusFileMixin:
                         status[StatusField.SCOPE_REFUSED_FINGERPRINTS] = merged_scope
                     else:
                         status.pop(StatusField.SCOPE_REFUSED_FINGERPRINTS, None)
+                child_variables = child.get(StatusField.REFUSED_KEY_VARIABLES)
+                if isinstance(child_variables, dict) and child_variables:
+                    merged_variables = dict(status.get(StatusField.REFUSED_KEY_VARIABLES) or {})
+                    for fp, names in child_variables.items():  # one ingest key, two jobs: what either needs
+                        merged_variables[fp] = sorted({*merged_variables.get(fp, ()), *names}, reverse=True)
+                    status[StatusField.REFUSED_KEY_VARIABLES] = merged_variables
                 child_scope_held = _status_count(child.get(StatusField.SCOPE_HELD))
                 if child_scope_held:
                     status[StatusField.SCOPE_HELD] = _status_count(status.get(StatusField.SCOPE_HELD)) + child_scope_held

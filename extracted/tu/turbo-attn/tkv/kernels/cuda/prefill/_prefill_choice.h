@@ -474,7 +474,7 @@ inline int64_t tile_keys(int64_t keys) { return ceil_div(std::max<int64_t>(1, ke
 // An s8 K row, an s8 V row and two fp32 norms per KV head.
 constexpr int64_t predec_key_bytes(int64_t num_kv_heads, int64_t head_dim)
 {
-    return num_kv_heads * (2 * head_dim + 8);
+    return num_kv_heads * (2 * head_dim + 12);
 }
 
 struct WalkAsk {

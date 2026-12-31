@@ -45,6 +45,7 @@ from .completion.models import (
     CompletionStreamItem,
     CompletionTextContentPart,
     CompletionUsage,
+    ModelCompletionFinished,
     is_model_output,
 )
 from .completion.profile.types import ProfileError
@@ -882,7 +883,8 @@ class ModelAttemptProgress:
         self.calls = 0
         # Whether the latest provider call reached its finished item.
         self.call_finished = False
-        # The usage every finished provider call reported, summed; an empty reply's included.
+        # The usage every provider call consumed, summed: a finished call's, an empty reply's
+        # included, and what a call cut off before its finished item had reported.
         self.usage: CompletionUsage | None = None
 
     def record_call(self) -> None:
@@ -896,6 +898,8 @@ class ModelAttemptProgress:
         Every Host calls this for each item, so they all agree on what output is: the rule of
         `is_model_output`, which the stream guard also follows.
         """
+        if isinstance(item, ModelCompletionFinished):
+            self.call_finished = True
         if is_model_output(item):
             self.record_output()
 
@@ -904,8 +908,14 @@ class ModelAttemptProgress:
             self.time_to_first_token_seconds = time.monotonic() - self.started_at
 
     def record_finished(self, usage: CompletionUsage | None) -> None:
-        self.call_finished = True
+        """Add the usage a provider call consumed, once it ended (`on_finished`).
+
+        None comes only from a call that ended with its reply: a finished item without usage,
+        or a compaction stopped at its reasoning limit, which yields no finished item. A call
+        cut off before its reply reports the usage it streamed, never None.
+        """
         if usage is None:
+            self.call_finished = True
             return
         total = self.usage
         self.usage = (
@@ -943,7 +953,7 @@ class ModelAttemptProgress:
             duration_seconds=self._duration_seconds(),
             time_to_first_token_seconds=self.time_to_first_token_seconds,
             stop_reason="cancelled",
-            # Every call that finished consumed its tokens.
+            # Every call that finished consumed its tokens, and the cancelled one what it reported.
             usage=completion_usage_observation(self.usage),
             completion_history_mode=self.completion_history_mode,
         )

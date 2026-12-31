@@ -13,8 +13,9 @@ use arrow_schema::{DataType, Field, TimeUnit};
 
 use crate::column_types::main::arrow_field::arrow_field;
 use crate::column_types::models::ColumnType;
+use crate::row_batches::_helpers::json_seed::raw_cell;
 use crate::row_batches::constants::UTC_ZONE;
-use crate::row_batches::models::JsonWriter;
+use crate::row_batches::models::{Cell, JsonWriter, NonFinite, NonFiniteFix, RowColumns};
 
 /// How a yielded Arrow column is carried on.
 enum Normal {
@@ -26,8 +27,12 @@ enum Normal {
     Json,
 }
 
-/// Column `name` in the types the loader carries: 64-bit ints and floats, UTC microsecond timestamps, and JSON text for nested values.
-pub(crate) fn normalise_column(name: &str, array: &ArrayRef) -> Result<(Field, ArrayRef), String> {
+/// Column `name` in the types the loader carries: 64-bit ints and floats, UTC microsecond timestamps, and JSON text for nested values, a NaN or infinite float inside one as `nonfinite` says, its refusal naming the row after `rows_before` (a slice's first row in its batch).
+pub(crate) fn normalise_column(
+    name: &str,
+    array: &ArrayRef,
+    (nonfinite, rows_before): (NonFinite, usize),
+) -> Result<(Field, ArrayRef), String> {
     let plain = |data_type: DataType| Field::new(name, data_type, true);
     match normal_form(array.data_type()) {
         Normal::Keep => Ok((plain(array.data_type().clone()), array.clone())),
@@ -46,16 +51,35 @@ pub(crate) fn normalise_column(name: &str, array: &ArrayRef) -> Result<(Field, A
                 return cast_column(array, plain(DataType::Utf8));
             };
             let values = cast(array, value_type).map_err(|error| error.to_string())?;
-            normalise_column(name, &values)
+            normalise_column(name, &values, (nonfinite, rows_before))
         }
         Normal::Cast(data_type) => cast_column(array, plain(data_type)),
         Normal::Json => {
             let mut builder = StringBuilder::with_capacity(array.len(), array.len() * 32);
-            let mut json = ArrowJson::default();
+            let mut json = ArrowJson {
+                nonfinite,
+                ..ArrowJson::default()
+            };
             for row in 0..array.len() {
                 match array.is_null(row) {
                     true => builder.append_null(),
                     false => builder.append_value(json.text(array.as_ref(), row)),
+                }
+                if let Some(value) = json.refused.take() {
+                    let fix = match array.data_type() {
+                        DataType::List(_)
+                        | DataType::LargeList(_)
+                        | DataType::FixedSizeList(..)
+                        | DataType::ListView(_)
+                        | DataType::LargeListView(_) => NonFiniteFix::PinList,
+                        _ => NonFiniteFix::PinFloat,
+                    };
+                    return Err(NonFinite::json_problem(
+                        name,
+                        fix,
+                        rows_before + row + 1,
+                        value,
+                    ));
                 }
             }
             let field =
@@ -96,7 +120,7 @@ fn scalar_list(name: &str, array: &ArrayRef) -> Result<Option<(Field, ArrayRef)>
 pub(crate) fn list_or_normal(
     name: &str,
     array: &ArrayRef,
-    lists: &[String],
+    (lists, nonfinite, rows_before): (&[String], NonFinite, usize),
 ) -> Result<(Field, ArrayRef), String> {
     let list = match lists.iter().any(|list| list == name) {
         true => scalar_list(name, array)?,
@@ -104,7 +128,7 @@ pub(crate) fn list_or_normal(
     };
     match list {
         Some(list) => Ok(list),
-        None => normalise_column(name, array),
+        None => normalise_column(name, array, (nonfinite, rows_before)),
     }
 }
 
@@ -164,10 +188,58 @@ fn normal_form(data_type: &DataType) -> Normal {
     }
 }
 
+/// A map column of scalars as rows of cells, one column per key: a float value as itself, a NaN or infinite one NULL under [`NonFinite::Null`], any other value as its JSON reads; a NULL map is a row of NULLs.
+pub(crate) fn map_rows(array: &ArrayRef, nonfinite: NonFinite) -> Result<RowColumns, String> {
+    let maps = array.as_map();
+    let mut rows = RowColumns::new();
+    let mut json = ArrowJson {
+        nonfinite: NonFinite::Keep,
+        ..ArrowJson::default()
+    };
+    for row in 0..maps.len() {
+        if maps.is_valid(row) {
+            let entries = maps.value(row);
+            let (keys, values) = (entries.column(0), entries.column(1));
+            for entry in 0..entries.len() {
+                let key = display_text(keys.as_ref(), entry);
+                let cell = map_cell(values.as_ref(), entry, (&mut json, nonfinite))?;
+                rows.push(&key, cell);
+            }
+        }
+        rows.end_row();
+    }
+    Ok(rows)
+}
+
+/// The cell for `values[entry]`, a map's scalar value; a NaN or infinite float NULL under [`NonFinite::Null`].
+fn map_cell(
+    values: &dyn Array,
+    entry: usize,
+    (json, nonfinite): (&mut ArrowJson, NonFinite),
+) -> Result<Cell, String> {
+    let cell = match values.data_type() {
+        _ if values.is_null(entry) => Cell::Null,
+        DataType::Float64 => Cell::Float(values.as_primitive::<Float64Type>().value(entry)),
+        DataType::Float32 => {
+            let value = values.as_primitive::<Float32Type>().value(entry);
+            Cell::Float(value.to_string().parse().unwrap_or(f64::from(value)))
+        }
+        _ => raw_cell(&json.text(values, entry)).map_err(|error| error.to_string())?,
+    };
+    match cell {
+        Cell::Float(value) if !value.is_finite() && nonfinite == NonFinite::Null => Ok(Cell::Null),
+        cell => Ok(cell),
+    }
+}
+
 /// Writes Arrow values as JSON text.
 #[derive(Debug, Default)]
 struct ArrowJson {
     writer: JsonWriter,
+    /// What a NaN or infinite float becomes.
+    nonfinite: NonFinite,
+    /// The first NaN or infinite float of the value written last, under [`NonFinite::Refuse`].
+    refused: Option<f64>,
 }
 
 impl ArrowJson {
@@ -200,7 +272,7 @@ impl ArrowJson {
             DataType::UInt16 => self.number(array.as_primitive::<UInt16Type>().value(row)),
             DataType::UInt32 => self.number(array.as_primitive::<UInt32Type>().value(row)),
             DataType::UInt64 => self.number(array.as_primitive::<UInt64Type>().value(row)),
-            DataType::Float32 => self.writer.float(
+            DataType::Float32 => self.float(
                 array
                     .as_primitive::<Float32Type>()
                     .value(row)
@@ -208,9 +280,7 @@ impl ArrowJson {
                     .parse()
                     .unwrap_or(f64::NAN),
             ),
-            DataType::Float64 => self
-                .writer
-                .float(array.as_primitive::<Float64Type>().value(row)),
+            DataType::Float64 => self.float(array.as_primitive::<Float64Type>().value(row)),
             DataType::Utf8 => self.writer.string(array.as_string::<i32>().value(row)),
             DataType::LargeUtf8 => self.writer.string(array.as_string::<i64>().value(row)),
             DataType::Utf8View => self.writer.string(array.as_string_view().value(row)),
@@ -257,6 +327,19 @@ impl ArrowJson {
             self.value(values.as_ref(), position);
         }
         self.writer.raw("]");
+    }
+
+    /// Write a float; a NaN or infinite one as [`NonFinite`] says, `null` where it is refused.
+    fn float(&mut self, value: f64) {
+        match (value.is_finite(), self.nonfinite) {
+            (true, _) => self.writer.float(value),
+            (false, NonFinite::Keep) => self.writer.nonfinite(value),
+            (false, NonFinite::Null) => self.writer.raw("null"),
+            (false, NonFinite::Refuse) => {
+                self.refused.get_or_insert(value);
+                self.writer.raw("null");
+            }
+        }
     }
 
     fn number(&mut self, value: impl std::fmt::Display) {

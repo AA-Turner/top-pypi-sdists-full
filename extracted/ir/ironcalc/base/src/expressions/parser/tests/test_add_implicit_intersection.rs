@@ -38,6 +38,23 @@ fn simple_test() {
         ("ASINH(A1:A10)", "ASINH(@A1:A10)"),
         ("ACOSH(A1:A10)", "ACOSH(@A1:A10)"),
         ("ATANH(A1:A10)", "ATANH(@A1:A10)"),
+        // A legacy formula shows the top left element of an array
+        ("CHAR({65,66,67})", "@CHAR({65,66,67})"),
+        ("CHAR({67;68})", "@CHAR({67;68})"),
+        ("CHAR({65,66;67,68})", "@CHAR({65,66;67,68})"),
+        ("{1,2}+1", "@{1,2}+1"),
+        ("{1,2,3}", "@{1,2,3}"),
+        ("A1:A3+{1,2}", "@A1:A3+@{1,2}"),
+        // A single element is already a scalar
+        ("CHAR({65})", "CHAR({65})"),
+        ("ISERROR({1,#N/A})", "@ISERROR({1,#N/A})"),
+        ("ISNUMBER(A1:A3)", "ISNUMBER(@A1:A3)"),
+        // Functions are evaluated element by element over array constants
+        ("SUM(ABS({-1,-2}))", "SUM(ABS({-1,-2}))"),
+        (
+            "SUM(--ISERROR(CHAR({65,0,256,66})))",
+            "SUM(--ISERROR(CHAR({65,0,256,66})))",
+        ),
         ("ATAN2(A1:A10,B1:B10)", "ATAN2(@A1:A10,@B1:B10)"),
         ("ATAN2(A1:A10,A1)", "ATAN2(@A1:A10,A1)"),
         ("SQRT(A1:A10)", "SQRT(@A1:A10)"),
@@ -49,6 +66,12 @@ fn simple_test() {
         ("ABS(A1:A10)", "ABS(@A1:A10)"),
         ("FALSE()", "FALSE()"),
         ("TRUE()", "TRUE()"),
+        // WORKDAY uses the whole holiday list, even inside another function.
+        ("WORKDAY(42429,6,A1:A9)", "WORKDAY(42429,6,A1:A9)"),
+        (
+            "IFERROR(WORKDAY.INTL(A1:A9,6,,B1:B9),0)",
+            "IFERROR(WORKDAY.INTL(@A1:A9,6,,B1:B9),0)",
+        ),
         // Defined names
         ("BADNMAE", "@BADNMAE"),
         // Logical
@@ -75,6 +98,19 @@ fn simple_test() {
         ("COLUMN()", "COLUMN()"),
         ("SUM(ROW(A1:A10))", "SUM(ROW(A1:A10))"),
         ("SIN(ROW(A1:A10))", "SIN(@ROW(A1:A10))"),
+        // Lookups: the value looked up is a scalar, the ranges searched are not
+        ("MATCH(A1:A10,B1:B10,0)", "MATCH(@A1:A10,B1:B10,0)"),
+        ("MATCH(A1:A10,B1:B10)", "MATCH(@A1:A10,B1:B10)"),
+        ("MATCH(A1,B1:B10,0)", "MATCH(A1,B1:B10,0)"),
+        (
+            "VLOOKUP(A1:A10,B1:C10,2,FALSE)",
+            "VLOOKUP(@A1:A10,B1:C10,2,FALSE)",
+        ),
+        ("HLOOKUP(A1:J1,A2:J3,2)", "HLOOKUP(@A1:J1,A2:J3,2)"),
+        (
+            "LOOKUP(A1:A10,B1:B10,C1:C10)",
+            "LOOKUP(@A1:A10,B1:B10,C1:C10)",
+        ),
         // INDIRECT takes one text and gives a reference
         ("INDIRECT(A1:A10)", "@INDIRECT(@A1:A10)"),
         ("INDIRECT(A1:A10,FALSE)", "@INDIRECT(@A1:A10,FALSE)"),

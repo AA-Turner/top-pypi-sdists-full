@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.site_runtime_security_reason import SiteRuntimeSecurityReason
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -26,7 +27,7 @@ class SiteRuntimeSecurity:
     report as a site nothing has ever attacked. Showing "no attacks detected" over the first case is a clean bill of
     health nobody earned.
 
-    ⛔ **Every other field is absent when `available` is false**, deliberately: a `total` of `0` is a number about a
+    ⛔ **Every number is absent when `available` is false**, deliberately: a `total` of `0` is a number about a
     measurement that never happened, and a zero is exactly what a reader — human or model — turns into "your site is
     quiet".
 
@@ -36,6 +37,9 @@ class SiteRuntimeSecurity:
         Attributes:
             available (bool): Whether the sensor on this site's server has reported in recently. False means no statement
                 about attacks on this site can be made in either direction, and no other field is present.
+            reason (SiteRuntimeSecurityReason | Unset): Present only when `available` is false because the record could not
+                be read just now. The sensor may well be running, so say "could not check", never "not monitored". Absent when
+                nothing is watching.
             sensor_host (str | Unset): The server whose sensor answers for this site; empty when we cannot say which. This
                 is **our** hostname, not the site's origin, so it discloses nothing about the customer's footprint.
             total (int | Unset): Every detection held for this site, not just the ones in `recent`.
@@ -44,6 +48,7 @@ class SiteRuntimeSecurity:
     """
 
     available: bool
+    reason: SiteRuntimeSecurityReason | Unset = UNSET
     sensor_host: str | Unset = UNSET
     total: int | Unset = UNSET
     shown: int | Unset = UNSET
@@ -52,6 +57,10 @@ class SiteRuntimeSecurity:
 
     def to_dict(self) -> dict[str, Any]:
         available = self.available
+
+        reason: str | Unset = UNSET
+        if not isinstance(self.reason, Unset):
+            reason = self.reason.value
 
         sensor_host = self.sensor_host
 
@@ -73,6 +82,8 @@ class SiteRuntimeSecurity:
                 "available": available,
             }
         )
+        if reason is not UNSET:
+            field_dict["reason"] = reason
         if sensor_host is not UNSET:
             field_dict["sensor_host"] = sensor_host
         if total is not UNSET:
@@ -91,6 +102,13 @@ class SiteRuntimeSecurity:
         d = dict(src_dict)
         available = d.pop("available")
 
+        _reason = d.pop("reason", UNSET)
+        reason: SiteRuntimeSecurityReason | Unset
+        if isinstance(_reason, Unset):
+            reason = UNSET
+        else:
+            reason = SiteRuntimeSecurityReason(_reason)
+
         sensor_host = d.pop("sensor_host", UNSET)
 
         total = d.pop("total", UNSET)
@@ -108,6 +126,7 @@ class SiteRuntimeSecurity:
 
         site_runtime_security = cls(
             available=available,
+            reason=reason,
             sensor_host=sensor_host,
             total=total,
             shown=shown,

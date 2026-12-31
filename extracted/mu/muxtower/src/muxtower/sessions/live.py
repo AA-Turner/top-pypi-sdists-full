@@ -142,6 +142,9 @@ class Effective:
 class LiveSession:
     hook: HookState | None = None
     screen: ScreenState | None = None
+    # Monotonic time keys were last sent to answer a dialog of its, set under its input lock: what it shows right after
+    # may be the one just answered (`sessions/skipping.py`).
+    pressed_at: float | None = None
     # The dialog the owner was last told of, while the screen shows it: back after a hook hid it, it is no news.
     told: Classification | None = None
     told_at: float = 0.0  # monotonic time that dialog was last read
@@ -173,10 +176,12 @@ class LiveSession:
     writing: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
     terminal_closed: bool = False  # its pane is gone and its agent runs on (`left_running.py`)
     may_be_blocked: bool = False  # as `Session.may_be_blocked`
+    mode_word: str | None = None  # the mode its agent is in now, as its hooks last said (`HookEvent.mode_word`)
     in_background: bool = False  # its agent moved the conversation to a background process (Claude Code)
     suggestion: str | None = None  # the prompt its agent suggests in its empty input line (Claude Code)
     suggestion_seen: str | None = None  # the input line's text it was read from (read in colour once per text)
     queue: Queue = Queue.NONE  # whether a message waits in its queue, as its screen shows it (`queued.py`)
+    background_tasks: list[str] = field(default_factory=list)  # as `Session.background_tasks`: shown, no state's part
     trust_note: str | None = None  # why team trust left its trust dialog to the owner (`teamtrust/`)
     updated_at: datetime | None = None
     main_thread: str | None = None

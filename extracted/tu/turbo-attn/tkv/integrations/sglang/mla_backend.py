@@ -11,10 +11,10 @@ from typing import Any
 import torch
 from sglang.kernels.ops.attention.decode_attention import decode_attention_fwd
 from sglang.kernels.ops.attention.extend_attention import extend_attention_fwd
+from sglang.kernels.ops.attention.kv_indices import create_flashinfer_kv_indices_triton
 from sglang.kernels.ops.attention.metadata import get_num_kv_splits_triton
-from sglang.kernels.ops.kvcache.kv_indices import create_flashinfer_kv_indices_triton
 from sglang.srt.layers.attention.base_attn_backend import AttentionBackend
-from sglang.srt.utils.common import get_device_core_count
+from sglang.srt.utils import get_device_core_count
 
 from tkv.config import resolve_mla_prefill_impl
 from tkv.integrations.sglang._adapter import refuse_unscored_mla_layer

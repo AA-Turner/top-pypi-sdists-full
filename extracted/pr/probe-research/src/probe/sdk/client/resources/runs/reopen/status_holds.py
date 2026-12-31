@@ -6,6 +6,8 @@ import json
 import os
 import time
 from pathlib import Path
+
+from probe.generated.enums import RunStatus
 from probe.sdk.routes import WriteOp, path_for
 #: A wait budget that allows any wait covers at least one threshold plus this,
 #: so a relaunch seconds after the death is not refused at its first 409.
@@ -54,7 +56,7 @@ class StatusHoldsMixin:
             and ((
                 op.get("method") == "PATCH"
                 and "status" in (op.get("body") or {})
-                and (op.get("body") or {}).get("status") != "completed"
+                and (op.get("body") or {}).get("status") != RunStatus.completed
             )
             # 2.8: on a `leases` run the incumbent's verdict is its queued
             # lease release, held and retired exactly like a status write (a

@@ -2,10 +2,10 @@
 
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from glob import has_magic
 from pathlib import Path
-from typing import Generic, Self, TypedDict, TypeVar, Unpack
+from typing import Generic, Self, TypeAlias, TypedDict, TypeVar, Unpack, cast
 
 from onnx_asr.utils import (
     InvalidModelTypeInConfigError,
@@ -31,6 +31,16 @@ class ResolverOptions(TypedDict, total=False):
 
 
 @dataclass(frozen=True)
+class OptionalFile:
+    """A glob pattern whose role is omitted when no file matches."""
+
+    pattern: str
+
+
+FilePattern: TypeAlias = str | OptionalFile
+
+
+@dataclass(frozen=True)
 class ModelSpec(Generic[T_co]):
     """Describe the implementation and file layout of a model export.
 
@@ -38,7 +48,7 @@ class ModelSpec(Generic[T_co]):
         model_type: Class used to instantiate the model.
         file_patterns: Callable that takes a quantization name (or `None` for the
             default) and returns file roles mapped to glob patterns relative to the
-            model directory.
+            model directory. Wrap a pattern in `OptionalFile` to allow a missing file.
         repo_id: Default Hugging Face repository when this specification is selected
             directly, not when it is inferred from `config.json`.
         revision: Default Hub branch, tag, or commit.
@@ -48,11 +58,20 @@ class ModelSpec(Generic[T_co]):
     """
 
     model_type: type[T_co]
-    file_patterns: Callable[[str | None], Mapping[str, str]]
+    file_patterns: Callable[[str | None], Mapping[str, FilePattern]]
     repo_id: str | None = None
     revision: str | None = None
     subfolder: str | None = None
     quantization: str | None = None
+
+
+@dataclass(frozen=True)
+class ModelFiles:
+    """Local paths by role, parsed export configuration and optional model card metadata."""
+
+    paths: dict[str, Path]
+    config: dict[str, object] = field(default_factory=dict)
+    metadata: dict[str, object] = field(default_factory=dict)
 
 
 class Resolver(Generic[T]):
@@ -147,10 +166,7 @@ class Resolver(Generic[T]):
         return path
 
     def _resolve_model_spec(self, model_specs: Mapping[str, ModelSpec[T]]) -> ModelSpec[T]:
-        with self.resolve_config().open("rt", encoding="utf-8") as f:
-            config = json.load(f)
-
-        config_model_type = config.get("model_type") if isinstance(config, dict) else None
+        config_model_type = self.resolve_config(required=True).get("model_type")
         if not isinstance(config_model_type, str) or "/" in config_model_type or config_model_type not in model_specs:
             raise InvalidModelTypeInConfigError(str(config_model_type))
         return model_specs[config_model_type]
@@ -160,28 +176,17 @@ class Resolver(Generic[T]):
         """Return the model class from the resolved specification."""
         return self.model_spec.model_type
 
-    def _download_config(self, *, local_files_only: bool) -> Path:
-        config_path = self.subfolder / "config.json"
-        snapshot_path = self._download([config_path.as_posix()], local_files_only=local_files_only)
-        return self._find_file(snapshot_path / self.subfolder, config_path.name)
-
-    def _download_model(self, quantization: str | None, *, local_files_only: bool) -> Path:
-        files = ["config.json", "config.yaml", *self.model_spec.file_patterns(quantization).values()]
-        files += [
-            str(file_path.with_suffix(suffix))
-            for file in files
-            if (file_path := Path(file)).suffix == ".onnx"
-            for suffix in (".ort", ".onnx?data")
-        ]
-        snapshot_path = self._download(
-            [(self.subfolder / file).as_posix() for file in files], local_files_only=local_files_only
-        )
-        return snapshot_path / self.subfolder
-
     def _download(self, files: list[str], *, local_files_only: bool) -> Path:
         from huggingface_hub import snapshot_download  # noqa: PLC0415
         from huggingface_hub.errors import LocalEntryNotFoundError  # noqa: PLC0415
 
+        files = list(dict.fromkeys(files))
+        files += [
+            path.with_suffix(suffix).as_posix()
+            for file in files
+            if (path := Path(file)).suffix == ".onnx"
+            for suffix in (".ort", ".onnx?data")
+        ]
         for file in files:
             if Path(file).parts.count("**") > 1:
                 msg = f"At most one '**' component is allowed in file pattern: {file}"
@@ -209,56 +214,96 @@ class Resolver(Generic[T]):
             raise ModelFileNotFoundError(filename, self.repo_id) from e
 
     @staticmethod
-    def _find_file(path: Path, filename: str) -> Path:
-        files = [file for file in path.glob(filename) if file.is_file()]
-        if not files and Path(filename).suffix == ".onnx":
-            files = [file for file in path.glob(str(Path(filename).with_suffix(".ort"))) if file.is_file()]
-        if len(files) > 1:
-            raise MoreThanOneModelFileFoundError(filename, path)
-        if files:
-            return files[0]
-        raise ModelFileNotFoundError(filename, path)
-
-    def _resolve_model_files(self, path: Path, quantization: str | None) -> dict[str, Path]:
-        files = {
-            key: self._find_file(path, pattern) for key, pattern in self.model_spec.file_patterns(quantization).items()
-        }
-        config_path = path / "config.json"
-        if config_path.is_file():
-            files["config"] = config_path
+    def _match_files(root: Path, patterns: Mapping[str, FilePattern]) -> dict[str, Path]:
+        files = {}
+        for role, pattern in patterns.items():
+            name = pattern.pattern if isinstance(pattern, OptionalFile) else pattern
+            matches = [file for file in root.glob(name) if file.is_file()]
+            if not matches and name.endswith(".onnx"):
+                matches = [file for file in root.glob(name.removesuffix(".onnx") + ".ort") if file.is_file()]
+            if len(matches) > 1:
+                raise MoreThanOneModelFileFoundError(name, root)
+            if matches:
+                files[role] = matches[0]
+            elif not isinstance(pattern, OptionalFile):
+                raise ModelFileNotFoundError(name, root)
         return files
 
-    def resolve_config(self) -> Path:
-        """Locate `config.json` in the selected model directory."""
-        try:
-            if self.local_dir:
-                return self._find_file(self.local_dir / self.subfolder, "config.json")
-            return self._download_config(local_files_only=True)
-        except FileNotFoundError:
-            if self.offline:
-                raise
-            return self._download_config(local_files_only=False)
+    def _resolve_files(self, patterns: Mapping[str, FilePattern], *, extra: tuple[str, ...] = ()) -> dict[str, Path]:
+        required = [p for p in patterns.values() if isinstance(p, str)]
+        optional = [p.pattern for p in patterns.values() if isinstance(p, OptionalFile)]
+        for local_only in (True, False):
+            names = required if local_only and required else required + optional
+            try:
+                root = self.local_dir if local_only else None
+                root = root or self._download([*names, *extra], local_files_only=local_only)
+                files = self._match_files(root, patterns)
+            except ModelFileNotFoundError:
+                if local_only and not self.offline:
+                    continue
+                if required:
+                    raise
+                return {}
+            if files or self.offline:
+                return files
+        return {}
 
-    def resolve_model(self, *, quantization: str | None = None) -> dict[str, Path]:
+    def resolve_config(self, *, required: bool = False) -> dict[str, object]:
+        """Read config.json, raising ModelFileNotFoundError if required and missing."""
+        name = (self.subfolder / "config.json").as_posix()
+        path = self._resolve_files({"config": name if required else OptionalFile(name)}).get("config")
+        return self._read_config(path)
+
+    @staticmethod
+    def _read_config(path: Path | None) -> dict[str, object]:
+        if path is None:
+            return {}
+        config = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(config, dict):
+            raise InvalidModelTypeInConfigError(str(config))
+        return config
+
+    def resolve_metadata(self) -> dict[str, object]:
+        """Read the repository's model card, returning an empty dict if unavailable."""
+        try:
+            paths = self._resolve_files({"readme": OptionalFile("README.md")})
+        except (ImportError, OSError):
+            return {}
+        return self._read_metadata(paths.get("readme"))
+
+    @staticmethod
+    def _read_metadata(path: Path | None) -> dict[str, object]:
+        if path is None:
+            return {}
+        try:
+            from huggingface_hub import ModelCard  # noqa: PLC0415
+        except ImportError:
+            return {}
+
+        try:
+            card = ModelCard(path.read_text(encoding="utf-8"), ignore_metadata_errors=True)
+            return cast(dict[str, object], card.data.to_dict())  # type: ignore[no-untyped-call]
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def resolve_model(self, *, quantization: str | None = None) -> ModelFiles:
         """Locate the model files, downloading missing files when online.
 
         Args:
             quantization: Existing export variant, or `None` to use the default files.
 
         Returns:
-            Paths keyed by file role, plus `config` if `config.json` is present.
+            Local paths, parsed configuration and metadata from the resolved files.
 
         """
         if quantization is None:
             quantization = self.model_spec.quantization
-        try:
-            model_path = (
-                self.local_dir / self.subfolder
-                if self.local_dir
-                else self._download_model(quantization, local_files_only=True)
-            )
-            return self._resolve_model_files(model_path, quantization)
-        except FileNotFoundError:
-            if self.offline:
-                raise
-            return self._resolve_model_files(self._download_model(quantization, local_files_only=False), quantization)
+        config = (self.subfolder / "config.json").as_posix()
+        patterns: dict[str, FilePattern] = {"config": OptionalFile(config), "readme": OptionalFile("README.md")}
+        for role, pattern in self.model_spec.file_patterns(quantization).items():
+            if isinstance(pattern, OptionalFile):
+                patterns[role] = OptionalFile((self.subfolder / pattern.pattern).as_posix())
+            else:
+                patterns[role] = (self.subfolder / pattern).as_posix()
+        paths = self._resolve_files(patterns, extra=(config, (self.subfolder / "config.yaml").as_posix()))
+        return ModelFiles(paths, self._read_config(paths.get("config")), self._read_metadata(paths.get("readme")))

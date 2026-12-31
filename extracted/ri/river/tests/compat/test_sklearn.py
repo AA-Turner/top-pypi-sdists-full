@@ -58,6 +58,7 @@ def _implementation(native: IntoDataFrame | IntoSeries) -> nw.Implementation:
     [
         linear_model.LinearRegression(),
         linear_model.LogisticRegression(),
+        preprocessing.Normalizer(),
         preprocessing.StandardScaler(),
         cluster.KMeans(n_clusters=3, seed=42),
     ],
@@ -67,6 +68,14 @@ def _implementation(native: IntoDataFrame | IntoSeries) -> nw.Implementation:
 def test_river_to_sklearn_check_estimator(estimator: base.Estimator) -> None:
     skl_estimator = compat.convert_river_to_sklearn(estimator)
     estimator_checks.check_estimator(skl_estimator)
+
+
+def test_sklearn_clusterer_preserves_noise_label() -> None:
+    model = compat.River2SKLClusterer(cluster.TextClust(min_weight=2))
+    X = np.array([[1.0, 0.0]])
+
+    assert model.fit_predict(X).tolist() == [-1]
+    assert model.predict(X).tolist() == [-1]
 
 
 @pytest.mark.filterwarnings("ignore::sklearn.utils.estimator_checks.SkipTestWarning")
@@ -91,6 +100,7 @@ def test_not_fitted_still_works_regression(estimator: WrappedRegressor) -> None:
     assert isinstance(y_pred, pd.Series)
     assert len(y_pred) == len(X)
     assert (y_pred == 0).all()
+    assert y_pred.dtype == np.dtype(np.float64)
 
 
 @pytest.mark.parametrize(

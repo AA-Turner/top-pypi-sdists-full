@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: freqtrade
-Version: 2026.11
+Version: 2026.12
 Summary: Freqtrade - Crypto Trading Bot
 Author-email: Freqtrade Team <freqtrade@protonmail.com>
 License-Expression: GPL-3.0-only
@@ -17,6 +17,7 @@ Classifier: Programming Language :: Python :: 3 :: Only
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Operating System :: MacOS
 Classifier: Operating System :: Microsoft :: Windows
 Classifier: Operating System :: Unix
@@ -33,19 +34,18 @@ Requires-Dist: requests
 Requires-Dist: httpx>=0.24.1
 Requires-Dist: urllib3
 Requires-Dist: certifi>=2026.1.4
-Requires-Dist: jsonschema
 Requires-Dist: scipy
 Requires-Dist: numpy<3.0,>2.0
 Requires-Dist: pandas<4.0,>=3.0.0
 Requires-Dist: bottleneck>=1.5.0
-Requires-Dist: numexpr>=2.14.0
+Requires-Dist: numexpr>=2.14.0; python_version < "3.15"
 Requires-Dist: TA-Lib<0.9
 Requires-Dist: ft-pandas-ta
 Requires-Dist: technical
 Requires-Dist: tabulate
 Requires-Dist: pycoingecko>=3.2.0
 Requires-Dist: python-rapidjson
-Requires-Dist: orjson
+Requires-Dist: meteorjson[orjson]
 Requires-Dist: jinja2
 Requires-Dist: questionary
 Requires-Dist: prompt-toolkit
@@ -54,7 +54,7 @@ Requires-Dist: cloudpickle<4.0,>=3.1.2
 Requires-Dist: rich
 Requires-Dist: pyarrow; platform_machine != "armv7l"
 Requires-Dist: fastapi
-Requires-Dist: pydantic>=2.2.0
+Requires-Dist: pydantic>=2.14.0
 Requires-Dist: pyjwt
 Requires-Dist: websockets
 Requires-Dist: uvicorn
@@ -125,7 +125,7 @@ Dynamic: license-file
 [![Freqtrade CI](https://github.com/freqtrade/freqtrade/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/freqtrade/freqtrade/actions/workflows/ci.yml)
 [![DOI](https://joss.theoj.org/papers/10.21105/joss.04864/status.svg)](https://doi.org/10.21105/joss.04864)
 [![codecov](https://codecov.io/gh/freqtrade/freqtrade/branch/develop/graph/badge.svg?token=AD5BG3ATKI)](https://codecov.io/gh/freqtrade/freqtrade)
-[![Documentation](https://readthedocs.org/projects/freqtrade/badge/)](https://www.freqtrade.io)
+[![Documentation](https://img.shields.io/website?url=https%3A%2F%2Fwww.freqtrade.io&label=documentation)](https://www.freqtrade.io)
 [![Discord Server](https://img.shields.io/badge/Freqtrade_Discord-4E4E4E?logo=discord)](https://discord.gg/p7nuUNVfP7)
 
 Freqtrade is a free and open source crypto trading bot written in Python. It is designed to support all major exchanges and be controlled via Telegram or webUI. It contains backtesting, plotting and money management tools as well as strategy optimization by machine learning.
@@ -354,5 +354,5 @@ To run this bot we recommend you a cloud instance with a minimum of:
 - [pip](https://pip.pypa.io/en/stable/installing/)
 - [git](https://git-scm.com/book/en/v2/Getting-Started-Installing-Git)
 - [TA-Lib](https://ta-lib.github.io/ta-lib-python/)
-- [virtualenv](https://virtualenv.pypa.io/en/stable/installation.html) (Recommended)
+- [virtualenv](https://virtualenv.pypa.io/en/stable/how-to/install.html) (Recommended)
 - [Docker](https://www.docker.com/products/docker) (Recommended)

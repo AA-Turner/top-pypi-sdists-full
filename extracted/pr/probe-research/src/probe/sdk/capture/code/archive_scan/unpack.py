@@ -11,10 +11,12 @@ import time
 import zlib
 from typing import Any, BinaryIO, Iterator, NamedTuple
 
+from probe.generated.units import BYTES_PER_MIB
+
 #: Compressed bytes fed to a decompressor per step, and the most it may return
 #: per step: a small piece can expand ~1000x, so output is asked for in bounded pieces.
 _PIECE = 64 * 1024
-_MAX_OUT = 4 * 1024 * 1024
+_MAX_OUT = 4 * BYTES_PER_MIB
 _DECOMPRESS_ERRORS: tuple[type[Exception], ...] = (zlib.error, OSError, EOFError, lzma.LZMAError, ValueError)
 try:
     from compression.zstd import ZstdError  # Python 3.14: no kind of any of those
@@ -26,10 +28,10 @@ else:
 _TAR_BLOCK = 512
 #: A GNU long-name or pax header block tarfile reads whole into memory; a bigger one
 #: stops the read (a 0.78 MB `.tar.gz` can declare a 768 MiB name, T51 review).
-_MAX_TAR_HEADER_BYTES = 1024 * 1024
+_MAX_TAR_HEADER_BYTES = BYTES_PER_MIB
 #: What such blocks may keep in memory for one member, and the global ones for the archive: a chain of them, each
 #: under the cap, held 544 MB. Only a name and what places the bytes are kept, so a real archive keeps a few KB.
-_MAX_TAR_KEPT_BYTES = 2 * 1024 * 1024
+_MAX_TAR_KEPT_BYTES = 2 * BYTES_PER_MIB
 _TAR_LONG_HEADERS = (
     tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK, tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE
 )

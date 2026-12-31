@@ -1,3 +1,4 @@
+use crate::types::DateSystem;
 use crate::{
     formatter::{self, format::Formatted},
     locale::get_locale,
@@ -137,6 +138,85 @@ pub fn to_excel_precision_str(value: f64) -> String {
     to_precision_str(value, 15)
 }
 
+/// Converts a number to text the way Excel does when a formula needs a
+/// number as a string: the `&` operator, CONCAT, TEXTJOIN, ... It keeps at
+/// most 15 significant digits and uses plain decimal notation while the
+/// plain representation (sign excluded) fits within Excel's 20-character
+/// window; otherwise it switches to scientific notation:
+/// ```
+///     use ironcalc_base::number_format::number_to_text;
+///     assert_eq!(number_to_text(1.0 / 3.0), "0.333333333333333");
+///     assert_eq!(number_to_text(0.1 + 0.2), "0.3");
+///     assert_eq!(number_to_text(1e-7), "0.0000001");
+///     assert_eq!(number_to_text(1e19), "10000000000000000000");
+///     assert_eq!(number_to_text(1e-15), "0.000000000000001");
+///     assert_eq!(number_to_text(1e-19), "1E-19");
+///     assert_eq!(number_to_text(1e-20), "1E-20");
+///     assert_eq!(number_to_text(1e20), "1E+20");
+///     assert_eq!(number_to_text(1.23456789012346e21), "1.23456789012346E+21");
+///     assert_eq!(number_to_text(1.23456789012346e17), "123456789012346000");
+/// ```
+pub fn number_to_text(value: f64) -> String {
+    if !value.is_finite() {
+        return format!("{value}");
+    }
+    if value == 0.0 {
+        return "0".to_string();
+    }
+    // 15 significant digits: "-1.23450000000000e5"
+    let formatted = format!("{value:.14e}");
+    let Some((mantissa, exponent)) = formatted.split_once('e') else {
+        return formatted;
+    };
+    let Ok(exponent) = exponent.parse::<i32>() else {
+        return formatted;
+    };
+    let (sign, mantissa) = match mantissa.strip_prefix('-') {
+        Some(mantissa) => ("-", mantissa),
+        None => ("", mantissa),
+    };
+    // The significant digits, without the decimal point or trailing zeros.
+    // There is always at least one since the value is not zero.
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let digits = digits.trim_end_matches('0');
+
+    // Excel uses plain decimal notation while the plain representation
+    // (sign excluded) fits its 20-character window and switches to
+    // scientific notation otherwise.
+    let plain_len: i32 = if exponent >= 0 {
+        if digits.len() as i32 <= exponent + 1 {
+            exponent + 1
+        } else {
+            digits.len() as i32 + 1
+        }
+    } else {
+        digits.len() as i32 - exponent + 1
+    };
+    if plain_len > 20 {
+        let mantissa = if digits.len() > 1 {
+            format!("{}.{}", &digits[..1], &digits[1..])
+        } else {
+            digits.to_string()
+        };
+        let exponent_sign = if exponent < 0 { '-' } else { '+' };
+        return format!("{sign}{mantissa}E{exponent_sign}{:02}", exponent.abs());
+    }
+    if exponent < 0 {
+        let zeros = "0".repeat((-exponent - 1) as usize);
+        return format!("{sign}0.{zeros}{digits}");
+    }
+    let integer_len = exponent as usize + 1;
+    if digits.len() <= integer_len {
+        let zeros = "0".repeat(integer_len - digits.len());
+        return format!("{sign}{digits}{zeros}");
+    }
+    format!(
+        "{sign}{}.{}",
+        &digits[..integer_len],
+        &digits[integer_len..]
+    )
+}
+
 pub fn to_excel_precision(value: f64, precision: usize) -> f64 {
     if !value.is_finite() {
         return value;
@@ -170,7 +250,12 @@ pub fn to_precision_str(value: f64, precision: usize) -> String {
     text.to_string()
 }
 
-pub fn format_number(value: f64, format_code: &str, locale: &str) -> Formatted {
+pub fn format_number(
+    value: f64,
+    format_code: &str,
+    locale: &str,
+    date_system: DateSystem,
+) -> Formatted {
     let locale = match get_locale(locale) {
         Ok(l) => l,
         Err(_) => {
@@ -181,7 +266,7 @@ pub fn format_number(value: f64, format_code: &str, locale: &str) -> Formatted {
             }
         }
     };
-    formatter::format::format_number(value, format_code, locale)
+    formatter::format::format_number(value, format_code, locale, date_system)
 }
 
 #[cfg(test)]
@@ -235,7 +320,7 @@ mod tests {
             5, 6, 7, 8, 11, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 48, 49,
         ] {
             let code = get_num_fmt(id, &[]);
-            let out = format_number(1234.5, &code, "en");
+            let out = format_number(1234.5, &code, "en", DateSystem::IronCalc);
             if out.error.is_some() || out.text.contains("#VALUE!") || out.text.contains("#ERROR!") {
                 failures.push((id, code, out.text, out.error));
             }
@@ -249,7 +334,7 @@ mod tests {
     // The specific regression: id 39 formats 175000 as a grouped 2-decimal number, not `#VALUE!`.
     #[test]
     fn id_39_formats_currency_value() {
-        let out = format_number(175000.0, &get_num_fmt(39, &[]), "en");
+        let out = format_number(175000.0, &get_num_fmt(39, &[]), "en", DateSystem::IronCalc);
         assert!(out.error.is_none());
         assert!(out.text.contains("175,000.00"), "got {:?}", out.text);
     }

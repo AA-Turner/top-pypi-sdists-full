@@ -8,6 +8,7 @@ import shutil
 import time
 
 from probe.foundation.durable.durable import AppendLockBusy
+from probe.generated.units import BYTES_PER_GIB, BYTES_PER_MIB
 from probe.sdk.delivery.status_fields import StatusField
 
 
@@ -26,7 +27,7 @@ def _inline_hash_max() -> int:
                 "expected an integer byte count",
                 stacklevel=2,
             )
-    return 256 * 1024 * 1024
+    return 256 * BYTES_PER_MIB
 
 
 #: 11A -- files at or under this size hash (and presign-ping) inline at
@@ -57,12 +58,12 @@ def _min_free_bytes() -> int | None:
 #: (unless that is over a quarter of the volume) and never over 2 GiB. A fixed 2 GiB floor
 #: refused every write on a small pod volume or a laptop with 1.9 GiB free while the network
 #: was fine (live: 0 of 30 points arrived).
-_FLOOR_CEILING = 2 * 1024 * 1024 * 1024
-_FLOOR_MINIMUM = 256 * 1024 * 1024
+_FLOOR_CEILING = 2 * BYTES_PER_GIB
+_FLOOR_MINIMUM = 256 * BYTES_PER_MIB
 _FLOOR_FRACTION = 0.05
 #: The floor for small ops (metrics, samples, spans: ~1 KB each) without an override (B-4). The volume-scaled floor
 #: above prices blob staging; applied to every write it dropped data that fit a million times over.
-DATA_FLOOR_BYTES = 16 * 1024 * 1024
+DATA_FLOOR_BYTES = 16 * BYTES_PER_MIB
 
 
 def free_floor(directory: str | Path) -> int:

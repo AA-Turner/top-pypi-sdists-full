@@ -42,11 +42,12 @@ import json
 import logging
 import os
 import shutil
-import threading
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+
+from agntspace.infra.atomic_file import write_text_atomic
 
 log = logging.getLogger(__name__)
 
@@ -360,21 +361,16 @@ class DefaultsSync:
         writers never truncate each other's tmp, and a bounded back-off on
         the Windows sharing-violation window (WinError 32) of ``os.replace``.
         The tmp never outlives the call: on success the replace consumed it,
-        on failure it is removed before the error propagates."""
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")
-        tmp.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
-        try:
-            for attempt in range(_REPLACE_ATTEMPTS):
-                try:
-                    os.replace(tmp, path)
-                    return
-                except PermissionError:
-                    if attempt == _REPLACE_ATTEMPTS - 1:
-                        raise
-                    time.sleep(_REPLACE_BACKOFF_S * (2**attempt))
-        finally:
-            tmp.unlink(missing_ok=True)
+        on failure it is removed before the error propagates. The loop lives
+        in ``infra/atomic_file.py`` since 2026-12-27, shared with the
+        continuous-learning lessons store; this module's constants are read
+        at call time so they stay the knobs for this file."""
+        write_text_atomic(
+            path,
+            json.dumps(data, indent=2, sort_keys=True),
+            attempts=_REPLACE_ATTEMPTS,
+            backoff_s=_REPLACE_BACKOFF_S,
+        )
 
     def _load_manifest(self) -> dict[str, str]:
         return self._load_json(self._manifest_path)

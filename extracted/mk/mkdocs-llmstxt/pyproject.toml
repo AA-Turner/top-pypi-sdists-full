@@ -15,7 +15,7 @@ license-files = [
     "LICENSE",
 ]
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.11.5"
 keywords = []
 dynamic = []
 classifiers = [
@@ -28,6 +28,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Documentation",
     "Topic :: Software Development",
     "Topic :: Utilities",
@@ -37,14 +38,14 @@ dependencies = [
     "beautifulsoup4>=4.12",
     "markdownify>=0.14",
     "mdformat>=0.7.21",
-    "mdformat-tables>=1.0",
+    "mdformat-gfm>=1.0",
 ]
-version = "0.5.1"
+version = "0.5.2"
 
 [project.urls]
 Homepage = "https://pawamoy.github.io/mkdocs-llmstxt"
 Documentation = "https://pawamoy.github.io/mkdocs-llmstxt"
-Changelog = "https://pawamoy.github.io/mkdocs-llmstxt/changelog"
+Changelog = "https://pawamoy.github.io/mkdocs-llmstxt/latest/changelog/"
 Repository = "https://github.com/pawamoy/mkdocs-llmstxt"
 Issues = "https://github.com/pawamoy/mkdocs-llmstxt/issues"
 Discussions = "https://github.com/pawamoy/mkdocs-llmstxt/discussions"
@@ -89,7 +90,6 @@ default-groups = [
 [dependency-groups]
 maintain = [
     "git-changelog>=2.5",
-    "twine>=5.1",
     "yore>=0.3.3",
 ]
 ci = [
@@ -106,9 +106,9 @@ ci = [
     "zizmor>=1.0",
 ]
 docs = [
-    "ghp-import>=2.1",
     "markdown-callouts>=0.4",
     "markdown-exec>=1.8",
+    "mike @ git+https://github.com/squidfunk/mike.git@2d4ad799442f4592db8ad53b179bfb33db8c69ac",
     "mkdocstrings[python]>=0.29",
-    "zensical>=0.0.21",
+    "zensical>=0.1",
 ]

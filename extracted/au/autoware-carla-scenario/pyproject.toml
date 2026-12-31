@@ -1,6 +1,6 @@
 [project]
 name = "autoware-carla-scenario"
-version = "37.4.3"
+version = "37.17.1"
 description = "CARLA scenario testing framework for Autoware"
 readme = "README.md"
 license = "Apache-2.0"
@@ -18,9 +18,9 @@ classifiers = [
     "Topic :: Scientific/Engineering",
 ]
 dependencies = [
-    "typesafe-carla==1.6.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
-    "mini-carla==1.6.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
-    "roadgen>=0.48.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "typesafe-carla==1.8.1; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "mini-carla==1.8.1; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
+    "roadgen>=0.69.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')",
     "lxml>=5.0",
     "pillow>=10.0",
     "numpy>=1.21",
@@ -49,7 +49,7 @@ dependencies = [
     "scipy>=1.10",
     "sentry-sdk>=2.20,<4",
     "detect-secrets>=1.5; sys_platform != 'emscripten'",
-    "hilspy>=0.19.5,<0.20; sys_platform != 'emscripten'",
+    "hilspy>=0.22,<0.23; sys_platform != 'emscripten'",
 ]
 
 [[project.authors]]
@@ -69,10 +69,10 @@ sumo = [
     "libsumo>=1.23",
     "sumolib>=1.23",
     "traci>=1.23",
-    "roadgen>=0.48.0",
+    "roadgen>=0.69.2",
     "rtree>=1.0",
 ]
-map = ["roadgen>=0.48.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')"]
+map = ["roadgen>=0.69.2; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')"]
 ros2 = ["cyclonedds>=11.0.1; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version < '3.14'"]
 rerun = [
     "autoware-carla-scenario-rerun>=0.5,<0.6",
@@ -87,12 +87,16 @@ t4 = [
     "mcap>=1.2,<2",
     "mcap-ros2-support>=0.5,<0.8",
 ]
-hils = ["hilspy>=0.19.5,<0.20; sys_platform != 'emscripten'"]
+hils = ["hilspy>=0.22,<0.23; sys_platform != 'emscripten'"]
 hils-setup = [
     "autoware-carla-scenario[hils]",
-    "hilspy>=0.19.5,<0.20",
+    "hilspy>=0.22,<0.23",
     "ansible-runner>=2.4",
     "ansible-core>=2.15",
+]
+virtual-ecu = [
+    "autoware-carla-scenario[hils]",
+    "hilspy[ecu]>=0.22,<0.23",
 ]
 pack = ["carla-pack-registry>=0.6,<0.7"]
 agent = [
@@ -100,7 +104,7 @@ agent = [
     "websockets>=14",
 ]
 viewer = ["autoware-carla-scenario-rerun[viewer]>=0.5,<0.6"]
-mini-carla = ["mini-carla==1.6.0; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')"]
+mini-carla = ["mini-carla==1.8.1; sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')"]
 
 [project.scripts]
 scenario = "autoware_carla_scenario.examples.run:main"

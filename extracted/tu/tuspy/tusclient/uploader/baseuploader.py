@@ -1,19 +1,42 @@
-from typing import Optional, IO, Dict, Tuple, TYPE_CHECKING, Union
+from typing import Any, Optional, IO, Dict, Tuple, TYPE_CHECKING, Union
 import os
 import re
 from base64 import b64encode
+from urllib.parse import urljoin, urlsplit
 from sys import maxsize as MAXSIZE
 import hashlib
+import struct
+import zlib
 
 import requests
 
 from tusclient.exceptions import TusCommunicationError
-from tusclient.request import TusRequest, catch_requests_error
+from tusclient.request import TusRequest, catch_requests_error, parse_offset
 from tusclient.fingerprint import fingerprint, interface
 from tusclient.storage.interface import Storage
 
 if TYPE_CHECKING:
     from tusclient.client import TusClient
+
+
+def _crc32(data=b""):
+    return struct.pack(">I", zlib.crc32(data) & 0xFFFFFFFF)
+
+
+def _crc32c(data=b""):
+    try:
+        import google_crc32c
+    except ImportError as error:
+        raise ImportError(
+            "CRC32C checksum support requires the optional google-crc32c "
+            "dependency. Install it with \"pip install 'tuspy[crc32c]'\"."
+        ) from error
+
+    return google_crc32c.Checksum(data).digest()
+
+
+def _digest(factory):
+    return lambda data=b"": factory(data).digest()
 
 
 class BaseUploader:
@@ -68,11 +91,20 @@ class BaseUploader:
         - fingerprinter (<tusclient.fingerprint.interface.Fingerprint>):
             An implementation of <tusclient.fingerprint.interface.Fingerprint> which is an API to generate
             a unique fingerprint for the uploaded file. This is used for url storage when resumability is enabled.
-            if store_url is set to true, the default fingerprint module (<tusclient.fingerprint.fingerprint.Fingerprint>)
+            if store_url is set to true, the default fingerprint module (<tusclient.fingerprint.fingerprint.UploadFingerprint>)
             would be used. But you can set your own custom fingerprint module by passing it to the constructor.
+            Use <tusclient.fingerprint.fingerprint.Fingerprint> to also recognise files that were moved or copied. It
+            mixes up different files with the same size and the same first 64 KB.
         - upload_checksum (bool):
             Whether or not to supply the Upload-Checksum header along with each
             chunk. Defaults to False.
+        - checksum_algorithm (str):
+            The checksum algorithm to use. Supported values are crc32, crc32c,
+            md5, sha1, sha256, and sha512. Defaults to sha1.
+        - upload_length_deferred (bool):
+            Whether or not to declare the upload length when finished reading the file stream instead of when the upload is started. This is useful
+            when uploading from a streaming resource, where the total file size isn't available when the upload is created
+            but only becomes known when the stream finishes. The server must support the `creation-defer-length` extension.
 
     :Constructor Args:
         - file_path (str)
@@ -89,14 +121,24 @@ class BaseUploader:
         - url_storage (Optinal [<tusclient.storage.interface.Storage>])
         - fingerprinter (Optional [<tusclient.fingerprint.interface.Fingerprint>])
         - upload_checksum (Optional[bool])
+        - checksum_algorithm (Optional[str])
+        - upload_length_deferred (Optional[bool])
     """
 
     DEFAULT_HEADERS = {"Tus-Resumable": "1.0.0"}
     DEFAULT_CHUNK_SIZE = MAXSIZE
-    CHECKSUM_ALGORITHM_PAIR = (
-        "sha1",
-        hashlib.sha1,
-    )
+    DEFAULT_CHECKSUM_ALGORITHM = "sha1"
+    CHECKSUM_ALGORITHMS = {
+        "crc32": _crc32,
+        "crc32c": _crc32c,
+        "md5": _digest(hashlib.md5),
+        "sha1": _digest(hashlib.sha1),
+        "sha256": _digest(hashlib.sha256),
+        "sha512": _digest(hashlib.sha512),
+    }
+
+    # The requests module has the same methods as a requests.Session.
+    session = requests  # type: Any
 
     def __init__(
         self,
@@ -114,6 +156,8 @@ class BaseUploader:
         url_storage: Optional[Storage] = None,
         fingerprinter: Optional[interface.Fingerprint] = None,
         upload_checksum=False,
+        checksum_algorithm: Optional[str] = None,
+        upload_length_deferred=False,
     ):
         if file_path is None and file_stream is None:
             raise ValueError("Either 'file_path' or 'file_stream' cannot be None.")
@@ -126,16 +170,35 @@ class BaseUploader:
                 "Please specify a storage instance to enable resumablility."
             )
 
+        checksum_algorithm_name = (
+            self.DEFAULT_CHECKSUM_ALGORITHM
+            if checksum_algorithm is None
+            else checksum_algorithm
+        )
+        try:
+            checksum_algorithm_impl = self.CHECKSUM_ALGORITHMS[checksum_algorithm_name]
+        except KeyError:
+            supported_algorithms = ", ".join(sorted(self.CHECKSUM_ALGORITHMS))
+            raise ValueError(
+                "Unsupported checksum algorithm '{}'. Supported algorithms: {}.".format(
+                    checksum_algorithm_name, supported_algorithms
+                )
+            )
+
         self.verify_tls_cert = verify_tls_cert
         self.file_path = file_path
         self.file_stream = file_stream
-        self.stop_at = self.get_file_size()
+        self.file_size = self.get_file_size() if not upload_length_deferred else None
+        self.stop_at = self.file_size
+        self.upload_length_deferred = upload_length_deferred
         self.client = client
         self.metadata = metadata or {}
         self.metadata_encoding = metadata_encoding
         self.store_url = store_url
         self.url_storage = url_storage
-        self.fingerprinter = fingerprinter or fingerprint.Fingerprint()
+        if fingerprinter is None:
+            fingerprinter = fingerprint.UploadFingerprint(client.url if client else "")
+        self.fingerprinter = fingerprinter
         self.offset = 0
         self.url = None
         self.__init_url_and_offset(url)
@@ -143,12 +206,11 @@ class BaseUploader:
         self.retries = retries
         self.request = None
         self._retried = 0
+        self._offset_unknown = False
         self.retry_delay = retry_delay
         self.upload_checksum = upload_checksum
-        (
-            self.__checksum_algorithm_name,
-            self.__checksum_algorithm,
-        ) = self.CHECKSUM_ALGORITHM_PAIR
+        self.__checksum_algorithm_name = checksum_algorithm_name
+        self.__checksum_algorithm = checksum_algorithm_impl
 
     def get_headers(self):
         """
@@ -161,7 +223,10 @@ class BaseUploader:
     def get_url_creation_headers(self):
         """Return headers required to create upload url"""
         headers = self.get_headers()
-        headers["upload-length"] = str(self.get_file_size())
+        if self.upload_length_deferred:
+            headers["upload-defer-length"] = "1"
+        else:
+            headers["upload-length"] = str(self.file_size)
         headers["upload-metadata"] = ",".join(self.encode_metadata())
         return headers
 
@@ -182,7 +247,12 @@ class BaseUploader:
         """The client certificate used for the configured client"""
         return self.client.client_cert if self.client is not None else None
 
-    @catch_requests_error
+    @property
+    def _requests_verify(self):
+        # With None instead of True, requests uses the setting of the session,
+        # which may be the path of a custom CA bundle.
+        return None if self.verify_tls_cert is True else self.verify_tls_cert
+
     def get_offset(self):
         """
         Return offset from tus server.
@@ -190,16 +260,39 @@ class BaseUploader:
         This is different from the instance attribute 'offset' because this makes an
         http request to the tus server to retrieve the offset.
         """
-        resp = requests.head(
-            self.url, headers=self.get_headers(), verify=self.verify_tls_cert, cert=self.client_cert
+        return self._request_offset(self.get_headers())
+
+    @catch_requests_error
+    def _request_offset(self, headers):
+        resp = self.session.head(
+            self.url,
+            headers=headers,
+            verify=self._requests_verify,
+            cert=self.client_cert,
+            # Like for PATCH requests. This is not the default for HEAD.
+            allow_redirects=True,
         )
-        offset = resp.headers.get("upload-offset")
-        if offset is None:
+        offset = parse_offset(resp.headers)
+        if offset is None or not 200 <= resp.status_code < 300:
             msg = "Attempt to retrieve offset fails with status {}".format(
                 resp.status_code
             )
             raise TusCommunicationError(msg, resp.status_code, resp.content)
-        return int(offset)
+        length = resp.headers.get("upload-length", "")
+        if (
+            self.upload_length_deferred
+            and "upload-defer-length" not in resp.headers
+            and length.isdecimal()
+        ):
+            # The server got the length from an interrupted request. It may
+            # reject the length if we send it again.
+            self._set_final_length(int(length))
+        return offset
+
+    def _set_final_length(self, length: int):
+        self.upload_length_deferred = False
+        self.file_size = length
+        self.stop_at = length if self.stop_at is None else min(self.stop_at, length)
 
     def encode_metadata(self):
         """
@@ -227,6 +320,7 @@ class BaseUploader:
         If resumability is enabled, this would try to get the url from storage if available,
         otherwise it would request a new upload url from the tus server.
         """
+        key = None
         if url:
             self.set_url(url)
 
@@ -235,11 +329,45 @@ class BaseUploader:
             self.set_url(self.url_storage.get_item(key))
 
         if self.url:
-            self.offset = self.get_offset()
+            try:
+                self.offset = self.get_offset()
+            except TusCommunicationError as error:
+                # Special cases where url is still considered valid with given response code.
+                special_case_codes = [423]
+                # Process case where stored url is no longer valid.
+                if (
+                    key
+                    and error.status_code is not None
+                    and 400 <= error.status_code <= 499
+                    and error.status_code not in special_case_codes
+                ):
+                    self.url = None
+                    self.url_storage.remove_item(key)
+                else:
+                    raise error
 
     def _get_fingerprint(self):
-        with self.get_file_stream() as stream:
+        stream = self.get_file_stream()
+        try:
             return self.fingerprinter.get_fingerprint(stream)
+        finally:
+            # The caller's own stream is still needed for the upload.
+            if stream is not self.file_stream:
+                stream.close()
+
+    def _get_upload_url(self, location: str):
+        """
+        Return the absolute URL for the Location header of a new upload.
+
+        Credentials in the server URL are kept if the upload is on the same
+        server, no matter if the location is relative or absolute.
+        """
+        url = urljoin(self.client.url, location)
+        server, upload = urlsplit(self.client.url), urlsplit(url)
+        host = server.netloc.rpartition("@")[2]
+        if (upload.scheme, upload.netloc.lower()) == (server.scheme, host.lower()):
+            url = upload._replace(netloc=server.netloc).geturl()
+        return url
 
     def set_url(self, url: str):
         """Set the upload URL"""
@@ -248,12 +376,31 @@ class BaseUploader:
             key = self._get_fingerprint()
             self.url_storage.set_item(key, url)
 
+    def _advance_offset(self):
+        """
+        Use the offset of the last response, if _do_request() did not do that.
+
+        Before 1.2.0, it did not have to, so subclasses may rely on this.
+        """
+        # The request of a subclass may not have these attributes.
+        offset = parse_offset(getattr(self.request, "response_headers", {}))
+        if offset is not None and self.offset == getattr(
+            self.request, "_offset", self.offset
+        ):
+            self.offset = offset
+
+    def _limit_stop_at(self, stop_at: Optional[int]):
+        if self.file_size is None:
+            return stop_at or None
+        return min(stop_at or self.file_size, self.file_size)
+
     def get_request_length(self):
         """
         Return length of next chunk upload.
         """
-        remainder = self.stop_at - self.offset
-        return self.chunk_size if remainder > self.chunk_size else remainder
+        if self.stop_at is None:
+            return self.chunk_size
+        return min(self.chunk_size, self.stop_at - self.offset)
 
     def get_file_stream(self):
         """

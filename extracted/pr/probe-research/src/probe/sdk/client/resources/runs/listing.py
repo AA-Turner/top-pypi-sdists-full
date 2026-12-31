@@ -8,6 +8,14 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from probe.generated.api_paths import (
+    ARTIFACT_MOVE,
+    PROJECT_EXPERIMENT_ARTIFACTS,
+    RUNS,
+    RUNS_COUNTS,
+    RUN_ARTIFACTS,
+)
+
 from .... import errors
 from ....artifact.listing import read_artifact_rows
 from ....values.tags import canonical_tags
@@ -166,7 +174,7 @@ class RunListingMixin:
             parameters["limit"] = limit
         if cursor:
             parameters["cursor"] = cursor
-        page = self.transport.get_page("/v1/runs", params=parameters or None)
+        page = self.transport.get_page(RUNS, params=parameters or None)
         self._check_run_rows(page.items, parameters)
         return RunsPage(
             items=page.items, next_cursor=page.next_cursor, headers=page.headers,
@@ -232,7 +240,7 @@ class RunListingMixin:
             yield from sort_runs(rows, run_order)
 
     def _walk_run_pages(self, query: dict) -> Iterator[dict]:
-        for row in iter_pages(self.transport, "/v1/runs", query):
+        for row in iter_pages(self.transport, RUNS, query):
             self._check_run_rows([row], query)
             yield row
 
@@ -241,7 +249,7 @@ class RunListingMixin:
         rows = list(self._walk_run_pages(query | {"limit": RUN_PAGE_LIMIT}))
         if len(rows) >= RUN_PAGE_LIMIT:
             asked = {name: value for name, value in query.items() if name not in ("view", "latest_metrics")}
-            total = self.transport.get("/v1/runs/counts", params=asked)["total"]
+            total = self.transport.get(RUNS_COUNTS, params=asked)["total"]
             if total > len(rows):
                 raise errors.RosError(
                     f"{total} runs are named like {query['query']!r}, and a name search lists only the best {len(rows)}; "
@@ -278,7 +286,7 @@ class RunListingMixin:
             exclude_origin_session=exclude_origin_session, include_lineage_descendants=include_lineage_descendants,
             filter=filter, owner=owner, since=since, until=until, name_query=query,
         )
-        return self.transport.get("/v1/runs/counts", params=parameters or None)
+        return self.transport.get(RUNS_COUNTS, params=parameters or None)
 
     def _build_runs_query(
         self,
@@ -388,7 +396,7 @@ class RunListingMixin:
         }
         return read_artifact_rows(
             lambda query: self.transport.request(
-                "GET", f"/v1/runs/{run_id}/artifacts", params=query, idempotent=True
+                "GET", RUN_ARTIFACTS.format(run_ref=run_id), params=query, idempotent=True
             ),
             params,
         )
@@ -407,14 +415,14 @@ class RunListingMixin:
         if target_id is not None:
             body["target_id"] = target_id
         if can_queue:
-            return self.write("POST", f"/v1/artifacts/{artifact_id}/move", body)
-        return self.transport.post(f"/v1/artifacts/{artifact_id}/move", body)
+            return self.write("POST", ARTIFACT_MOVE.format(artifact_id=artifact_id), body)
+        return self.transport.post(ARTIFACT_MOVE.format(artifact_id=artifact_id), body)
 
     def list_experiment_artifacts(
         self, experiment_id: str, *, project_id: str | None = None
     ) -> list[dict]:
         return self._on_experiment(
-            lambda p, e: self.transport.get(f"/v1/projects/{p}/experiments/{e}/artifacts"),
+            lambda p, e: self.transport.get(PROJECT_EXPERIMENT_ARTIFACTS.format(project_ref=p, experiment_ref=e)),
             experiment_id,
             project_id,
         )

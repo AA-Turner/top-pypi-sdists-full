@@ -1,54 +1,480 @@
-Metadata-Version: 2.5
+Metadata-Version: 2.4
 Name: kerykeion
-Version: 6.1.2
-Summary: Astrological calculations and SVG charts using independent LibEphemeris and NASA/JPL ephemerides.
-Project-URL: Homepage, https://www.kerykeion.net/
-Project-URL: Repository, https://github.com/g-battaglia/kerykeion
-Project-URL: Documentation, https://www.kerykeion.net/python-library/docs/v6/
-Project-URL: Changelog, https://github.com/g-battaglia/kerykeion/blob/main/CHANGELOG.md
-Project-URL: Issues, https://github.com/g-battaglia/kerykeion/issues
-Author-email: Giacomo Battaglia <kerykeion.astrology@gmail.com>
-License: AGPL-3.0
-License-File: AUTHORS
-License-File: LICENSE
-License-File: NOTICE
-Keywords: astrology,astrology calculations,astrology calculator,astrology library,astrology transits,astronomical algorithms,birth chart,ephemeris,houses of astrology,natal chart,planetary aspects,svg charts,synastry,zodiac,zodiac signs
-Classifier: Development Status :: 5 - Production/Stable
-Classifier: Intended Audience :: Developers
-Classifier: Intended Audience :: Information Technology
-Classifier: Intended Audience :: Science/Research
-Classifier: License :: OSI Approved :: GNU Affero General Public License v3
-Classifier: Operating System :: OS Independent
-Classifier: Programming Language :: Python :: 3 :: Only
+Version: 7.0.0
+Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
-Classifier: Topic :: Religion
+Classifier: Programming Language :: Rust
 Classifier: Topic :: Scientific/Engineering :: Astronomy
-Classifier: Topic :: Scientific/Engineering :: Visualization
-Classifier: Topic :: Software Development
-Classifier: Topic :: Software Development :: Libraries
-Classifier: Topic :: Software Development :: Libraries :: Python Modules
-Classifier: Typing :: Typed
-Requires-Python: >=3.12
-Requires-Dist: certifi>=2026.10.18
-Requires-Dist: libephemeris==4.2.0
 Requires-Dist: pydantic>=2.5
-Requires-Dist: requests-cache>=1.2.1
-Requires-Dist: requests>=2.33.0
 Requires-Dist: simple-ascii-tables>=1.0.0
-Requires-Dist: svg-polish>=1.0.1
 Requires-Dist: typing-extensions>=4.12.2
-Requires-Dist: tzdata>=2025.2
-Requires-Dist: urllib3>=2.8.0
-Provides-Extra: all
-Requires-Dist: kerykeion-cli; extra == 'all'
-Requires-Dist: pyswisseph>=2.10.3.1; extra == 'all'
+Requires-Dist: kerykeion-cli==7.0.0 ; extra == 'cli'
 Provides-Extra: cli
-Requires-Dist: kerykeion-cli; extra == 'cli'
-Provides-Extra: swiss
-Requires-Dist: pyswisseph>=2.10.3.1; extra == 'swiss'
-Description-Content-Type: text/markdown
+License-File: LICENSE
+License-File: assets/NOTICE
+License-File: assets/LOCAL-NOTICE.txt
+License-File: assets/PLATFORM-TIME-NOTICE.txt
+License-File: assets/licenses/CPython-3.12.13-LICENSE.txt
+License-File: assets/licenses/CPython-3.12.13-datetime-NOTICE.txt
+License-File: assets/licenses/CPython-3.12.13-sqlite-util-NOTICE.txt
+License-File: assets/licenses/CPython-3.12.13-unicode-string-NOTICE.txt
+License-File: assets/licenses/CPython-3.13.15-LICENSE.txt
+License-File: assets/licenses/CPython-3.14.7-LICENSE.txt
+License-File: assets/licenses/NotoSans-OFL.txt
+License-File: assets/licenses/NotoSansSymbols2-OFL.txt
+License-File: assets/licenses/OpenSSL-3.6.4-AUTHORS.md
+License-File: assets/licenses/OpenSSL-3.6.4-LICENSE.txt
+License-File: assets/licenses/RustStandardLibrary-COPYRIGHT.html
+License-File: assets/licenses/SimpleAsciiTables-MIT.txt
+License-File: assets/licenses/SvgPolish-LICENSE.txt
+License-File: assets/licenses/SvgPolish-NOTICE.txt
+License-File: assets/licenses/SwissEphemeris-LICENSE.txt
+License-File: assets/licenses/Unicode-16.0.0-LICENSE.txt
+License-File: assets/licenses/Unicode-UCD-3.2.0-15.0.0-NOTICES.txt
+License-File: assets/licenses/charset-normalizer-3.5.2-LICENSE.txt
+License-File: assets/licenses/requests-2.34.2-LICENSE
+License-File: assets/licenses/requests-2.34.2-NOTICE
+License-File: assets/licenses/requests-cache-1.3.3-LICENSE
+License-File: assets/licenses/url-normalize-3.0.1-LICENSE
+License-File: assets/licenses/urllib3-2.8.0-LICENSE.txt
+License-File: assets/licenses/rust/adler2-2.0.1/LICENSE-0BSD.txt
+License-File: assets/licenses/rust/adler2-2.0.1/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/adler2-2.0.1/LICENSE-MIT.txt
+License-File: assets/licenses/rust/aho-corasick-1.1.5/COPYING.txt
+License-File: assets/licenses/rust/aho-corasick-1.1.5/LICENSE-MIT.txt
+License-File: assets/licenses/rust/android_system_properties-0.1.6/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/android_system_properties-0.1.6/LICENSE-MIT.txt
+License-File: assets/licenses/rust/arc-swap-1.9.3/LICENSE-APACHE
+License-File: assets/licenses/rust/arc-swap-1.9.3/LICENSE-MIT
+License-File: assets/licenses/rust/autocfg-1.5.1/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/autocfg-1.5.1/LICENSE-MIT.txt
+License-File: assets/licenses/rust/base64-0.22.1/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/base64-0.22.1/LICENSE-MIT.txt
+License-File: assets/licenses/rust/base64-0.23.1/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/base64-0.23.1/LICENSE-MIT.txt
+License-File: assets/licenses/rust/bigdecimal-0.4.11/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/bigdecimal-0.4.11/LICENSE-MIT.txt
+License-File: assets/licenses/rust/bitflags-2.13.2/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/bitflags-2.13.2/LICENSE-MIT.txt
+License-File: assets/licenses/rust/blake2-0.10.6/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/blake2-0.10.6/LICENSE-MIT.txt
+License-File: assets/licenses/rust/block-buffer-0.10.4/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/block-buffer-0.10.4/LICENSE-MIT.txt
+License-File: assets/licenses/rust/block-buffer-0.12.1/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/block-buffer-0.12.1/LICENSE-MIT.txt
+License-File: assets/licenses/rust/bumpalo-3.20.3/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/bumpalo-3.20.3/LICENSE-MIT.txt
+License-File: assets/licenses/rust/bytemuck-1.25.2/LICENSE-APACHE
+License-File: assets/licenses/rust/bytemuck-1.25.2/LICENSE-MIT
+License-File: assets/licenses/rust/bytemuck-1.25.2/LICENSE-ZLIB
+License-File: assets/licenses/rust/bytes-1.12.1/LICENSE.txt
+License-File: assets/licenses/rust/cc-1.4.7/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/cc-1.4.7/LICENSE-MIT.txt
+License-File: assets/licenses/rust/cfg-if-1.0.5/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/cfg-if-1.0.5/LICENSE-MIT.txt
+License-File: assets/licenses/rust/chrono-0.4.42/LICENSE.txt
+License-File: assets/licenses/rust/chrono-0.4.45/LICENSE.txt.txt
+License-File: assets/licenses/rust/chrono-tz-0.10.4/LICENSE.txt
+License-File: assets/licenses/rust/const-oid-0.10.2/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/const-oid-0.10.2/LICENSE-MIT.txt
+License-File: assets/licenses/rust/core-foundation-sys-0.8.7/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/core-foundation-sys-0.8.7/LICENSE-MIT.txt
+License-File: assets/licenses/rust/cpufeatures-0.3.1/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/cpufeatures-0.3.1/LICENSE-MIT.txt
+License-File: assets/licenses/rust/crc32fast-1.5.2/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/crc32fast-1.5.2/LICENSE-MIT.txt
+License-File: assets/licenses/rust/crypto-common-0.1.7/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/crypto-common-0.1.7/LICENSE-MIT.txt
+License-File: assets/licenses/rust/crypto-common-0.2.2/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/crypto-common-0.2.2/LICENSE-MIT.txt
+License-File: assets/licenses/rust/digest-0.10.7/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/digest-0.10.7/LICENSE-MIT.txt
+License-File: assets/licenses/rust/digest-0.11.3/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/digest-0.11.3/LICENSE-MIT.txt
+License-File: assets/licenses/rust/displaydoc-0.2.7/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/displaydoc-0.2.7/LICENSE-MIT.txt
+License-File: assets/licenses/rust/equivalent-1.0.2/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/equivalent-1.0.2/LICENSE-MIT.txt
+License-File: assets/licenses/rust/errno-0.3.14/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/errno-0.3.14/LICENSE-MIT.txt
+License-File: assets/licenses/rust/fallible-iterator-0.3.0/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/fallible-iterator-0.3.0/LICENSE-MIT.txt
+License-File: assets/licenses/rust/fallible-streaming-iterator-0.1.9/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/fallible-streaming-iterator-0.1.9/LICENSE-MIT.txt
+License-File: assets/licenses/rust/find-msvc-tools-0.1.13/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/find-msvc-tools-0.1.13/LICENSE-MIT.txt
+License-File: assets/licenses/rust/flate2-1.1.10/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/flate2-1.1.10/LICENSE-MIT.txt
+License-File: assets/licenses/rust/foldhash-0.2.0/LICENSE.txt
+License-File: assets/licenses/rust/foreign-types-0.3.2/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/foreign-types-0.3.2/LICENSE-MIT.txt
+License-File: assets/licenses/rust/foreign-types-shared-0.1.1/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/foreign-types-shared-0.1.1/LICENSE-MIT.txt
+License-File: assets/licenses/rust/form_urlencoded-1.2.2/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/form_urlencoded-1.2.2/LICENSE-MIT.txt
+License-File: assets/licenses/rust/futures-core-0.3.34/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/futures-core-0.3.34/LICENSE-MIT.txt
+License-File: assets/licenses/rust/futures-task-0.3.34/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/futures-task-0.3.34/LICENSE-MIT.txt
+License-File: assets/licenses/rust/futures-util-0.3.34/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/futures-util-0.3.34/LICENSE-MIT.txt
+License-File: assets/licenses/rust/generic-array-0.14.7/LICENSE.txt
+License-File: assets/licenses/rust/getrandom-0.2.17/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/getrandom-0.2.17/LICENSE-MIT.txt
+License-File: assets/licenses/rust/getrandom-0.4.3/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/getrandom-0.4.3/LICENSE-MIT.txt
+License-File: assets/licenses/rust/hashbrown-0.16.1/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/hashbrown-0.16.1/LICENSE-MIT.txt
+License-File: assets/licenses/rust/hashbrown-0.17.1/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/hashbrown-0.17.1/LICENSE-MIT.txt
+License-File: assets/licenses/rust/heck-0.5.0/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/heck-0.5.0/LICENSE-MIT.txt
+License-File: assets/licenses/rust/http-1.5.0/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/http-1.5.0/LICENSE-MIT.txt
+License-File: assets/licenses/rust/httparse-1.10.1/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/httparse-1.10.1/LICENSE-MIT.txt
+License-File: assets/licenses/rust/hybrid-array-0.4.15/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/hybrid-array-0.4.15/LICENSE-MIT.txt
+License-File: assets/licenses/rust/iana-time-zone-0.1.65/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/iana-time-zone-0.1.65/LICENSE-MIT.txt
+License-File: assets/licenses/rust/iana-time-zone-haiku-0.1.2/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/iana-time-zone-haiku-0.1.2/LICENSE-MIT.txt
+License-File: assets/licenses/rust/icu_collections-2.3.0/LICENSE.txt
+License-File: assets/licenses/rust/icu_locale_core-2.3.0/LICENSE.txt
+License-File: assets/licenses/rust/icu_normalizer-2.3.0/LICENSE.txt
+License-File: assets/licenses/rust/icu_normalizer_data-2.3.0/LICENSE.txt
+License-File: assets/licenses/rust/icu_properties-2.3.0/LICENSE.txt
+License-File: assets/licenses/rust/icu_properties_data-2.3.0/LICENSE.txt
+License-File: assets/licenses/rust/icu_provider-2.3.1/LICENSE.txt
+License-File: assets/licenses/rust/idna-1.1.0/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/idna-1.1.0/LICENSE-MIT.txt
+License-File: assets/licenses/rust/idna_adapter-1.2.2/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/idna_adapter-1.2.2/LICENSE-MIT.txt
+License-File: assets/licenses/rust/indexmap-2.14.2/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/indexmap-2.14.2/LICENSE-MIT.txt
+License-File: assets/licenses/rust/itoa-1.0.18/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/itoa-1.0.18/LICENSE-MIT.txt
+License-File: assets/licenses/rust/jobserver-0.1.35/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/jobserver-0.1.35/LICENSE-MIT.txt
+License-File: assets/licenses/rust/js-sys-0.3.105/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/js-sys-0.3.105/LICENSE-MIT.txt
+License-File: assets/licenses/rust/lexical-parse-float-1.0.5/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/lexical-parse-float-1.0.5/LICENSE-MIT.txt
+License-File: assets/licenses/rust/lexical-parse-float-1.0.5/LICENSE.md.txt
+License-File: assets/licenses/rust/lexical-parse-integer-1.0.5/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/lexical-parse-integer-1.0.5/LICENSE-MIT.txt
+License-File: assets/licenses/rust/lexical-parse-integer-1.0.5/LICENSE.md.txt
+License-File: assets/licenses/rust/lexical-util-1.0.6/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/lexical-util-1.0.6/LICENSE-MIT.txt
+License-File: assets/licenses/rust/libc-0.2.189/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/libc-0.2.189/LICENSE-MIT.txt
+License-File: assets/licenses/rust/libephemeris-0.1.0/COPYING-a123e5af.txt
+License-File: assets/licenses/rust/libephemeris-0.1.0/COPYING-cc8bc784.txt
+License-File: assets/licenses/rust/libephemeris-0.1.0/README-license-a123e5af.txt
+License-File: assets/licenses/rust/libephemeris-0.1.0/README-license-cc8bc784.txt
+License-File: assets/licenses/rust/libephemeris-0.1.0/README-license.txt
+License-File: assets/licenses/rust/libephemeris-0.1.0/THIRD_PARTY_NOTICES-a123e5af.md
+License-File: assets/licenses/rust/libephemeris-0.1.0/THIRD_PARTY_NOTICES-cc8bc784.md
+License-File: assets/licenses/rust/libephemeris-core-1.2.0/COPYING
+License-File: assets/licenses/rust/libephemeris-core-1.2.0/THIRD_PARTY_NOTICES.md
+License-File: assets/licenses/rust/libephemeris-core-2.1.0/COPYING
+License-File: assets/licenses/rust/libephemeris-core-2.1.0/THIRD_PARTY_NOTICES.md
+License-File: assets/licenses/rust/libephemeris-core-4.0.0/COPYING
+License-File: assets/licenses/rust/libephemeris-core-4.0.0/THIRD_PARTY_NOTICES.md
+License-File: assets/licenses/rust/libephemeris-core-4.0.0/native/assist/LICENSE
+License-File: assets/licenses/rust/libephemeris-core-4.0.0/native/rebound/LICENSE
+License-File: assets/licenses/rust/libephemeris-core-data-1.0.0/COPYING
+License-File: assets/licenses/rust/libephemeris-core-data-1.0.0/THIRD_PARTY_NOTICES.md
+License-File: assets/licenses/rust/libephemeris-harmonics-1.0.0/COPYING
+License-File: assets/licenses/rust/libephemeris-harmonics-1.0.0/THIRD_PARTY_NOTICES.md
+License-File: assets/licenses/rust/libm-0.2.16/LICENSE.txt.txt
+License-File: assets/licenses/rust/libsqlite3-sys-0.36.0/LICENSE.txt
+License-File: assets/licenses/rust/libsqlite3-sys-0.36.0/SQLite3-PUBLIC-DOMAIN.txt
+License-File: assets/licenses/rust/linux-raw-sys-0.12.1/COPYRIGHT.txt
+License-File: assets/licenses/rust/linux-raw-sys-0.12.1/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/linux-raw-sys-0.12.1/LICENSE-Apache-2.0_WITH_LLVM-exception.txt
+License-File: assets/licenses/rust/linux-raw-sys-0.12.1/LICENSE-MIT.txt
+License-File: assets/licenses/rust/litemap-0.8.3/LICENSE.txt
+License-File: assets/licenses/rust/log-0.4.34/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/log-0.4.34/LICENSE-MIT.txt
+License-File: assets/licenses/rust/md-5-0.10.6/LICENSE-APACHE
+License-File: assets/licenses/rust/md-5-0.10.6/LICENSE-MIT
+License-File: assets/licenses/rust/memchr-2.8.3/COPYING.txt
+License-File: assets/licenses/rust/memchr-2.8.3/LICENSE-MIT.txt
+License-File: assets/licenses/rust/memmap2-0.9.11/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/memmap2-0.9.11/LICENSE-MIT.txt
+License-File: assets/licenses/rust/miniz_oxide-0.9.1/LICENSE-APACHE.md.txt
+License-File: assets/licenses/rust/miniz_oxide-0.9.1/LICENSE-MIT.md.txt
+License-File: assets/licenses/rust/miniz_oxide-0.9.1/LICENSE-ZLIB.md.txt
+License-File: assets/licenses/rust/miniz_oxide-0.9.1/LICENSE.txt
+License-File: assets/licenses/rust/num-bigint-0.4.8/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/num-bigint-0.4.8/LICENSE-MIT.txt
+License-File: assets/licenses/rust/num-integer-0.1.47/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/num-integer-0.1.47/LICENSE-MIT.txt
+License-File: assets/licenses/rust/num-traits-0.2.19/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/num-traits-0.2.19/LICENSE-MIT.txt
+License-File: assets/licenses/rust/once_cell-1.21.4/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/once_cell-1.21.4/LICENSE-MIT.txt
+License-File: assets/licenses/rust/openssl-0.10.81/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/openssl-0.10.81/LICENSE.txt
+License-File: assets/licenses/rust/openssl-macros-0.1.1/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/openssl-macros-0.1.1/LICENSE-MIT.txt
+License-File: assets/licenses/rust/openssl-sys-0.9.117/LICENSE-MIT.txt
+License-File: assets/licenses/rust/percent-encoding-2.3.2/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/percent-encoding-2.3.2/LICENSE-MIT.txt
+License-File: assets/licenses/rust/phf-0.11.3/LICENSE.txt
+License-File: assets/licenses/rust/phf-0.12.1/LICENSE.txt
+License-File: assets/licenses/rust/phf_codegen-0.11.3/LICENSE.txt
+License-File: assets/licenses/rust/phf_generator-0.11.3/LICENSE.txt
+License-File: assets/licenses/rust/phf_shared-0.11.3/LICENSE.txt
+License-File: assets/licenses/rust/phf_shared-0.12.1/LICENSE.txt
+License-File: assets/licenses/rust/pin-project-lite-0.2.17/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/pin-project-lite-0.2.17/LICENSE-MIT.txt
+License-File: assets/licenses/rust/pin-project-lite-0.2.19/LICENSE-APACHE
+License-File: assets/licenses/rust/pin-project-lite-0.2.19/LICENSE-MIT
+License-File: assets/licenses/rust/pkg-config-0.3.34/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/pkg-config-0.3.34/LICENSE-MIT.txt
+License-File: assets/licenses/rust/portable-atomic-1.15.0/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/portable-atomic-1.15.0/LICENSE-MIT.txt
+License-File: assets/licenses/rust/potential_utf-0.1.6/LICENSE.txt
+License-File: assets/licenses/rust/ppv-lite86-0.2.21/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/ppv-lite86-0.2.21/LICENSE-MIT.txt
+License-File: assets/licenses/rust/proc-macro2-1.0.107/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/proc-macro2-1.0.107/LICENSE-MIT.txt
+License-File: assets/licenses/rust/pyo3-0.29.3/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/pyo3-0.29.3/LICENSE-MIT.txt
+License-File: assets/licenses/rust/pyo3-build-config-0.29.3/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/pyo3-build-config-0.29.3/LICENSE-MIT.txt
+License-File: assets/licenses/rust/pyo3-ffi-0.29.3/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/pyo3-ffi-0.29.3/LICENSE-MIT.txt
+License-File: assets/licenses/rust/pyo3-log-0.13.4/LICENSE-APACHE
+License-File: assets/licenses/rust/pyo3-log-0.13.4/LICENSE-MIT
+License-File: assets/licenses/rust/pyo3-macros-0.29.3/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/pyo3-macros-0.29.3/LICENSE-MIT.txt
+License-File: assets/licenses/rust/pyo3-macros-backend-0.29.3/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/pyo3-macros-backend-0.29.3/LICENSE-MIT.txt
+License-File: assets/licenses/rust/pythonize-0.29.0/LICENSE.txt
+License-File: assets/licenses/rust/quick-xml-0.42.0/LICENSE-MIT.md.txt
+License-File: assets/licenses/rust/quote-1.0.47/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/quote-1.0.47/LICENSE-MIT.txt
+License-File: assets/licenses/rust/r-efi-6.0.0/AUTHORS.txt
+License-File: assets/licenses/rust/r-efi-6.0.0/README-license.txt
+License-File: assets/licenses/rust/rand-0.8.8/COPYRIGHT.txt
+License-File: assets/licenses/rust/rand-0.8.8/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/rand-0.8.8/LICENSE-MIT.txt
+License-File: assets/licenses/rust/rand_chacha-0.3.1/COPYRIGHT.txt
+License-File: assets/licenses/rust/rand_chacha-0.3.1/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/rand_chacha-0.3.1/LICENSE-MIT.txt
+License-File: assets/licenses/rust/rand_core-0.6.4/COPYRIGHT.txt
+License-File: assets/licenses/rust/rand_core-0.6.4/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/rand_core-0.6.4/LICENSE-MIT.txt
+License-File: assets/licenses/rust/regex-1.13.1/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/regex-1.13.1/LICENSE-MIT.txt
+License-File: assets/licenses/rust/regex-automata-0.4.18/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/regex-automata-0.4.18/LICENSE-MIT.txt
+License-File: assets/licenses/rust/regex-syntax-0.8.11/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/regex-syntax-0.8.11/LICENSE-MIT.txt
+License-File: assets/licenses/rust/regex-syntax-0.8.11/LICENSE-UNICODE.txt
+License-File: assets/licenses/rust/ring-0.17.14/LICENSE-BoringSSL.txt
+License-File: assets/licenses/rust/ring-0.17.14/LICENSE-other-bits.txt
+License-File: assets/licenses/rust/ring-0.17.14/LICENSE.txt
+License-File: assets/licenses/rust/rsqlite-vfs-0.1.1/LICENSE.txt
+License-File: assets/licenses/rust/rusqlite-0.38.0/LICENSE.txt
+License-File: assets/licenses/rust/rust-swisseph-bindings-1.0.0/LICENSE.txt
+License-File: assets/licenses/rust/rust-swisseph-bindings-2.0.0/LICENSE.txt
+License-File: assets/licenses/rust/rust-swisseph-bindings-2.0.1/LICENSE
+License-File: assets/licenses/rust/rust-swisseph-bindings-2.0.1/swisseph/LICENSE
+License-File: assets/licenses/rust/rust-swisseph-bindings-2.0.1/swisseph/LICENSE.TXT
+License-File: assets/licenses/rust/rust-swisseph-bindings-2.0.1/swisseph/agpl-3.0.txt
+License-File: assets/licenses/rust/rustix-1.1.5/COPYRIGHT.txt
+License-File: assets/licenses/rust/rustix-1.1.5/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/rustix-1.1.5/LICENSE-Apache-2.0_WITH_LLVM-exception.txt
+License-File: assets/licenses/rust/rustix-1.1.5/LICENSE-MIT.txt
+License-File: assets/licenses/rust/rustls-0.23.45/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/rustls-0.23.45/LICENSE-ISC.txt
+License-File: assets/licenses/rust/rustls-0.23.45/LICENSE-MIT.txt
+License-File: assets/licenses/rust/rustls-pki-types-1.15.1/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/rustls-pki-types-1.15.1/LICENSE-MIT.txt
+License-File: assets/licenses/rust/rustls-webpki-0.103.15/LICENSE.txt
+License-File: assets/licenses/rust/rustversion-1.0.23/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/rustversion-1.0.23/LICENSE-MIT.txt
+License-File: assets/licenses/rust/safe_arch-0.7.4/LICENSE-APACHE.md
+License-File: assets/licenses/rust/safe_arch-0.7.4/LICENSE-MIT.md
+License-File: assets/licenses/rust/safe_arch-0.7.4/LICENSE-ZLIB.md
+License-File: assets/licenses/rust/serde-1.0.229/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/serde-1.0.229/LICENSE-MIT.txt
+License-File: assets/licenses/rust/serde-1.0.230/LICENSE-APACHE
+License-File: assets/licenses/rust/serde-1.0.230/LICENSE-MIT
+License-File: assets/licenses/rust/serde_core-1.0.229/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/serde_core-1.0.229/LICENSE-MIT.txt
+License-File: assets/licenses/rust/serde_core-1.0.230/LICENSE-APACHE
+License-File: assets/licenses/rust/serde_core-1.0.230/LICENSE-MIT
+License-File: assets/licenses/rust/serde_derive-1.0.229/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/serde_derive-1.0.229/LICENSE-MIT.txt
+License-File: assets/licenses/rust/serde_derive-1.0.230/LICENSE-APACHE
+License-File: assets/licenses/rust/serde_derive-1.0.230/LICENSE-MIT
+License-File: assets/licenses/rust/serde_json-1.0.151/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/serde_json-1.0.151/LICENSE-MIT.txt
+License-File: assets/licenses/rust/serde_spanned-1.0.3/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/serde_spanned-1.0.3/LICENSE-MIT.txt
+License-File: assets/licenses/rust/sha2-0.11.0/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/sha2-0.11.0/LICENSE-MIT.txt
+License-File: assets/licenses/rust/shlex-2.0.1/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/shlex-2.0.1/LICENSE-MIT.txt
+License-File: assets/licenses/rust/simd-adler32-0.3.10/LICENSE.md.txt
+License-File: assets/licenses/rust/siphasher-1.0.3/COPYING.txt
+License-File: assets/licenses/rust/slab-0.4.12/LICENSE.txt
+License-File: assets/licenses/rust/smallvec-1.16.2/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/smallvec-1.16.2/LICENSE-MIT.txt
+License-File: assets/licenses/rust/socket2-0.6.5/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/socket2-0.6.5/LICENSE-MIT.txt
+License-File: assets/licenses/rust/speedate-0.17.0/LICENSE.txt
+License-File: assets/licenses/rust/sqlite-wasm-rs-0.5.5/LICENSE.txt
+License-File: assets/licenses/rust/stable_deref_trait-1.2.1/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/stable_deref_trait-1.2.1/LICENSE-MIT.txt
+License-File: assets/licenses/rust/static_assertions-1.1.0/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/static_assertions-1.1.0/LICENSE-MIT.txt
+License-File: assets/licenses/rust/strum-0.27.2/LICENSE.txt
+License-File: assets/licenses/rust/strum_macros-0.27.2/LICENSE.txt
+License-File: assets/licenses/rust/subtle-2.6.1/LICENSE.txt
+License-File: assets/licenses/rust/swisseph-rs-0.2.1/LICENSE.txt
+License-File: assets/licenses/rust/syn-2.0.119/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/syn-2.0.119/LICENSE-MIT.txt
+License-File: assets/licenses/rust/syn-3.0.6/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/syn-3.0.6/LICENSE-MIT.txt
+License-File: assets/licenses/rust/synstructure-0.14.0/LICENSE.txt
+License-File: assets/licenses/rust/target-lexicon-0.13.5/LICENSE.txt
+License-File: assets/licenses/rust/thiserror-2.0.21/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/thiserror-2.0.21/LICENSE-MIT.txt
+License-File: assets/licenses/rust/thiserror-impl-2.0.21/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/thiserror-impl-2.0.21/LICENSE-MIT.txt
+License-File: assets/licenses/rust/tinystr-0.8.4/LICENSE.txt
+License-File: assets/licenses/rust/toml-0.9.8/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/toml-0.9.8/LICENSE-MIT.txt
+License-File: assets/licenses/rust/toml_datetime-0.7.3/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/toml_datetime-0.7.3/LICENSE-MIT.txt
+License-File: assets/licenses/rust/toml_parser-1.0.4/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/toml_parser-1.0.4/LICENSE-MIT.txt
+License-File: assets/licenses/rust/toml_writer-1.1.3+spec-1.1.0/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/toml_writer-1.1.3+spec-1.1.0/LICENSE-MIT.txt
+License-File: assets/licenses/rust/typenum-1.20.1/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/typenum-1.20.1/LICENSE-MIT.txt
+License-File: assets/licenses/rust/typenum-1.20.1/LICENSE.txt
+License-File: assets/licenses/rust/tz-rs-0.7.3/LICENSE-Apache
+License-File: assets/licenses/rust/tz-rs-0.7.3/LICENSE-MIT
+License-File: assets/licenses/rust/unicode-ident-1.0.26/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/unicode-ident-1.0.26/LICENSE-MIT.txt
+License-File: assets/licenses/rust/unicode-ident-1.0.26/LICENSE-UNICODE.txt
+License-File: assets/licenses/rust/unicode-width-0.2.2/COPYRIGHT.txt
+License-File: assets/licenses/rust/unicode-width-0.2.2/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/unicode-width-0.2.2/LICENSE-MIT.txt
+License-File: assets/licenses/rust/unicode_names2-3.1.0/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/unicode_names2-3.1.0/LICENSE-MIT.txt
+License-File: assets/licenses/rust/unicode_names2-3.1.0/LICENSE-UNICODE.txt
+License-File: assets/licenses/rust/unicode_names2_generator-3.1.0/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/unicode_names2_generator-3.1.0/LICENSE-MIT.txt
+License-File: assets/licenses/rust/untrusted-0.9.0/LICENSE.txt.txt
+License-File: assets/licenses/rust/ureq-2.12.1/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/ureq-2.12.1/LICENSE-MIT.txt
+License-File: assets/licenses/rust/ureq-3.4.2/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/ureq-3.4.2/LICENSE-MIT.txt
+License-File: assets/licenses/rust/ureq-proto-0.6.4/LICENSE-APACHE.txt.txt
+License-File: assets/licenses/rust/ureq-proto-0.6.4/LICENSE-MIT.txt.txt
+License-File: assets/licenses/rust/url-2.5.8/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/url-2.5.8/LICENSE-MIT.txt
+License-File: assets/licenses/rust/utf8-zero-0.8.1/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/utf8-zero-0.8.1/LICENSE-MIT.txt
+License-File: assets/licenses/rust/utf8_iter-1.0.4/COPYRIGHT.txt
+License-File: assets/licenses/rust/utf8_iter-1.0.4/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/utf8_iter-1.0.4/LICENSE-MIT.txt
+License-File: assets/licenses/rust/vcpkg-0.2.15/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/vcpkg-0.2.15/LICENSE-MIT.txt
+License-File: assets/licenses/rust/version_check-0.9.5/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/version_check-0.9.5/LICENSE-MIT.txt
+License-File: assets/licenses/rust/wasi-0.11.1+wasi-snapshot-preview1/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/wasi-0.11.1+wasi-snapshot-preview1/LICENSE-Apache-2.0_WITH_LLVM-exception.txt
+License-File: assets/licenses/rust/wasi-0.11.1+wasi-snapshot-preview1/LICENSE-MIT.txt
+License-File: assets/licenses/rust/wasm-bindgen-0.2.128/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/wasm-bindgen-0.2.128/LICENSE-MIT.txt
+License-File: assets/licenses/rust/wasm-bindgen-macro-0.2.128/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/wasm-bindgen-macro-0.2.128/LICENSE-MIT.txt
+License-File: assets/licenses/rust/wasm-bindgen-macro-support-0.2.128/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/wasm-bindgen-macro-support-0.2.128/LICENSE-MIT.txt
+License-File: assets/licenses/rust/wasm-bindgen-shared-0.2.128/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/wasm-bindgen-shared-0.2.128/LICENSE-MIT.txt
+License-File: assets/licenses/rust/webpki-roots-0.26.11/LICENSE.txt
+License-File: assets/licenses/rust/webpki-roots-1.0.9/LICENSE.txt
+License-File: assets/licenses/rust/wide-0.7.33/LICENSE-ZLIB.md
+License-File: assets/licenses/rust/windows-core-0.62.2/license-apache-2.0.txt
+License-File: assets/licenses/rust/windows-core-0.62.2/license-mit.txt
+License-File: assets/licenses/rust/windows-implement-0.60.2/license-apache-2.0.txt
+License-File: assets/licenses/rust/windows-implement-0.60.2/license-mit.txt
+License-File: assets/licenses/rust/windows-interface-0.59.3/license-apache-2.0.txt
+License-File: assets/licenses/rust/windows-interface-0.59.3/license-mit.txt
+License-File: assets/licenses/rust/windows-link-0.2.1/license-apache-2.0.txt
+License-File: assets/licenses/rust/windows-link-0.2.1/license-mit.txt
+License-File: assets/licenses/rust/windows-result-0.4.1/license-apache-2.0.txt
+License-File: assets/licenses/rust/windows-result-0.4.1/license-mit.txt
+License-File: assets/licenses/rust/windows-strings-0.5.1/license-apache-2.0.txt
+License-File: assets/licenses/rust/windows-strings-0.5.1/license-mit.txt
+License-File: assets/licenses/rust/windows-sys-0.52.0/license-apache-2.0.txt
+License-File: assets/licenses/rust/windows-sys-0.52.0/license-mit.txt
+License-File: assets/licenses/rust/windows-sys-0.61.2/license-apache-2.0.txt
+License-File: assets/licenses/rust/windows-sys-0.61.2/license-mit.txt
+License-File: assets/licenses/rust/windows-targets-0.52.6/license-apache-2.0.txt
+License-File: assets/licenses/rust/windows-targets-0.52.6/license-mit.txt
+License-File: assets/licenses/rust/windows_aarch64_gnullvm-0.52.6/license-apache-2.0.txt
+License-File: assets/licenses/rust/windows_aarch64_gnullvm-0.52.6/license-mit.txt
+License-File: assets/licenses/rust/windows_aarch64_msvc-0.52.6/license-apache-2.0.txt
+License-File: assets/licenses/rust/windows_aarch64_msvc-0.52.6/license-mit.txt
+License-File: assets/licenses/rust/windows_i686_gnu-0.52.6/license-apache-2.0.txt
+License-File: assets/licenses/rust/windows_i686_gnu-0.52.6/license-mit.txt
+License-File: assets/licenses/rust/windows_i686_gnullvm-0.52.6/license-apache-2.0.txt
+License-File: assets/licenses/rust/windows_i686_gnullvm-0.52.6/license-mit.txt
+License-File: assets/licenses/rust/windows_i686_msvc-0.52.6/license-apache-2.0.txt
+License-File: assets/licenses/rust/windows_i686_msvc-0.52.6/license-mit.txt
+License-File: assets/licenses/rust/windows_x86_64_gnu-0.52.6/license-apache-2.0.txt
+License-File: assets/licenses/rust/windows_x86_64_gnu-0.52.6/license-mit.txt
+License-File: assets/licenses/rust/windows_x86_64_gnullvm-0.52.6/license-apache-2.0.txt
+License-File: assets/licenses/rust/windows_x86_64_gnullvm-0.52.6/license-mit.txt
+License-File: assets/licenses/rust/windows_x86_64_msvc-0.52.6/license-apache-2.0.txt
+License-File: assets/licenses/rust/windows_x86_64_msvc-0.52.6/license-mit.txt
+License-File: assets/licenses/rust/winnow-0.7.13/LICENSE-MIT.txt
+License-File: assets/licenses/rust/writeable-0.6.4/LICENSE.txt
+License-File: assets/licenses/rust/yoke-0.8.3/LICENSE.txt
+License-File: assets/licenses/rust/yoke-derive-0.8.4/LICENSE.txt
+License-File: assets/licenses/rust/zerocopy-0.8.63/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/zerocopy-0.8.63/LICENSE-BSD.txt
+License-File: assets/licenses/rust/zerocopy-0.8.63/LICENSE-MIT.txt
+License-File: assets/licenses/rust/zerocopy-derive-0.8.63/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/zerocopy-derive-0.8.63/LICENSE-BSD.txt
+License-File: assets/licenses/rust/zerocopy-derive-0.8.63/LICENSE-MIT.txt
+License-File: assets/licenses/rust/zerofrom-0.1.8/LICENSE.txt
+License-File: assets/licenses/rust/zerofrom-derive-0.1.8/LICENSE.txt
+License-File: assets/licenses/rust/zeroize-1.9.0/LICENSE-APACHE.txt
+License-File: assets/licenses/rust/zeroize-1.9.0/LICENSE-MIT.txt
+License-File: assets/licenses/rust/zerotrie-0.2.5/LICENSE.txt
+License-File: assets/licenses/rust/zerovec-0.11.8/LICENSE.txt
+License-File: assets/licenses/rust/zerovec-derive-0.11.6/LICENSE.txt
+License-File: assets/licenses/rust/zlib-rs-0.6.8/LICENSE.txt
+License-File: assets/licenses/rust/zmij-1.0.23/LICENSE-MIT.txt
+License-File: assets/licenses/rust/zstd-0.14.0/LICENSE.txt
+License-File: assets/licenses/rust/zstd-safe-8.0.0/LICENSE.txt
+License-File: assets/licenses/rust/zstd-sys-2.1.0+zstd.1.5.7/LICENSE.BSD-3-Clause.txt
+License-File: assets/licenses/rust/zstd-sys-2.1.0+zstd.1.5.7/LICENSE.txt
+License-File: docs/upstream-NOTICE.txt
+Summary: Python astrology library for natal charts, synastry, planetary transits, aspects and SVG chart rendering
+Keywords: astrology,natal charts,synastry,planetary transits,ephemeris
+Author-email: Giacomo Battaglia <kerykeion.astrology@gmail.com>
+License-Expression: AGPL-3.0-only
+Requires-Python: >=3.12
+Description-Content-Type: text/markdown; charset=UTF-8; variant=GFM
+Project-URL: Changelog, https://github.com/g-battaglia/kerykeion/blob/v7/CHANGELOG.md
+Project-URL: Homepage, https://www.kerykeion.net/
+Project-URL: Issues, https://github.com/g-battaglia/kerykeion/issues
+Project-URL: Repository, https://github.com/g-battaglia/kerykeion
 
 <h1 align="center">Kerykeion</h1>
 <div align="center">
@@ -72,23 +498,22 @@ Description-Content-Type: text/markdown
   <img src="https://raw.githubusercontent.com/g-battaglia/kerykeion/refs/heads/main/docs/charts/modern_default_natal.svg" width="540" alt="Kerykeion modern natal chart">
 </p>
 
-Kerykeion is a Python library for astrology. It computes planetary and house positions, detects aspects, and generates SVG charts, including birth, synastry, transit, and composite charts. You can also customize which planets to include in your calculations.
+Kerykeion is a high-precision astrology library for Python and Rust powered by NASA/JPL ephemerides.
 
-Kerykeion is powered by LibEphemeris, an astronomical calculation engine based on NASA/JPL ephemerides.
-
-The main goal of this project is to provide high-precision astrological calculations through a clean, data-driven approach, making them accessible and programmable.
-
-Kerykeion also serves as the engine behind the hosted [Astrologer API](https://www.kerykeion.net/astrologer-api), and it integrates seamlessly with LLM and AI applications.
+Calculate planetary positions, houses and aspects, generate SVG birth, synastry, transit and composite charts, and integrate astrology into AI and LLM applications.
 
 ## Hosted API
 
-If you are building a commercial application, a SaaS, or prefer to keep the codebase closed-source, consider the hosted **[Astrologer API](https://www.kerykeion.net/astrologer-api/subscribe)** on RapidAPI.
+👉 **[Add astrology to your app in minutes with the Astrologer API.](https://www.kerykeion.net/astrologer-api/subscribe)**
 
-Your app consumes Kerykeion as an external service rather than importing the AGPL library directly — no server setup, no copyleft concerns. Subscribing directly supports the ongoing development of this open-source project.
+- No infrastructure to manage.
+- No AGPL obligations for your application through API use.
+- No Swiss Ephemeris license required.
 
-No Swiss Ephemeris license needed for hosted API use. [Licensing details](https://kerykeion.net/astrologer-api/licensing).
+Every subscription directly supports Kerykeion’s open-source development.
+Ideal for commercial and closed-source applications.
 
-**[Full API Documentation](https://www.kerykeion.net/astrologer-api)**
+**[API Documentation](https://www.kerykeion.net/astrologer-api)** · **[Licensing](https://kerykeion.net/astrologer-api/licensing)**
 
 ## Chart styles and themes
 
@@ -152,7 +577,7 @@ Choose a style with `style="modern"` or `style="classic"`, and a theme with `the
 - [Command-line interface](#command-line-interface)
 - [Documentation](#documentation)
   - [Troubleshooting](#troubleshooting)
-- [Swiss Ephemeris backend](#swiss-ephemeris-backend)
+- [Ephemeris backend](#ephemeris-backend)
 - [AI agent skill](#ai-agent-skill)
 - [Development](#development)
 - [License and commercial use](#license-and-commercial-use)
@@ -169,13 +594,15 @@ Install the current stable release:
 pip install --upgrade "kerykeion"
 ```
 
+To install **Kerykeion 7.0.0** specifically, run `python -m pip install "kerykeion==7.0.0"`. The Python API runs on Kerykeion Core 1.0.0, the independently versioned Rust library. Prebuilt wheels include the engine and base data, so you don't need to install Rust or a separate ephemeris package. See the [v7 migration guide](https://github.com/g-battaglia/kerykeion/blob/v7/docs/migration.md) for changes including the new default relationship score (V2).
+
 Before upgrading from v4 or v5, read the <a href="https://github.com/g-battaglia/kerykeion/blob/main/release_notes/v6.0.0.md" target="_blank" rel="noopener noreferrer">v6 release notes</a> and the <a href="https://www.kerykeion.net/python-library/docs/v6/migration" target="_blank" rel="noopener noreferrer">migration guide</a>.
 
 ### Supported date ranges
 
-The default reviewed ephemeris tier uses JPL DE440s and covers **1850–2150**.
+Kerykeion includes LibEphemeris **Base LEB** data from JPL DE440s for **1850–2150**. Outside local coverage, the default `auto` mode tries a local JPL kernel, then LibEphemeris 5’s offline **DE441-H1** analytical model for supported planetary positions. Set `KERYKEION_LEB_MODE=leb` before import to disable this fallback.
 
-Install a wider reviewed core through libephemeris:
+For higher-precision planetary positions over a wider date range, install the optional data download tool with `python -m pip install "libephemeris==5.1.0"` in your v7 environment:
 
 ```python
 # doc-snippet: no-run - downloads ephemeris kernels
@@ -185,7 +612,7 @@ libephemeris.download_leb_for_tier("medium")    # 1550–2650
 libephemeris.download_leb_for_tier("extended")  # DE441, including BCE dates
 ```
 
-The core tier controls the date range of the core bodies. Asteroids, exotics, and lunar apsides use separate data groups or runtime models and can have different coverage. See <a href="https://www.kerykeion.net/python-library/docs/v6/ephemeris_backend" target="_blank" rel="noopener noreferrer">Ephemeris Backend</a> and <a href="https://www.kerykeion.net/python-library/docs/v6/backend_precision_comparison" target="_blank" rel="noopener noreferrer">Backend Precision Comparison</a>.
+Extended data is optional for local use. **Astrologer API v7** uses all three LEB tiers through Extended, without the analytical planetary fallback. Asteroids, exotics, lunar apsides and event searches have their own coverage limits. See <a href="https://www.kerykeion.net/python-library/docs/v6/ephemeris_backend" target="_blank" rel="noopener noreferrer">Ephemeris Backend</a> and <a href="https://www.kerykeion.net/python-library/docs/v6/backend_precision_comparison" target="_blank" rel="noopener noreferrer">Backend Precision Comparison</a>.
 
 ## Quick start
 
@@ -395,7 +822,7 @@ Sunrise and `subject.is_diurnal` intentionally answer different questions. Sunri
 | Text reports | `ReportGenerator` | Reports for subjects, chart data, Moon context, and traditional techniques | <a href="https://www.kerykeion.net/python-library/docs/v6/report" target="_blank" rel="noopener noreferrer">Reports</a> · <a href="https://www.kerykeion.net/content/examples/v6/report" target="_blank" rel="noopener noreferrer">Example</a> |
 | LLM context | `to_context` | Escaped, non-qualitative XML for prompts and agents | <a href="https://www.kerykeion.net/python-library/docs/v6/context_serializer" target="_blank" rel="noopener noreferrer">Context Serializer</a> |
 | AI Agent Skill | `skills/kerykeion`, `kerykeion/llms.txt` | API-grounded instructions for coding agents | [AI Agent Skill](#ai-agent-skill) |
-| Selectable backend | `BACKEND_NAME`, environment variables | Default libephemeris or optional Swiss Ephemeris | <a href="https://www.kerykeion.net/python-library/docs/v6/ephemeris_backend" target="_blank" rel="noopener noreferrer">Ephemeris Backend</a> |
+| Ephemeris backend | `BACKEND_NAME`, environment variables | LibEphemeris and its data tiers | [Ephemeris backend](#ephemeris-backend) |
 
 ## Core workflows
 
@@ -763,10 +1190,10 @@ The core Kerykeion package is a Python library and does not install a shell comm
 
 ```bash
 # Library and CLI in the current environment
-pip install "kerykeion[cli]"
+pip install "kerykeion[cli]==7.0.0"
 
 # Or install the CLI as an isolated tool
-uv tool install "kerykeion-cli"
+uv tool install "kerykeion-cli==7.0.0"
 ```
 
 ### CLI overview
@@ -783,7 +1210,7 @@ $ kerykeion call ProfectionsFactory.from_subject -s john -f json
 $ kerykeion status --check
 ```
 
-For installation details, command coverage, output behavior and examples, read the <a href="https://github.com/g-battaglia/kerykeion/blob/main/cli/README.md" target="_blank" rel="noopener noreferrer">kerykeion-cli README</a>. The <a href="https://www.kerykeion.net/python-library/docs/v6/cli" target="_blank" rel="noopener noreferrer">CLI documentation</a> provides the complete reference, while the <a href="https://github.com/g-battaglia/kerykeion/tree/main/skills/kerykeion-cli" target="_blank" rel="noopener noreferrer">CLI Agent Skill</a> contains tested instructions and recipes for coding agents.
+For installation details, command coverage, output behavior and examples, read the <a href="https://github.com/g-battaglia/kerykeion/blob/v7/cli/README.md" target="_blank" rel="noopener noreferrer">kerykeion-cli README</a>. The <a href="https://www.kerykeion.net/python-library/docs/v6/cli" target="_blank" rel="noopener noreferrer">CLI documentation</a> provides the complete reference, while the <a href="https://github.com/g-battaglia/kerykeion/tree/main/skills/kerykeion-cli" target="_blank" rel="noopener noreferrer">CLI Agent Skill</a> contains tested instructions and recipes for coding agents.
 
 For every commercial CLI workflow, use the <a href="https://rapidapi.com/gbattaglia/api/astrologer/pricing" target="_blank" rel="noopener noreferrer">hosted Astrologer API</a>. CLI access through Astrologer API is planned.
 
@@ -803,24 +1230,15 @@ For every commercial CLI workflow, use the <a href="https://rapidapi.com/gbattag
 
 Common first-run issues:
 
-- `KerykeionException` for dates outside the active kernel (default tier covers **1850–2150**, upper bound exclusive). Install a wider tier or narrow the range; see [Supported date ranges](#supported-date-ranges).
+- `KerykeionException` if the selected providers cannot cover the requested date, body or operation. Install a wider tier or narrow the range; see [Supported date ranges](#supported-date-ranges).
 - Ambiguous or nonexistent local times during timezone transitions need an explicit `is_dst` choice or a known UTC instant supplied through `from_iso_utc_time()`. The factory refuses to guess; see the <a href="https://www.kerykeion.net/python-library/docs/v6/faq" target="_blank" rel="noopener noreferrer">FAQ</a> for offset-selection semantics.
 - `online=True` without a GeoNames username fails. Either stay offline with explicit `lng`/`lat`/`tz_str` and `online=False`, or configure `geonames_username` / `KERYKEION_GEONAMES_USERNAME`. See the <a href="https://www.kerykeion.net/python-library/docs/v6/faq" target="_blank" rel="noopener noreferrer">FAQ</a>.
 
-## Swiss Ephemeris backend
+## Ephemeris backend
 
-Kerykeion 6.1.2 uses **libephemeris 4.2.0** by default. To use the optional Swiss Ephemeris backend:
+Kerykeion 7 uses **LibEphemeris Core 2.1.0**, the Rust engine behind LibEphemeris 5. The optional Swiss Ephemeris backend from v6 is no longer included. Leave `KERYKEION_BACKEND` unset for the default offline `auto` mode.
 
-```bash
-pip install "kerykeion[swiss]"
-python -m kerykeion.swisseph_setup
-export KERYKEION_BACKEND=swisseph
-export KERYKEION_EPHE_PATH=~/.kerykeion/sweph
-```
-
-Swiss Ephemeris needs its `.se1` data files for full precision and `sefstars.txt` for fixed-star features. Without complete files, body and date availability can be narrower. See <a href="https://www.kerykeion.net/python-library/docs/v6/swisseph_configuration" target="_blank" rel="noopener noreferrer">Swiss Ephemeris Configuration</a>.
-
-Backend selection happens once at import. `KERYKEION_BACKEND` selects the engine, `KERYKEION_LEB_MODE` controls the libephemeris calculation mode, and `LIBEPHEMERIS_PRECISION` selects the active data tier. See <a href="https://www.kerykeion.net/python-library/docs/v6/ephemeris_backend" target="_blank" rel="noopener noreferrer">Ephemeris Backend</a>.
+To use a wider tier after downloading it, set `LIBEPHEMERIS_PRECISION=medium` or `extended` before importing Kerykeion. See [offline data and coverage](https://github.com/g-battaglia/kerykeion/blob/v7/docs/migration.md#real-offline-libephemeris-library-paths).
 
 ## AI agent skill
 
@@ -850,28 +1268,19 @@ The library wheel also includes `kerykeion/llms.txt`, a self-contained API guide
 
 ## Development
 
-Kerykeion uses `uv`, pytest, Ruff, MyPy, Pyright, and poethepoet. All project gates run locally; the repository intentionally has no GitHub Actions workflows.
+Building v7 from source requires Python 3.12+, `uv`, the pinned Rust toolchain and a C compiler. See the [v7 development guide](https://github.com/g-battaglia/kerykeion/blob/v7/DEVELOPMENT.md) for setup and tests.
 
 ```bash
-git clone --branch main https://github.com/g-battaglia/kerykeion.git
+git clone --branch v7 https://github.com/g-battaglia/kerykeion.git
 cd kerykeion
-uv sync --dev
-
-uv run poe test:core
-uv run poe check
-uv run poe docs:check
-uv run poe docs:snippets
-uv run poe build:smoke
+uv venv --python 3.12 .venv
+uv pip install 'psutil>=7.2.2' 'maturin>=1.15,<2'
+cargo fetch --locked
+.venv/bin/python tools/dev.py test --scope core
 ```
 
-Test tiers correspond to installed ephemeris coverage. To run the full-range suite, install the extended kernel and select it explicitly:
-
-```bash
-LIBEPHEMERIS_PRECISION=extended uv run poe test:extended
-```
-
-- <a href="https://github.com/g-battaglia/kerykeion/blob/main/DEVELOPMENT.md" target="_blank" rel="noopener noreferrer">Development Guide</a>
-- <a href="https://github.com/g-battaglia/kerykeion/blob/main/TEST.md" target="_blank" rel="noopener noreferrer">Test Guide</a>
+- <a href="https://github.com/g-battaglia/kerykeion/blob/v7/DEVELOPMENT.md" target="_blank" rel="noopener noreferrer">Development Guide</a>
+- <a href="https://github.com/g-battaglia/kerykeion/blob/v7/docs/contributing.md" target="_blank" rel="noopener noreferrer">Test Guide</a>
 - <a href="https://github.com/g-battaglia/kerykeion/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener noreferrer">Contributing Guide</a>
 - <a href="https://github.com/g-battaglia/kerykeion/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a>
 
@@ -910,3 +1319,4 @@ https://github.com/g-battaglia/kerykeion
 ```
 
 Questions and integration requests: <a href="mailto:kerykeion.astrology@gmail.com?subject=Kerykeion" target="_blank" rel="noopener noreferrer">kerykeion.astrology@gmail.com</a>.
+

@@ -1,4 +1,4 @@
-r"""SSIM, MS-SSIM, CW-SSIM Metric
+r"""SSIM, MS-SSIM, CW-SSIM Metric.
 
 Created by:
 - https://github.com/dingkeyan93/IQA-optimization/blob/master/IQA_pytorch/SSIM.py
@@ -7,13 +7,13 @@ Created by:
 
 Modified by: Jiadi Mo (https://github.com/JiadiMo)
 
-Refer to:
-    - Official SSIM matlab code from https://www.cns.nyu.edu/~lcv/ssim/;
-    - PIQ from https://github.com/photosynthesis-team/piq;
-    - BasicSR from https://github.com/xinntao/BasicSR/blob/master/basicsr/metrics/psnr_ssim.py;
-    - Official MS-SSIM matlab code from https://ece.uwaterloo.ca/~z70wang/research/iwssim/msssim.zip;
-    - Official CW-SSIM matlab code from
-    https://www.mathworks.com/matlabcentral/mlc-downloads/downloads/submissions/43017/versions/1/download/zip;
+References
+
+- Official SSIM MATLAB code from https://www.cns.nyu.edu/~lcv/ssim/
+- PIQ from https://github.com/photosynthesis-team/piq
+- BasicSR from https://github.com/xinntao/BasicSR/blob/master/basicsr/metrics/psnr_ssim.py
+- Official MS-SSIM MATLAB code from https://ece.uwaterloo.ca/~z70wang/research/iwssim/msssim.zip
+- Official CW-SSIM MATLAB code from https://www.mathworks.com/matlabcentral/mlc-downloads/downloads/submissions/43017/versions/1/download/zip
 
 """
 
@@ -21,10 +21,10 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+from pyiqa.matlab_utils import SCFpyr_PyTorch, filter2, fspecial, math_util
+from pyiqa.matlab_utils.statistics import preprocess_rgb
 from pyiqa.utils.color_util import to_y_channel
-from pyiqa.matlab_utils import fspecial, SCFpyr_PyTorch, math_util, filter2
 from pyiqa.utils.registry import ARCH_REGISTRY
-from .func_util import preprocess_rgb
 
 
 def ssim(
@@ -36,6 +36,7 @@ def ssim(
     get_weight=False,
     downsample=False,
     data_range=1.0,
+    nonnegative=True,
 ):
     """Compute single-scale SSIM or return a requested intermediate map.
 
@@ -45,6 +46,7 @@ def ssim(
         win (torch.Tensor, optional): Spatial SSIM window. Defaults to an
             11x11 Gaussian window.
         get_ssim_map (bool): Return the per-pixel SSIM map instead of averages.
+        nonnegative (bool): Clamp negative contrast-structure values unless disabled.
         get_cs (bool): Return per-image SSIM and contrast-structure averages.
         get_weight (bool): Return the SSIM map and local variance weights.
         downsample (bool): Apply the implementation's size-dependent average
@@ -98,9 +100,8 @@ def ssim(
     sigma12 = mu12 - mu1_mu2
 
     cs_map = (2 * sigma12 + C2) / (sigma1_sq + sigma2_sq + C2)
-    cs_map = F.relu(
-        cs_map
-    )  # force the ssim response to be nonnegative to avoid negative results.
+    if nonnegative:
+        cs_map = F.relu(cs_map)
     ssim_map = ((2 * mu1_mu2 + C1) / (mu1_sq + mu2_sq + C1)) * cs_map
     ssim_val = ssim_map.mean([1, 2, 3])
 
@@ -119,10 +120,14 @@ def ssim(
 
 @ARCH_REGISTRY.register()
 class SSIM(torch.nn.Module):
-    r"""Args:
-    - channel: number of channel.
-    - downsample: boolean, whether to downsample same as official matlab code.
-    - test_y_channel: boolean, whether to use y channel on ycbcr same as official matlab code.
+    r"""Single-scale structural similarity (SSIM) metric.
+
+    Args:
+        - channels: number of channel.
+        - downsample: boolean, whether to downsample same as official matlab code.
+        - test_y_channel: boolean, whether to use y channel on ycbcr same as official matlab code.
+        - color_space: color space used for luminance conversion.
+        - crop_border: number of pixels cropped from each image edge.
     """
 
     def __init__(
@@ -191,13 +196,17 @@ def ms_ssim(
     color_space='yiq',
 ):
     r"""Compute Multiscale structural similarity for a batch of images.
+
     Args:
-        x: An input tensor. Shape :math:`(N, C, H, W)`.
-        y: A target tensor. Shape :math:`(N, C, H, W)`.
+        X: An input tensor. Shape :math:`(N, C, H, W)`.
+        Y: A target tensor. Shape :math:`(N, C, H, W)`.
         win: Window setting.
+        data_range: Maximum value range of the images.
         downsample: Boolean, whether to downsample which mimics official SSIM matlab code.
         test_y_channel: Boolean, whether to use y channel on ycbcr.
         is_prod: Boolean, calculate product or sum between mcs and weight.
+        color_space: Color space used for luminance conversion.
+
     Returns:
         Index of similarity between two images. Usually in [0, 1] interval.
     """
@@ -208,6 +217,18 @@ def ms_ssim(
 
     levels = weights.shape[0]
     mcs = []
+
+    # Each pooling step rounds odd dimensions up, independently per axis.
+    win_h, win_w = (11, 11) if win is None else win.shape[-2:]
+    scale = 2 ** (levels - 1)
+    min_h = (win_h - 1) * scale + 1
+    min_w = (win_w - 1) * scale + 1
+    if X.shape[-2] < min_h or X.shape[-1] < min_w:
+        raise ValueError(
+            f'Input of size {X.shape[-2]}x{X.shape[-1]} is too small for MS-SSIM '
+            f'with {levels} levels and a {win_h}x{win_w} window. '
+            f'Expected at least {min_h}x{min_w} pixels (height x width).'
+        )
 
     for _ in range(levels):
         ssim_val, cs = ssim(
@@ -240,7 +261,7 @@ def ms_ssim(
 
 @ARCH_REGISTRY.register()
 class MS_SSIM(torch.nn.Module):
-    r"""Multiscale structure similarity
+    r"""Multiscale structural similarity (MS-SSIM) metric.
 
     References:
         Wang, Zhou, Eero P. Simoncelli, and Alan C. Bovik. "Multiscale structural similarity for image
@@ -279,17 +300,19 @@ class MS_SSIM(torch.nn.Module):
         self.data_range = 255
 
     def forward(self, X, Y):
-        """Computation of MS-SSIM metric.
+        """Compute MS-SSIM for a pair of image batches.
+
         Args:
-            x: An input tensor. Shape :math:`(N, C, H, W)`.
-            y: A target tensor. Shape :math:`(N, C, H, W)`.
+            X: An input tensor. Shape :math:`(N, C, H, W)`.
+            Y: A target tensor. Shape :math:`(N, C, H, W)`.
+
         Returns:
             Value of MS-SSIM metric in [0, 1] range.
         """
         assert X.shape == Y.shape, (
-            'Input and reference images should have the same shape, but got'
+            'Input and reference images should have the same shape, '
+            f'but got {X.shape} and {Y.shape}'
         )
-        f'{X.shape} and {Y.shape}'
 
         X = preprocess_rgb(
             X, self.test_y_channel, self.data_range, self.color_space
@@ -394,10 +417,12 @@ class CW_SSIM(torch.nn.Module):
 
     def cw_ssim(self, x, y, test_y_channel):
         r"""Compute CW-SSIM for a batch of images.
+
         Args:
             x: An input tensor. Shape :math:`(N, C, H, W)`.
             y: A target tensor. Shape :math:`(N, C, H, W)`.
             test_y_channel: Boolean, whether to use y channel on ycbcr.
+
         Returns:
             Index of similarity between two images. Usually in [0, 1] interval.
         """
@@ -444,10 +469,12 @@ class CW_SSIM(torch.nn.Module):
         return torch.stack(band_cssim, dim=1).mean(1)
 
     def forward(self, X, Y):
-        r"""Computation of CW-SSIM metric.
+        r"""Compute CW-SSIM for a pair of image batches.
+
         Args:
             X: An input tensor. Shape :math:`(N, C, H, W)`.
             Y: A target tensor. Shape :math:`(N, C, H, W)`.
+
         Returns:
             Value of CW-SSIM metric in [0, 1] range.
         """

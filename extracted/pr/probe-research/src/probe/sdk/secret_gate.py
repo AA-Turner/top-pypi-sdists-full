@@ -64,18 +64,15 @@ from __future__ import annotations
 
 import base64
 import functools
-import gzip
 import hashlib
 import inspect
 import io
 import os
 import re
 import stat
-import tarfile
 import tempfile
 import threading
 import warnings
-import zipfile
 import zlib
 from collections import OrderedDict
 from collections.abc import Iterable, Iterator
@@ -442,6 +439,8 @@ def _inspect_bytes(raw: bytes, limits: ScanPolicy, accel=None) -> InspectionResu
         # The ZIP's declared uncompressed size is untrusted. ZipExtFile clips
         # output to _left, so a forged short size plus a matching prefix CRC
         # would otherwise hide a readable decompressed suffix without error.
+        import zipfile
+
         if not isinstance(stream, zipfile.ZipExtFile) or not (
             hasattr(stream, "_expected_crc") and hasattr(stream, "_left")
         ):
@@ -525,6 +524,11 @@ def _inspect_bytes(raw: bytes, limits: ScanPolicy, accel=None) -> InspectionResu
         text, readable_text = record_views(data)
         if is_container(data):
             text = None  # read no further; its members are inspected below
+            # Here, not at the top: 600 KB the service, which loads this file, never uses. All three before an archive
+            # opens: a load that failed inside one (no free file handle) would pass for a damaged member.
+            import gzip
+            import tarfile
+            import zipfile
 
         if data.startswith(b"\x1f\x8b"):
             try:

@@ -7,6 +7,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from probe.generated.api_paths import RUN_ARTIFACTS
+
 from .......generated.code_state import SNAPSHOT_ID_KEY
 from .......generated.held_outputs import ALLOW_FILE, SKIPPED
 from ..allow_line import save_allow_line
@@ -98,7 +100,7 @@ def cancel_skip(client: Any, run_id: str, hold: RunHold, file: LocalFile) -> Non
 
     if hold.ended == SKIPPED:
         ended = make_ended_row(hold.path, ALLOW_FILE, sha256=file.sha256, size=file.size)
-        client.transport.post(f"/v1/runs/{run_id}/artifacts", ended)
+        client.transport.post(RUN_ARTIFACTS.format(run_ref=run_id), ended)
 
 
 def _is_masked(hold: RunHold) -> bool:

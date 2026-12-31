@@ -12,6 +12,15 @@ from enum import Enum
 from pathlib import Path
 from typing import Optional
 
+# Shared discovery reasons keep the remedy consistent for imported and source-only scans.
+# Nothing in this module reads them, but they are not dead code: ``deprecate.audit._scan`` reports a gap with one of
+# these strings and ``deprecate._cli.report`` matches the same string exactly to pick the hint, so both sides must
+# import a single definition. Removing one breaks both imports.
+_INNER_DEPRECATION = "inner deprecation not audited"
+_NAMESPACE_CHILD = "namespace child has Python files but no __init__.py"
+_NAMESPACE_LIMIT = "namespace search stopped at the directory limit"
+_STACKED_RENAME = "a stacked proxy renames attributes of a replaced source"
+
 
 class _GapKind(str, Enum):
     """A part of the audit that did not run although the scan itself passed.
@@ -55,6 +64,10 @@ class _FoundGap:
     detail: str
     subject: Optional[tuple[str, str]] = None
     rules: Optional[frozenset[str]] = None
+    #: For a partial class gap, own member names already settled by the class body.
+    settled_members: Optional[frozenset[str]] = None
+    #: Class whose renamed fields could not be listed, or ``*`` for one its module serves under an unknown name.
+    field_class: Optional[str] = None
 
 
 def _nested_files_gap(directory: Path) -> Optional[_FoundGap]:

@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
+use crate::cell::CellValue;
 use crate::test::util::new_empty_model;
 
 #[test]
@@ -167,4 +168,103 @@ fn test_fn_norm_arguments() {
     assert_eq!(model._get_text("D1"), *"#ERROR!");
     assert_eq!(model._get_text("D2"), *"0");
     assert_eq!(model._get_text("D3"), *"#ERROR!");
+}
+
+#[test]
+fn test_fn_norm_dist_cumulative_full_precision() {
+    // Values captured from Excel for Mac 16.114.1, en-US locale, on 25 October 2026
+    // (published in the Formulon project's oracle goldens, Apache-2.0).
+    // statrs' erfc is only good to about 1e-11 here: NORM.DIST(1, 0, 1, TRUE) used to be
+    // 0.8413447460549428.
+    let cases = [
+        ("=NORM.DIST(1, 0, 1, TRUE)", 0.841344746068543),
+        ("=NORM.DIST(105, 100, 15, TRUE)", 0.6305586598182364),
+        ("=NORMDIST(1, 0, 1, TRUE)", 0.841344746068543),
+        ("=NORM.S.DIST(2, TRUE)", 0.9772498680518208),
+        ("=NORM.S.DIST(-1, TRUE)", 0.158655253931457),
+        ("=NORMSDIST(-1)", 0.158655253931457),
+        ("=GAUSS(1)", 0.34134474606854304),
+        ("=GAUSS(2)", 0.4772498680518208),
+        ("=GAUSS(6)", 0.4999999990134123),
+        // LOGNORM.DIST takes "the mean of ln(x)" and "the standard deviation of ln(x)", so with
+        // x = 1, mean = -1 and standard_dev = 1 it is NORM.S.DIST(1, TRUE).
+        ("=LOGNORM.DIST(1, -1, 1, TRUE)", 0.841344746068543),
+        ("=LOGNORMDIST(1, -1, 1)", 0.841344746068543),
+        // Microsoft's Z.TEST page:
+        // "Z.TEST(array,x,sigma) = 1-Norm.S.Dist((Average(array)- x) / (sigma/√n),TRUE)"
+        // https://support.microsoft.com/en-us/office/z-test-function-d633d5a3-2031-4614-a016-92180ad82bee
+        ("=Z.TEST({1}, 0, 1)", 1.0 - 0.841344746068543),
+    ];
+    let mut model = new_empty_model();
+    for (index, (formula, _)) in cases.iter().enumerate() {
+        model._set(&format!("A{}", index + 1), formula);
+    }
+    model.evaluate();
+    for (index, (formula, expected)) in cases.iter().enumerate() {
+        let cell_value = model.get_cell_value_by_ref(&format!("Sheet1!A{}", index + 1));
+        let Ok(CellValue::Number(value)) = cell_value else {
+            unreachable!("{formula} gave {cell_value:?}");
+        };
+        assert!(
+            ((value - expected) / expected).abs() < 1e-15,
+            "{formula} gave {value}, Excel gives {expected}"
+        );
+    }
+}
+
+// Reference values computed with mpmath: (formula, value, relative tolerance)
+#[test]
+fn test_fn_norm_density_and_inverse_precision() {
+    let mut model = new_empty_model();
+    let cases = [
+        ("NORM.S.DIST(0.5,FALSE)", "0.35206532676429947777", "1E-14"),
+        (
+            "NORM.S.DIST(-6.3,FALSE)",
+            "9.6014333703123237514E-10",
+            "1E-14",
+        ),
+        (
+            "NORM.S.DIST(30.125,FALSE)",
+            "3.4387133649896543465E-198",
+            "1E-14",
+        ),
+        (
+            "NORM.DIST(3.7,1.2,0.4,FALSE)",
+            "3.2850045453897097144E-9",
+            "1E-14",
+        ),
+        ("NORM.S.INV(0.3)", "-0.52440051270804078404", "1E-14"),
+        ("NORM.S.INV(0.975)", "1.9599639845400542355", "1E-14"),
+        ("NORM.S.INV(0.001)", "-3.0902323061678135415", "1E-14"),
+        ("NORM.S.INV(1E-9)", "-5.9978070150076868716", "1E-14"),
+        ("NORM.S.INV(1E-50)", "-14.933337534788488981", "1E-14"),
+        ("NORM.S.INV(1E-300)", "-37.047096299361199237", "1E-14"),
+        ("NORM.S.INV(0.5001)", "0.00025066283008803509892", "1E-11"),
+        ("NORM.INV(0.3,10,2)", "8.9511989745839184319", "1E-14"),
+        (
+            "CONFIDENCE.NORM(0.05,2.5,50)",
+            "0.69295191217483897264",
+            "1E-14",
+        ),
+        (
+            "CONFIDENCE.NORM(1E-17,1,4)",
+            "4.2869720383604413781",
+            "1E-14",
+        ),
+    ];
+    for (row, (formula, expected, tolerance)) in cases.iter().enumerate() {
+        model._set(
+            &format!("A{}", row + 1),
+            &format!("=ABS({formula}/{expected}-1)<{tolerance}"),
+        );
+    }
+    model.evaluate();
+
+    for (row, (formula, expected, _)) in cases.iter().enumerate() {
+        assert_eq!(
+            model._get_text(&format!("A{}", row + 1)),
+            *"TRUE",
+            "{formula} is not {expected}"
+        );
+    }
 }

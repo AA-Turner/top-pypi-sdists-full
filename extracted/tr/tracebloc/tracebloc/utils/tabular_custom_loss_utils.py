@@ -24,6 +24,7 @@ from typing import Any
 
 import torch
 
+from tracebloc.utils.custom_loss_probe import assert_custom_loss_robust
 from tracebloc.utils.loss_shape import UserLoss
 
 #: The user's model: typed only by its model file.
@@ -37,32 +38,7 @@ def _assert_loss_verdict(
 ) -> None:
     """Run ``loss_fn(outputs, targets)`` once and reject it if it raises, does
     not return a scalar tensor, or returns a non-finite value."""
-    try:
-        result = loss_fn(outputs, targets)
-    except Exception as e:
-        raise ValueError(
-            f"loss_function: the custom loss failed on a {n}-row batch "
-            f"({type(e).__name__}: {e}). A loss must work for any batch size, "
-            f"not a hardcoded shape — the client batches differently than the "
-            f"upload smoke-train, so a shape-coupled loss that passes upload "
-            f"would crash on the edge."
-        ) from e
-    if not (torch.is_tensor(result) and result.dim() == 0):
-        shape = tuple(result.shape) if torch.is_tensor(result) else None
-        raise ValueError(
-            f"loss_function: the custom loss must return a scalar tensor for "
-            f"any input shape; on a {n}-row batch it returned "
-            f"{type(result).__name__}"
-            + (f" of shape {shape}" if shape is not None else "")
-            + "."
-        )
-    if not torch.isfinite(result):
-        raise ValueError(
-            f"loss_function: the custom loss returned a non-finite value "
-            f"({result.item()}) on a valid {n}-row batch. A loss that is "
-            f"NaN/Inf trains the model to garbage on every site — fix the loss "
-            f"so it is finite for normal inputs."
-        )
+    assert_custom_loss_robust(lambda _n: loss_fn(outputs, targets), row_counts=(n,))
 
 
 def assert_tabular_regression_loss_robust(loss_fn: UserLoss, output_dim: Any) -> None:

@@ -344,7 +344,7 @@ def _get_mamba_pool_from_runner(model_runner: Any) -> Any:
     router = getattr(kv_pool, "layer_router", None)
     if router is None:
         return None
-    from sglang.srt.mem_cache.kv.layout.router import STATE_PART
+    from sglang.srt.mem_cache.kv.decl import STATE_PART
 
     return router.part_view(STATE_PART)
 

@@ -1,4 +1,4 @@
-"""Bounded, scrubbed crash reports for the SDK, carried as diagnostic spans.
+"""Bounded, scrubbed crash reports for the SDK, carried as diagnostic timeline_events.
 
 Nothing in the client recorded a traceback before this module. ``fluent._excepthook``
 received ``(exc_type, exc, tb)`` and kept exactly one bit of it -- ``"canceled"`` vs
@@ -7,13 +7,13 @@ workers died inside Probe's write path, the only evidence that survived was the 
 status, which says *that* it broke and never *why*.
 
 WHY A SPAN, NOT A VENDOR ERROR TRACKER
-``POST /v1/runs/{run_ref}/spans`` is already client-writable, run-scoped and
-tenant-isolated; ``span_type`` is free-form and ``attributes``/``coords`` are open
+``POST /v1/runs/{run_ref}/timeline/events`` is already client-writable, run-scoped and
+tenant-isolated; ``event_type`` is free-form and ``attributes``/``coords`` are open
 dicts. That buys four things no third-party tracker can:
 
 * the report lands ON THE RUN -- the object you open when you ask what happened to
   seed 7 -- instead of in a separate system keyed to nothing you can join;
-* it lands at the run's COORDINATE (``Run.span`` merges the ambient ``unit()``
+* it lands at the run's COORDINATE (``Run.timeline_event`` merges the ambient ``unit()``
   context), so N simultaneously-dying workers become N diagnostics at N coords
   under one run, which is the shape these incidents actually have;
 * it never leaves the customer's install, so self-hosted deployments keep their own
@@ -38,7 +38,11 @@ import sys
 import threading
 import time
 import traceback
+import uuid
+from collections.abc import Callable
 from typing import Any
+
+from probe.generated.units import SECONDS_PER_DAY
 
 # scanning disabled: from .redaction import default_scrub, scrub_text
 
@@ -53,22 +57,22 @@ MAX_FRAMES = 24
 MAX_CHAIN = 5
 MAX_MESSAGE_CHARS = 512
 MAX_TEXT_CHARS = 256
-#: Per-field caps for the transport ring buffer and span naming.
+#: Per-field caps for the transport ring buffer and event naming.
 MAX_PATH_CHARS = 120
 MAX_ERROR_CHARS = 200
-MAX_SPAN_NAME_CHARS = 128
+MAX_EVENT_NAME_CHARS = 128
 
 #: Read once, as a module constant, so a test can flip it without setting
 #: `os.name` globally -- doing that makes pathlib hand back WindowsPath and
 #: takes the rest of the suite with it.
 _IS_WINDOWS = os.name == "nt"
-#: Whole-payload ceiling. A span write that 413s or stalls because a diagnostic
+#: Whole-payload ceiling. An event write that 413s or stalls because a diagnostic
 #: was large would be this module causing the class of outage it reports on.
 MAX_REPORT_BYTES = 16_384
 #: What the server's crash-evidence query filters on: `_fit` keeps them through every tier.
 _SERVER_READ_KEYS = ("extra", "write_epoch")
 
-SPAN_TYPE = "diagnostic"
+EVENT_TYPE = "diagnostic"
 
 #: The package root. Frames under it are ours and are reported in full (this is
 #: Apache-2.0 code); everything else is the caller's and is reduced to a
@@ -98,7 +102,7 @@ def disabled() -> bool:
     is unset, ``PROBE_TELEMETRY=off`` also suppresses.
 
     The two knobs are NOT the same category and the precedence is the whole point.
-    A diagnostic span goes to the customer's own backend, in their own tenant,
+    A diagnostic event goes to the customer's own backend, in their own tenant,
     attached to their own run -- the same category as a metric, and not the vendor
     phone-home ``PROBE_TELEMETRY`` was built to govern (see
     ``analytics/core.telemetry_disabled``).
@@ -298,7 +302,7 @@ def build_report(
 ) -> dict:
     """A scrubbed, bounded diagnostic payload. Never raises.
 
-    The result is safe to hand straight to ``Run.span(attributes=...)``: it is
+    The result is safe to hand straight to ``Run.timeline_event(attributes=...)``: it is
     already scrubbed through :func:`~probe.sdk.redaction.default_scrub` and
     already inside :data:`MAX_REPORT_BYTES`.
     """
@@ -458,7 +462,7 @@ def _fit(report: dict) -> dict:
 
 
 def emit(run: Any, report: dict, *, name: str | None = None) -> None:
-    """Write one diagnostic span. Never raises, never blocks on delivery policy.
+    """Write one diagnostic event. Never raises, never blocks on delivery policy.
 
     ``strict=False`` is not decoration: it routes the write through the fail-open
     branch of ``Client.write``, so a diagnostic that cannot be delivered journals
@@ -468,9 +472,9 @@ def emit(run: Any, report: dict, *, name: str | None = None) -> None:
     if disabled() or run is None:
         return
     try:
-        run.span(
-            SPAN_TYPE,
-            name=_clip(name or "diagnostic", MAX_SPAN_NAME_CHARS),
+        run.timeline_event(
+            EVENT_TYPE,
+            name=_clip(name or "diagnostic", MAX_EVENT_NAME_CHARS),
             status="failed",
             attributes=report,
             strict=False,
@@ -589,7 +593,7 @@ def mark_run_opened_during(run: Any, in_flight: BaseException | None = None) -> 
 #      unbounded reporter would turn one broken machine into a beacon and
 #      re-create the cost fail-open exists to avoid.
 #   2. NO RUN. Many swallow sites (CLI command paths, journal writes before a
-#      run exists) have nothing to hang a span on.
+#      run exists) have nothing to hang an event on.
 
 #: How long ONE site stays quiet after reporting. Cross-process (a stamp file on
 #: the journal dir), because the workload this must survive is a training loop
@@ -617,15 +621,47 @@ def _swallow_budget(site: str) -> bool:
     return True
 
 
+def is_staff_report_refused(asked_at: float | None = None) -> bool:
+    """Did the person say no to sharing product feedback (or can their answer not be read)? Then no crash of ours goes
+    to the Probe team. Asked only once something failed; a diagnostic span on their own run still goes. `asked_at`: when
+    it failed; a No since stands even after a later Yes."""
+    try:
+        from probe.sdk.session_marker import get_feedback_refusal
+
+        return get_feedback_refusal(asked_at) is not None
+    except Exception:
+        return True  # no answer to read: nothing goes
+
+
+def make_send_check() -> Callable[[], bool]:
+    """The last look for an error report made now (`sender.MAY_SEND`): it waits in a queue the person can beat."""
+    asked_at = time.time()
+    return lambda: not is_staff_report_refused(asked_at)
+
+
+def record_error_report_sent() -> None:
+    """One of our error events landed: the person is owed a line, as for a crash report (agent-feedback-setting D20). No
+    chat's, so the next session start or `probe` command at a terminal tells it. Never raises."""
+    try:
+        from probe.sdk import session_marker
+
+        session_marker.record_feedback_sent(uuid.uuid4().hex, session_marker.SENT_REPORT)
+    except Exception:
+        pass  # observability must never become observable
+
+
 def report_crash(exc: BaseException, **crash: Any) -> None:
     """Emit one `$exception` for `exc` through `probe.analytics.report_crash` (`crash`: its surface,
-    base_url, handled, site) with this module's report; nothing while diagnostics are off. Never raises."""
+    base_url, handled, site) with this module's report; nothing while diagnostics are off or the person said no to
+    product feedback. Never raises."""
     try:
-        if disabled():
+        may_send = make_send_check()  # first: a No said while the report is built is after it
+        if disabled() or is_staff_report_refused():
             return
         from probe import analytics as telemetry_mod
 
-        telemetry_mod.report_crash(exc, report=build_report(exc), **crash)
+        telemetry_mod.report_crash(exc, report=build_report(exc), on_sent=record_error_report_sent,
+                                   may_send=may_send, **crash)
     except Exception:
         pass  # observability must never become observable
 
@@ -657,7 +693,7 @@ def capture_swallowed(
     means the report is suppressed, not guessed.
 
     Routes to whichever channel can carry it: a run-scoped swallow becomes a
-    diagnostic span on that run (stays in the customer's own tenant, joins the
+    diagnostic event on that run (stays in the customer's own tenant, joins the
     other diagnostics for that run); one without a run rides the PostHog
     `$exception` pipe as a HANDLED report.
     """
@@ -671,6 +707,9 @@ def capture_swallowed(
             return True
         if not base_url:
             return False  # unknown backend: fail closed, never guess hosted
+        may_send = make_send_check()  # as in `report_crash`
+        if is_staff_report_refused():
+            return False
         from probe import analytics as telemetry_mod
 
         if not spool_dir:
@@ -683,7 +722,8 @@ def capture_swallowed(
             return False
         telemetry_mod.report_crash(
             exc, surface=telemetry_mod.ProductSurface.SDK, report=build_report(exc),
-            base_url=base_url, handled=True, site=site,
+            base_url=base_url, handled=True, site=site, on_sent=record_error_report_sent,
+            may_send=may_send,
         )
         return True
     except Exception:
@@ -713,7 +753,7 @@ MAX_SWEEP = 8
 #: Past this age a breadcrumb is swept regardless of what `_pid_alive` says.
 #: Long enough that a legitimately long-running sibling run is never mistaken
 #: for a corpse; short enough that evidence is not stranded for a week.
-STALE_AFTER_SECONDS = 24 * 3600
+STALE_AFTER_SECONDS = SECONDS_PER_DAY
 #: Sweeps a single undeliverable breadcrumb may survive before it is dropped.
 MAX_ORPHAN_ATTEMPTS = 3
 
@@ -984,11 +1024,11 @@ def _unlink(path: str) -> None:
 
 
 def _post_orphan(client: Any, run_id: str, report: dict) -> bool:
-    """JOURNAL an orphan's diagnostic span. Never touches the network.
+    """JOURNAL an orphan's diagnostic event. Never touches the network.
 
-    Not via `Run.span`: the run handle died with its process, and rebuilding one
-    would re-open a run this very report says is over. The span endpoint is the
-    same one `Run.span` posts to, so the record is identical either way.
+    Not via `Run.timeline_event`: the run handle died with its process, and rebuilding one
+    would re-open a run this very report says is over. The Timeline endpoint is the
+    same one `Run.timeline_event` posts to, so the record is identical either way.
 
     And not via `client.write` either, which was the first shape and was wrong in
     the worst possible place. `write` goes straight to the transport when
@@ -1006,12 +1046,12 @@ def _post_orphan(client: Any, run_id: str, report: dict) -> bool:
 
         client.journal.append_http(
             "POST",
-            path_for(WriteOp.SPANS, run_id),
+            path_for(WriteOp.TIMELINE_EVENTS, run_id),
             {
-                "spans": [
+                "timeline_events": [
                     {
                         "id": str(uuid.uuid4()),
-                        "span_type": SPAN_TYPE,
+                        "event_type": EVENT_TYPE,
                         "name": "hard_exit",
                         "status": "failed",
                         "attributes": _fit(report),

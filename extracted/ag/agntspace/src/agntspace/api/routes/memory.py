@@ -129,7 +129,7 @@ async def list_summaries(request: Request) -> list[dict]:
         res = await sql_list_summaries(_db)
         if res is not None:
             return res
-    return request.app.state.memory_engine.list_summaries()
+    return await asyncio.to_thread(request.app.state.memory_engine.list_summaries)
 
 
 @router.get("/summaries/{layer}")

@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "_prefill_emit.h"
+#include "_tkv_smem.h"
 #include "_turbo_attn_bf16_meta.h"
 #include "_turbo_attn_bf16_params.h"
 #include "_turbo_attn_int8_meta.h"
@@ -70,21 +71,6 @@ bool ni8_is_kernel(const std::string& mangled, const char* name)
     const std::string id = tkv_internal::ident(name);
     if (mangled.rfind("_Z" + id, 0) == 0) return true;
     return mangled.rfind("_ZN", 0) == 0 && mangled.find(id + "E") != std::string::npos;
-}
-
-const char* ni8_role_kernel(int role)
-{
-    switch (role) {
-    case kNi8QuantizeQ: return "ni8_quantize_q_kernel";
-    case kNi8Vmax: return "ni8_vmax_kernel";
-    case kNi8Predecode: return "ni8_predecode_kernel";
-    case kNi8Prefill: return "ni8_prefill_kernel";
-    case kNi8PrefillPair: return "ni8_prefill_pair_kernel";
-    case kNi8SparseTiles: return "ni8_sparse_tiles_kernel";
-    case kNi8SparseMark: return "ni8_sparse_mark_kernel";
-    case kNi8SparseScan: return "ni8_sparse_scan_kernel";
-    default: return "";
-    }
 }
 
 bool ni8_role_needed(const Ni8Meta& m, int role)
@@ -202,16 +188,17 @@ struct NativeNi8Out {
             mod->attr_set.store(true, std::memory_order_release);
             return;
         }
-        if (smem <= 48 * 1024) return;
+        if (!tkv_smem::needs_opt_in(mod->k[role], smem)) return;
         std::atomic<int>& al = mod->allowed[role];
         if (al.load(std::memory_order_acquire) >= (int)smem) return;
         int optin = 0;
         (void)cudaDeviceGetAttribute(&optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, device);
-        TKV_CHECK(smem + 64 <= (size_t)optin, TKV_ERR_CUDA, "smem exceeds device opt-in limit");
-        if (cudaFuncSetAttribute(mod->k[role], cudaFuncAttributeMaxDynamicSharedMemorySize,
-                                 (int)smem) == cudaSuccess) {
-            al.store((int)smem, std::memory_order_release);
-        }
+        TKV_CHECK(tkv_smem::block_bytes((size_t)tkv_smem::static_smem(mod->k[role]), smem)
+                      <= (size_t)optin, TKV_ERR_CUDA,
+                  std::string(ni8_emit::role_kernel(role)) + ": smem exceeds device opt-in limit");
+        TKV_CUDA_CHECK(cudaFuncSetAttribute(
+            mod->k[role], cudaFuncAttributeMaxDynamicSharedMemorySize, (int)smem));
+        al.store((int)smem, std::memory_order_release);
     }
 
     template <typename... A>
@@ -464,7 +451,7 @@ TKV_API tkv_status_t tkv_attn_prefill_bf16(tkv_prefill_bf16_mod_t* mod,
         }
 
         const int role = is_paged ? kBf16Paged : kBf16Flat;
-        if (mod->m.smem > 48 * 1024) {
+        if (tkv_smem::needs_opt_in(mod->k[role], (size_t)mod->m.smem)) {
             int dev = 0;
             (void)cudaGetDevice(&dev);
             const uint64_t bit = (dev >= 0 && dev < 64) ? (1ull << dev) : 0ull;
@@ -495,7 +482,7 @@ TKV_API tkv_status_t tkv_prefill_int8_mod_load(const char* fatbin_path,
                   "int8 prefill fatbin ABI mismatch");
         for (int role = 0; role < kNi8RoleCount; ++role) {
             if (!ni8_role_needed(mod->m, role)) continue;
-            const char* name = ni8_role_kernel(role);
+            const char* name = ni8_emit::role_kernel(role);
             mod->k[role] = mod->lib.find(
                 [name](const std::string& nm) { return ni8_is_kernel(nm, name); }, name);
         }

@@ -1,5 +1,5 @@
 from tracebloc.validation.estimator_checks import EstimatorChecks, UserEstimator
-from tracebloc.validation.sklearn_checks import final_estimator
+from tracebloc.validation.sklearn_checks import final_estimator, refuse_non_federatable
 
 
 def non_averageable_survival_estimator_reason(model: UserEstimator) -> str | None:
@@ -79,6 +79,7 @@ class ScikitSurvivalChecks(EstimatorChecks):
         Check if the model is a supported scikit_survival model.
         Validates that the model has required methods for survival analysis.
         """
+        refuse_non_federatable(self)
         supported = True
         
         # Check for required methods - scikit_survival models must have fit()

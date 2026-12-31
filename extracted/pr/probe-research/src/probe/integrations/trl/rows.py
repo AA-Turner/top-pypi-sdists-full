@@ -14,6 +14,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, MutableMapp
 from typing import Any, NamedTuple
 
 from probe.generated.samples import SFT_EVAL_KEY_PREFIX, CaptureField, TurnsSource
+from probe.generated.units import BYTES_PER_KIB
 from probe.sdk.run.samples.rollout import REASONING_KEYS, to_tool_call
 
 from ..task_label import (
@@ -34,11 +35,11 @@ SCENARIO_COLUMN = "scenario"
 LABEL_COLUMNS = ("label", "answer", "solution", "ground_truth")
 #: A scenario text value's cap (`records/samples/task.py`, `MAX_SCENARIO_TEXT_CHARS`).
 MAX_SCENARIO_TEXT = 256
-MAX_LABEL_BYTES = 4 * 1024
+MAX_LABEL_BYTES = 4 * BYTES_PER_KIB
 #: A part's caps (`records/samples/`): scenario keys, task key length, extras (16 KiB; half kept for the adapter's own).
 MAX_SCENARIO_KEYS = 32
 MAX_TASK_KEY_CHARS = 512
-MAX_EXTRAS_BYTES = 8 * 1024
+MAX_EXTRAS_BYTES = 8 * BYTES_PER_KIB
 #: A scenario key the contract takes (`records/samples/task.py`, `SCENARIO_KEY`): no dots, no spaces.
 SCENARIO_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_\-]{0,63}$")
 #: Chat roles onto `MessageSource`; a `user` message inside a completion is the environment answering.

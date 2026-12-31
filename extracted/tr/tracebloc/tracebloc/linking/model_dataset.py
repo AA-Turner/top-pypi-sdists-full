@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import json
 import logging
 from collections.abc import Callable
@@ -9,9 +8,9 @@ from typing import Any
 from termcolor import colored
 from tracebloc.console.logger import say
 from tracebloc.compat.deprecation import discard_removed_kwarg
+from tracebloc.exceptions import DatasetLinkingError
 from tracebloc.training.image_channels import image_channel_check
 from tracebloc.utils.data_probes import validate_kwargs
-from tracebloc.utils.staging import model_staging_dir
 from tracebloc.utils.model_params import get_model_params_count
 from tracebloc.utils.constants import (
     MULTICHANNEL,
@@ -30,36 +29,15 @@ class LinkModelDataset(DataPlanMethods, TrainingPlanMethods, AugmentationMethods
 
     This is the public entry point users get back from ``User.link_model_dataset()``.
     The configuration surface is large, so the implementation is split across
-    eight composed sub-objects under :mod:`tracebloc.training`:
-
-    - ``self._plan`` — :class:`TrainingPlan` (epochs, cycles, optimizer,
-      learning rate, seed, objective, name, validation split)
-    - ``self._aug`` — :class:`AugmentationConfig` (18 image-aug +
-      shuffle fields)
-    - ``self._callbacks_cfg`` — :class:`CallbackConfig` (early-stop,
-      reduce-lr, model-checkpoint, terminate-on-nan)
-    - ``self._lora`` — :class:`LoraConfig` (5 LoRA hyperparameters)
-    - ``self._features`` — :class:`FeatureConfig` (feature list,
-      feature-interaction registry)
-    - ``self._shape_cfg`` — :class:`DataShapeConfig` (category-gated
-      ``data_shape`` / ``feature_points`` / ``sequence_length`` /
-      ``forecast_horizon`` / ``scaler``)
-    - ``self._submitter`` — :class:`ExperimentSubmitter` (HTTP
-      payload assembly + ``start()`` orchestration)
-    - ``self._loss_cfg`` — :class:`LossFunctionConfig` (loss setter,
-      custom-loss materialization + link-time smoke validation;
-      constructed lazily on first use — see ``_loss_config()``)
-    - ``self._summary_cfg`` — :class:`TrainingSummary` (``get_training_plan`` + ``_repr_html_``; lazy)
-    - ``self._lora_validator_cfg`` — :class:`LoraValidator` (``set_lora_parameters`` + LoRA validation loop; lazy)
+    composed sub-objects under :mod:`tracebloc.training`;
+    ``docs/ARCHITECTURE.md`` lists them.
 
     The plan setters live in three mixins under :mod:`tracebloc.linking`
     (``data_methods``, ``training_methods``, ``augmentation_methods``;
     RFC-0348 D.5); this class keeps construction, reset, the error
     bookkeeping and ``start()``.
 
-    Most public methods are one-line delegates; the last four sub-objects
-    are coordinators (facade-by-reference, lazily built). See
-    ``docs/ARCHITECTURE.md`` for the coordinator pattern and shims.
+    Most public methods are one-line delegates to a sub-object.
 
     Use ``trainingObject.start()`` to submit an experiment,
     ``trainingObject.get_training_plan()`` to inspect the current
@@ -249,6 +227,7 @@ class LinkModelDataset(DataPlanMethods, TrainingPlanMethods, AugmentationMethods
             table_name=kwargs.get("table_name", "welds_data"),
             on_valid=self._remove_error_method,
             on_invalid=self._print_error,
+            on_unsupported=self._warn_unsupported,
         )
         self._shape_cfg = DataShapeConfig(
             category=self._category,
@@ -269,7 +248,7 @@ class LinkModelDataset(DataPlanMethods, TrainingPlanMethods, AugmentationMethods
         )
 
     def _init_run_state(self, kwargs: dict[str, Any]) -> None:
-        """Run bookkeeping, the default-channel check, the staging dir and the use-case link."""
+        """Run bookkeeping, the default-channel check and the use-case link."""
         self._layers_non_trainable = ""
         self._metrics = str(["accuracy"])
         self._model_type = kwargs["model_type"]
@@ -287,10 +266,9 @@ class LinkModelDataset(DataPlanMethods, TrainingPlanMethods, AugmentationMethods
         self._utilisation_category = kwargs["utilisation_category"]
         self.model_path = kwargs["model_path"]
         self._model_name = kwargs["model_name"]
-        self.tmp_path = model_staging_dir(self.model_path, self._model_name)
-        if not os.path.isdir(self.tmp_path):
-            os.mkdir(self.tmp_path)
-        self._environment = kwargs["environment"]
+        # Where a custom-loss or LoRA check stages its files: loss_function()
+        # and set_lora_parameters() each set a fresh folder and remove it.
+        self.tmp_path = ""
         # The use-case list start() links to (#985: why not the run), from
         # the client's config. No frontend means NO link, not a link into
         # whichever environment the stage name meant (#533).
@@ -303,6 +281,7 @@ class LinkModelDataset(DataPlanMethods, TrainingPlanMethods, AugmentationMethods
         self._channels = None
         self._training_dataset_size = self.default_dict["total_dataset_size"]
         self._training_classes = self.default_dict["class_names"]
+        self._subdataset = {}  # else start() sends the old subset with the full counts
         self._batch_size = self.default_dict["batch_size"]
         self._batch_explicit = False
         self._lora_explicit = False
@@ -360,7 +339,10 @@ class LinkModelDataset(DataPlanMethods, TrainingPlanMethods, AugmentationMethods
         vars(self).setdefault("_error_text", {})[method] = str(error)
 
     def _set_model_params(self) -> int:
-        return get_model_params_count(framework=self._framework, model=self._model)
+        try:
+            return get_model_params_count(framework=self._framework, model=self._model)
+        except ValueError as exc:  # no parameters to count
+            raise DatasetLinkingError(str(exc)) from exc
 
     def _validate_image_channels(self) -> str | None:
         """Check the model's input channels against ``data_type``
@@ -471,7 +453,7 @@ class LinkModelDataset(DataPlanMethods, TrainingPlanMethods, AugmentationMethods
         return self._summary().repr_html()
 
 
-# --- Deprecated class alias (removed in 1.0.0) ---
+# --- Deprecated class alias (removed in 8.0.0) ---
 from tracebloc.compat.deprecation import deprecated_aliases
 
 __getattr__, __dir__ = deprecated_aliases(

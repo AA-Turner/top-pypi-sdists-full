@@ -534,6 +534,13 @@ def _build_id(wrapper=None) -> str:
     return f"art{art}+swp{_SWEEP_DOMAIN_ID}"
 
 
+def _capability(device) -> tuple[int, int] | None:
+    """The device's compute capability; None off CUDA."""
+    if not torch.cuda.is_available():
+        return None
+    return tuple(torch.cuda.get_device_capability(device))
+
+
 def _autotune_fingerprint(wrapper, kv_cache) -> tuple:
     "Return the fingerprint identifying the autotune table configuration."
     sw = int(getattr(wrapper._core, "_sliding_window", 0) or 0)
@@ -553,15 +560,26 @@ def _autotune_fingerprint(wrapper, kv_cache) -> tuple:
     if loader != _DECODE_LOADER_TKV:
         fp = fp + (loader,)
     # The ring build (its own kernel) keys apart only when on: ring-free keys stay.
-    from tkv.runtime._autotune_ring import ring_fingerprint_fields
+    from tkv.runtime._autotune_ring import ring_fingerprint_fields, ring_window
     from tkv.runtime._autotune_table_grid import table_grid_fingerprint_fields
     from tkv.runtime.decode_plan import balance_fingerprint_fields
+
+    swa_direct: tuple = ()
+    if sw and loader == _DECODE_LOADER_TKV:
+        from tkv.kernels.turbo_attn_decode_swa import swa_direct_fingerprint_fields
+
+        swa_direct = swa_direct_fingerprint_fields(
+            wrapper,
+            _capability(kv_cache.device),
+            ring_window=ring_window(wrapper._core) or 0,
+        )
 
     return (
         fp
         + balance_fingerprint_fields()
         + ring_fingerprint_fields(wrapper._core)
         + table_grid_fingerprint_fields(wrapper._core)
+        + swa_direct
         + score_mod_fingerprint_fields(wrapper._core, getattr(wrapper, "_impl", None))
     )
 

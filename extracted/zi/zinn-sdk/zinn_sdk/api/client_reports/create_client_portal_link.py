@@ -95,8 +95,9 @@ def sync_detailed(
     """Make a link to the client's own page of reports, under the agency's brand.
 
      One address the client bookmarks once: every ready report made for them appears there, newest first,
-    with its PDF. Read-only, white label, `noindex`. Optionally expiring (1 to 3650 days); at most 20
-    live links per client. Requires `sites.create`.
+    with its PDF. Read-only, white label, `noindex`. Optionally expiring (1 to 3650 days). A link nobody
+    opens for 12 months ends by itself (`ends_at`) and can be turned on again with
+    `reactivateClientPortalLink`. At most 20 live links per client. Requires `sites.create`.
 
     Args:
         client_id (UUID):
@@ -131,8 +132,9 @@ def sync(
     """Make a link to the client's own page of reports, under the agency's brand.
 
      One address the client bookmarks once: every ready report made for them appears there, newest first,
-    with its PDF. Read-only, white label, `noindex`. Optionally expiring (1 to 3650 days); at most 20
-    live links per client. Requires `sites.create`.
+    with its PDF. Read-only, white label, `noindex`. Optionally expiring (1 to 3650 days). A link nobody
+    opens for 12 months ends by itself (`ends_at`) and can be turned on again with
+    `reactivateClientPortalLink`. At most 20 live links per client. Requires `sites.create`.
 
     Args:
         client_id (UUID):
@@ -162,8 +164,9 @@ async def asyncio_detailed(
     """Make a link to the client's own page of reports, under the agency's brand.
 
      One address the client bookmarks once: every ready report made for them appears there, newest first,
-    with its PDF. Read-only, white label, `noindex`. Optionally expiring (1 to 3650 days); at most 20
-    live links per client. Requires `sites.create`.
+    with its PDF. Read-only, white label, `noindex`. Optionally expiring (1 to 3650 days). A link nobody
+    opens for 12 months ends by itself (`ends_at`) and can be turned on again with
+    `reactivateClientPortalLink`. At most 20 live links per client. Requires `sites.create`.
 
     Args:
         client_id (UUID):
@@ -196,8 +199,9 @@ async def asyncio(
     """Make a link to the client's own page of reports, under the agency's brand.
 
      One address the client bookmarks once: every ready report made for them appears there, newest first,
-    with its PDF. Read-only, white label, `noindex`. Optionally expiring (1 to 3650 days); at most 20
-    live links per client. Requires `sites.create`.
+    with its PDF. Read-only, white label, `noindex`. Optionally expiring (1 to 3650 days). A link nobody
+    opens for 12 months ends by itself (`ends_at`) and can be turned on again with
+    `reactivateClientPortalLink`. At most 20 live links per client. Requires `sites.create`.
 
     Args:
         client_id (UUID):

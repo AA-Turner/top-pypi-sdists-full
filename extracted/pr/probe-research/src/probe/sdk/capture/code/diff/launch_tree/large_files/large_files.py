@@ -9,11 +9,13 @@ import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from probe.generated.units import BYTES_PER_GIB, BYTES_PER_MIB
+
 from ...changed_file import LargeFileBudget
 
-_CHUNK_BYTES = 1 << 20
+_CHUNK_BYTES = BYTES_PER_MIB
 #: No machine hashes faster than this: a file that cannot be done in the time left is not begun.
-_FASTEST_BYTES_PER_SECOND = 4 * 1024**3
+_FASTEST_BYTES_PER_SECOND = 4 * BYTES_PER_GIB
 
 
 @dataclass(frozen=True)

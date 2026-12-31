@@ -5,20 +5,22 @@ use std::collections::HashMap;
 use crate::{
     calc_result::Range,
     expressions::{
-        lexer::LexerMode,
         parser::{
             static_analysis::run_static_analysis_on_node,
             stringify::{
                 rename_sheet_in_node, to_english_string, to_localized_string, to_rc_format,
             },
-            Node, Parser,
+            NamedVariable, Node, Parser,
         },
         types::CellReferenceRC,
     },
-    language::{get_default_language, get_language},
-    locale::{get_default_locale, get_locale},
+    language::get_language,
+    locale::get_locale,
     model::{get_milliseconds_since_epoch, Model, ParsedDefinedName},
-    types::{DefinedName, Metadata, SheetState, Workbook, WorkbookSettings, Worksheet},
+    types::{
+        parameter_names, DateSystem, DefinedName, Metadata, NamedFunction, SheetState,
+        StoredFormula, Workbook, WorkbookSettings, Worksheet,
+    },
     utils::ParsedReference,
 };
 
@@ -56,6 +58,7 @@ impl<'a> Model<'a> {
             show_grid_lines: true,
             conditional_formatting: vec![],
             links: HashMap::new(),
+            auto_filter: None,
         }
     }
 
@@ -69,14 +72,7 @@ impl<'a> Model<'a> {
     }
 
     // This function parses all the internal formulas in all the worksheets
-    // (in the default language ("en") and locale ("en") and the RC format)
     pub(crate) fn parse_formulas(&mut self) {
-        let locale = self.locale;
-        let language = self.language;
-
-        self.parser.set_locale(get_default_locale());
-        self.parser.set_language(get_default_language());
-        self.parser.set_lexer_mode(LexerMode::R1C1);
         // The lookup of the shared formulas follows the parsed formulas: both
         // are made from the lists of the sheets, here.
         self.shared_formula_lookup.clear();
@@ -92,15 +88,12 @@ impl<'a> Model<'a> {
             };
             let mut parse_formula = Vec::new();
             for formula in shared_formulas {
-                let t = self.parser.parse(formula, &cell_reference);
+                let t = self.parser.parse_stored(formula, &cell_reference);
                 let static_result = run_static_analysis_on_node(&t);
                 parse_formula.push((std::sync::Arc::new(t), static_result));
             }
             self.parsed_formulas.push(parse_formula);
         }
-        self.parser.set_lexer_mode(LexerMode::A1);
-        self.parser.set_locale(locale);
-        self.parser.set_language(language);
     }
 
     pub(crate) fn parse_defined_names(&mut self) {
@@ -115,6 +108,26 @@ impl<'a> Model<'a> {
         let mut parsed_defined_names = HashMap::new();
 
         for (name, formula, sheet_id) in entries {
+            let local_sheet_index = if let Some(sid) = sheet_id {
+                if let Some(idx) = self.get_sheet_index_by_sheet_id(sid) {
+                    Some(idx)
+                } else {
+                    // Sheet with given sheet_id not found.
+                    continue;
+                }
+            } else {
+                None
+            };
+            // A name local to a sheet is parsed in that sheet, so that the
+            // names it uses resolve to the local ones. Workbook names are
+            // parsed in the first sheet.
+            let context_sheet = match local_sheet_index {
+                Some(index) => self.workbook.worksheets.get(index as usize),
+                None => self.workbook.worksheets.first(),
+            }
+            .map(|ws| ws.get_name())
+            .unwrap_or_else(|| "Sheet1".to_string());
+
             let parsed_defined_name_formula = if let Ok(reference) =
                 ParsedReference::parse_reference_formula(None, &formula, self.locale, |n| {
                     self.get_sheet_index_by_name(n)
@@ -132,12 +145,7 @@ impl<'a> Model<'a> {
                 // Defined-name formulas may carry a leading '='; strip it before parsing.
                 let formula_body = formula.strip_prefix('=').unwrap_or(&formula);
                 let dummy_ref = CellReferenceRC {
-                    sheet: self
-                        .workbook
-                        .worksheets
-                        .first()
-                        .map(|ws| ws.get_name())
-                        .unwrap_or_else(|| "Sheet1".to_string()),
+                    sheet: context_sheet,
                     row: 1,
                     column: 1,
                 };
@@ -145,22 +153,12 @@ impl<'a> Model<'a> {
                 // they must be parsed with the English parser regardless of the
                 // user's active language.
                 match self.parse_internal_formula(formula_body, &dummy_ref) {
-                    Node::LambdaDefKind { parameters, body } => {
-                        ParsedDefinedName::LambdaDefinition(parameters, *body)
-                    }
-                    _ => ParsedDefinedName::InvalidDefinedNameFormula,
+                    // A reference to a sheet that no longer exists
+                    Node::WrongReferenceKind { .. }
+                    | Node::WrongRangeKind { .. }
+                    | Node::ParseErrorKind(_) => ParsedDefinedName::InvalidDefinedNameFormula,
+                    node => ParsedDefinedName::Formula(node),
                 }
-            };
-
-            let local_sheet_index = if let Some(sid) = sheet_id {
-                if let Some(idx) = self.get_sheet_index_by_sheet_id(sid) {
-                    Some(idx)
-                } else {
-                    // Sheet with given sheet_id not found.
-                    continue;
-                }
-            } else {
-                None
             };
 
             parsed_defined_names.insert(
@@ -172,15 +170,64 @@ impl<'a> Model<'a> {
         self.parsed_defined_names = parsed_defined_names;
     }
 
-    /// Reparses all formulas and defined names
+    /// Parses the body of every named function. The result is keyed by
+    /// (sheet index the function is local to, lowercase name), like the
+    /// parsed defined names.
+    pub(crate) fn parse_named_functions(&mut self) {
+        // Collect first to avoid borrow conflicts when calling self.parser below.
+        let entries: Vec<(String, Vec<NamedVariable>, String, Option<u32>)> = self
+            .workbook
+            .named_functions
+            .iter()
+            .map(|nf| {
+                let parameters = nf
+                    .parameters
+                    .iter()
+                    .map(|p| NamedVariable {
+                        name: p.name.clone(),
+                        id: None,
+                        is_optional: p.optional,
+                    })
+                    .collect();
+                (nf.name.clone(), parameters, nf.formula.clone(), nf.sheet_id)
+            })
+            .collect();
+
+        let mut parsed_named_functions = HashMap::new();
+
+        for (name, parameters, formula, sheet_id) in entries {
+            let local_sheet_index = match sheet_id {
+                Some(sid) => match self.get_sheet_index_by_sheet_id(sid) {
+                    Some(idx) => Some(idx),
+                    // Sheet with given sheet_id not found.
+                    None => continue,
+                },
+                None => None,
+            };
+            let dummy_ref = self.name_context(local_sheet_index);
+            // Bodies are stored in English
+            let formula_body = formula.strip_prefix('=').unwrap_or(&formula);
+            let bound: Vec<String> = parameters.iter().map(|p| p.name.clone()).collect();
+            let body = self.parse_internal_body(formula_body, &dummy_ref, &bound);
+            parsed_named_functions
+                .insert((local_sheet_index, name.to_lowercase()), (parameters, body));
+        }
+
+        self.parsed_named_functions = parsed_named_functions;
+    }
+
+    /// Reparses all formulas, defined names and named functions
     pub(crate) fn reset_parsed_structures(&mut self) {
         let defined_names = self.workbook.get_defined_names_with_scope();
         self.parser
             .set_worksheets_and_names(self.workbook.get_worksheet_names(), defined_names);
+        self.parser
+            .set_named_functions(self.workbook.get_named_functions_with_scope());
         self.parsed_formulas = vec![];
         self.parse_formulas();
         self.parsed_defined_names = HashMap::new();
         self.parse_defined_names();
+        self.parse_named_functions();
         self.evaluate();
     }
 
@@ -344,7 +391,6 @@ impl<'a> Model<'a> {
         // Internal formulas are R1C1 and not anchored to a cell; we parse them
         // in the context of the *source* sheet (the parser already knows that
         // name) so that implicit references resolve to the source sheet index.
-        self.parser.set_lexer_mode(LexerMode::R1C1);
         let cell_reference = CellReferenceRC {
             sheet: source_name.clone(),
             row: 1,
@@ -352,12 +398,16 @@ impl<'a> Model<'a> {
         };
         let mut shared_formulas = Vec::with_capacity(new_worksheet.shared_formulas.len());
         for formula in &new_worksheet.shared_formulas {
-            let mut t = self.parser.parse(formula, &cell_reference);
+            let mut t = self.parser.parse_stored(formula, &cell_reference);
+            if matches!(t, Node::ParseErrorKind(_)) {
+                // There is nothing to rename in it
+                shared_formulas.push(formula.clone());
+                continue;
+            }
             rename_sheet_in_node(&mut t, source_index, &new_name);
-            shared_formulas.push(to_rc_format(&t));
+            shared_formulas.push(StoredFormula::Valid(to_rc_format(&t)));
         }
         new_worksheet.shared_formulas = shared_formulas;
-        self.parser.set_lexer_mode(LexerMode::A1);
 
         // Insert the copy right after the source sheet.
         let new_index = source_index as usize + 1;
@@ -421,9 +471,55 @@ impl<'a> Model<'a> {
                 name: defined_name.name.clone(),
                 formula,
                 sheet_id: Some(new_sheet_id),
+                hidden: defined_name.hidden,
+                comment: defined_name.comment.clone(),
             });
         }
         self.workbook.defined_names.extend(new_defined_names);
+
+        // The same for the named functions: those local to the source are
+        // copied as local to the copy, the workbook ones only when their body
+        // references the source sheet. A local one hides a workbook one.
+        let named_functions = self.workbook.named_functions.clone();
+        let mut ordered: Vec<&NamedFunction> = named_functions.iter().collect();
+        ordered.sort_by_key(|nf| nf.sheet_id != Some(source_sheet_id));
+        let mut new_named_functions: Vec<NamedFunction> = Vec::new();
+        for function in ordered {
+            let is_local_to_source = function.sheet_id == Some(source_sheet_id);
+            let is_global = function.sheet_id.is_none();
+            if !is_local_to_source && !is_global {
+                continue;
+            }
+            // Names are compared like everywhere else (see `name_exists`),
+            // not only their ASCII letters
+            let name_upper = function.name.to_uppercase();
+            if new_named_functions
+                .iter()
+                .any(|f| f.name.to_uppercase() == name_upper)
+            {
+                continue;
+            }
+            let mut body = self.parse_internal_body(
+                &function.formula,
+                &context,
+                &parameter_names(&function.parameters),
+            );
+            let before = to_english_string(&body, &context);
+            rename_sheet_in_node(&mut body, source_index, &new_name);
+            let after = to_english_string(&body, &context);
+            if is_global && before == after {
+                continue;
+            }
+            new_named_functions.push(NamedFunction {
+                name: function.name.clone(),
+                sheet_id: Some(new_sheet_id),
+                hidden: function.hidden,
+                description: function.description.clone(),
+                parameters: function.parameters.clone(),
+                formula: after,
+            });
+        }
+        self.workbook.named_functions.extend(new_named_functions);
 
         self.reset_parsed_structures();
         Ok((new_name, new_index as u32))
@@ -463,9 +559,6 @@ impl<'a> Model<'a> {
         let old_name = self.workbook.worksheet(sheet_index)?.get_name();
 
         // Parse all formulas with the old name
-        // All internal formulas are R1C1
-        self.parser.set_lexer_mode(LexerMode::R1C1);
-
         for worksheet in &mut self.workbook.worksheets {
             // R1C1 formulas are not tied to a cell (but are tied to a cell)
             let cell_reference = &CellReferenceRC {
@@ -475,15 +568,17 @@ impl<'a> Model<'a> {
             };
             let mut formulas = Vec::new();
             for formula in &worksheet.shared_formulas {
-                let mut t = self.parser.parse(formula, cell_reference);
+                let mut t = self.parser.parse_stored(formula, cell_reference);
+                if matches!(t, Node::ParseErrorKind(_)) {
+                    // There is nothing to rename in it
+                    formulas.push(formula.clone());
+                    continue;
+                }
                 rename_sheet_in_node(&mut t, sheet_index, new_name);
-                formulas.push(to_rc_format(&t));
+                formulas.push(StoredFormula::Valid(to_rc_format(&t)));
             }
             worksheet.shared_formulas = formulas;
         }
-
-        // Set the mode back to A1
-        self.parser.set_lexer_mode(LexerMode::A1);
 
         // We reparse all the defined names formulas
         let mut defined_names = Vec::new();
@@ -501,9 +596,16 @@ impl<'a> Model<'a> {
                 name: defined_name.name.clone(),
                 formula,
                 sheet_id: defined_name.sheet_id,
+                hidden: defined_name.hidden,
+                comment: defined_name.comment.clone(),
             });
         }
         self.workbook.defined_names = defined_names;
+
+        // And the bodies of the named functions
+        self.update_named_function_bodies(&|_, body, _, _| {
+            rename_sheet_in_node(body, sheet_index, new_name)
+        });
 
         // Update the name of the worksheet
         self.workbook.worksheet_mut(sheet_index)?.set_name(new_name);
@@ -523,7 +625,12 @@ impl<'a> Model<'a> {
         if sheet_index >= sheet_count {
             return Err("Sheet index too large".to_string());
         };
+        let sheet_id = worksheets[sheet_index as usize].sheet_id;
         self.workbook.worksheets.remove(sheet_index as usize);
+        // The named functions local to the sheet go with it
+        self.workbook
+            .named_functions
+            .retain(|nf| nf.sheet_id != Some(sheet_id));
         self.reset_parsed_structures();
         Ok(())
     }
@@ -628,12 +735,15 @@ impl<'a> Model<'a> {
         let workbook = Workbook {
             shared_strings: vec![],
             defined_names: vec![],
+            named_functions: vec![],
             worksheets: vec![Model::new_empty_worksheet(&sheet_name, 1)],
             styles: Default::default(),
             name: name.to_string(),
             settings: WorkbookSettings {
                 tz: timezone.to_string(),
                 locale: locale_id.to_string(),
+                focus_on_open: None,
+                date_system: DateSystem::IronCalc,
             },
             metadata: Metadata {
                 application: APPLICATION.to_string(),
@@ -657,6 +767,7 @@ impl<'a> Model<'a> {
             parsed_formulas,
             shared_formula_lookup: Vec::new(),
             parsed_defined_names: HashMap::new(),
+            parsed_named_functions: HashMap::new(),
             parser,
             locale,
             language,
@@ -679,6 +790,7 @@ impl<'a> Model<'a> {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
+    use crate::model::DefinedNameEntry;
 
     use crate::cf_types::{CfRuleInput, ValueOperator};
     use crate::test::util::new_empty_model;
@@ -820,7 +932,7 @@ mod tests {
         let mut model = new_empty_model();
         model.set_user_input(0, 1, 1, "5".to_string()).unwrap();
         model
-            .new_defined_name("local_name", Some(0), "Sheet1!$A$1")
+            .new_defined_name(DefinedNameEntry::new("local_name", "Sheet1!$A$1").scope(0))
             .unwrap();
         model.evaluate();
 
@@ -830,16 +942,14 @@ mod tests {
         let names = model.get_defined_name_list();
         let copy = names
             .iter()
-            .find(|(name, scope, _)| name == "local_name" && *scope == Some(new_index))
+            .find(|dn| dn.name == "local_name" && dn.scope == Some(new_index))
             .expect("local name should be duplicated on the copy");
-        assert_eq!(copy.2, "'Sheet1 (1)'!$A$1");
+        assert_eq!(copy.formula, "'Sheet1 (1)'!$A$1");
 
         // The original local name is left untouched.
-        assert!(names
-            .iter()
-            .any(|(name, scope, formula)| name == "local_name"
-                && *scope == Some(0)
-                && formula == "Sheet1!$A$1"));
+        assert!(names.iter().any(|dn| dn.name == "local_name"
+            && dn.scope == Some(0)
+            && dn.formula == "Sheet1!$A$1"));
     }
 
     #[test]
@@ -849,10 +959,10 @@ mod tests {
         model.set_user_input(0, 1, 1, "5".to_string()).unwrap();
         // A global name referencing the source sheet, and one that doesn't.
         model
-            .new_defined_name("from_source", None, "Sheet1!$A$1")
+            .new_defined_name(DefinedNameEntry::new("from_source", "Sheet1!$A$1"))
             .unwrap();
         model
-            .new_defined_name("from_other", None, "Other!$A$1")
+            .new_defined_name(DefinedNameEntry::new("from_other", "Other!$A$1"))
             .unwrap();
         model.evaluate();
 
@@ -862,23 +972,23 @@ mod tests {
         // The original global names are preserved.
         assert!(names
             .iter()
-            .any(|(name, scope, _)| name == "from_source" && scope.is_none()));
+            .any(|dn| dn.name == "from_source" && dn.scope.is_none()));
         assert!(names
             .iter()
-            .any(|(name, scope, _)| name == "from_other" && scope.is_none()));
+            .any(|dn| dn.name == "from_other" && dn.scope.is_none()));
 
         // The global name referencing the source is duplicated as a sheet-local
         // name on the copy, retargeted to it.
         let copy = names
             .iter()
-            .find(|(name, scope, _)| name == "from_source" && *scope == Some(new_index))
+            .find(|dn| dn.name == "from_source" && dn.scope == Some(new_index))
             .expect("global name referencing source should become local on copy");
-        assert_eq!(copy.2, "'Sheet1 (1)'!$A$1");
+        assert_eq!(copy.formula, "'Sheet1 (1)'!$A$1");
 
         // The global name that does not reference the source is NOT duplicated.
         assert!(!names
             .iter()
-            .any(|(name, scope, _)| name == "from_other" && *scope == Some(new_index)));
+            .any(|dn| dn.name == "from_other" && dn.scope == Some(new_index)));
     }
 
     #[test]
@@ -889,10 +999,10 @@ mod tests {
         let mut model = new_empty_model();
         // The global is created first (so it comes earlier in `defined_names`).
         model
-            .new_defined_name("shared", None, "Sheet1!$A$1")
+            .new_defined_name(DefinedNameEntry::new("shared", "Sheet1!$A$1"))
             .unwrap();
         model
-            .new_defined_name("shared", Some(0), "Sheet1!$B$2")
+            .new_defined_name(DefinedNameEntry::new("shared", "Sheet1!$B$2").scope(0))
             .unwrap();
         model.evaluate();
 
@@ -903,10 +1013,10 @@ mod tests {
         // sheet-local definition ($B$2), not the global one ($A$1).
         let local_copies: Vec<_> = names
             .iter()
-            .filter(|(name, scope, _)| name == "shared" && *scope == Some(new_index))
+            .filter(|dn| dn.name == "shared" && dn.scope == Some(new_index))
             .collect();
         assert_eq!(local_copies.len(), 1);
-        assert_eq!(local_copies[0].2, "'Sheet1 (1)'!$B$2");
+        assert_eq!(local_copies[0].formula, "'Sheet1 (1)'!$B$2");
     }
 
     #[test]

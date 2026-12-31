@@ -9,11 +9,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from lintro.parsers.pytest.summary_extractor import has_closing_line
 from lintro.tools.pytest.addopts_coverage import (
     config_addopts_enable_coverage,
 )
 from lintro.tools.pytest.collection import get_cpu_count
-from lintro.tools.pytest.markers import collect_tests_once
+from lintro.tools.pytest.markers import MissingPluginsError, collect_tests_once
+from lintro.tools.pytest.pytest_command_builder import (
+    MISSING_PLUGINS,
+    resolve_test_timeout,
+    resolve_workers,
+)
 from lintro.tools.pytest.pytest_config import PytestConfiguration
 
 if TYPE_CHECKING:
@@ -38,27 +44,49 @@ class PytestExecutor:
     def prepare_test_execution(
         self,
         target_files: list[str],
+        options: dict[str, Any],
         timeout: int | float | None = None,
     ) -> int:
         """Prepare test execution by collecting tests.
 
+        Without pytest-xdist the tests run one after another: ``workers`` is
+        then set to ``"0"`` in ``options``, which also gets the names of the
+        missing plugins.
+
         Args:
             target_files: Files or directories to test.
+            options: Effective options for this invocation.
             timeout: Seconds to allow the collection subprocess. Collection is
                 part of the invocation, so it runs under the same timeout the
                 test run itself is held to.
 
         Returns:
             int: Total number of available tests.
-        """
-        # Collect tests to get total count
-        total_available_tests = collect_tests_once(
-            self.tool,
-            target_files,
-            timeout=timeout,
-        )
 
-        return total_available_tests
+        Raises:
+            MissingPluginsError: If the user asked for parallel tests and
+                pytest-xdist is missing.
+        """
+        plugins = {
+            "pytest-xdist": resolve_workers(options) != "0",
+            "pytest-timeout": resolve_test_timeout(options) is not None,
+        }
+        wanted = [name for name, is_wanted in plugins.items() if is_wanted]
+        try:
+            return collect_tests_once(
+                self.tool,
+                target_files,
+                timeout=timeout,
+                plugins=wanted,
+            )
+        except MissingPluginsError as error:
+            missing = error.plugins
+            if "pytest-xdist" in missing:
+                if options.get("workers") is not None or options.get("parallel_preset"):
+                    raise
+                options["workers"] = "0"
+        options[MISSING_PLUGINS] = missing
+        return collect_tests_once(self.tool, target_files, timeout=timeout)
 
     def execute_tests(
         self,
@@ -66,6 +94,9 @@ class PytestExecutor:
         timeout: int | float | None = None,
     ) -> tuple[bool, str, int]:
         """Execute pytest tests and parse output.
+
+        What pytest says last is its verdict, so when it ran to its end stderr
+        comes before that. When it broke off, stderr explains more.
 
         Args:
             cmd: Command to execute.
@@ -76,11 +107,11 @@ class PytestExecutor:
         Returns:
             Tuple[bool, str, int]: Tuple of (success, output, return_code).
         """
-        success, output = self.tool._run_subprocess(cmd, timeout)
-        # Parse output with actual success status
-        # (pytest returns non-zero on failures)
-        return_code = 0 if success else 1
-        return (success, output, return_code)
+        result = self.tool._run_subprocess_result(cmd, timeout)
+        output = result.output
+        if result.stderr and has_closing_line(result.stdout):
+            output = f"{result.stderr.rstrip()}\n{result.stdout}"
+        return (result.success, output, result.returncode)
 
     def display_run_config(
         self,
@@ -146,4 +177,5 @@ class PytestExecutor:
             f"Coverage: {coverage_display} | "
             f"Path: {paths_display}"
         )
-        click.echo(click.style(f"[LINTRO] {config_line}", fg="cyan"))
+        # Not on stdout, which may hold a JSON or CSV document.
+        click.echo(click.style(f"[LINTRO] {config_line}", fg="cyan"), err=True)

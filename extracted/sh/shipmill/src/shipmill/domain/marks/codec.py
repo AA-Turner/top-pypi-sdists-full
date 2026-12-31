@@ -545,10 +545,11 @@ _KINDS = (
     ),
     MarkKind(
         "decision-note",
-        (_key("by", _K.LOGIN, _R), _key("choice", _K.TEXT, _R), _key("until", _K.TEXT)),
+        (_key("by", _K.LOGIN, _R), _key("choice", _K.TEXT, _R), _key("until", _K.TEXT), _key("accept", _K.YES)),
         _APP,
-        "A note of a decision a person took, its choice and condition as the command was given them",
-        "Decision note by `@{by}`: {choice}[, until {until}].",
+        "A note of a decision a person took, its choice and condition as the command was given them, and whether "
+        "it accepts a self-found issue",
+        "Decision note by `@{by}`[, accepting the issue{accept}]: {choice}[, until {until}].",
     ),
     MarkKind(
         "handoff",
@@ -557,6 +558,13 @@ _KINDS = (
         "A hand-off of the item to a person, its step and the items it waits on, with or without a check that "
         "must hold when it's done",
         "Hand-off[ with a check{check}][: {step}][; waits on {waits}].",
+    ),
+    MarkKind(
+        "done",
+        (_key("by", _K.LOGIN, _R),),
+        _APP,
+        "A done report on an item handed to a person, relayed from a session, and who gave it",
+        "Done reported by `@{by}`.",
     ),
     MarkKind("status", (), _APP, "A status comment shipmill keeps on the item", "Status."),
     MarkKind("still-waits", (), _SESSION, "A reminder that the item still waits", "Still waits."),

@@ -545,7 +545,7 @@ class EvalSuiteRunSession:
             "datasetId": str(self.dataset.dataset.id),
             "datasetVersionId": str(self.dataset.dataset.version_id),
             "rowIds": self.row_ids,
-            "evaluators": slugs,
+            "graders": slugs,
             "requestKey": self.id,
         }
         if self.repetitions:
@@ -556,18 +556,18 @@ class EvalSuiteRunSession:
             body["agent"] = self.agent_endpoint.wire()
         pins = hosted_pins(hosted)
         if pins:
-            body["evaluatorPins"] = pins
+            body["graderPins"] = pins
         data = (
             await self._request(
-                "POST", "/v1/evals/executions/suite", body=body, retries=2
+                "POST", "/v1/evals/executions/eval-set", body=body, retries=2
             )
         )["data"]
-        started = {run["evaluator"]: run for run in data["evaluators"]}
-        if len(started) != len(data["evaluators"]) or set(started) != set(slugs):
-            raise ValueError("Raindrop started a different set of evaluators")
+        started = {run["grader"]: run for run in data["graders"]}
+        if len(started) != len(data["graders"]) or set(started) != set(slugs):
+            raise ValueError("Raindrop started a different set of graders")
         for slug, pin in pins.items():
             if started[slug]["evalId"] != pin["expectedEvalId"]:
-                raise ValueError("Hosted evaluator did not honor its version pin")
+                raise ValueError("Hosted grader did not honor its version pin")
         self.hosted_runs = [(slug, started[slug]) for slug in slugs]
         self.queued_run_id = data["replayId"]
 

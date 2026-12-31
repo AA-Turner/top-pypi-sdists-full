@@ -22,7 +22,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import tempfile
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -331,6 +333,30 @@ class MediaTranscribeService:
         except Exception:
             log.debug("dedup scan failed for %s/%s", kb, filename, exc_info=True)
         return None
+
+    def video_attachment(self, kb: str, filename: str) -> dict[str, str]:
+        """Bind sidecars to the stable dedup name, never to editable Markdown paths."""
+        if not re.fullmatch(r"transcript-tiktok-[0-9]{1,20}(?:-v[0-9]+)?[.]md", filename):
+            return {}
+        logical = f"knowledge/{kb}/library"
+        library = self._paths.resolve(logical)
+        prefix = filename[:-3] + ".video-"
+        result = {
+            "video_prefix": f"{logical}/{prefix}",
+            "video_destination": library.relative_to(self._paths.root_dir).as_posix(),
+        }
+        try:
+            copies = (
+                path for path in library.glob(prefix + "*")
+                if path.suffix.lower() in {".mp4", ".webm", ".mov", ".m4v"}
+                and not path.is_symlink() and path.is_file() and path.stat().st_size
+            )
+            newest = max(copies, key=lambda p: (p.stat().st_mtime_ns, p.name), default=None)
+            if newest:
+                result["video_path"] = f"{logical}/{newest.name}"
+        except OSError:
+            log.warning("Cannot resolve video for %s", filename, exc_info=True)
+        return result
 
     def logical_transcript_path(self, kb: str, path: Path) -> str:
         """Absolute transcript path → its logical vault form ('' if outside).
@@ -896,6 +922,7 @@ class MediaTranscribeService:
         kb: str | None = None,
         polish: bool | None = None,
         keep_media: bool | None = None,
+        keep_video: bool = False,
         overwrite: bool = False,
         on_conflict: str = "",
         job_key: str | None = None,
@@ -911,6 +938,7 @@ class MediaTranscribeService:
                 kb=kb,
                 polish=polish,
                 keep_media=keep_media,
+                keep_video=keep_video,
                 on_conflict=(on_conflict or ("replace" if overwrite else "skip")),
                 job_key=job_key,
                 cfg=cfg,
@@ -933,6 +961,7 @@ class MediaTranscribeService:
         kb: str | None,
         polish: bool | None,
         keep_media: bool | None,
+        keep_video: bool,
         on_conflict: str,
         job_key: str | None,
         cfg: dict,
@@ -1068,6 +1097,27 @@ class MediaTranscribeService:
                 with self._writer.trusted_scope("media_transcribe"):
                     await self._writer.awrite_bytes(media_logical, media_file.read_bytes())
 
+            video_failed = False
+            if keep_video and probe.platform == "tiktok":
+                try:
+                    target = self.video_attachment(target_kb, filename)
+                    if not target.get("video_path"):
+                        video = await asyncio.wait_for(asyncio.to_thread(
+                            fetcher.playback_video, url, tmp_dir / "video", media_file,
+                            cookies_file=cookies, error_patterns=error_patterns,
+                            user_agent_overrides=_user_agent_overrides(cfg),
+                        ), timeout=float(timeouts.get("download_base_seconds") or 120))
+                        if video is None:
+                            video_failed = True
+                        else:
+                            name = target["video_prefix"] + uuid.uuid4().hex + video.suffix.lower()
+                            data = await asyncio.to_thread(video.read_bytes)
+                            with self._writer.trusted_scope("media_transcribe"):
+                                await self._writer.awrite_bytes(name, data)
+                except Exception:
+                    video_failed = True
+                    log.warning("Optional video unavailable for %s", filename, exc_info=True)
+
             # 10. File the transcript into the KB inbox.
             self._phase(job_key, "filing")
             frontmatter = formatter.build_frontmatter(
@@ -1150,6 +1200,7 @@ class MediaTranscribeService:
             "duration_seconds": int(probe.duration_seconds),
             "media_path": media_logical,
             "media_kept": bool(media_logical),
+            "video_failed": video_failed,
         }
         self._record_event(
             action="media_transcribe_completed",

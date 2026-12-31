@@ -7,7 +7,7 @@ import json
 import re
 import textwrap
 
-from ..pane_api import PaneApi, PaneApiName
+from ..pane_api import PaneApi, PaneApiName, PaneShowsOn, PaneWidth, PaneWriterKind
 from ..probe_contracts import Contracts
 from .typescript import member_key
 
@@ -39,14 +39,16 @@ _ENUMS = (
     ("PaneCheckStatus", "check_statuses", "What the render check at push answered."),
     ("PaneCheckState", "check_states", "A state the render check draws the pane in."),
     ("PaneCheckErrorKind", "check_error_kinds", "What kind of error a check state saw."),
-    ("PaneWidth", "widths", "How much of the middle column a pane takes."),
-    ("PaneShowsOn", "shows_on", "Which page lists a pane: its own, or each of its runs'."),
+    ("PaneWidth", "widths", PaneWidth.__doc__),
+    ("PaneShowsOn", "shows_on", PaneShowsOn.__doc__),
 )
 #: Server-only: the TS target skips them.
 _SERVER_ENUMS = (
-    ("PaneWriterKind", "writer_kinds", "Who last wrote a pane, from the credential."),
+    ("PaneWriterKind", "writer_kinds", PaneWriterKind.__doc__),
     ("PanePreviewErrorCode", "preview_error_codes", "The two refusal codes kept from retired project previews."),
 )
+#: The Pane record's own words: the server imports the contract's classes, never a second copy.
+_RECORD_ENUMS = (PaneShowsOn.__name__, PaneWidth.__name__, PaneWriterKind.__name__)
 
 
 def _to_snake(name: str) -> str:
@@ -68,7 +70,9 @@ def _render_python_enum(name: str, doc: str, members: tuple[PaneApiName, ...]) -
 
 def render_pane_api_python(contracts: Contracts) -> str:
     api = contracts.pane_api or PaneApi.load()
-    enums = "".join(_render_python_enum(name, doc, getattr(api, field)) for name, field, doc in _ENUMS + _SERVER_ENUMS)
+    enums = "".join(_render_python_enum(name, doc, getattr(api, field))
+                    for name, field, doc in _ENUMS + _SERVER_ENUMS if name not in _RECORD_ENUMS)
+    imports = "".join(f"from probe_contracts.pane_api import {name} as {name}\n" for name in _RECORD_ENUMS)
     caps = "".join(_wrap(c.doc, "#: ") + f"{c.name.upper()} = {c.value}\n" for c in api.caps)
     # Server-only like _SERVER_ENUMS.
     preview = api.preview_pane
@@ -77,6 +81,7 @@ def render_pane_api_python(contracts: Contracts) -> str:
         _PY_HEADER
         + f'"""{textwrap.fill(api.doc, WIDTH - 4, break_long_words=False)}\n"""\n\n'
         + "from __future__ import annotations\n\nfrom enum import StrEnum\n\n"
+        + imports + "\n"
         + "#: The recipe's `runs` value that means \"the runs in view\".\n"
         + f"PANE_RUN_SCOPE = {json.dumps(api.run_scope)}\n"
         + enums

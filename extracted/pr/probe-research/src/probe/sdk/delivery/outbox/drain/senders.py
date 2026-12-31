@@ -149,6 +149,9 @@ class DrainSendersMixin:
         # refusal of THAT login is recorded under it too, so the banner names it and its cooldown
         # holds the adopted writes back as well.
         self.adopted_login: dict[str, str] = {}
+        #: A refused key -> the variables that send what it holds, [] when a sign-in may (`get_job_key_variables`).
+        self.refused_key_variables: dict[str, list[str]] = {}
+        self.jobs_asked: dict[tuple, list[str]] = {}
         self.delivered_fps: set[str] = set()
         # One token is one account: what any of a token's writes recorded vouches for all of them
         # (#2041 re-review). Filled from the queue below.
@@ -177,6 +180,16 @@ class DrainSendersMixin:
             self.delivered_fps.discard(login_fp)
             self.credential_refused_now.add(login_fp)
             self.scope_refused_now.pop(login_fp, None)
+
+    def _note_job_key(self, fingerprint: str, context: dict | None, *, is_ingest: bool) -> list[str]:
+        """`get_job_key_variables`, asked once per job and pass, and kept for the status: jobs may share an ingest key, and
+        what sends the writes of each is then what any of them needs."""
+        job = (fingerprint, *get_key_variables(context, is_ingest=is_ingest), is_ingest)
+        if job not in self.jobs_asked:
+            self.jobs_asked[job] = get_job_key_variables(self.journal.outbox_root, fingerprint, context, is_ingest=is_ingest)
+            known = {*self.refused_key_variables.get(fingerprint, ()), *self.jobs_asked[job]}
+            self.refused_key_variables[fingerprint] = [name for name in KEY_VARIABLES if name in known]
+        return self.jobs_asked[job]
 
     def is_adopted(self, fingerprint: str) -> bool:
         return self._get_adoption(fingerprint) is not None
@@ -269,8 +282,9 @@ class DrainSendersMixin:
         if refused_at is not None:
             # Set aside with every other write of that credential: no re-asking the API, no
             # holding anyone else's writes up.
-            if is_own_key(self.journal.outbox_root, stamped_fp):
-                next_step = OWN_KEY_REFUSED if self.options.should_use_kept_keys else OWN_KEY_HINT
+            if variables := self._note_job_key(stamped_fp, asked, is_ingest=ingest):
+                is_kept = self.options.should_use_kept_keys and is_own_key(self.journal.outbox_root, stamped_fp)
+                next_step = OWN_KEY_REFUSED if is_kept else make_own_key_hint(variables, server=get_other_server(asked))
             else:
                 next_step = f"it waits for a new sign-in ({SIGN_IN_HINT}), or for the process that holds that credential"
             is_scope_only = bool(
@@ -331,7 +345,8 @@ class DrainSendersMixin:
             raise
         if not settings.token and not settings.ingest_token:
             raise errors.AuthError(
-                f"no credentials for context {key[0] or '<default>'} ({NO_LOGIN_HINT})"
+                f"no credentials for context {key[0] or '<default>'} "
+                f"({make_no_login_hint(context, is_ingest=ingest)})"
             )
         client = self.sender_clients.take_client(key, settings, self.client_class)
         self.clients[key] = client
@@ -527,8 +542,8 @@ class DrainSendersMixin:
 from probe.sdk.delivery.outbox.drain.adoption import AdoptedRouteRefused  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import CredentialNotHere  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import CredentialNotRead, CredentialUnconfirmed  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.outbox.drain.credentials import NO_LOGIN_HINT, OWN_KEY_HINT, OWN_KEY_REFUSED, CredentialSource  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.outbox.kept_key import is_own_key  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.outbox.drain.credentials import OWN_KEY_REFUSED, CredentialSource, get_key_variables, get_other_server, make_no_login_hint, make_own_key_hint  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.outbox.kept_key import KEY_VARIABLES, get_job_key_variables, is_own_key  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import DELIVERY_SCHEMA, RUN_TOKEN_ENDED_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import LaneStall  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import OpHeldHere  # noqa: E402 -- pieces need each other; the front door loads this one first

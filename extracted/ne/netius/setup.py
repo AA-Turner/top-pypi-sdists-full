@@ -57,7 +57,7 @@ if not os.environ.get("SKIP_SETUP", "0") == "1":
 
 setuptools.setup(
     name="netius",
-    version="1.67.0",
+    version="1.67.1",
     author="Hive Solutions Lda.",
     author_email="development@hive.pt",
     description="Netius System",
@@ -118,6 +118,7 @@ setuptools.setup(
         "Programming Language :: Python :: 3.12",
         "Programming Language :: Python :: 3.13",
         "Programming Language :: Python :: 3.14",
+        "Programming Language :: Python :: 3.15",
     ],
     long_description=read_file("README.rst"),
 )

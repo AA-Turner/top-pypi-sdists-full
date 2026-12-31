@@ -174,7 +174,7 @@ class DecisionsViewsMixin:
     def _build_project_decisions_view(self, entity: dict, request: _Req) -> _ViewData:
         """A project's decisions and its experiments', oldest first (an experiment-kind row: its own)."""
         return self._list_decisions(request, scope_id=str(entity["id"]),
-                                    should_include_experiments=entity.get("kind") != "experiment")
+                                    should_include_experiments=entity.get("kind") != EntityType.EXPERIMENT)
 
     def _build_experiment_decisions_view(self, entity: dict, request: _Req) -> _ViewData:
         """Decisions filed under the experiment or naming it (a project's "start E" among them)."""

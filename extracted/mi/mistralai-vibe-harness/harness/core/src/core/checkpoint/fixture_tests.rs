@@ -220,6 +220,32 @@ fn checkpoint_compaction_phase_accepts_the_earlier_shape_and_is_validated() {
     }
 }
 
+/// *Prepare*: The saved tool batch fixture, with a field a newer build wrote on every object of
+/// the batch: the direct pre-hook, pending and post-hook stages with their calls and result,
+/// each completed result, the program execution and each of its operations, stages, calls and
+/// results. The approval stages are covered by the permission scenarios.
+/// *Do*: Load and restore it, then capture it again.
+/// *Assert*: Each field is written back on the object it was on (ADR 0044 rule 7).
+#[test]
+fn every_object_of_a_saved_tool_batch_writes_back_the_fields_a_newer_build_wrote_on_it() {
+    let case = fixture_cases()
+        .into_iter()
+        .find(|case| case.file_name == "active-tool-batch.json")
+        .expect("the tool batch case exists");
+    let stored = fs::read_to_string(fixture_path(case.file_name)).unwrap();
+    let mut saved: Value = serde_json::from_str(&stored).unwrap();
+    crate::core::testing::add_a_newer_field_to_every_object(&mut saved["turn"]["phase"]["batch"]);
+
+    let restored = Checkpoint::load(&saved.to_string())
+        .and_then(|checkpoint| checkpoint.restore(case.state.config().clone()))
+        .expect("the batch restores");
+
+    assert_eq!(
+        serde_json::to_value(Checkpoint::capture(&restored).unwrap()).unwrap(),
+        saved
+    );
+}
+
 fn fixture_path(file_name: &str) -> PathBuf {
     Path::new(FIXTURE_DIRECTORY).join(file_name)
 }

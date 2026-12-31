@@ -1,8 +1,10 @@
-"""The projects and experiments a research-thread write names: in its address, beside a card it moves, in its links."""
+"""What a research-thread write says: the projects and experiments it names (in its address, beside a card it moves, in
+its links), and whether a comment says anything."""
 
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import Any
 from urllib.parse import parse_qs, parse_qsl, unquote, urlsplit
 
@@ -22,6 +24,11 @@ def get_thread_names(path: str, body: Any) -> list[str]:
     named += [thread.rpartition("#")[0] for thread in threads if isinstance(thread, str)]
     named += [slug for link in list_links_by_name(body) for slug in _get_linked_names(link.strip())]
     return [slug.strip() for slug in named if slug]
+
+
+def is_blank_comment(comment: Mapping[str, Any]) -> bool:
+    """Neither words nor a link: Probe refuses it whenever it is sent. `text`: what clients from before 0791 call `body`."""
+    return not (str(comment.get("body") or comment.get("text") or "").strip() or comment.get("links"))
 
 
 def _get_linked_names(link: str) -> list[str]:

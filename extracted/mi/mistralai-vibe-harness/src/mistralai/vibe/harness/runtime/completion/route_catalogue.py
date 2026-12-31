@@ -17,8 +17,14 @@ from ..logging import get_logger
 from .config import (
     DEFAULT_MISTRAL_SERVER_URL,
     AnthropicCompletionConfig,
+    BedrockAnthropicCompletionConfig,
     CompletionConfig,
+    GeminiCompletionConfig,
     MistralCompletionConfig,
+    OllamaCompletionConfig,
+    OpenAICompletionConfig,
+    OpenAIResponsesCompletionConfig,
+    VertexAnthropicCompletionConfig,
     _credential_for,
     _host_names_the_caller,
     first_set_env_value,
@@ -50,6 +56,9 @@ from .state import CompletionCatalogueSnapshot
 logger = get_logger(__name__)
 
 DEFAULT_ANTHROPIC_SERVER_URL = "https://api.anthropic.com"
+_DEFAULT_OPENAI_SERVER_URL = "https://api.openai.com/v1"
+_DEFAULT_OLLAMA_SERVER_URL = "http://localhost:11434"
+_DEFAULT_GEMINI_SERVER_URL = "https://generativelanguage.googleapis.com"
 
 type CatalogueFetcherFactory = Callable[
     [CompletionConfig, httpx.AsyncClient, Mapping[str, str] | None], CatalogueFetcher
@@ -125,6 +134,29 @@ def completion_catalogue_endpoint(config: CompletionConfig) -> str | None:
     return None
 
 
+def image_route_endpoint(config: CompletionConfig) -> str | None:
+    """Normalized route endpoint for tracking refused image limits across all providers."""
+    if (catalogue := completion_catalogue_endpoint(config)) is not None:
+        return catalogue
+    if isinstance(config, (OpenAICompletionConfig, OpenAIResponsesCompletionConfig)):
+        return catalogue_endpoint(config.base_url or _DEFAULT_OPENAI_SERVER_URL)
+    if isinstance(config, OllamaCompletionConfig):
+        return catalogue_endpoint(config.base_url or _DEFAULT_OLLAMA_SERVER_URL)
+    if isinstance(config, GeminiCompletionConfig):
+        return catalogue_endpoint(config.base_url or _DEFAULT_GEMINI_SERVER_URL)
+    if isinstance(config, BedrockAnthropicCompletionConfig):
+        return (
+            catalogue_endpoint(config.base_url) if config.base_url else f"bedrock:{config.region}"
+        )
+    if isinstance(config, VertexAnthropicCompletionConfig):
+        return (
+            catalogue_endpoint(config.base_url)
+            if config.base_url
+            else f"vertex:{config.project_id}:{config.region}"
+        )
+    return None
+
+
 def same_catalogue_answer(first: CompletionConfig, second: CompletionConfig) -> bool:
     """Whether the catalogue answers both routes the same: same provider, model, endpoint and
     credential.
@@ -134,10 +166,12 @@ def same_catalogue_answer(first: CompletionConfig, second: CompletionConfig) -> 
     credential is compared by the API key variable each route reads. Each provider reads
     its catalogue in its own format, so routes of different providers never share one.
     """
+    endpoint = image_route_endpoint(first)
     return (
-        type(first) is type(second)
+        endpoint is not None
+        and type(first) is type(second)
         and first.model == second.model
-        and completion_catalogue_endpoint(first) == completion_catalogue_endpoint(second)
+        and endpoint == image_route_endpoint(second)
         and _catalogue_key_env_var(first) == _catalogue_key_env_var(second)
     )
 
@@ -164,7 +198,7 @@ def reusable_snapshot(
     """Return the saved snapshot when it answers for this route's model and endpoint."""
     if saved is None:
         return None
-    if saved.model != config.model or saved.endpoint != completion_catalogue_endpoint(config):
+    if saved.model != config.model or saved.endpoint != image_route_endpoint(config):
         return None
     return saved
 
@@ -212,12 +246,12 @@ async def lookup_completion_catalogue(
     """Ask the route's catalogue once per process; never raises for the catalogue."""
     factory = fetcher_factory if fetcher_factory is not None else default_catalogue_fetcher_factory
     if factory is no_completion_catalogue:
-        return CompletionCatalogueResult(None)
+        return CompletionCatalogueResult(_process_refused_snapshot(config))
     auth: tuple[str | None, Mapping[str, str]] | None = None
     if factory is completion_catalogue_fetcher:
         endpoint = completion_catalogue_endpoint(config)
         if not endpoint:
-            return CompletionCatalogueResult(None)
+            return CompletionCatalogueResult(_process_refused_snapshot(config))
         if (
             auth := await _resolve_catalogue_auth(
                 config,
@@ -226,7 +260,7 @@ async def lookup_completion_catalogue(
                 credential_timeout_seconds=credential_timeout_seconds,
             )
         ) is None:
-            return CompletionCatalogueResult(None)
+            return CompletionCatalogueResult(_process_refused_snapshot(config))
         if (
             cached := PROCESS_CATALOGUE_CACHE.peek(
                 endpoint, config.model, credential_fingerprint(*auth)
@@ -249,7 +283,7 @@ async def lookup_completion_catalogue(
             else factory(config, client, http_headers)  # type: ignore[arg-type]
         )
         if not fetcher.endpoint:
-            return CompletionCatalogueResult(None)
+            return CompletionCatalogueResult(_process_refused_snapshot(config))
         lookup = await lookup_catalogue(fetcher, config.model)
     return CompletionCatalogueResult(
         _held_to_refused_limit(
@@ -257,6 +291,19 @@ async def lookup_completion_catalogue(
         ),
         lookup.warnings,
     )
+
+
+def _process_refused_snapshot(
+    config: CompletionConfig,
+) -> CompletionCatalogueSnapshot | None:
+    """Return a refusal-only snapshot when this process already recorded a refused limit."""
+    endpoint = image_route_endpoint(config)
+    if not endpoint:
+        return None
+    refused = PROCESS_CATALOGUE_CACHE.refused_image_limit(endpoint, config.model)
+    if refused is None:
+        return None
+    return CompletionCatalogueSnapshot.refusal(endpoint, config.model, refused)
 
 
 def _held_to_refused_limit(snapshot: CompletionCatalogueSnapshot) -> CompletionCatalogueSnapshot:
@@ -286,9 +333,13 @@ def record_refused_image_limit(config: CompletionConfig, limit: int) -> None:
     """Record in this process that ``config``'s route refused a request at ``limit`` images.
 
     Later lookups of the route's model hold their snapshot to it, so a new Session in
-    this process opens at most at ``limit`` (``lookup_completion_catalogue``).
+    this process opens at most at ``limit`` (``lookup_completion_catalogue``). Durable
+    Workflow hosts skip the catalogue activity for providers without a catalogue
+    endpoint (avoiding an extra activity on every OpenAI Session open), so new Workflow
+    Sessions on those routes learn the limit on their first refused Turn while resumed
+    and refreshed Sessions keep their saved snapshot.
     """
-    endpoint = completion_catalogue_endpoint(config)
+    endpoint = image_route_endpoint(config)
     if endpoint:
         PROCESS_CATALOGUE_CACHE.record_refused_image_limit(endpoint, config.model, limit)
 
@@ -302,12 +353,12 @@ def compaction_shares_image_route(
     """
     if compaction is None:
         return False
-    endpoint = completion_catalogue_endpoint(agent)
+    endpoint = image_route_endpoint(agent)
     return (
         bool(endpoint)
         and type(compaction) is type(agent)
         and compaction.model == agent.model
-        and completion_catalogue_endpoint(compaction) == endpoint
+        and image_route_endpoint(compaction) == endpoint
     )
 
 
@@ -383,7 +434,10 @@ async def _agent_catalogue(
         for limit in (reused.refused_max_images, current.refused_max_images)
         if limit is not None
     ]
-    update: dict[str, object] = {"refused_max_images": min(refused) if refused else None}
+    refused_limit = min(refused) if refused else None
+    if reused.refusal_only and current.entry() != CatalogueEntry():
+        return current.model_copy(update={"refused_max_images": refused_limit})
+    update: dict[str, object] = {"refused_max_images": refused_limit}
     if current.entry() != CatalogueEntry():
         update["max_images"] = current.max_images
     return reused.model_copy(update=update)
@@ -400,6 +454,7 @@ __all__ = [
     "compaction_shares_image_route",
     "completion_catalogue_endpoint",
     "completion_catalogue_fetcher",
+    "image_route_endpoint",
     "lookup_completion_catalogue",
     "record_refused_image_limit",
     "refused_image_limit",

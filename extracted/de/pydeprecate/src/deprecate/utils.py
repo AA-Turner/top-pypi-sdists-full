@@ -20,7 +20,6 @@ Copyright (C) 2020-2026 Jiri Borovec <6035284+Borda@users.noreply.github.com>
 
 """
 
-import dataclasses
 import inspect
 import warnings
 from collections.abc import Generator, Mapping
@@ -166,22 +165,15 @@ def _signature_facts(obj: Callable[..., Any], *, empty_on_error: bool = False) -
     )
 
 
-def _is_dataclass_target(cls: Any) -> bool:  # noqa: ANN401
-    """Return True if *cls* is a dataclass class (not an instance).
-
-    Used by :class:`~deprecate.proxy._DeprecatedProxy` to detect ``@dataclass`` targets that benefit from automatic
-    ``attrs_mapping`` → ``args_mapping`` expansion.
+def _is_dunder(name: str) -> bool:
+    """Return whether *name* is a dunder attribute name (``__x__``) — introspection machinery, not user API.
 
     Example:
-        >>> from dataclasses import dataclass
-        >>> @dataclass
-        ... class Point:
-        ...     x: int
-        >>> _is_dataclass_target(Point), _is_dataclass_target(Point(1)), _is_dataclass_target(int)
+        >>> _is_dunder("__wrapped__"), _is_dunder("_private"), _is_dunder("__mangled")
         (True, False, False)
 
     """
-    return isinstance(cls, type) and dataclasses.is_dataclass(cls)
+    return name.startswith("__") and name.endswith("__")
 
 
 def _remap_kwargs(
@@ -202,7 +194,7 @@ def _remap_kwargs(
         mapping: The ``args_mapping`` — old argument name to new name, or ``None`` to drop the argument.
         kwargs: The keyword arguments to remap; not modified.
         name: Callable name used in the collision warning.
-        stream: Warning stream; a falsy value (``None``) suppresses the collision warning, not the remap.
+        stream: Warning stream; ``None`` suppresses the collision warning, not the remap.
 
     Returns:
         A new dict with the remapped keyword arguments.
@@ -218,14 +210,17 @@ def _remap_kwargs(
     collisions = [
         (old, new) for old, new in mapping.items() if new and old in kwargs and new in kwargs and new not in dropped
     ]
-    if stream:
+    if stream is not None:
         for old, new in collisions:
             warnings.warn(
                 f"Both `{old}` (deprecated) and `{new}` were supplied to `{name}()`; `{old}` is ignored.",
                 UserWarning,
                 stacklevel=_caller_stacklevel(),
             )
-    remapped = {(mapping.get(key) or key): value for key, value in kwargs.items() if key not in dropped}
+    # An ignored old name must not hold a place in the keyword order either: a further rename could pick by that order.
+    # A name mapped to itself is not ignored, so it stays where the caller put it.
+    skipped = dropped.union(old for old, new in collisions if old != new)
+    remapped = {(mapping.get(key) or key): value for key, value in kwargs.items() if key not in skipped}
     # The rename above is last-write-wins on the key order; restore every explicitly passed new-name value.
     remapped.update({new: kwargs[new] for _, new in collisions})
     return remapped

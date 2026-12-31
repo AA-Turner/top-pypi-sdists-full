@@ -14,17 +14,18 @@ import re
 import warnings
 from collections.abc import Callable, Sequence
 from functools import partial
-from typing import TYPE_CHECKING, Any, Optional, Union
+from typing import TYPE_CHECKING, Any, Optional, Union, cast
 
 if TYPE_CHECKING:
     from packaging.version import Version
 
 from deprecate._frames import _caller_stacklevel
+from deprecate._types import DeprecationConfig
 from deprecate.audit._findings import _Check, _Finding, _make_finding, _Rule
-from deprecate.audit._scan import find_deprecation_wrappers
+from deprecate.audit._scan import _reject_function_target, find_deprecation_wrappers
 from deprecate.audit._static import StaticScanResult, _static_result_rows
 from deprecate.audit._version import _resolve_package_version
-from deprecate.audit._wrappers import DeprecationWrapperInfo, _format_subject
+from deprecate.audit._wrappers import DeprecationWrapperInfo, _schedule_layers
 
 
 class DeprecationStatus(str, enum.Enum):
@@ -159,7 +160,7 @@ def _parse_version(version_string: str) -> "Version":
 
     Raises:
         ImportError: If the packaging library is not installed.
-        ValueError: If the version string is not valid per PEP 440
+        ValueError: If the version is not a string, or is not valid per PEP 440
             (wraps ``packaging.version.InvalidVersion`` with additional context).
 
     Example:
@@ -188,13 +189,29 @@ def _parse_version(version_string: str) -> "Version":
             "Version comparison requires the 'packaging' library. Install with: pip install pyDeprecate[audit]"
         ) from err
 
+    # A decorator stores any value it is given, so a number can arrive here from the scanned package.
+    if _version_text(version_string) is None:
+        raise ValueError(f"Failed to parse version {version_string!r}. Expected a string in PEP 440 format.")
     try:
         return Version(_normalize_version_string(version_string))
     except InvalidVersion as err:
         raise ValueError(
-            f"Failed to parse version '{version_string}'. Expected PEP 440 format "
-            f"(e.g., '1.2.3', '2.0', '1.5.0a1'). Error: {err}"
+            f"Failed to parse version '{version_string}'. Expected PEP 440 format (e.g., '1.2.3', '2.0', '1.5.0a1')."
         ) from err
+
+
+def _check_current_version(current_version: str) -> None:
+    """Raise a ``ValueError`` that names *current_version* when it is not PEP 440, before anything is scanned.
+
+    Raises:
+        ImportError: If the ``packaging`` library is not installed.
+        ValueError: If *current_version* is not a valid PEP 440 version.
+
+    """
+    try:
+        _parse_version(current_version)
+    except ValueError as err:
+        raise ValueError(f"Invalid current_version '{current_version}': {err}") from err
 
 
 def _get_package_version(package_name: str) -> str:
@@ -275,48 +292,71 @@ def _expiry_findings(
     current_version: str,
     *,
     on_unparsable: Optional[Callable[[DeprecationWrapperInfo], None]] = None,
+    parsed_version: Optional["Version"] = None,
 ) -> list[_Finding]:
     """Return one ``expired`` finding per wrapper whose ``remove_in`` is at or before *current_version*.
 
-    A wrapper with an unparsable ``remove_in`` is skipped with a warning, so one typo never aborts the batch.
+    Check every schedule from outermost to innermost and report only the first expired layer. Each layer with
+    an unparsable ``remove_in`` is skipped with a warning, even after an earlier layer has expired.
 
     Args:
         results: Pre-scanned wrapper info list.
         current_version: Current package version string for comparison (PEP 440).
-        on_unparsable: Called with each wrapper skipped for an unparsable ``remove_in``, before its warning, so a
-            caller can record the skip on a channel the audited package cannot silence (the CLI records a gap).
+        on_unparsable: Called with each layer skipped for an unparsable ``remove_in``, before its warning, so a
+            caller can record the skip on a channel the audited package cannot silence (the CLI records a gap). For an
+            inner layer it receives the wrapper with that layer's versions.
+        parsed_version: Version already parsed by the caller when parse failures are handled separately.
 
     Raises:
         ImportError: If the ``packaging`` library is not installed.
         ValueError: If *current_version* is not a valid PEP 440 version.
 
     """
-    current_ver = _parse_version(current_version)
+    current_ver = _parse_version(current_version) if parsed_version is None else parsed_version
     expired: list[_Finding] = []
     for info in results:
-        remove_in = info.deprecated_info.remove_in
-        if not remove_in:
-            continue
-        try:
-            remove_ver = _parse_version(remove_in)
-        except ValueError:
-            # An unparsable ``remove_in`` (e.g. a typo) would make the wrapper permanently un-expirable and the
-            # batch gate would never flag it. Warn per skip so the misconfiguration is visible rather than silent,
-            # while the batch scan keeps going for the rest.
-            message = (
-                f"{_format_subject(info)} has an unparsable `remove_in` version `{remove_in}`; "
-                "its expiry cannot be checked until the version string is fixed."
-            )
-            callback = partial(on_unparsable, info) if on_unparsable is not None else None
-            _warn_version_skip(message, callback)
-            continue
-        if current_ver >= remove_ver:
-            message = (
-                f"{_format_subject(info)} was scheduled for removal in version {remove_in}"
-                f" but still exists in version {current_version}. Please delete this deprecated code."
-            )
-            expired.append(_make_finding(info, _Rule.EXPIRED, _Check.EXPIRY, message))
+        # Later layers can still expose gaps in strict mode after the first finding.
+        reported = False
+        for layer, subject in _schedule_layers(info):
+            finding = _layer_expiry(layer, subject, current_ver, current_version, on_unparsable)
+            if finding is not None and not reported:
+                expired.append(finding)
+                reported = True
     return expired
+
+
+def _layer_expiry(
+    layer: DeprecationWrapperInfo,
+    subject: str,
+    current_ver: "Version",
+    current_version: str,
+    on_unparsable: Optional[Callable[[DeprecationWrapperInfo], None]],
+) -> Optional[_Finding]:
+    """Return the ``expired`` finding of one schedule *layer* named *subject*, or ``None`` when it is not due."""
+    remove_in = layer.deprecated_info.remove_in
+    # only None and an empty string mean "no deadline"; a falsy number is a mistake to report
+    if _is_unset_version(remove_in):
+        return None
+    try:
+        remove_ver = _parse_version(remove_in)
+    except ValueError:
+        # An unparsable ``remove_in`` (e.g. a typo) would make the wrapper permanently un-expirable and the
+        # batch gate would never flag it. Warn per skip so the misconfiguration is visible rather than silent,
+        # while the batch scan keeps going for the rest.
+        message = (
+            f"{subject} has an unparsable `remove_in` version `{remove_in}`; "
+            "its expiry cannot be checked until the version string is fixed."
+        )
+        callback = partial(on_unparsable, layer) if on_unparsable is not None else None
+        _warn_version_skip(message, callback)
+        return None
+    if current_ver < remove_ver:
+        return None
+    message = (
+        f"{subject} was scheduled for removal in version {remove_in}"
+        f" but still exists in version {current_version}. Please delete this deprecated code."
+    )
+    return _make_finding(layer, _Rule.EXPIRED, _Check.EXPIRY, message)
 
 
 def validate_deprecation_expiry(
@@ -393,6 +433,7 @@ def validate_deprecation_expiry(
         - Can be integrated into test suites or pre-commit hooks
 
     """
+    _reject_function_target(module)
     static_rows = None
     if isinstance(module, StaticScanResult):
         # Import the reader's resolution rules only for static results, preserving ordinary audit import cost.
@@ -429,11 +470,7 @@ def validate_deprecation_expiry(
         current_version = _get_package_version(package_name)
 
     # Validate current_version upfront for fail-fast feedback before the module scan.
-    try:
-        _parse_version(current_version)
-    except ValueError as err:
-        raise ValueError(f"Invalid current_version '{current_version}': {err}") from err
-
+    _check_current_version(current_version)
     return _check_expiry_for_callables(
         static_rows
         if static_rows is not None
@@ -442,55 +479,111 @@ def validate_deprecation_expiry(
     )
 
 
-def _safe_parse_version(version: str) -> Optional["Version"]:
-    """Best-effort version parser for report status evaluation: ``None`` for an empty or unparsable string.
+def _version_text(version: object) -> Optional[str]:
+    """Return a declared version that is a string, or ``None`` for any other value.
+
+    A decorator stores whatever it is given. The actual type is checked, because ``isinstance`` also reads the
+    ``__class__`` of the value, which a foreign version object may compute and fail on.
+
+    Examples:
+        >>> _version_text("1.0"), _version_text(3), _version_text(None)
+        ('1.0', None, None)
+
+    """
+    return cast(str, version) if issubclass(type(version), str) else None
+
+
+def _is_unset_version(version: object) -> bool:
+    """Return whether a declared version is absent: ``None`` or an empty string, never a falsy value such as ``0``.
+
+    Examples:
+        >>> _is_unset_version(None), _is_unset_version(""), _is_unset_version(0), _is_unset_version("1.0")
+        (True, True, False, False)
+
+    """
+    return version is None or _version_text(version) == ""
+
+
+def _safe_parse_version(version: object) -> Optional["Version"]:
+    """Best-effort version parser for report status evaluation: ``None`` for an empty, unparsable or non-string value.
 
     Examples:
         >>> _safe_parse_version("") is None
         True
         >>> _safe_parse_version("not a version") is None
         True
+        >>> _safe_parse_version(3) is None
+        True
 
     """
-    if not version:
+    text = _version_text(version)
+    if not text:
         return None
     try:
-        return _parse_version(version)
+        return _parse_version(text)
     except (ImportError, ValueError):
         return None
 
 
-def _format_version(version: Optional[str], *, missing: str = "—") -> str:
+def _format_version(version: object, *, missing: str = "—") -> str:
     """Format version values with a stable ``v`` prefix for report output.
+
+    A value that is not a string is shown as written, without the prefix, since it names no release.
 
     Examples:
         >>> _format_version("1.2.0"), _format_version("v1.2.0")
         ('v1.2.0', 'v1.2.0')
         >>> _format_version(None), _format_version("", missing="n/a")
         ('—', 'n/a')
+        >>> _format_version(3), _format_version(False)
+        ('3', 'False')
 
     """
-    if not version:
+    if _is_unset_version(version):
         return missing
+    text = _version_text(version)
+    if text is None:
+        return repr(version)
     # Strip a single left-anchored leading ``v``/``V`` (``lstrip`` would remove *all* leading v's).
-    return f"v{re.sub(r'^[vV]', '', version)}"
+    return f"v{re.sub(r'^[vV]', '', text)}"
 
 
 def _get_deprecation_status(info: DeprecationWrapperInfo, current_version: Optional["Version"]) -> DeprecationStatus:
-    """Classify one deprecated symbol into a report lifecycle status."""
+    """Classify one deprecated symbol into a report lifecycle status: the most urgent one of its stacked schedules.
+
+    The expiry gate judges every layer too, so a symbol it reports as expired is never shown as merely scheduled.
+
+    Examples:
+        >>> info = DeprecationWrapperInfo(
+        ...     module="pkg",
+        ...     function="old",
+        ...     deprecated_info=DeprecationConfig(deprecated_in="3.0", remove_in="4.0"),
+        ...     _inner_schedules=(DeprecationConfig(deprecated_in="1.0", remove_in="1.5"),),
+        ... )
+        >>> _get_deprecation_status(info, _parse_version("2.0")).name
+        'PAST_REMOVAL_DATE'
+
+    """
+    statuses = {_schedule_status(layer.deprecated_info, current_version) for layer, _ in _schedule_layers(info)}
+    # members are declared from the least to the most urgent
+    return next(status for status in reversed(DeprecationStatus) if status in statuses)
+
+
+def _schedule_status(schedule: DeprecationConfig, current_version: Optional["Version"]) -> DeprecationStatus:
+    """Classify one schedule, apart from any other layer stacked on the same symbol."""
     if current_version is None:
         return (
             DeprecationStatus.NO_REMOVAL_TARGET
-            if not info.deprecated_info.remove_in
+            if _is_unset_version(schedule.remove_in)
             else DeprecationStatus.STATUS_UNKNOWN
         )
 
-    deprecated_in = _safe_parse_version(info.deprecated_info.deprecated_in)
+    deprecated_in = _safe_parse_version(schedule.deprecated_in)
     if deprecated_in is not None and current_version < deprecated_in:
         return DeprecationStatus.SCHEDULED_DEPRECATION
 
-    remove_in = info.deprecated_info.remove_in
-    if not remove_in:
+    remove_in = schedule.remove_in
+    if _is_unset_version(remove_in):
         return DeprecationStatus.NO_REMOVAL_TARGET
 
     remove_version = _safe_parse_version(remove_in)

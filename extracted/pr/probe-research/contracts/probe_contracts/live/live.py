@@ -8,10 +8,11 @@ from uuid import UUID
 
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
 
+from ..units import BYTES_PER_KIB
 from .kinds import CONTROL_KINDS, KIND_PATTERN, MAX_KIND_CHARS, LiveFamily, get_family
 
 #: A notice's `data`, as compact UTF-8 JSON. Details stay on the existing read routes.
-MAX_DATA_BYTES = 4 * 1024
+MAX_DATA_BYTES = 4 * BYTES_PER_KIB
 
 
 def measure_data_bytes(value: dict[str, Any]) -> int:

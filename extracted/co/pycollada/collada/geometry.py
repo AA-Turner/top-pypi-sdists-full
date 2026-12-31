@@ -181,6 +181,7 @@ class Geometry(DaeObject):
         tag_tristrips = collada.tag('tristrips')
         tag_trifans = collada.tag('trifans')
         tag_lines = collada.tag('lines')
+        tag_linestrips = collada.tag('linestrips')
         tag_polygons = collada.tag('polygons')
 
         meshnode = node.find(tag_mesh)
@@ -204,7 +205,7 @@ class Geometry(DaeObject):
                 primitive_nodes.append(('polylist', subnode))
             elif tag in tri_tags:
                 primitive_nodes.append(('triangles', subnode))
-            elif tag == tag_lines:
+            elif tag in (tag_lines, tag_linestrips):
                 primitive_nodes.append(('lines', subnode))
             elif tag == tag_polygons:
                 primitive_nodes.append(('polygons', subnode))
@@ -316,16 +317,19 @@ class Geometry(DaeObject):
         self.xmlnode.set('id', self.id)
         self.xmlnode.set('name', self.name)
 
+        extra_tag = tag('extra')
+        extra_index = next((i for i, child in enumerate(meshnode) if child.tag == extra_tag), len(meshnode))
         for prim in self.primitives:
             if isinstance(prim, triangleset.TriangleSet) and prim.xmlnode.tag != tag('triangles'):
                 prim._recreateXmlNode()
             if prim.xmlnode not in meshnode:
-                meshnode.append(prim.xmlnode)
+                meshnode.insert(extra_index, prim.xmlnode)
+                extra_index += 1
 
         deletenodes = []
         primnodes = [prim.xmlnode for prim in self.primitives]
         for child in meshnode:
-            if child.tag != tag('vertices') and child.tag != tag('source') and child not in primnodes:
+            if child.tag not in (tag('vertices'), tag('source'), extra_tag) and child not in primnodes:
                 deletenodes.append(child)
         for d in deletenodes:
             meshnode.remove(d)

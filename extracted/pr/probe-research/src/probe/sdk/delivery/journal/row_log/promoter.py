@@ -15,6 +15,7 @@ from typing import Any
 from probe.foundation.durable import removal
 from probe.foundation.safe_warn import safe_warn as _diagnostics
 from probe.foundation.signal_safe import SignalSafeEvent, run_uninterrupted
+from probe.generated.units import BYTES_PER_MIB
 from probe.sdk.delivery.journal.flusher import get_backlog, get_journal_flusher, get_lock_wait_seconds
 from probe.sdk.delivery.journal.row_log.following import add_promoter, list_promoters
 from probe.sdk.delivery.journal.row_log.landed import LandedMarks
@@ -27,7 +28,7 @@ LAND_EVERY_SECONDS = 0.25
 #: Rows with this many points land at once: what one op put in line holds (`landing.MAX_POINTS`).
 LAND_AT_POINTS = 5_000
 #: A file past this many bytes is given up for a new one: nothing is cut from the front of a file.
-MAX_FILE_BYTES = 64 * 1024 * 1024
+MAX_FILE_BYTES = 64 * BYTES_PER_MIB
 #: After a landing that failed (a full disk), the next waits this long, doubling to the last.
 _RETRY_SECONDS = (0.25, 5.0)
 #: How many passes after a `log()` that found no file look whether the outbox's worker reads rows by now.

@@ -18,7 +18,7 @@ T = TypeVar("T", bound="SiteFileResult")
 
 @_attrs_define
 class SiteFileResult:
-    """A folder listing, a file read or a file write.
+    """A folder listing, or a file read, write or delete.
 
     Attributes:
         ok (bool):
@@ -33,7 +33,7 @@ class SiteFileResult:
         versions (list[SiteFileResultVersionsItem] | Unset): The saved previous versions of one file, newest first
             (`listSiteFileVersions`).
         mode (str | Unset): The permission now on disk, after a `putSiteFileMode`.
-        version (str | Unset): The version a delete removed.
+        version (str | Unset): The version `deleteSiteFile` kept, or the one `deleteSiteFileVersion` removed.
         restored_from (str | Unset): The version a restore put back.
     """
 

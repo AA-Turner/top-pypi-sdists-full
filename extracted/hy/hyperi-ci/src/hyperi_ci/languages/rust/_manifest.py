@@ -43,6 +43,35 @@ def _table(data: dict[str, Any], key: str) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def is_workspace(project_dir: Path | None = None) -> bool:
+    """Return True when the root manifest has a ``[workspace]`` table.
+
+    Args:
+        project_dir: Directory holding the root Cargo.toml; the cwd if None.
+
+    """
+    data = _root_manifest(project_dir)
+    return data is not None and isinstance(data.get("workspace"), dict)
+
+
+def kani_flags(project_dir: Path | None = None) -> set[str]:
+    """Return the names of the flags ``cargo kani`` takes from the root manifest.
+
+    Args:
+        project_dir: Directory holding the root Cargo.toml; the cwd if None.
+
+    """
+    data = _root_manifest(project_dir) or {}
+    flags: set[str] = set()
+    for keys in (("workspace", "metadata"), ("package", "metadata"), ()):
+        table: object = data
+        for key in (*keys, "kani", "flags"):
+            table = table.get(key) if isinstance(table, dict) else None
+        if isinstance(table, dict):
+            flags.update(table)
+    return flags
+
+
 def is_root_package_workspace(project_dir: Path | None = None) -> bool:
     """Return True when a bare cargo command covers only the root package.
 
